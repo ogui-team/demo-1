@@ -1,6 +1,26 @@
 /**
  * DRIFT BOMB MODE — Plant/Defuse/Cancel unit tests
  * Regression protection for the M7 Drift Bomb interaction layer.
+ *
+ * THE SUBJECT MOVED, AND IT MOVED TO THE RIGHT PLACE
+ * -------------------------------------------
+ * These cases used to call `DriftBombMode.attemptPlant`, `attemptDefuse` and
+ * `cancelDefuse`. Those methods are gone — the interaction layer was split, and
+ * the mode kept only the round-manager accessor.
+ *
+ * What was left on the round manager was the PHASE check alone. The team and
+ * aliveness checks ended up in `DriftBombLocalController`'s mouse handler,
+ * which means they were enforced on the machine that clicked and on no other
+ * machine, and they were not enforced at all for anyone the local controller
+ * does not represent.
+ *
+ * The rules are now where the state they read is: the round manager owns
+ * `attackers`, `defenders`, `alivePlayers` and `eliminatedPlayers`, so it owns
+ * "may this player plant". And the cancel — which no layer had — is a
+ * round-phase rule, so it is a round-phase rule.
+ *
+ * The cases below are the SAME rules, asserted against the layer that enforces
+ * them.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -10,10 +30,11 @@ function makeMode(): DriftBombMode {
   return new DriftBombMode();
 }
 
-describe('DriftBombMode — attemptPlant', () => {
+describe('DriftBombMode — plantBomb', () => {
   it('rejects plant when not in action phase', () => {
     const mode = makeMode();
-    const ok = mode.attemptPlant('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
+    const rm = mode.getRoundManager();
+    const ok = rm.plantBomb('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
     expect(ok).toBe(false);
   });
 
@@ -21,7 +42,7 @@ describe('DriftBombMode — attemptPlant', () => {
     const mode = makeMode();
     const rm = mode.getRoundManager();
     rm.enterActionPhase();
-    const ok = mode.attemptPlant('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
+    const ok = rm.plantBomb('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
     expect(ok).toBe(false);
   });
 
@@ -31,7 +52,7 @@ describe('DriftBombMode — attemptPlant', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
 
-    const ok = mode.attemptPlant('attacker1', { x: 50, y: 0, z: 50, epoch: 1 });
+    const ok = rm.plantBomb('attacker1', { x: 50, y: 0, z: 50, epoch: 1 });
     expect(ok).toBe(true);
 
     const state = rm.getState();
@@ -47,19 +68,19 @@ describe('DriftBombMode — attemptPlant', () => {
     rm.enterActionPhase();
 
     rm.eliminatePlayer('attacker1');
-    const ok = mode.attemptPlant('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
+    const ok = rm.plantBomb('attacker1', { x: 0, y: 0, z: 0, epoch: 0 });
     expect(ok).toBe(false);
   });
 });
 
-describe('DriftBombMode — attemptDefuse', () => {
+describe('DriftBombMode — startDefuse', () => {
   it('rejects defuse when not in drifting or action phase', () => {
     const mode = makeMode();
     const rm = mode.getRoundManager();
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterBuyPhase();
 
-    const ok = mode.attemptDefuse('defender1');
+    const ok = rm.startDefuse('defender1');
     expect(ok).toBe(false);
   });
 
@@ -69,7 +90,7 @@ describe('DriftBombMode — attemptDefuse', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
 
-    const ok = mode.attemptDefuse('attacker1');
+    const ok = rm.startDefuse('attacker1');
     expect(ok).toBe(false);
   });
 
@@ -80,7 +101,7 @@ describe('DriftBombMode — attemptDefuse', () => {
     rm.enterActionPhase();
     rm.startBombDrift();
 
-    const ok = mode.attemptDefuse('defender1');
+    const ok = rm.startDefuse('defender1');
     expect(ok).toBe(true);
 
     const state = rm.getState();
@@ -94,7 +115,7 @@ describe('DriftBombMode — attemptDefuse', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
 
-    const ok = mode.attemptDefuse('defender1');
+    const ok = rm.startDefuse('defender1');
     expect(ok).toBe(true);
 
     const state = rm.getState();
@@ -109,7 +130,7 @@ describe('DriftBombMode — attemptDefuse', () => {
     rm.startBombDrift();
 
     rm.eliminatePlayer('defender1');
-    const ok = mode.attemptDefuse('defender1');
+    const ok = rm.startDefuse('defender1');
     expect(ok).toBe(false);
   });
 });
@@ -121,7 +142,7 @@ describe('DriftBombMode — cancelDefuse', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
 
-    mode.cancelDefuse('defender1');
+    rm.cancelDefuse('defender1');
     const state = rm.getState();
     expect(state.phase).toBe('action_phase');
   });
@@ -132,9 +153,9 @@ describe('DriftBombMode — cancelDefuse', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
     rm.startBombDrift();
-    mode.attemptDefuse('defender1');
+    rm.startDefuse('defender1');
 
-    mode.cancelDefuse('attacker1');
+    rm.cancelDefuse('attacker1');
     const state = rm.getState();
     expect(state.phase).toBe('defusing');
     expect(state.defusingBy).toBe('defender1');
@@ -146,9 +167,9 @@ describe('DriftBombMode — cancelDefuse', () => {
     rm.initializeMatch(['attacker1', 'defender1']);
     rm.enterActionPhase();
     rm.startBombDrift();
-    mode.attemptDefuse('defender1');
+    rm.startDefuse('defender1');
 
-    mode.cancelDefuse('defender1');
+    rm.cancelDefuse('defender1');
     const state = rm.getState();
     expect(state.phase).toBe('drifting');
   });

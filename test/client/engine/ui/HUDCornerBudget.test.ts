@@ -3,6 +3,7 @@ import { HUDSystem } from '@engine/2-systems/gameplay/systems/HUDSystem'
 import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager'
 import { AdminPanelUI } from '@engine/4-runtime/ui/admin/AdminPanelUI'
 import type { AdminPanelController } from '@engine/2-systems/editor/admin/AdminPanelController'
+import { getDummyEnemyVariant } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemyVariants'
 import { AureliaMinimapHUD } from '@engine/4-runtime/ui/AureliaMinimapHUD'
 import { FrontierJobHUD } from '@engine/4-runtime/ui/FrontierJobHUD'
 import { gameBus } from '@engine/1-kernel/core/public-api'
@@ -55,7 +56,7 @@ function mustBeFinite(name: string, value: string): number {
  */
 function stubController(): AdminPanelController {
   const unsubscribe = () => {}
-  return {
+  const explicit = {
     activeTab: 'player',
     quickActions: [],
     simulation: {
@@ -83,7 +84,51 @@ function stubController(): AdminPanelController {
     getWorldVisibilityMeters: () => 500,
     getWorldDarkness: () => 0,
     getAlchemyState: () => ({ level: 1, corrupted: false }),
-  } as unknown as AdminPanelController
+    // The real lookup, not a fake one.
+    //
+    // `AdminPanelUI.buildDom()` reads the spawned variant's authored stats -
+    // its health and its scale - while it BUILDS, and it calls
+    // `controller.getVariantDef()` to do it. The stub had no such method, so
+    // the build threw "getVariantDef is not a function" and the suite failed
+    // for a reason that had nothing to do with the corner budget it measures.
+    //
+    // The REAL function is used rather than a hand-written one, because the
+    // numbers the UI reads are exactly the numbers the real lookup returns -
+    // and a stub with a plausible-looking health value would be a second
+    // source of truth for them.
+    getVariantDef: (variantId) => getDummyEnemyVariant(variantId),
+
+    // The player record the vitals row reads. `godMode` decides whether a
+    // badge is drawn next to the health numbers.
+    player: { godMode: false },
+  }
+
+  // A PROXY, and that is the whole point of this stub.
+  //
+  // `AdminPanelController` has around eighty members and the panel calls a
+  // good number of them while it BUILDS - `getVariantDef`, 
+  // `getAbilityDebugState`, `getAbilityDiagnostics`, `player.godMode` - and the
+  // rest from click handlers this suite never fires.
+  //
+  // A stub that enumerates the interface has to be updated every time the
+  // interface grows, and it failed exactly that way: the suite went red on
+  // `getVariantDef is not a function`, then on `getAbilityDebugState is not
+  // a function`, and each of those was a MISSING STUB rather than a real
+  // defect. The suite was measuring a corner budget and reporting a broken
+  // mock.
+  //
+  // So anything not explicitly provided answers with a no-op, and the members
+  // the build READS are provided for real: `getVariantDef` is the real lookup
+  // (a plausible-looking fake health value would be a second source of
+  // truth for the numbers the UI displays), and `getAbilityDebugState` /
+  // `getAbilityDiagnostics` answer `undefined`, which the panel renders as
+  // "(not available)" - the honest answer for a system that is not there.
+  return new Proxy(explicit, {
+    get(target, property) {
+      if (property in target) return target[property]
+      return () => undefined
+    },
+  }) as unknown as AdminPanelController
 }
 
 describe('HUD corner budgets', () => {

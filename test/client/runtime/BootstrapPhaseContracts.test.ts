@@ -64,12 +64,30 @@ vi.mock('../../../client/src/4-runtime/runtime/foundation/Engine', async (import
     getSpatialPartitionSystem: () => ({}),
     getGasDataRegistry: () => ({}),
     getGasAttributeStore: () => ({}),
-    getGasEffectSystem: () => ({}),
+    getGasEffectSystem: () => effectSystemMock,
     getGasItemSystem: () => ({}),
     getModeManger: () => ({}) as unknown,
     registerRuntimeSystem: registerRuntimeSystemMock,
   };
 });
+
+/**
+ * The GAS effect system, mocked with the two SUBSCRIPTION ports the status-tag
+ * bridge calls unguarded.
+ *
+ * `StatusTagGasBridge` subscribes to the effect system's apply and expire
+ * streams in its constructor - `effectSystem.onApply(...)` and
+ * `effectSystem.onExpire(...)` - with no guard, exactly like `setImpactSink`
+ * and `setShakeSink` a few lines below. An empty object mock made Phase 3
+ * throw "onApply is not a function", and the case that reports it is about
+ * DISPOSABLE SYSTEMS, not about the effect system at all.
+ *
+ * Both ports return an unsubscribe function, which is what the bridge stores.
+ */
+const effectSystemMock = {
+  onApply: vi.fn(() => () => {}),
+  onExpire: vi.fn(() => () => {}),
+};
 
 function mockDisposableClass(methods: Record<string, unknown> = {}) {
   return class {

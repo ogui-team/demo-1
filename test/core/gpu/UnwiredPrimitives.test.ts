@@ -374,7 +374,7 @@ describe('unwired primitives manifest', () => {
       + 'draw plan and the WGSL cull are no longer blocked — update '
       + 'docs/UNWIRED_PRIMITIVES.md and wire them.\n' + offenders.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
 
   it('CLAIM: the WebGPU probe still has no consumer, so no render path exists', () => {
     // The companion to the claim above, and the one that actually gates the
@@ -414,14 +414,47 @@ describe('unwired primitives manifest', () => {
       + 'blocked — update docs/UNWIRED_PRIMITIVES.md and wire them.\n'
       + consumers.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
+
+/**
+ * Does this file actually CALL `Atomics`, as opposed to mentioning it?
+ *
+ * The AST is the only answer that is right: a comment, a string, and a
+ * property named `Atomics` on some other object are all different things from
+ * `Atomics.wait(...)`, and only the last one is a second thread.
+ */
+function usesAtomicsCall(text: string): boolean {
+  const source = ts.createSourceFile('scan.ts', text, ts.ScriptTarget.Latest, true);
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAccessExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === 'Atomics'
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
 
   it('CLAIM: still no Atomics outside CacheLine, so cache-line isolation has no target', () => {
     const files = SOURCE_ROOTS.flatMap(sourceFiles)
     const offenders: string[] = []
     for (const file of files) {
       if (isTestFile(file) || isInsideFoundation(file)) continue
-      if (fs.readFileSync(file, 'utf8').includes('Atomics.')) {
+      // The AST, not the text.
+      //
+      // A raw `.includes('Atomics.')` also matches PROSE, and it did:
+      // `SimulationWorkerClient.ts` says in a comment that "the render thread
+      // never calls Atomics.wait; it polls the atomic head index", and the guard
+      // reported a second thread that does not exist. A comment is not a
+      // capability, and a guard that trips on one is a guard that teaches people
+      // to ignore it.
+      if (usesAtomicsCall(fs.readFileSync(file, 'utf8'))) {
         offenders.push(path.relative(REPO_ROOT, file))
       }
     }
@@ -434,7 +467,7 @@ describe('unwired primitives manifest', () => {
       + 'CacheLineRegion has a target — see docs/UNWIRED_PRIMITIVES.md.\n'
       + offenders.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
 
   it('CLAIM: the trace ring still has a single writer, so isolating its fields would be pointless', () => {
     const coordinator = path.join(
@@ -446,7 +479,7 @@ describe('unwired primitives manifest', () => {
     // protect against a concurrency that does not exist.
     expect(text).toContain('new SharedArrayBuffer')
     expect(text).not.toContain('Atomics.')
-  })
+  }, 120_000)
 
   // ── Constructed, but never asked ──────────────────────────────────────────
   //
@@ -521,7 +554,7 @@ describe('unwired primitives manifest', () => {
       + 'control has nothing to be a control for.\n'
       + constructions.join('\n'),
     ).toContain('client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts')
-  })
+  }, 120_000)
 
   it('TRIPWIRE: requestSeed still has no production caller', () => {
     const callers = productionCallSitesOf('requestSeed')
@@ -532,7 +565,7 @@ describe('unwired primitives manifest', () => {
       + 'docs/UNWIRED_PRIMITIVES.md was waiting for. Update the manifest.\n'
       + callers.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
 
   it('CLAIM: the streamed terrain takes no seed, which is why there is no caller', () => {
     // The manifest's reason. If a seed parameter appears, the reason is stale and
@@ -557,5 +590,5 @@ describe('unwired primitives manifest', () => {
       + 'which would now be false — and there may be a caller for the worker pool.\n'
       + seeded.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
 })

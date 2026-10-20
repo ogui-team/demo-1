@@ -48,6 +48,13 @@ const PHASE6 = 'client/src/4-runtime/runtime/bootstrap/phase6CoordinatorWiring.t
 const PHASE3 = 'client/src/4-runtime/runtime/bootstrap/phase3-gameplay.ts'
 const BOOTSTRAP = 'client/src/4-runtime/runtime/bootstrapClientRuntime.ts'
 const DUMMY = 'client/src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts'
+/**
+ * The record TYPE moved out of `DummyEnemySystem.ts` into `DummyEnemyTypes.ts`
+ * during the spawn-path refactor. A guard that only reads the factory's file
+ * finds the initialiser and not the declaration, and reports a poise problem
+ * for what is a path problem.
+ */
+const DUMMY_TYPES = 'client/src/2-systems/gameplay/systems/spawning/DummyEnemyTypes.ts'
 
 describe('poise wiring — the storage is attached on the live boot route', () => {
   it('reaches the live bootstrap at all, so the scans below mean something', () => {
@@ -154,8 +161,18 @@ describe('poise wiring — the tier is actually read by the mob', () => {
   })
 
   it('declares and initialises the stagger timer it now depends on', () => {
+    // The DECLARATION and the INITIALISER live in DIFFERENT files: the type was
+    // split out into `DummyEnemyTypes.ts` during the spawn-path refactor, and
+    // this guard kept reading only the factory's file. It found the
+    // initialiser and not the declaration, and the case went red for a reason
+    // that had nothing to do with poise.
+    //
+    // The two are read from their own homes on purpose. A guard that read them
+    // from one file would stop noticing when one of them moves - and the
+    // failure it produced was indistinguishable from a real regression.
+    const types = read(DUMMY_TYPES)
     const source = read(DUMMY)
-    expect(source, 'staggerTimer is not on the record type').toContain('staggerTimer: number')
+    expect(types, 'staggerTimer is not on the record type').toContain('staggerTimer: number')
     expect(source, 'a record built without the field would stagger on undefined').toContain(
       'staggerTimer: 0',
     )

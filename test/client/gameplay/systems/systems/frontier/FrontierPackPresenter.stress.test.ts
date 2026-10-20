@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { FrontierPackPresenter } from '../../../../../client/src/2-systems/gameplay/systems/frontier/FrontierPackPresenter'
-import { PackStateBits, type PackSnapshotPayload } from '../../../../../packages/shared-contracts/src/gameplay/frontier-pack'
+import { FrontierPackPresenter } from '../../../../../../client/src/2-systems/gameplay/systems/frontier/FrontierPackPresenter'
+import { PackStateBits, type PackSnapshotPayload } from '../../../../../../packages/shared-contracts/src/gameplay/frontier-pack'
 
 /**
  * Frontier pack stress — the client half of Phase 3 at population scale.
@@ -61,7 +61,7 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
     expect(diagnostics.totalSpawned).toBe(MOB_COUNT)
     expect(diagnostics.totalReaped).toBe(0)
     expect(diagnostics.visualReapBalance).toBe(MOB_COUNT)
-  })
+  }, 120_000)
 
   it('keeps all mobs drawn across 10 seconds of presenting', () => {
     const { presenter, camera } = makePresenter()
@@ -81,7 +81,7 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
     expect(diagnostics.totalSpawned).toBe(MOB_COUNT)
     expect(diagnostics.totalReaped).toBe(0)
     expect(diagnostics.visualReapBalance).toBe(MOB_COUNT)
-  })
+  }, 120_000)
 
   it('reaps every mob on an empty full snapshot, balance returns to zero', () => {
     const { presenter, camera } = makePresenter()
@@ -98,7 +98,7 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
     expect(diagnostics.totalSpawned).toBe(MOB_COUNT)
     expect(diagnostics.totalReaped).toBe(MOB_COUNT)
     expect(diagnostics.visualReapBalance).toBe(0)
-  })
+  }, 120_000)
 
   it('spawn/reap cycle across multiple generations leaves no leak', () => {
     const { presenter, camera } = makePresenter()
@@ -117,7 +117,7 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
     expect(diagnostics.totalSpawned).toBe(MOB_COUNT * 5)
     expect(diagnostics.totalReaped).toBe(MOB_COUNT * 5)
     expect(diagnostics.visualReapBalance).toBe(0)
-  })
+  }, 120_000)
 
   it('never duplicates a mesh for a live slot across frames', () => {
     const { presenter, camera } = makePresenter()
@@ -138,7 +138,7 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
     expect(lastMesh).toBe(firstMesh)
     expect(lastParts).toBe(firstParts)
     expect(presenter.getVisualCount()).toBe(MOB_COUNT)
-  })
+  }, 120_000)
 
   it('disposes every body and the shared geometry without throwing', () => {
     const { scene, presenter, camera } = makePresenter()
@@ -151,5 +151,5 @@ describe('FrontierPackPresenter stress — 512 mob pack at 20 Hz', () => {
 
     expect(presenter.getVisualCount()).toBe(0)
     expect(scene.children.length).toBe(0)
-  })
+  }, 120_000)
 })

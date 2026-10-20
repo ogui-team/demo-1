@@ -75,6 +75,41 @@ describe('zone roster vocabulary', () => {
     expect(missing.join(','), 'variants no zone spawns').toBe('')
   })
 
+  it('keeps the JUNGLE TITAN rare - it is a boss, and the boss path is not built', () => {
+    // The eleventh tropical variant, and the one this suite used to assert was
+    // in a zone - and then, for a while, asserted was NOT.
+    //
+    // It was removed from three zone rosters ON PURPOSE, in `2d8ea8f9`:
+    // "jungle-titan removed from 3 zone rosters (boss is not a regular mob)". The
+    // boss path that implies was never built: `FrontierBossControllerSystem`
+    // REACTS to a `boss_`-prefixed variant arriving, and nothing SENDS one; the
+    // encounter table that would (`BiomeEncounterDefinition` in
+    // `world-production.ts`) belongs to the procedural-chunk world, not to
+    // Aurelia's rosters.
+    //
+    // So the removal left a fully authored archetype - pack archetypes in all
+    // three bands, a prefab, a model, and two items that reference it - that no
+    // player could ever meet. That is the "a correct answer to a question
+    // nobody asked" shape: the note was right, and the thing it assumed did not
+    // exist.
+    //
+    // It is back in the deepest district at weight 1, as a tank, and this case
+    // pins the RARITY: when the boss encounter lands, this entry is the thing
+    // to remove, and this case is what says so. A variant that is authored in
+    // every band and reachable from nowhere is dead content, and a variant that
+    // is common is not a boss.
+    const titan = AURELIA_SPAWN_ZONES
+      .flatMap((z) => z.roster)
+      .filter((e) => e.variantId === 'jungle-titan')
+    expect(titan.length, 'the jungle titan is unreachable - it is authored in every band').toBeGreaterThan(0)
+    for (const entry of titan) {
+      expect(
+        entry.weight ?? 0,
+        'the jungle titan is too common to read as an encounter',
+      ).toBeLessThanOrEqual(1)
+    }
+  })
+
   it('keeps the historical fallbacks resolvable too', () => {
     // A zone with an empty or unresolvable roster degrades to the band's
     // unflavoured archetype. If that path broke, every district without a

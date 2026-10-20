@@ -582,6 +582,25 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
     
       { enemyType: 'default', variantId: 'nightmare-raptor', weight: 2 },
+      // THE TITAN, rare, and back on purpose.
+      //
+      // It was removed from three zone rosters in `2d8ea8f9` with the note
+      // "boss is not a regular mob" - and the boss path that implies was
+      // never built. `FrontierBossControllerSystem` REACTS to a `boss_`-prefixed
+      // variant arriving; nothing SENDS one, and the encounter table that
+      // would (`BiomeEncounterDefinition` in `world-production.ts`) belongs to
+      // the procedural-chunk world, not to Aurelia's rosters.
+      //
+      // So the removal left a fully authored archetype - pack archetypes in
+      // all three bands, a prefab, a model, two items that reference it - that
+      // no player could ever meet. It is back here at weight 1, as a tank, in
+      // the deepest district in the game: rare enough to read as an
+      // encounter, present enough that the content is not dead.
+      //
+      // When the boss encounter lands, THIS entry is the thing to remove - and
+      // `FrontierZoneRosterVariants.test.ts` pins both halves, so neither can
+      // be forgotten.
+      { enemyType: 'default', variantId: 'jungle-titan', weight: 1, packRole: 1 },
       { enemyType: 'default', variantId: 'caiman-warden', weight: 2 },
       { enemyType: 'default', variantId: 'blood-monarch', weight: 2 },
     ],

@@ -44,10 +44,24 @@ export default defineConfig({
       // These are the TRUE measured values, and they are a FLOOR THAT MAY ONLY
       // RISE. A PR that lowers coverage is a PR that lowers the floor, and the
       // diff of this file is where that gets reviewed.
-      statements: 35.66,
-      branches: 27.31,
-      functions: 36.21,
-      lines: 37.04,
+      //
+      // Measured 2026-10-20, with `packages/shared-contracts/src/**` in the
+      // include and the server stack restored:
+      //
+      //   statements  47.01%   (54,587 / 116,108)
+      //   branches    37.13%   (22,084 / 59,467)
+      //   functions   43.03%   ( 7,666 / 17,815)
+      //   lines       48.40%   (51,505 / 106,411)
+      //
+      // The earlier figures - 35.66 / 27.31 / 36.21 / 37.04 - were measured
+      // before the recovery and without shared-contracts in the denominator, so
+      // they were not comparable. The recovery RAISED them: the restored server
+      // is 140 files of covered TypeScript that the old measurement did not
+      // have in it at all.
+      statements: 47,
+      branches: 37,
+      functions: 43,
+      lines: 48,
     },
   },
   resolve: {

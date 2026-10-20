@@ -20,13 +20,30 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { LoginVista, getLoginVista } from '@engine/4-runtime/runtime/login/LoginVista'
+import type { FrontEndBackdropComposition } from '@engine/4-runtime/runtime/login/LoginVista'
 import {
   getFrontEndCameraMode,
   setFrontEndCameraMode,
 } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage'
 
-function makeVista(): LoginVista {
-  return new LoginVista(new THREE.Scene(), new THREE.PerspectiveCamera(60, 1, 0.1, 4000))
+/**
+ * A vista with an EXPLICIT composition.
+ *
+ * `LoginVista` defaults to `mainMenu` - the menu is the first thing the front
+ * end shows - and the menu composition has no landmark BY DESIGN. So a bare
+ * `new LoginVista(...)` is a landscape, and every case here that wants the
+ * sign-in pillar was asking for a landmark that the default composition
+ * deliberately does not build.
+ *
+ * The composition is a parameter rather than an inherited default because
+ * "the sign-in composition" and "the menu composition" are two different
+ * PICTURES, and a helper whose default silently picked one of them is how
+ * three of these cases came to assert against the wrong scene.
+ */
+function makeVista(composition: FrontEndBackdropComposition = 'login'): LoginVista {
+  const vista = new LoginVista(new THREE.Scene(), new THREE.PerspectiveCamera(60, 1, 0.1, 4000))
+  vista.setComposition(composition)
+  return vista
 }
 
 describe('LoginVista', () => {
@@ -72,8 +89,7 @@ describe('LoginVista', () => {
     setFrontEndCameraMode('vista')
     expect(login['landmark']).not.toBeNull()
 
-    const menu = makeVista()
-    menu.setComposition('mainMenu')
+    const menu = makeVista('mainMenu')
     menu.attachToCameraStage()
     setFrontEndCameraMode('menu')
     setFrontEndCameraMode('vista')
@@ -111,7 +127,11 @@ describe('LoginVista', () => {
   })
 
   it('does not rebuild when the composition is unchanged', () => {
-    const vista = makeVista()
+    // From the MENU composition, so the first `setComposition('login')` is a
+    // real change and the second is the one under test. Starting from
+    // `login` would make both a no-op, and the case would pass without
+    // exercising anything.
+    const vista = makeVista('mainMenu')
     vista.attachToCameraStage()
     setFrontEndCameraMode('vista')
     vista.setComposition('login')

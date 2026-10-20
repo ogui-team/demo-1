@@ -64,6 +64,25 @@ const SOURCE_PATH = path.resolve(
 )
 
 /**
+ * Where the `DummyEnemy` interface LIVES.
+ *
+ * It is not in `DummyEnemySystem.ts` any more: the type was split out into
+ * `DummyEnemyTypes.ts` during the spawn-path refactor. This guard kept reading
+ * the old file, found no interface in it, and compared the factory's 75 written
+ * fields against an EMPTY interface - which is exactly the "the scan matched
+ * nothing" failure the case below exists to catch. It caught it, and the fix
+ * was to point it at the right file.
+ *
+ * The two paths are separate on purpose: the factory and the interface are
+ * different files, and a guard that reads them from one place would stop
+ * noticing when one of them moves.
+ */
+const INTERFACE_PATH = path.resolve(
+  __dirname,
+  '../../client/src/2-systems/gameplay/systems/spawning/DummyEnemyTypes.ts',
+)
+
+/**
  * Every field of an instance, read from the real factory.
  *
  * `Object.keys` order is PROPERTY CREATION order, which is exactly what
@@ -153,8 +172,8 @@ function strayConstructionSites(): number[] {
 /** Every field the `DummyEnemy` interface declares, in declaration order. */
 function interfaceFields(): string[] {
   const source = ts.createSourceFile(
-    SOURCE_PATH,
-    fs.readFileSync(SOURCE_PATH, 'utf8'),
+    INTERFACE_PATH,
+    fs.readFileSync(INTERFACE_PATH, 'utf8'),
     ts.ScriptTarget.Latest,
     true,
   )

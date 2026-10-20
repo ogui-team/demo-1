@@ -52,6 +52,24 @@ const ITEM_IDS = [
   'gold_coin',
   'tome_lesserFlame',
   'grenade',
+  // ── The second content wave's six stragglers ──────────────────────────
+  //
+  // `ItemIconCoverage.test.ts` exists because fourteen ids in the server's own
+  // catalog landed as ONE shared grey box with a question mark on it. These six
+  // are the same failure one wave later: three weapons and three consumables
+  // that the catalogues can hand the UI and that had no frame of their own, so
+  // they fell through the category chain to `unknown_item` as well.
+  //
+  // A frame of their OWN rather than an alias, because these are new items
+  // with new identities - an alias would point them at an existing silhouette
+  // and make them indistinguishable from it. The palette below is what tells
+  // them apart at icon size.
+  'weapon_wayfarer_reis',
+  'weapon_titan_breaker',
+  'weapon_warden_stave',
+  'consumable_antidote',
+  'consumable_scroll_recall',
+  'consumable_ration',
   'unknown_item',
   // ── Frontier wave (2026-10-10) ───────────────────────────────────────────
   // The corridor list above was frozen when the frontier content landed, so
@@ -237,6 +255,17 @@ function normalizePalette(itemId: string): IconPalette {
   if (/bow/i.test(itemId)) return { background: '#1a1810', foreground: '#c8b078', accent: '#e8d8b0' };
   if (/scythe|glaive|halberd|axe|hammer|mace|cudgel/i.test(itemId)) return { background: '#1c1a18', foreground: '#b0a898', accent: '#d8d0c0' };
   if (/sword|blade|dagger|sabre|katana/i.test(itemId)) return { background: '#161c24', foreground: '#a8c0d8', accent: '#d8e8f5' };
+  // ── The six stragglers, by what they ARE ───────────────────────────────
+  // The wayfarer's reis is a traveller's blade; the titan breaker is a siege
+  // maul; the warden's stave is a casting rod. Each takes the palette of the
+  // family it belongs to, so it reads as that family and not as a stranger.
+  if (/wayfarer_reis/i.test(itemId)) return { background: '#161c24', foreground: '#a8c0d8', accent: '#d8e8f5' };
+  if (/titan_breaker/i.test(itemId)) return { background: '#1c1a18', foreground: '#b0a898', accent: '#d8d0c0' };
+  if (/warden_stave/i.test(itemId)) return { background: '#181420', foreground: '#b89ad8', accent: '#e0d0f5' };
+  // The three consumables: a green draught, a bound scroll, and plain rations.
+  if (/antidote/i.test(itemId)) return { background: '#14201a', foreground: '#8ad8a0', accent: '#d8f5e0' };
+  if (/scroll/i.test(itemId)) return { background: '#1e1a14', foreground: '#d8c898', accent: '#f0e8c8' };
+  if (/ration/i.test(itemId)) return { background: '#221a12', foreground: '#c8a878', accent: '#e8d8b8' };
   if (/launcher|plasma|arc|flame|nail/i.test(itemId)) return { background: '#1a1620', foreground: '#c08ad8', accent: '#e8d0f5' };
   return { background: '#151515', foreground: '#b8b8b8', accent: '#f2f2f2' };
 }

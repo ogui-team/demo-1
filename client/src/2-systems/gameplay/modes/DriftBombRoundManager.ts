@@ -97,6 +97,8 @@ export class DriftBombRoundManager {
   private _state: DriftBombRoundState;
   private _frameCounter = 0;
   private _phaseStartFrame = 0;
+  /** The phase a defuse interrupted, so a cancel can restore it. */
+  private _phaseBeforeDefuse: DriftBombRoundPhase = 'action_phase';
 
   constructor() {
     this._state = this.createDefaultState();
@@ -222,11 +224,34 @@ export class DriftBombRoundManager {
 
   /**
    * Attacker plants bomb — bomb now placed and begins drifting.
+   *
+   * Returns whether the plant was accepted.
+   *
+   * THE GUARDS LIVE HERE, WITH THE STATE THEY READ
+   * ------------------------------------------------
+   * The phase, team and aliveness checks used to live on the MODE, in
+   * `attemptPlant` — and the mode's method is gone. What was left here was the
+   * phase check alone; the team and aliveness checks ended up in the LOCAL
+   * controller's mouse handler, which means they were enforced on the machine
+   * that clicked and on no other machine.
+   *
+   * The manager is where the state is: `attackers`, `defenders`,
+   * `alivePlayers` and `eliminatedPlayers` are all its own. A rule that reads
+   * them belongs here, and then it is the same rule for every player — and the
+   * local controller stops being the place where the rules happen to live.
    */
-  plantBomb(plantedBy: string, bombPosition: DriftBombPosition): void {
+  plantBomb(plantedBy: string, bombPosition: DriftBombPosition): boolean {
     if (this._state.phase !== 'action_phase') {
       console.warn('[DriftBombRoundManager] Cannot plant outside action phase');
-      return;
+      return false;
+    }
+    if (this.getTeam(plantedBy) !== 'attacker') {
+      console.warn('[DriftBombRoundManager] Cannot plant — not an attacker:', plantedBy);
+      return false;
+    }
+    if (!this.isPlayerAlive(plantedBy)) {
+      console.warn('[DriftBombRoundManager] Cannot plant — player is eliminated:', plantedBy);
+      return false;
     }
 
     this._phaseStartFrame = this._frameCounter;
@@ -240,6 +265,7 @@ export class DriftBombRoundManager {
       `[DriftBombRoundManager] Bomb planted by ${plantedBy} at frame ${this._frameCounter}`
     );
     logEvent('drift_bomb', 'Bomb planted');
+    return true;
   }
 
   /**
@@ -258,13 +284,25 @@ export class DriftBombRoundManager {
 
   /**
    * Defender attaches tether and begins defusing.
+   *
+   * Returns whether the defuse was accepted. The guards are the same three the
+   * plant has, and for the same reason: the state they read is here.
    */
-  startDefuse(defusingBy: string): void {
+  startDefuse(defusingBy: string): boolean {
     if (this._state.phase !== 'drifting' && this._state.phase !== 'action_phase') {
       console.warn('[DriftBombRoundManager] Cannot defuse outside action/drifting phase');
-      return;
+      return false;
+    }
+    if (this.getTeam(defusingBy) !== 'defender') {
+      console.warn('[DriftBombRoundManager] Cannot defuse — not a defender:', defusingBy);
+      return false;
+    }
+    if (!this.isPlayerAlive(defusingBy)) {
+      console.warn('[DriftBombRoundManager] Cannot defuse — player is eliminated:', defusingBy);
+      return false;
     }
 
+    this._phaseBeforeDefuse = this._state.phase;
     this._phaseStartFrame = this._frameCounter;
     this._state.phase = 'defusing';
     this._state.maxPhaseSeconds = DEFAULT_DEFUSE_SECONDS;
@@ -273,6 +311,40 @@ export class DriftBombRoundManager {
 
     debugDriftBomb(`[DriftBombRoundManager] Defuse started by ${defusingBy}`);
     logEvent('drift_bomb', 'Defuse started');
+    return true;
+  }
+
+  /**
+   * The defuser gives up. The round returns to the phase the defuse interrupted.
+   *
+   * Returns whether a defuse was actually cancelled.
+   *
+   * The defuse could have started from `drifting` (the bomb is out and moving) or
+   * from `action_phase` (the defender got to it first), and a cancel has to put
+   * the round back where it was — not always into `drifting`, which would be
+   * wrong for the second case. So the phase the defuse interrupted is
+   * remembered when the defuse starts.
+   */
+  cancelDefuse(defuserId: string): boolean {
+    if (this._state.phase !== 'defusing') {
+      console.warn('[DriftBombRoundManager] No active defuse to cancel');
+      return false;
+    }
+    if (this._state.defusingBy !== defuserId) {
+      console.warn('[DriftBombRoundManager] Cannot cancel another player\'s defuse:', defuserId);
+      return false;
+    }
+    this._state.phase = this._phaseBeforeDefuse;
+    this._state.defusingBy = undefined;
+    this._state.defuseStartFrame = undefined;
+    this._state.maxPhaseSeconds = this._phaseBeforeDefuse === 'drifting'
+      ? DEFAULT_DRIFT_SECONDS
+      : DEFAULT_ACTION_PHASE_SECONDS;
+    this._phaseStartFrame = this._frameCounter;
+
+    debugDriftBomb(`[DriftBombRoundManager] Defuse cancelled by ${defuserId}`);
+    logEvent('drift_bomb', 'Defuse cancelled');
+    return true;
   }
 
   /**

@@ -66,6 +66,7 @@ describe('GameModeContextSetup', () => {
       'freeplay',
       'horde',
       'drift_bomb',
+      'deathmatch',
       'aurelia_frontier',
       'sandbox',
       'round',

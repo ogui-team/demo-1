@@ -84,12 +84,38 @@ describe('ToolbarSystem per-frame path', () => {
     toolbar.update(0.016)
     const written = fill(0).style.width
     fill(0).style.width = ''
-    const spy = vi.spyOn(fill(0).style, 'width', 'set')
+
+    // COUNT THE WRITES instead of spying on a setter.
+    //
+    // `vi.spyOn(el.style, 'width', 'set')` cannot work here: happy-dom's
+    // `style` is a Proxy whose `defineProperty` trap returns falsish, so the
+    // spy cannot be installed and the test failed with "'defineProperty' on
+    // proxy: trap returned falsish for property 'width'" - a broken MOCK,
+    // reported as a broken feature.
+    //
+    // The seam that does work is the ELEMENT, because the toolbar writes
+    // `fill.style.width` - it reads `.style` at write time. Shadowing the
+    // element's own `style` with a counting proxy intercepts exactly those
+    // writes and nothing else, and it counts WRITES rather than checking
+    // whether one particular setter was called.
+    const element = fill(0)
+    const realStyle = element.style
+    let writes = 0
+    const countingStyle = new Proxy(realStyle, {
+      set(target, property, value) {
+        writes += 1
+        return Reflect.set(target, property, value)
+      },
+    })
+    Object.defineProperty(element, 'style', {
+      configurable: true,
+      get: () => countingStyle,
+    })
 
     toolbar.update(0.016)
     toolbar.update(0.016)
 
-    expect(spy).not.toHaveBeenCalled()
+    expect(writes, 'the per-frame path wrote the meter again').toBe(0)
     expect(fill(0).style.width).toBe('')
     expect(written).toBe('40%')
   })
