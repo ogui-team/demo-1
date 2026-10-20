@@ -67,9 +67,12 @@ export interface SnapshotHashParticipant {
 /**
  * The entity shape the validator reads.
  *
- * `type` is what identifies a PLAYER entity, and the server now puts it on
- * every player record — including deltas, which never carried it. Without
- * it the client cannot know which of the entities the server hashed.
+ * `type` is NOT required, and deliberately so. The server's fingerprint
+ * covers EVERY entity the frame carries, so the client can reproduce it from
+ * the frame alone — and a delta record does not say what it is, so a
+ * fingerprint over "the players" would need a `type` on every player record
+ * to be reproducible, at fifteen bytes a frame and a change to the shape of
+ * every delta.
  */
 export interface SnapshotHashEntity {
   id: string;
@@ -123,23 +126,30 @@ export interface SnapshotHashValidationResult {
   /** The hash the client computed over the received player entities. */
   calculated: string;
   /** The player entities the hash was computed over. */
-  playerIds: string[];
+  entityIds: string[];
 }
 
 /**
- * The player entities of a snapshot, in the shape the hash wants.
+ * The entities of a snapshot, in the shape the hash wants.
  *
- * An entity without a finite position cannot be hashed, and an entity
- * without a type cannot be identified as a player — both are left out, and
- * the caller can see the set it was computed over in `playerIds`.
+ * An entity without a finite position cannot be hashed and is left out — and
+ * the caller can see the set it was computed over in `entityIds`.
+ *
+ * `clientPositions` IS THE CLIENT'S OWN VIEW of those entities. When it is
+ * supplied, the positions come from there and the frame's own numbers are
+ * ignored: the question being asked is "does the state the client has
+ * accumulated agree with the server's fingerprint", and answering it with
+ * the frame's numbers would answer a different question — the one where the
+ * client always agrees with itself.
  */
 export function collectSnapshotHashParticipants(
   entities: ReadonlyArray<SnapshotHashEntity>,
+  clientPositions?: ReadonlyMap<string, { x: number; y: number; z: number }>,
 ): SnapshotHashParticipant[] {
   const participants: SnapshotHashParticipant[] = [];
   for (const entity of entities) {
-    if (entity.type !== 'player') continue;
-    const position = entity.position;
+    const own = clientPositions?.get(entity.id);
+    const position = own ?? entity.position;
     if (!position) continue;
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) {
       continue;
@@ -164,19 +174,20 @@ export function collectSnapshotHashParticipants(
 export function validateSnapshotPositionHash(
   entities: ReadonlyArray<SnapshotHashEntity>,
   expectedHash: string | undefined | null,
+  clientPositions?: ReadonlyMap<string, { x: number; y: number; z: number }>,
 ): SnapshotHashValidationResult {
-  const participants = collectSnapshotHashParticipants(entities);
+  const participants = collectSnapshotHashParticipants(entities, clientPositions);
   const calculated = calculateSnapshotPositionHash(participants);
-  const playerIds = participants.map((participant) => participant.playerId);
+  const entityIds = participants.map((participant) => participant.playerId);
 
   if (typeof expectedHash !== 'string' || expectedHash.length === 0) {
-    return { valid: true, expected: null, calculated, playerIds };
+    return { valid: true, expected: null, calculated, entityIds };
   }
 
   return {
     valid: calculated === expectedHash,
     expected: expectedHash,
     calculated,
-    playerIds,
+    entityIds,
   };
 }

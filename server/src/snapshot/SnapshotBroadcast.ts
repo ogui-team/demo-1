@@ -50,6 +50,19 @@ export interface SnapshotDiagnostics {
    * players. The thing the AOI is supposed to reduce.
    */
   lastTotalEntitiesScanned: number;
+  /**
+   * How many frames were DEGRADED because they were over the outbound
+   * bandwidth cap.
+   *
+   * It is a counter because the degradation is invisible from the outside:
+   * the frame still arrives, the world still updates, and the only symptom
+   * is that some fields are a tick staler than they should be.
+   */
+  bandwidthLimitedFrames: number;
+  /**
+   * How many bytes the cap saved, over the whole broadcast.
+   */
+  bandwidthBytesSaved: number;
 }
 
 export interface SnapshotPlayer {
@@ -244,6 +257,35 @@ function binarySnapshotsOn(): boolean {
   return !(process.env.SNAPSHOT_BINARY === '0' || process.env.SNAPSHOT_BINARY === 'false')
 }
 
+/**
+ * THE OUTBOUND BANDWIDTH CAP, IN BYTES PER SNAPSHOT.
+ *
+ * 64 KiB is roughly five times the measured snapshot (WORLD_DELTA 11.77 KB/s
+ * at 20 Hz is about 600 bytes a frame), so a healthy session never reaches
+ * it and the cap only ever fires on a frame that would have been a problem
+ * anyway: a world with thousands of entities in range, or a payload that
+ * failed to compress.
+ *
+ * `SNAPSHOT_MAX_BYTES` overrides it. Read once per broadcast, for the same
+ * reason the binary flag is: the answer cannot differ between two players
+ * in one tick, and `process.env` is a live handle rather than a plain
+ * property.
+ */
+const DEFAULT_MAX_BYTES_PER_SNAPSHOT = 64 * 1024;
+
+function maxSnapshotBytes(): number {
+  const raw = process.env.SNAPSHOT_MAX_BYTES;
+  if (raw === undefined || raw === '') {
+    return DEFAULT_MAX_BYTES_PER_SNAPSHOT;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    console.error('[SERVER_BANDWIDTH_CAP] Ignoring an unusable SNAPSHOT_MAX_BYTES', { value: raw });
+    return DEFAULT_MAX_BYTES_PER_SNAPSHOT;
+  }
+  return parsed;
+}
+
 export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
   return {
     samples: 0,
@@ -270,6 +312,8 @@ export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
     lastEntitiesScanned: 0,
     lastAoiCandidates: 0,
     lastTotalEntitiesScanned: 0,
+    bandwidthLimitedFrames: 0,
+    bandwidthBytesSaved: 0,
   };
 }
 
@@ -326,6 +370,9 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
   // mid-broadcast: `process.env` is not written at runtime here, and a
   // broadcast is one tick's fan-out.
   const binaryEncodingOn = binarySnapshotsOn();
+  const maxBytesPerSnapshot = maxSnapshotBytes();
+  let bandwidthLimitedFrames = 0;
+  let bandwidthBytesSaved = 0;
 
   // ── THE AOI SETUP, ONCE PER BROADCAST ─────────────────────────────────
   //
@@ -540,16 +587,35 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       nextSnapshot.isPlayerControlled = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
       nextSnapshot.IS_PLAYER_CONTROLLED = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
 
-      if (isPlayerEntity) {
-        // The position the hash is computed over: the AUTHORITATIVE one, the
-        // same number the client will be told.
-        hashParticipants.push({
-          playerId: entity.id,
-          x: entity.position.x,
-          y: entity.position.y,
-          z: entity.position.z,
-        });
-      }
+      // THE POSITIONS THE DETERMINISM HASH IS COMPUTED OVER.
+      //
+      // EVERY entity the frame carries, not only the players, and taken from
+      // the SOURCE entity rather than from the payload record.
+      //
+      // The source, because a payload record is a DELTA: it carries the
+      // fields that changed, so the hash used to be computed over the
+      // records filtered by `type === 'player'` — and a delta does not carry
+      // `type`, so the filter matched NOTHING and the hash was the FNV
+      // basis: the same constant for every player, on every tick, forever.
+      //
+      // Every entity, because the client has to be able to reproduce the
+      // hash from the frame ALONE, and a delta record does not say what it
+      // is. The alternative — hashing only the players — needs the client to
+      // know which of the frame's entities are players, and the only way to
+      // put that on the wire is a `type` field on every player record, which
+      // costs fifteen bytes a frame and changes the shape of every delta.
+      //
+      // It costs nothing in sensitivity: the local player — the one entity
+      // whose position the client PREDICTS rather than mirrors — cannot be
+      // validated by a hash in either shape, because a predicting client is
+      // always a little ahead of the server. Every other entity is mirrored,
+      // so the mirror is exactly what the hash can check.
+      hashParticipants.push({
+        playerId: entity.id,
+        x: entity.position.x,
+        y: entity.position.y,
+        z: entity.position.z,
+      });
 
       snapshotStore.set(entity.id, nextSnapshot);
 
@@ -588,18 +654,6 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
         id: entity.id,
         position: nextSnapshot.position,
         ...(delta ?? {}),
-        // `type` ON EVERY PLAYER RECORD.
-        //
-        // A delta carries the fields that CHANGED, and `type` is not one of
-        // the comparable fields — so a delta record did not say what it was,
-        // and the client could not tell a player from a prop. That is why the
-        // determinism hash was computed over an EMPTY set (it filtered the
-        // payload by `type === 'player'`), and why the client could not
-        // reproduce the hash even if it wanted to.
-        //
-        // It costs fifteen bytes per player per frame and it makes the hash
-        // a fact about the world instead of a constant.
-        ...(isPlayerEntity ? { type: 'player' } : {}),
       });
     }
 
@@ -648,6 +702,16 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
             emergencySnapshot.isPlayerControlled = true;
             emergencySnapshot.IS_PLAYER_CONTROLLED = true;
             payloadEntities.push({ id: localPlayer.id, ...emergencySnapshot });
+            // The emergency entity is in the frame, so it is in the hash. A
+            // frame the client hashes over MORE entities than the server did
+            // would be a false mismatch, and a false mismatch is a client
+            // that throws its state away for nothing.
+            hashParticipants.push({
+              playerId: localPlayer.id,
+              x: localPlayer.position.x,
+              y: localPlayer.position.y,
+              z: localPlayer.position.z,
+            });
             console.error('[SERVER_RECOVERY] Emergency player entity added to payload', {
               playerId: player.id,
               tick: options.tick,
@@ -720,24 +784,84 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     // with the measurement still outstanding. Both were false the moment the
     // flag was flipped, and a comment that contradicts the line directly under
     // it is read as evidence by the next operator.
-    const binaryEncoded = binaryEncodingOn ? encodeSnapshotBinary(message) : null;
-    const encoded: string | Buffer = binaryEncoded
-      // A zero-copy Buffer VIEW over the codec's Uint8Array � the same
-      // memory, no per-player copy � so the transport's `string | Buffer`
-      // signature is unchanged.
-      ? Buffer.from(binaryEncoded.buffer, binaryEncoded.byteOffset, binaryEncoded.byteLength)
-      : JSON.stringify(message);
-    const isBinary = binaryEncoded !== null;
+    // ── THE OUTBOUND BANDWIDTH CAP ─────────────────────────────────────
+    //
+    // A frame over the cap is DEGRADED, never truncated.
+    //
+    // The degradation reduces the RECORDS, never the SET. The client reaps
+    // every entity missing from a snapshot it applies
+    // (`ReplicationSystem.applySnapshots` -> `cleanupRemovedEntities`), so
+    // dropping an entity from the payload would DELETE it on the client
+    // rather than hide it. What is dropped instead are the OPTIONAL fields:
+    // the client keeps its last known value for a field that is absent, so
+    // the world stays correct and only becomes a tick staler.
+    //
+    // If even the essential records do not fit, the frame becomes a
+    // HEARTBEAT - the header alone - so the client learns the server is
+    // still there instead of waiting for a frame that never comes.
+    //
+    // Every degraded frame is COUNTED (`bandwidthLimitedFrames`), because a
+    // cap that silently degrades the world is a cap nobody notices.
+    const encodePayload = (payloadMessage: Record<string, unknown>): { encoded: string | Buffer; isBinary: boolean; bytes: number } | null => {
+      const binary = binaryEncodingOn ? encodeSnapshotBinary(payloadMessage as never) : null;
+      if (!binary) {
+        const text = JSON.stringify(payloadMessage);
+        return { encoded: text, isBinary: false, bytes: Buffer.byteLength(text, 'utf8') };
+      }
+      return {
+        // A zero-copy Buffer VIEW over the codec's Uint8Array, so the
+        // transport's `string | Buffer` signature is unchanged.
+        encoded: Buffer.from(binary.buffer, binary.byteOffset, binary.byteLength),
+        isBinary: true,
+        bytes: binary.length,
+      };
+    };
+
+    const fullPayload = encodePayload(message as unknown as Record<string, unknown>);
+    let encoded: string | Buffer;
+    let isBinary: boolean;
+    let bytes: number;
+    if (!fullPayload) {
+      continue;
+    }
+    if (fullPayload.bytes <= maxBytesPerSnapshot) {
+      encoded = fullPayload.encoded;
+      isBinary = fullPayload.isBinary;
+      bytes = fullPayload.bytes;
+    } else {
+      const essentialRecords = payloadEntities.map((record) => ({
+        id: record.id,
+        position: record.position,
+        ...(record.type === 'player' ? { type: 'player' } : {}),
+      }));
+      const reducedPayload = encodePayload({ ...message, entities: essentialRecords } as unknown as Record<string, unknown>);
+      if (reducedPayload && reducedPayload.bytes <= maxBytesPerSnapshot) {
+        encoded = reducedPayload.encoded;
+        isBinary = reducedPayload.isBinary;
+        bytes = reducedPayload.bytes;
+      } else {
+        const heartbeatPayload = encodePayload({ ...message, entities: [] } as unknown as Record<string, unknown>);
+        if (!heartbeatPayload) {
+          continue;
+        }
+        encoded = heartbeatPayload.encoded;
+        isBinary = heartbeatPayload.isBinary;
+        bytes = heartbeatPayload.bytes;
+      }
+      bandwidthLimitedFrames += 1;
+      bandwidthBytesSaved += Math.max(0, fullPayload.bytes - bytes);
+    }
+
 
     // ? PAYLOAD VALIDATION: Check serialized snapshot ?
     if (isBinary) {
       // Binary validation: magic byte present, header-sized, and the
       // codec that produced it still recognises it.
-      if (binaryEncoded!.length < 18 || !isBinarySnapshot(binaryEncoded!)) {
+      if (bytes < 18 || !isBinarySnapshot(encoded as Buffer)) {
         console.error('[SERVER_PAYLOAD_VALIDATION_FAILED] Binary snapshot invalid', {
           playerId: player.id,
           tick: options.tick,
-          byteLength: binaryEncoded!.length,
+          byteLength: bytes,
           timestamp: Date.now(),
         });
         continue;
@@ -758,7 +882,6 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     options.sendToPlayer(player, encoded);
 
-    const bytes = isBinary ? (encoded as Buffer).length : Buffer.byteLength(encoded as string, 'utf8');
     tickSnapshotBytes += bytes;
     tickDeltaEntities += payloadEntities.length;
     snapshotsSent += 1;
@@ -799,6 +922,8 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     lastEntitiesScanned,
     lastAoiCandidates,
     lastTotalEntitiesScanned: totalEntitiesScanned,
+    bandwidthLimitedFrames: options.snapshotDiagnostics.bandwidthLimitedFrames + bandwidthLimitedFrames,
+    bandwidthBytesSaved: options.snapshotDiagnostics.bandwidthBytesSaved + bandwidthBytesSaved,
   };
 }
 

@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   TropicalHorrorArchetypeId,
   FrontierArchetypeId,
   Vector3,
@@ -337,6 +337,18 @@ export interface MultiplayerDebugStats {
    * that only lives in a console line is a fact nobody acts on.
    */
   snapshotHashMismatches: number;
+  /**
+   * The bytes received from the server in the last second.
+   *
+   * The server's outbound cap (`SNAPSHOT_MAX_BYTES`) is what keeps this
+   * number down, and the number is what says whether it is working: a cap
+   * nobody measures is a cap nobody notices has stopped working.
+   */
+  bytesInPerSec: number;
+  /**
+   * The bytes sent to the server in the last second.
+   */
+  bytesOutPerSec: number;
 }
 
 export interface MultiplayerProtocolDiagnostics {
@@ -369,7 +381,7 @@ type EventMap = {
     tick: number;
     expected: string | null;
     calculated: string;
-    playerIds: string[];
+    entityIds: string[];
   };
   full_sync_data: {
     playerId: string | null;
@@ -594,6 +606,13 @@ export class MultiplayerClient {
    * When the last FULL_SYNC_REQ was sent because of a hash mismatch.
    */
   private _lastSnapshotHashRecoveryAt = 0;
+  /**
+   * The byte counters for the one-second bandwidth windows.
+   */
+  private _bytesInWindowStartedAt = 0;
+  private _bytesInCurrentWindow = 0;
+  private _bytesOutWindowStartedAt = 0;
+  private _bytesOutCurrentWindow = 0;
   private _spawnDiagnosticsSeenPlayers = new Set<string>();
   private _lastLobbyState: LobbyState | null = null;
   /**
@@ -1296,7 +1315,46 @@ sendItemPickupIntent(dropId: string): boolean {
       latencySimulation: this._latencySimulationLabel,
       interpolationDelayMs: this._interpolationDelayMs,
       snapshotHashMismatches: this._snapshotHashMismatches,
+      bytesInPerSec: this._bytesInWindow(now),
+      bytesOutPerSec: this._bytesOutWindow(now),
     };
+  }
+
+  /**
+   * The bytes received in the current one-second window.
+   *
+   * A window, not a running total: the question is "how much is coming at
+   * me right now", which is the question the server's outbound cap answers.
+   */
+  private _bytesInWindow(now: number): number {
+    if (now - this._bytesInWindowStartedAt >= 1000) {
+      this._bytesInWindowStartedAt = now;
+      this._bytesInCurrentWindow = 0;
+    }
+    return this._bytesInCurrentWindow;
+  }
+
+  /**
+   * Count the bytes of one received frame.
+   */
+  private _recordIncomingBytes(byteLength: number): void {
+    const now = Date.now();
+    if (now - this._bytesInWindowStartedAt >= 1000) {
+      this._bytesInWindowStartedAt = now;
+      this._bytesInCurrentWindow = 0;
+    }
+    this._bytesInCurrentWindow += byteLength;
+  }
+
+  /**
+   * The bytes sent in the current one-second window.
+   */
+  private _bytesOutWindow(now: number): number {
+    if (now - this._bytesOutWindowStartedAt >= 1000) {
+      this._bytesOutWindowStartedAt = now;
+      this._bytesOutCurrentWindow = 0;
+    }
+    return this._bytesOutCurrentWindow;
   }
 
   private _connect(wsUrl: string, playerName: string, allowLateJoin = false): void {
@@ -1805,6 +1863,7 @@ private _validateServerProtocol(
         }
         this._incomingPacketTimes.push(Date.now());
         this._pruneIncomingPacketTimes(Date.now());
+        this._recordIncomingBytes(bytes.byteLength);
         this._recordIncoming('[binary]', decoded.type, true);
         this._dispatchMessage(decoded);
         return;
@@ -1864,6 +1923,7 @@ private _validateServerProtocol(
   private _handleMessage(raw: string): void {
     this._incomingPacketTimes.push(Date.now());
     this._pruneIncomingPacketTimes(Date.now());
+    this._recordIncomingBytes(raw.length);
     let msg: any;
     try {
       msg = JSON.parse(raw);
@@ -2597,10 +2657,6 @@ private _validateServerProtocol(
   }
 
   private _emitSnapshotPayload(payload: AuthoritativeSnapshotPayload): void {
-    // THE SERVER'S DETERMINISM HASH, CHECKED AGAINST THE PAYLOAD IT CAME
-    // WITH. This is the only place a `positionHash` was ever read.
-    this._checkSnapshotPositionHash(payload);
-
     if (payload.entities.length === 0) {
       this._lastWorldDeltaAt = Date.now();
       this._shouldRecoverFromEmptySnapshot(payload);
@@ -2645,6 +2701,18 @@ private _validateServerProtocol(
     for (const event of payload.events) {
       this._emitAuthoritativeGameplayEvent(event);
     }
+
+    // THE SERVER'S DETERMINISM HASH, CHECKED AGAINST THE CLIENT'S OWN VIEW
+    // OF THE PLAYERS. This is the only place a `positionHash` was ever read.
+    //
+    // It runs AFTER the merge, so the positions it hashes are the ones the
+    // client has actually accumulated — not the numbers that arrived in the
+    // frame. Hashing the frame's own numbers would answer the question "is
+    // the payload self-consistent", and the answer would be yes by
+    // construction. Hashing the client's own view answers the question that
+    // matters: "does the state this client has built up still agree with
+    // the server's fingerprint of the world".
+    this._checkSnapshotPositionHash(payload);
   }
 
   /**
@@ -2675,7 +2743,11 @@ private _validateServerProtocol(
       return;
     }
 
-    const result = validateSnapshotPositionHash(payload.entities, payload.positionHash);
+    const result = validateSnapshotPositionHash(
+      payload.entities,
+      payload.positionHash,
+      this._clientPlayerPositions(),
+    );
     if (result.valid) {
       return;
     }
@@ -2685,7 +2757,7 @@ private _validateServerProtocol(
       tick: payload.tick,
       expected: result.expected,
       calculated: result.calculated,
-      playerIds: result.playerIds,
+      entityIds: result.entityIds,
       entityCount: payload.entities.length,
       timestamp: Date.now(),
     });
@@ -2693,7 +2765,7 @@ private _validateServerProtocol(
       tick: payload.tick,
       expected: result.expected,
       calculated: result.calculated,
-      playerIds: result.playerIds,
+      entityIds: result.entityIds,
     });
 
     // THE CLIENT'S OWN VIEW IS DISCARDED. The fingerprint and the payload
@@ -2710,6 +2782,27 @@ private _validateServerProtocol(
       this._lastSnapshotHashRecoveryAt = now;
       this.requestFullSync();
     }
+  }
+
+  /**
+   * The CLIENT'S OWN positions for the players it knows about.
+   *
+   * This is the client's accumulated view — the merge of every frame it has
+   * received — and it is what the server's fingerprint is checked against.
+   * A player the client has never seen is absent, and the validator falls
+   * back to the frame's number for it.
+   */
+  private _clientPlayerPositions(): Map<string, { x: number; y: number; z: number }> {
+    const positions = new Map<string, { x: number; y: number; z: number }>();
+    for (const [id, entity] of this._entitySyncCache) {
+      const position = entity.position;
+      if (!position) continue;
+      if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) {
+        continue;
+      }
+      positions.set(id, { x: position.x, y: position.y, z: position.z });
+    }
+    return positions;
   }
 
   private _shouldRecoverFromEmptySnapshot(payload: AuthoritativeSnapshotPayload): void {
@@ -3101,7 +3194,14 @@ private _validateServerProtocol(
   private _send(message: ClientToServerMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this._outgoingPacketTimes.push(Date.now());
-      this.ws.send(JSON.stringify(message));
+      const payload = JSON.stringify(message);
+      const now = Date.now();
+      if (now - this._bytesOutWindowStartedAt >= 1000) {
+        this._bytesOutWindowStartedAt = now;
+        this._bytesOutCurrentWindow = 0;
+      }
+      this._bytesOutCurrentWindow += payload.length;
+      this.ws.send(payload);
     }
   }
 }
