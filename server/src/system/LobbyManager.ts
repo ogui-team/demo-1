@@ -533,20 +533,34 @@ joinRoom(
       // than a clean leave — so without this exemption the room survived a tidy shutdown
       // and vanished the first time somebody lost wifi.
       //
-      // The cost is a room that occupies memory forever — and its world keeps ticking
-      // with it, because nothing stops it. The intended bound,
-      // `PERSISTENT_WORLD_IDLE_UNLOAD_MS`, is read by NO production code: it is a value
-      // waiting for a session-level idle sweep, not an enforcement. Anyone trusting this
-      // comment five minutes ago would have believed empty frontiers stop costing after
-      // six hours; they do not, until the process recycles them.
+      // WHAT BOUNDS THE COST, NOW THAT THERE IS A BOUND
+      // -------------------------------------------------
+      // The cost of the exemption is a world that ticks at 60 Hz with nobody in it. That
+      // cost was UNBOUNDED until `server/src/session/sessionLifecycle.ts` existed:
+      // `PERSISTENT_WORLD_IDLE_UNLOAD_MS` was a number in `RoomCapacity` with no
+      // production consumer, so an empty frontier ticked until the process recycled it.
+      // It is bounded now — a persistent world with no players in it for longer than the
+      // timeout is STOPPED, session and tick loop and all, by that module's sweep.
       //
-      // Whoever wires that sweep should do it where sessions are stopped
-      // (`GameSession.stop()`), not here. This pruner answers "is this room empty", and a
-      // socket sweep that also unloads worlds would turn a two-line rule into a lifecycle
-      // policy in the one function nobody expects it from.
+      // The world is not lost: it is snapshotted to disk on a timer, so the room comes
+      // back to life from its last snapshot when it is started again.
+      //
+      // THIS PRUNER STILL DOES NOT UNLOAD ANYTHING, and that is the point rather than an
+      // omission. This function answers ONE question — "is this room empty?" — about
+      // ROOMS, whose emptiness is a fact about sockets. The idle timeout is a different
+      // question — "has this WORLD been nobody's for six hours?" — and a world is not a
+      // room. They usually agree and they are not the same fact: a room can be empty while
+      // its world is still being restored, and a world can be empty while the room still
+      // holds somebody waiting for it to start. Wiring the timeout in here would have
+      // turned a two-line rule into a lifecycle policy in the one function nobody expects
+      // it from, and it would have unloaded a world on the strength of a socket fact
+      // rather than on the world's own clock.
       //
       // The record outliving the tick is right either way: a frontier you come back to
-      // tomorrow must still be listed, which is what the exemption below protects.
+      // tomorrow must still be listed, which is what the exemption below protects. And
+      // when the world under it IS unloaded, `onSessionUnloaded` puts the room back into
+      // "a lobby somebody can start" shape — the room is still a place; it just has no
+      // world running under it right now.
       if (room.persistent) {
         continue;
       }
@@ -554,6 +568,55 @@ joinRoom(
       this.votes.delete(roomId);
       this.roomOwners.delete(roomId);
     }
+  }
+
+  /**
+   * The world under this room was unloaded. Put the room back into a startable shape.
+   *
+   * WHO CALLS THIS
+   * --------------
+   * The idle-unload sweep in `server/src/session/sessionLifecycle.ts`, through the server's
+   * unload callback. The sweep owns the DECISION to stop a world that has had nobody in
+   * it for longer than the timeout; this method is the lobby's half of carrying that out.
+   *
+   * WHY THE ROOM NEEDS TELLING AT ALL
+   * ---------------------------------
+   * `status` is not decoration — it is the gate the late-join path uses. The connection
+   * handler walks into the late-join branch on `candidate.status === 'in_game'`, and in
+   * that branch it looks the session up: a room left `in_game` after its world was
+   * unloaded sends every arriving player down a path whose session is gone, and the
+   * player is told the room is unavailable with no way to start a new world in it.
+   *
+   * That is not a hypothetical. The idle-unload sweep is the ONLY thing in the server that
+   * stops a persistent world's session while its room still exists, so without this
+   * method the room would be the one part of the feature with no story: a world that
+   * cannot be joined, cannot be started, and cannot be left.
+   *
+   * WHAT DOES NOT CHANGE
+   * --------------------
+   * The ROOM survives. A frontier is a place: the id is what the saved world is filed
+   * under (`server/data/worlds/lobby_N.json`), so deleting the room here would lose the
+   * id and the saved world with it. The world comes back from its last snapshot when the
+   * room is started again.
+   *
+   * The PLAYERS are not touched either. In practice there are none — a world is only
+   * unloaded when it has had nobody in it, and the lobby roster empties with the session
+   * roster — but if somebody IS waiting in the room, they are waiting for a world, and
+   * the room becoming startable again is exactly what they are waiting for.
+   */
+  onSessionUnloaded(roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+
+    room.status = 'waiting';
+    room.countdown = -1;
+
+    // The votes belonged to the world that just went away. A stale tally would be read by
+    // the next match start and could put the room on a map nobody voted for — the same
+    // reason `_reviveOwnedRoom` drops them.
+    this.votes.set(roomId, new Map());
+
+    this._broadcastLobbyState(room);
   }
 
   private _checkAllReady(room: LobbyRoom): void {
