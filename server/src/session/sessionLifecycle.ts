@@ -70,6 +70,20 @@
 //   (`snapshotFrontierWorld` in `index.ts`), so an idle-unloaded world comes back from its
 //   last snapshot when the room is started again. Unloading loses the LIVE mob positions,
 //   not the world.
+//
+// THE TWO PLACES THE POLICY IS WIRED IN, BOTH NAMED
+// -------------------------------------------------
+// A policy that is written and never called is a correct answer to a question nobody
+// asked, so the two connections are written down here rather than left to be discovered:
+//
+//   1. `GameSession`'s constructor calls `sessionLifecycle.register(this)`, so a session is
+//      tracked from the moment it exists — whichever code path created it, including the
+//      admin restart path.
+//   2. `index.ts` calls `sessionLifecycle.setOnUnload(...)`, because the owner of the
+//      session map has to drop the entry of a world that has gone, and the lobby has to be
+//      told that the room under it is a lobby again.
+//
+// Both are requests against files this module does not own; see the wave report.
 
 import { PERSISTENT_WORLD_IDLE_UNLOAD_MS } from '../system/RoomCapacity';
 

@@ -539,8 +539,13 @@ joinRoom(
       // cost was UNBOUNDED until `server/src/session/sessionLifecycle.ts` existed:
       // `PERSISTENT_WORLD_IDLE_UNLOAD_MS` was a number in `RoomCapacity` with no
       // production consumer, so an empty frontier ticked until the process recycled it.
-      // It is bounded now — a persistent world with no players in it for longer than the
-      // timeout is STOPPED, session and tick loop and all, by that module's sweep.
+      //
+      // The bound is that module's sweep, which stops a persistent world that has had
+      // nobody in it for longer than the timeout. The sweep reaches the sessions
+      // through `GameSession` — a session registers itself with the policy when it is
+      // constructed — and it tells the owner of the session map about the unload through
+      // `index.ts`. Those two are named here so that a reader can go and CHECK them
+      // rather than take this paragraph's word for it.
       //
       // The world is not lost: it is snapshotted to disk on a timer, so the room comes
       // back to life from its last snapshot when it is started again.
