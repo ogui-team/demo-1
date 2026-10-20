@@ -5,8 +5,15 @@
 // Responsibilities (blueprint Phase 4):
 //   * Own the SharedArrayBuffer transform region transferred from the main thread.
 //   * Optionally run a Rapier narrowphase/character step off the main thread.
-//   * Write final positions/velocities back into the shared region (SoA prev/curr)
-//     and atomically bump a frame counter; the render thread polls, never waits.
+//   * Write final positions back into the shared region (SoA prev/curr) and
+//     atomically bump a frame counter; the render thread polls, never waits.
+//
+// POSITIONS ONLY, and that is a property of the LAYOUT rather than of this file:
+// `TransformSABLayout` reserves six floats per entity (prev xyz, curr xyz) and has
+// no velocity slots. The tick message carries velocities, so the protocol has them,
+// but nothing downstream has a place to put them yet. This comment used to say
+// "positions/velocities", which described a capability the shared region does not
+// have - a docblock that names a guarantee the code never provides.
 //
 // Rapier is optional: `@dimforge/rapier3d-compat` is not a declared dependency, so
 // a dynamic import that fails degrades to a pass-through (input positions echoed
@@ -90,11 +97,12 @@ let rapierInitPromise: Promise<void> | null = null
 const bodies = new Map<string, BodyRecord>()
 const prevPos = new Map<string, { x: number; y: number; z: number }>()
 
-function v3norm(x: number, y: number, z: number): { x: number; y: number; z: number } {
-  const len = Math.sqrt(x * x + y * y + z * z)
-  if (len <= 1e-8) return { x: 0, y: 1, z: 0 }
-  return { x: x / len, y: y / len, z: z / len }
-}
+// DELETED: `v3norm` normalised a velocity vector. Nothing in this file ever
+// called it - the worker writes POSITIONS, and the shared region has no velocity
+// slots for a normalised value to live in. It was left over from a layout that
+// had them, and `noUnusedLocals` in `tsconfig.worker.json` was right to fail the
+// build over it. A helper nobody calls is a promise about a capability that does
+// not exist; when the velocity slots arrive, it can be written then.
 
 async function bootstrapRapier(gravity: { x: number; y: number; z: number }): Promise<void> {
   try {

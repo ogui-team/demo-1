@@ -40,7 +40,11 @@
 // ZERO ALLOCATION in the hot path: all scratch state is preallocated in the
 // constructor. `beginRenderFrame`/`endRenderFrame`/`translate*` allocate nothing.
 
-import { SECTOR_SIZE_METRES, worldToSector, type SectorCoordinate } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
+// `SECTOR_SIZE_METRES` was imported here and never used. The file own header
+// claims "the only import is the pure coordinate datatype", and a reviewer is
+// told to verify exactly that by reading this import list - so an unused name in
+// it is not a no-op, it is a false statement about the file dependencies.
+import { worldToSector, type SectorCoordinate } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
 
 /**
  * Structural camera view. Allocated nowhere; the caller owns the object.

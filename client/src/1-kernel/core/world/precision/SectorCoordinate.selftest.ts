@@ -69,10 +69,6 @@ export interface SelfTestResult {
   readonly summary: string;
 }
 
-function check(name: string, condition: boolean, detail = ''): SelfTestCase {
-  return { name, passed: condition, detail };
-}
-
 /** `expect` without a framework: the suite has to run in the browser and in Node. */
 function eq(name: string, actual: unknown, expected: unknown): SelfTestCase {
   const a = JSON.stringify(actual);

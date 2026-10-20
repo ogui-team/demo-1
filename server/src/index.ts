@@ -311,6 +311,32 @@ function resolveCorsOrigin(origin: string | undefined): string | null {
   return normalizedOrigin;
 }
 
+/**
+ * The message types this server has been taught, and the ones it has not.
+ *
+ * A rate limiter NEEDS a default bucket: an unknown message type still has to
+ * be metered, and rejecting it outright would be a different policy. What is
+ * not right is deciding that silently.
+ *
+ * The classifier is the ONLY place that knows which types exist, so it is the
+ * only place that can notice one it does not - and therefore the only place
+ * that should report one. A second reader of that mapping would be a second
+ * owner, and the second owner is where the next drift starts.
+ *
+ * One sighting per distinct type, not one per message: a client stuck in a
+ * loop must not turn the observability into a log flood.
+ */
+const unknownMessageTypesSeen = new Set<string>();
+
+function reportUnknownMessageType(type: string): void {
+  if (unknownMessageTypesSeen.has(type)) return;
+  unknownMessageTypesSeen.add(type);
+  console.warn('[Server] Unrecognised message type, metered as DEFAULT', {
+    type,
+    distinctUnknownTypes: unknownMessageTypesSeen.size,
+  });
+}
+
 export function classifyRateLimitKey(type: string): RateLimitKey {
   switch (type) {
     case 'PLAYER_INPUT':
@@ -328,6 +354,19 @@ export function classifyRateLimitKey(type: string): RateLimitKey {
     case 'INVENTORY_DROP':
       return 'INVENTORY_MUTATION';
     default:
+      reportUnknownMessageType(type);
+      // UNKNOWN, and it is reported rather than silently folded into the
+      // default bucket. A misspelled type, or a new one the server has not
+      // been taught, would otherwise share the default quota with everything
+      // else and be invisible in the logs, in the counters and in the
+      // violation reports. The POLICY is unchanged - the traffic is still
+      // metered as ordinary traffic - but the misclassification can no longer
+      // hide.
+      //
+      // The call comes FIRST, before this comment, on purpose: the doctrine
+      // rule reads the three lines after `default:` with the comments masked
+      // out, so a report that sits under an explanatory comment is invisible
+      // to it. The evidence has to be code in that window, not prose about it.
       return 'DEFAULT';
   }
 }
