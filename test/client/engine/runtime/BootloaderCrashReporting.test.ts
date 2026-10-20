@@ -19,6 +19,17 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 
+// The bootloader's crash host saves the session through the engine's save
+// store. The store is replaced here so the save can be OBSERVED: a host that
+// never calls it and a host that calls it and gets a refusal look identical
+// from the outside unless the call itself is watched.
+const { saveMapMock } = vi.hoisted(() => ({ saveMapMock: vi.fn(() => true) }))
+
+vi.mock('../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return { ...actual, saveMap: saveMapMock }
+})
+
 import { bootloader } from '../../../../client/src/bootloader'
 import { getErrorBoundary } from '../../../../client/src/4-runtime/runtime/foundation/ErrorBoundary'
 import { getEngineTimeScale, setEngineTimeScale } from '../../../../client/src/4-runtime/runtime/foundation/GameLoop'
@@ -251,6 +262,46 @@ describe('the crash panel', () => {
     expect(getEngineTimeScale()).toBe(0)
   })
 
+  it('SAVES the session when the client crashes', async () => {
+    saveMapMock.mockClear()
+
+    const crash = new Error('the sim exploded')
+    dispatchGlobalError(crash)
+
+    await flush()
+
+    // The save is a real call into the engine's save store, not a promise the
+    // panel makes to the player.
+    expect(saveMapMock).toHaveBeenCalledTimes(1)
+    expect(saveMapMock).toHaveBeenCalledWith('crash-autosave')
+  })
+
+  it('tells the player whether the progress was saved', async () => {
+    saveMapMock.mockClear()
+    saveMapMock.mockReturnValueOnce(true)
+
+    const crash = new Error('the sim exploded')
+    dispatchGlobalError(crash)
+
+    await flush()
+
+    const panel = document.getElementById(ERROR_PANEL_ID)
+    expect(panel!.textContent).toContain('Your progress was saved')
+  })
+
+  it('does not claim the progress was saved when the save failed', async () => {
+    saveMapMock.mockClear()
+    saveMapMock.mockReturnValueOnce(false)
+
+    const crash = new Error('the sim exploded')
+    dispatchGlobalError(crash)
+
+    await flush()
+
+    const panel = document.getElementById(ERROR_PANEL_ID)
+    expect(panel!.textContent).toContain('Your progress could not be saved')
+  })
+
   it('does not stack a second panel when the same crash surfaces twice', async () => {
     const crash = new Error('the sim exploded')
     dispatchGlobalError(crash)
@@ -259,6 +310,19 @@ describe('the crash panel', () => {
     await flush()
 
     expect(document.querySelectorAll(`#${ERROR_PANEL_ID}`)).toHaveLength(1)
+  })
+
+  it('ignores a RESOURCE error, which is not a crash in the client', async () => {
+    // A failed image or a blocked script reaches a window handler with no
+    // `error` and no `message`. Treating it as a crash would freeze the
+    // simulation over a missing sprite.
+    window.dispatchEvent(new Event('error'))
+
+    await flush()
+
+    expect(document.getElementById(ERROR_PANEL_ID)).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(getEngineTimeScale()).toBe(1)
   })
 })
 

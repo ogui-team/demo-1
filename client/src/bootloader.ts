@@ -242,7 +242,15 @@ function initializeGlobalCrashHandlers(): void {
   // throwing inside an `error` event handler raises a second uncaught error
   // and re-enters this handler.
   window.addEventListener('error', (event) => {
-    errorBoundary.react(event.error ?? event.message);
+    // A RESOURCE error (a failed image, a blocked script) reaches a window
+    // handler with no `error` and no `message`. It is not a crash in the
+    // client, and treating it as one would freeze the simulation over a
+    // missing sprite.
+    const reason: unknown = event.error ?? (event.message ? event.message : null);
+    if (reason === null) {
+      return;
+    }
+    errorBoundary.react(reason);
   });
 
   window.addEventListener('unhandledrejection', (event) => {
