@@ -114,13 +114,13 @@ describe('the capacity configuration resolves from the environment', () => {
     //
     // A capacity variable that silently falls back to its default is a switch
     // that reads as working and changes nothing: the operator sets
-    // `GAME_TICK_RATE_HZ=sixty`, the server boots at 60 Hz, and the only
+    // `SERVER_TICK_RATE_HZ=sixty`, the server boots at 60 Hz, and the only
     // symptom is a box that is three times more expensive than the one they
     // asked for. There is no error, no warning and no log line anywhere.
     //
     // So a bad value is a STARTUP FAILURE, and the message has to name the
     // variable, because "an environment variable is wrong" is not actionable
-    // and "GAME_TICK_RATE_HZ is wrong" is.
+    // and "SERVER_TICK_RATE_HZ is wrong" is.
     let thrown: unknown;
     try {
       resolveCapacityConfig({ [CAPACITY_ENV_VARS.tickRateHz]: 'sixty' });

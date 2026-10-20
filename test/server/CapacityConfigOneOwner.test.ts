@@ -334,7 +334,7 @@ describe('the server reads its capacity knobs from one place', () => {
     // constants and explains them in prose, and neither of those is a second
     // reader of the environment.
     const variables = [
-      'GAME_TICK_RATE_HZ',
+      'SERVER_TICK_RATE_HZ',
       'MAX_SESSIONS_PER_PROCESS',
       'MAX_PLAYERS_PER_ROUND_ROOM',
       'MAX_PLAYERS_PER_PERSISTENT_ROOM',
@@ -428,7 +428,7 @@ describe('the capacity-name classifier is not trivially false', () => {
     for (const name of [
       'MAX_FRONTIER_PACK_ACTORS',
       'MAX_PACK_ACTORS',
-      'GAME_TICK_RATE_HZ',
+      'SERVER_TICK_RATE_HZ',
       'WS_MAX_PAYLOAD_BYTES',
       'HTTP_JSON_LIMIT',
       'MAX_SESSIONS_PER_PROCESS',

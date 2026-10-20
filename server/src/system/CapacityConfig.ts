@@ -34,7 +34,7 @@
 //
 // A typo in a capacity variable that silently falls back to the default is the
 // most expensive kind of configuration bug: the operator sets
-// `GAME_TICK_RATE_HZ=sixty`, the server boots at 60 Hz, and the only symptom
+// `SERVER_TICK_RATE_HZ=sixty`, the server boots at 60 Hz, and the only symptom
 // is a box that is three times more expensive than the one they asked for.
 // There is no error, no warning, and no log line anywhere.
 //
@@ -100,7 +100,7 @@ export const CAPACITY_DEFAULTS = {
 // field it resolves.
 
 export const CAPACITY_ENV_VARS = {
-  tickRateHz: 'GAME_TICK_RATE_HZ',
+  tickRateHz: 'SERVER_TICK_RATE_HZ',
   maxSessionsPerProcess: 'MAX_SESSIONS_PER_PROCESS',
   maxPlayersPerRoundRoom: 'MAX_PLAYERS_PER_ROUND_ROOM',
   maxPlayersPerPersistentRoom: 'MAX_PLAYERS_PER_PERSISTENT_ROOM',
