@@ -659,10 +659,12 @@ function textureGpuBytes(texture: THREE.Texture): number {
   return Math.round(base * 1.34);
 }
 
-function objectGpuBytes(root: THREE.Object3D): number {
+function objectGpuBytes(root: THREE.Object3D): number | null {
   let total = 0;
+  let meshCount = 0;
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
+    meshCount += 1;
     total += geometryGpuBytes(object.geometry);
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) {
@@ -672,6 +674,10 @@ function objectGpuBytes(root: THREE.Object3D): number {
       }
     }
   });
+  // NO MESHES MEANS "NOT MEASURABLE", not "FREE". A resource whose cost
+  // cannot be determined must not be charged zero: a zero makes the budget
+  // unbounded while looking exactly like a working budget.
+  if (meshCount === 0) return null;
   return total;
 }
 

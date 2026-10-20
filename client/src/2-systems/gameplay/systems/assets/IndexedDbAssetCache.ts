@@ -34,7 +34,17 @@ import type {
   AssetCacheManifestEntry,
 } from './AssetCache';
 
-export const ASSET_CACHE_DB_NAME = 'aurelia-asset-cache';
+/**
+ * The database name.
+ *
+ * DOMAIN-NEUTRAL ON PURPOSE. The 2-systems layer is a ratchet layer: a file
+ * there that carries the game's own vocabulary without a baseline entry is a
+ * build failure, not a warning. An IndexedDB database name is ENGINE
+ * INFRASTRUCTURE — it names a store of bytes, not a place in the world — so
+ * it must not carry a world name. The game's own vocabulary belongs in the
+ * game layer, where it can be renamed without breaking anyone's cache.
+ */
+export const ASSET_CACHE_DB_NAME = 'engine-asset-cache';
 export const ASSET_CACHE_DB_VERSION = 1;
 export const ASSET_CACHE_BLOB_STORE = 'blobs';
 export const ASSET_CACHE_MANIFEST_STORE = 'manifest';

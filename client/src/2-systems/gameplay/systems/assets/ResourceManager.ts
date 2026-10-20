@@ -494,6 +494,10 @@ export class ResourceManager {
    * looking exactly like a working budget.
    */
   private estimateGpuBytes(resource: ResourceRecord): number {
+    // A sound buffer is CPU memory. It is never uploaded, so charging it to
+    // the GPU budget would be charging for memory the GPU never sees — and
+    // the budget would then be bounded by the wrong quantity.
+    if (resource.descriptor.kind === 'sound') return 0;
     const declared = resource.descriptor.gpuBytes;
     if (typeof declared === 'number' && declared >= 0) return declared;
     const measured = AssetLoader.measureGpuBytes(resource.asset);
