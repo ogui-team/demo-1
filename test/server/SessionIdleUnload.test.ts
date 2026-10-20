@@ -286,6 +286,42 @@ describe('the case the policy must never get wrong', () => {
     clock = 31 * 60 * 1000 + 30 * 60 * 1000
     expect(lifecycle.sweep()).toEqual([])
   })
+
+  it('starts the idle clock again when a world that was empty is occupied and empties a second time', () => {
+    // The clock is CLEARED while the world is occupied, not merely paused. A world that
+    // was empty, then busy, then empty again is idle from the SECOND empty period — and
+    // a clock that survived the busy period would measure the world as an hour and a
+    // quarter stale, and unload a world that had only just emptied.
+    //
+    // This is the case that makes the clear load-bearing: without it, the world below
+    // is gone at 75 minutes instead of at 91.
+    const session = new GameSession(room('lobby_second_empty'), 60)
+    const ws = fakeWs()
+    lifecycle.register(session)
+
+    // Empty: the clock starts.
+    clock = 10 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual([])
+
+    // Occupied. The clock is cleared.
+    session.addPlayer(ws, 'p1', 'Vaelen')
+    clock = 20 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual([])
+
+    // And empty again — a second empty period, measured from here.
+    session.removePlayer(ws)
+    clock = 30 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual([])
+
+    // Forty-five minutes into the SECOND empty period: still there. Measured from the
+    // FIRST one it would be an hour and a quarter old, and gone.
+    clock = 75 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual([])
+
+    // An hour into the second empty period: gone.
+    clock = 91 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual(['lobby_second_empty'])
+  })
 })
 
 describe('the sweep is wired and ticked', () => {
@@ -512,13 +548,17 @@ describe('the timeout constant is read by production code', () => {
         out.push(relative(REPO_ROOT, full).split(sep).join('/'))
       }
     }
-    return out
+    return out;
   }
+
+  const POLICY = 'server/src/session/sessionLifecycle.ts'
+  const OWNER = 'server/src/system/RoomCapacity.ts'
 
   it('has a production consumer outside its own definition', () => {
     // The docblock in `RoomCapacity` used to say the constant was "NOT WIRED — read this
-    // first", and it was RIGHT: nothing read it. This is the guard that says otherwise,
-    // and it is a guard that PROVES IT MATCHED — the region it scans is asserted to be
+    // first", and it was RIGHT: nothing read it. This is the guard that says otherwise.
+    //
+    // It is a guard that PROVES IT MATCHED: the region it scans is asserted to be
     // non-empty and to contain the file that does the reading, so a scan that silently
     // matched nothing (a moved file, a renamed constant) fails instead of passing.
     const consumers = serverSources(resolve(REPO_ROOT, 'server/src')).filter((file) => {
@@ -527,11 +567,27 @@ describe('the timeout constant is read by production code', () => {
     })
 
     expect(consumers.length).toBeGreaterThan(0)
-    expect(consumers).toContain('server/src/session/sessionLifecycle.ts')
+    expect(consumers).toContain(POLICY)
 
     // And it is not only the file that DEFINES it: a constant that is only defined and
     // asserted about is a policy nobody is honouring.
-    const definition = 'server/src/system/RoomCapacity.ts'
-    expect(consumers.filter((file) => file !== definition).length).toBeGreaterThan(0)
+    expect(consumers.filter((file) => file !== OWNER).length).toBeGreaterThan(0)
+  })
+
+  it('reads the number from its owner rather than restating it', () => {
+    // MENTIONING the constant is not CONSUMING it. A file that declares its own copy
+    // with the same name mentions it, and a scan that only looks for the name is a scan
+    // that cannot tell a consumer from a second owner — and a second owner is exactly
+    // how one number becomes two numbers that disagree.
+    //
+    // So this asserts the IMPORT, not the name: the policy takes the default from
+    // `RoomCapacity`, the one place it is written down.
+    const text = readFileSync(resolve(REPO_ROOT, POLICY), 'utf8')
+    const importsIt = /import\s*\{[^}]*\bPERSISTENT_WORLD_IDLE_UNLOAD_MS\b[^}]*\}\s*from\s*['"][^'"]*RoomCapacity['"]/.test(text)
+
+    expect(importsIt, `${POLICY} does not import PERSISTENT_WORLD_IDLE_UNLOAD_MS from its owner`).toBe(true)
+
+    // And it does not declare a local copy of the same name.
+    expect(/const\s+PERSISTENT_WORLD_IDLE_UNLOAD_MS\s*=/.test(text)).toBe(false)
   })
 })
