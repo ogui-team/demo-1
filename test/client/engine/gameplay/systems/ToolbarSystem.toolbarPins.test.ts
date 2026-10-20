@@ -1,3 +1,17 @@
+// @vitest-environment happy-dom
+//
+// This file touches the DOM, so it needs a browser environment even though
+// the suite default is `node`. The default is `node` because 441 of the 638
+// test files never touch the DOM, and paying ~1.5 s of happy-dom setup per
+// file for a browser nothing uses was the suite's single biggest cost:
+// 995 of its 2,486 CPU-seconds were `environment`.
+//
+// The list of files that carry this marker is EMPIRICAL - it is the set that
+// fails under `--environment node` - not a scan for the word "document": a
+// file can reach the DOM through a helper (the frontier world builders make
+// a canvas), and a scan for the word would get that wrong in both
+// directions.
+
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import { ToolbarSystem } from '@engine/gameplay/systems/inventory/ToolbarSystem'
 import type { InventoryGridManager } from '@engine/gameplay/systems/inventory/InventoryGridManager'
@@ -88,7 +102,7 @@ describe('ToolbarSystem â€” pins as a server fact', () => {
    * Construct and feed one inventory, WITHOUT `enable()`.
    *
    * `enable` builds the DOM, and the render path reaches the item icon atlas,
-   * which needs a real 2d canvas — happy-dom has none, so that throws before any
+   * which needs a real 2d canvas ï¿½ happy-dom has none, so that throws before any
    * assertion here runs. `_syncFromInventory` is the function that actually adopts
    * pins, and `_renderCells` returns early without a container, so this exercises
    * the pin logic and nothing else. It is a private call and that is a real
@@ -128,11 +142,11 @@ describe('ToolbarSystem â€” pins as a server fact', () => {
   it('drops the previous slot when an item is pinned elsewhere', () => {
     const system = mount(inventory({ '0': 'usr_alpha' }))
 
-    // Slot 4 is the first ASSIGNABLE one — the low indices belong to the equipped
+    // Slot 4 is the first ASSIGNABLE one ï¿½ the low indices belong to the equipped
     // loadout and refuse a pin, which is the toolbar's business and not this test's.
     system.assignInstanceToSlot('usr_alpha', 4)
 
-    // One item cannot be in two slots — the toolbar cannot draw that — so the old
+    // One item cannot be in two slots ï¿½ the toolbar cannot draw that ï¿½ so the old
     // entry goes rather than both being reported.
     expect(system.getPins()).toEqual({ '4': 'usr_alpha' })
   })

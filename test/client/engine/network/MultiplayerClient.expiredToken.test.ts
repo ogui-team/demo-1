@@ -1,3 +1,17 @@
+// @vitest-environment happy-dom
+//
+// This file touches the DOM, so it needs a browser environment even though
+// the suite default is `node`. The default is `node` because 441 of the 638
+// test files never touch the DOM, and paying ~1.5 s of happy-dom setup per
+// file for a browser nothing uses was the suite's single biggest cost:
+// 995 of its 2,486 CPU-seconds were `environment`.
+//
+// The list of files that carry this marker is EMPIRICAL - it is the set that
+// fails under `--environment node` - not a scan for the word "document": a
+// file can reach the DOM through a helper (the frontier world builders make
+// a canvas), and a scan for the word would get that wrong in both
+// directions.
+
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { MultiplayerClient } from '@engine/network/MultiplayerClient'
 
@@ -67,7 +81,7 @@ describe('MultiplayerClient â€” an expired token is discarded, not obeyed', () =
    * Let the refresh promise chain settle.
    *
    * `fetch` is mocked, so this is only microtasks plus the mocked response's own
-   * `await`s — two `Promise.resolve()` turns were not enough in practice, and a test
+   * `await`s ï¿½ two `Promise.resolve()` turns were not enough in practice, and a test
    * that asserts before the `.then` has run would report a failure that is really just
    * a scheduling accident.
    */
@@ -107,7 +121,7 @@ describe('MultiplayerClient â€” an expired token is discarded, not obeyed', () =
     //
     // Clearing it is the mechanism; re-presenting the expired credential is the bug.
     // So the invariant is that whatever sits under the key afterwards is not the dead
-    // one — which holds in both worlds this test can run in: with no server the key is
+    // one ï¿½ which holds in both worlds this test can run in: with no server the key is
     // empty, and with a server reachable the client reconnects as a guest and the
     // handshake hands it a FRESH token (`AUTH_CONTEXT` re-mints on every accepted
     // connection). An earlier version of this test asserted `toBeNull` and failed

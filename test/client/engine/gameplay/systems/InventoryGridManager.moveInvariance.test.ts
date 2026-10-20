@@ -1,3 +1,17 @@
+// @vitest-environment happy-dom
+//
+// This file touches the DOM, so it needs a browser environment even though
+// the suite default is `node`. The default is `node` because 441 of the 638
+// test files never touch the DOM, and paying ~1.5 s of happy-dom setup per
+// file for a browser nothing uses was the suite's single biggest cost:
+// 995 of its 2,486 CPU-seconds were `environment`.
+//
+// The list of files that carry this marker is EMPIRICAL - it is the set that
+// fails under `--environment node` - not a scan for the word "document": a
+// file can reach the DOM through a helper (the frontier world builders make
+// a canvas), and a scan for the word would get that wrong in both
+// directions.
+
 import { describe, expect, it, beforeEach, vi, afterEach } from 'vitest'
 import { InventoryGridManager } from '@engine/gameplay/systems/inventory/InventoryGridManager'
 
@@ -76,7 +90,7 @@ function seed(manager: InventoryGridManager, pins?: Record<string, string>): voi
         { instanceId: 'usr_tome', itemId: 'tome_fire_imp', gridX: 3, gridY: 0, quantity: 1, equipped: false },
         { instanceId: 'usr_stack', itemId: 'health_small', gridX: 6, gridY: 0, quantity: 4, equipped: false },
       ],
-      // The legacy pair holds an INSTANCE id, not an item id — projectLegacyFields writes
+      // The legacy pair holds an INSTANCE id, not an item id ï¿½ projectLegacyFields writes
       // equipment.weapon ?? null, and migrateInventory lets the legacy value win.
       // Writing an item id there makes syncEquippedFlags match nothing and every item
       // reads as unequipped, which is a wrong TEST and a right invariant.

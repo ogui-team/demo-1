@@ -1,3 +1,5 @@
+// @vitest-environment happy-dom
+
 /**
  * Ground foliage density vs. the render budgets — ENV-002.
  *

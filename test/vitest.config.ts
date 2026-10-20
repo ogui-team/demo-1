@@ -4,7 +4,24 @@ import path from 'path'
 export default defineConfig({
   test: {
     globals: true,
-    environment: 'happy-dom',
+    // `node` is the DEFAULT, and `happy-dom` is the opt-in.
+    //
+    // 441 of the 638 test files never touch the DOM, and the browser
+    // environment was being constructed once per file anyway - 670 times, at
+    // about 1.5 s each. That was 995 of the suite's 2,486 CPU-seconds, and it
+    // is the reason the suite took eight minutes: 995 CPU-seconds of building a
+    // browser for files that do not use one.
+    //
+    // The files that DO need a DOM carry `// @vitest-environment happy-dom` at
+    // the top, and the list is EMPIRICAL - it is the set that fails under
+    // `--environment node` - rather than a scan for the word "document", because
+    // a file can reach the DOM through a helper and a scan would get that
+    // wrong in both directions.
+    //
+    // The opt-in direction is the safe one: a file that needs a browser and
+    // forgets its marker fails loudly, and a file that does not need one and
+    // forgets its marker merely keeps paying for it.
+    environment: 'node',
     setupFiles: [path.resolve(__dirname, 'setup/engine-globals.ts')],
     include: ['test/**/*.test.ts'],
     // Allocation gates need to force a collection before and after sampling the
