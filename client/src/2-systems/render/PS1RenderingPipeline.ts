@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
+import {
+  RENDER_PERFORMANCE_BUDGETS,
+  RenderBudgetExceededError,
+  evaluateRenderBudgets,
+  type RenderBudgetSample,
+  type RenderBudgetViolation,
+} from '@engine/1-kernel/core/PerformanceBudgets';
+import { qualityTierController, type QualityTier } from './QualityTier';
 import { getCamera, getProjectionPolicyConfig } from './Camera';
 import { beginGpuFrame, endGpuFrame } from './GpuTimer';
 import type { RenderOriginShift } from './world/RenderOriginShift';
@@ -105,6 +113,346 @@ function createSplatDepthTexture(width: number, height: number): THREE.DepthText
   return texture;
 }
 
+// ─── The adaptive resolution loop ───────────────────────────────────────
+//
+// WHY A LOOP AND NOT A FIXED SCALE
+// ---------------------------------
+// The internal resolution is the only lever in this pipeline that trades
+// PICTURE for FRAME TIME continuously: the world is drawn into an offscreen
+// buffer of `scale × viewport` and composited up, so the fill cost of the
+// world pass falls with the square of the scale. A fixed scale is either
+// wasted (a fast machine paying for pixels nobody can see) or too coarse (a
+// slow machine dropping frames the scale could have saved). The scale has to
+// follow the machine.
+//
+// WHY IT CANNOT OSCILLATE
+// -----------------------
+// A feedback loop with no hysteresis oscillates: it measures a frame that is
+// slightly over budget, steps down, the NEXT frame is measured while the
+// change is still settling, the change's own cost is read as "still too
+// slow", it steps down again, and the loop walks the scale to the floor — or
+// flips back up and starts the same dance in the other direction. The three
+// mechanisms below are each load-bearing, and the tests in
+// `test/client/render/AdaptiveQuality.test.ts` remove them one at a time to
+// prove it:
+//
+//   1. THE DEADBAND. A step down needs the median frame time to be ABOVE
+//      `target × downgradeRatio`, and a step up needs it to be BELOW
+//      `target × upgradeRatio`, with `upgradeRatio < downgradeRatio`. Between
+//      the two the loop does nothing at all, so a machine sitting at its
+//      target stays exactly where it is instead of hunting around it.
+//   2. THE WINDOW. A decision is made from the MEDIAN of a window of frames,
+//      never from a single frame. One slow frame — a GC pause, a streaming
+//      hitch, a shader compile — cannot move the scale on its own.
+//   3. THE SETTLE WINDOW. After the scale changes, the next frames are
+//      IGNORED and the window is emptied. The change rebuilds the offscreen
+//      buffers, and that cost belongs to the frame after the change: reading
+//      it as evidence would step the scale again in the same direction.
+//
+// The scale is also BOUNDED by construction: every value the loop can
+// produce is inside `[minScale, maxScale]`, whatever it is fed.
+
+export interface AdaptiveResolutionOptions {
+  /** The frame time the loop aims for, in milliseconds. */
+  readonly targetFrameMs: number;
+  /** The lowest internal resolution scale the loop may choose. */
+  readonly minScale: number;
+  /** The highest internal resolution scale the loop may choose. */
+  readonly maxScale: number;
+  /** How many frames a decision is made from. */
+  readonly windowSize: number;
+  /** What a step DOWN multiplies the scale by. */
+  readonly scaleDownFactor: number;
+  /** What a step UP multiplies the scale by. */
+  readonly scaleUpFactor: number;
+  /** Above `target × this`, the loop steps down. */
+  readonly downgradeRatio: number;
+  /** Below `target × this`, the loop steps up. */
+  readonly upgradeRatio: number;
+  /** Frames ignored after a change, so the change's own cost is not measured. */
+  readonly settleFrames: number;
+  /** Frames ignored at the start, so shader compilation is not measured. */
+  readonly warmupFrames: number;
+}
+
+/**
+ * The defaults.
+ *
+ * The two bounds are the shared budget's bounds — the same numbers the
+ * settings panel reads — so the panel cannot offer a scale the loop would
+ * undo, and the loop cannot pick a scale the panel does not know about.
+ */
+export const DEFAULT_ADAPTIVE_RESOLUTION_OPTIONS: AdaptiveResolutionOptions = {
+  targetFrameMs: RENDER_PERFORMANCE_BUDGETS.targetFrameMs,
+  minScale: RENDER_PERFORMANCE_BUDGETS.minInternalResolutionScale,
+  maxScale: RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale,
+  windowSize: 30,
+  scaleDownFactor: 0.9,
+  scaleUpFactor: 1.05,
+  downgradeRatio: 1.25,
+  upgradeRatio: 0.8,
+  settleFrames: 8,
+  warmupFrames: 30,
+};
+
+/**
+ * The internal-resolution scale each quality tier allows.
+ *
+ * The TIER is the player's choice and this is where it becomes a number the
+ * renderer obeys: a tier bounds the scale, and the feedback loop works
+ * INSIDE that bound. The tier is not changed by the loop — a setting that
+ * moves under the player's hand is a setting that lies — so the two
+ * authorities never argue: the tier says how far the scale may travel, the
+ * loop says where inside that range the machine wants to be.
+ *
+ * The bands are inside the shared budget's absolute bounds
+ * (`RENDER_PERFORMANCE_BUDGETS.min/maxInternalResolutionScale`), which are
+ * the floor and the ceiling no tier may cross.
+ */
+export const RENDER_RESOLUTION_SCALE_BANDS: Readonly<Record<QualityTier, { min: number; max: number }>> = {
+  low: { min: RENDER_PERFORMANCE_BUDGETS.minInternalResolutionScale, max: 0.5 },
+  medium: { min: 0.35, max: 0.75 },
+  high: { min: 0.5, max: RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale },
+};
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+/** The median of a sample set. A sorted copy, so the input is not disturbed. */
+function medianOf(samples: readonly number[]): number {
+  if (samples.length === 0) return -1;
+  const sorted = [...samples].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle];
+  return (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+/**
+ * The internal-resolution feedback loop.
+ *
+ * It is a plain class with no renderer, no scene and no clock: it takes a
+ * measured frame time and returns the scale to use next, or `null` when the
+ * scale should not change. That is what makes it testable — a loop that can
+ * only be exercised by running a game is a loop whose properties are
+ * asserted by hope.
+ */
+export class AdaptiveResolutionController {
+  private readonly options: AdaptiveResolutionOptions;
+  private scale: number;
+  private bandMin: number;
+  private bandMax: number;
+  private readonly samples: number[] = [];
+  private warmupRemaining: number;
+  private settleRemaining = 0;
+  private lastSubmittedFrameTimeMs = -1;
+  private lastMedianMs = -1;
+  private scaleChangeCount = 0;
+
+  constructor(options: Partial<AdaptiveResolutionOptions> = {}, initialScale?: number) {
+    this.options = { ...DEFAULT_ADAPTIVE_RESOLUTION_OPTIONS, ...options };
+    this.bandMin = this.options.minScale;
+    this.bandMax = this.options.maxScale;
+    this.warmupRemaining = this.options.warmupFrames;
+    const start = initialScale ?? this.options.maxScale;
+    this.scale = clamp(start, this.bandMin, this.bandMax);
+  }
+
+  /** The scale the loop currently wants. */
+  get currentScale(): number {
+    return this.scale;
+  }
+
+  /** The median of the last completed window, or -1 before the first one. */
+  get medianFrameTimeMs(): number {
+    return this.lastMedianMs;
+  }
+
+  /** The last frame time the loop was given, or -1. */
+  get lastFrameTimeMs(): number {
+    return this.lastSubmittedFrameTimeMs;
+  }
+
+  /** How many times the loop has changed the scale. */
+  get changeCount(): number {
+    return this.scaleChangeCount;
+  }
+
+  /** The band the loop is currently allowed to travel in. */
+  get band(): { min: number; max: number } {
+    return { min: this.bandMin, max: this.bandMax };
+  }
+
+  /** The frame time the loop is aiming for. */
+  get targetFrameMs(): number {
+    return this.options.targetFrameMs;
+  }
+
+  /**
+   * Adopt a scale somebody else set.
+   *
+   * The loop does not fight an override: it records the new scale as its own
+   * starting point, so that when it takes the scale back it resumes from
+   * where the override left it. The value is clamped into the ABSOLUTE
+   * bounds rather than the band, because an override may legitimately sit
+   * outside the tier's band (the cinematic benchmark measures at full
+   * resolution) and the band is applied when the loop resumes.
+   */
+  adoptScale(scale: number): void {
+    this.scale = clamp(scale, this.options.minScale, this.options.maxScale);
+    // The samples so far describe the old scale.
+    this.samples.length = 0;
+    this.settleRemaining = this.options.settleFrames;
+  }
+
+  /**
+   * Narrow or widen the band the loop may travel in.
+   *
+   * Returns the scale the loop had to move to if the current one fell
+   * outside the new band, or `null` when it is still inside. The caller
+   * applies it — the loop never changes the pipeline's own state.
+   */
+  setBand(min: number, max: number): number | null {
+    const bandMin = clamp(min, this.options.minScale, this.options.maxScale);
+    const bandMax = clamp(max, this.options.minScale, this.options.maxScale);
+    const orderedMin = Math.min(bandMin, bandMax);
+    const orderedMax = Math.max(bandMin, bandMax);
+    this.bandMin = orderedMin;
+    this.bandMax = orderedMax;
+    if (this.scale >= orderedMin && this.scale <= orderedMax) return null;
+    return this.applyScale(this.scale);
+  }
+
+  /**
+   * Feed one frame's measured frame time.
+   *
+   * Returns the new scale when the loop decided to change it, and `null`
+   * when it did not. A `null` is the common case and it is not a failure:
+   * it means the machine is inside the deadband and the scale should stay
+   * exactly where it is.
+   */
+  submit(frameTimeMs: number): number | null {
+    if (!Number.isFinite(frameTimeMs) || frameTimeMs <= 0) return null;
+    this.lastSubmittedFrameTimeMs = frameTimeMs;
+
+    // The warm-up: the first frames of a session compile shaders and upload
+    // textures, and that cost is not the frame rate.
+    if (this.warmupRemaining > 0) {
+      this.warmupRemaining -= 1;
+      return null;
+    }
+
+    // The settle window: the frames right after a change carry the change's
+    // own cost (the offscreen buffers are rebuilt), and reading that as
+    // evidence is how a loop walks itself to the floor.
+    if (this.settleRemaining > 0) {
+      this.settleRemaining -= 1;
+      return null;
+    }
+
+    this.samples.push(frameTimeMs);
+    if (this.samples.length > this.options.windowSize) this.samples.shift();
+    // A decision is made from a FULL window. A partial window would make the
+    // loop's judgement depend on how many frames it happened to have seen.
+    if (this.samples.length < this.options.windowSize) return null;
+
+    const median = medianOf(this.samples);
+    this.lastMedianMs = median;
+
+    const { targetFrameMs, downgradeRatio, upgradeRatio, scaleDownFactor, scaleUpFactor } = this.options;
+    if (median > targetFrameMs * downgradeRatio) {
+      return this.applyScale(this.scale * scaleDownFactor);
+    }
+    if (median < targetFrameMs * upgradeRatio) {
+      return this.applyScale(this.scale * scaleUpFactor);
+    }
+    // Inside the deadband: the machine is where it should be.
+    return null;
+  }
+
+  /** Move the scale, clamped into the band, and restart the measurement. */
+  private applyScale(next: number): number | null {
+    const clamped = clamp(next, this.bandMin, this.bandMax);
+    if (Math.abs(clamped - this.scale) < 1e-6) return null;
+    this.scale = clamped;
+    this.scaleChangeCount += 1;
+    // The window restarts: the samples so far describe the OLD scale.
+    this.samples.length = 0;
+    this.settleRemaining = this.options.settleFrames;
+    return clamped;
+  }
+}
+
+// ─── The render budget check, as the pipeline runs it ───────────────────
+//
+// A dev build FAILS on a render budget, the way the webpack build fails on
+// an oversized bundle (`performance.hints: 'error'` in
+// `client/webpack.config.js`). The failure is a THROWN
+// `RenderBudgetExceededError`, not a warning: a budget that only warns is a
+// budget the player finds out about.
+//
+// The throw leaves `render()` AFTER the frame has been drawn, so the picture
+// is complete and only the error is left; both bootstraps wrap the pipeline's
+// render call and log it, so the dev build keeps running and keeps saying so.
+//
+// `process.env.NODE_ENV` is replaced TEXTUALLY by webpack's `mode`, so this
+// folds to `false` in a production bundle and the whole check is eliminated
+// rather than merely skipped. The BARE form is deliberate: a
+// `typeof process !== 'undefined' &&` guard is a RUNTIME check in the
+// browser, where it is false, so a dev-only gate written that way never runs
+// in the game at all.
+
+const IS_DEV_BUILD = process.env.NODE_ENV !== 'production';
+
+/** How often the scene's shadow-caster and material counts are walked. */
+const SCENE_COST_SAMPLE_INTERVAL = 30;
+
+/** A frame longer than this is a PAUSE, not a frame: the tab was hidden, a breakpoint was hit, or the process was suspended. */
+const MAX_PLAUSIBLE_FRAME_MS = 250;
+
+/**
+ * How long the adaptive loop waits before it takes the scale back from an
+ * override.
+ *
+ * Long enough that a benchmark's rungs — which change the scale every second
+ * or two — never see the loop fight them, and short enough that the player
+ * gets their adaptive scale back within a few seconds of the benchmark
+ * ending.
+ */
+const RESUME_DELAY_FRAMES = 180;
+
+/**
+ * What the adaptive quality system is doing, for a settings panel to show.
+ *
+ * Every field is read from the LIVE system rather than from what was asked
+ * for: a control that shows a number nothing reads is a field that lies.
+ */
+export interface AdaptiveQualityState {
+  /** Whether the feedback loop is the thing that owns the scale. */
+  readonly enabled: boolean;
+  /** Who owns the scale right now. */
+  readonly authority: 'auto' | 'suspended' | 'manual' | 'off';
+  /** The internal resolution scale in force. */
+  readonly scale: number;
+  /** The lowest scale the loop may choose. */
+  readonly minScale: number;
+  /** The highest scale the loop may choose. */
+  readonly maxScale: number;
+  /** The frame time the loop is aiming for, in milliseconds. */
+  readonly targetFrameMs: number;
+  /** The last frame's measured time, in milliseconds, or -1. */
+  readonly frameTimeMs: number;
+  /** The median of the loop's last window, or -1. */
+  readonly medianFrameTimeMs: number;
+  /** The quality tier that bounds the scale. */
+  readonly tier: QualityTier;
+  /** The band the tier allows. */
+  readonly tierBand: { min: number; max: number };
+}
+
 export class PS1RenderingPipeline {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -130,6 +478,38 @@ export class PS1RenderingPipeline {
   private time: number = 0;
   private enabled: boolean = true;
 
+  // ── Adaptive quality ─────────────────────────────────────────────────
+  //
+  // The internal-resolution feedback loop, and who owns the scale right now.
+  //
+  //   'auto'      — the loop owns the scale. The default.
+  //   'suspended' — somebody else owns it: an override changed the scale
+  //                 (the cinematic benchmark's rungs do this) and the loop
+  //                 takes it back once the scene has settled.
+  //   'manual'    — the player pinned a scale. Sticky until they release it.
+  //   'off'       — the player turned the adaptive loop off.
+  private readonly adaptive: AdaptiveResolutionController;
+  private scaleAuthority: 'auto' | 'suspended' | 'manual' | 'off' = 'auto';
+  private resumeCountdown = 0;
+  private unregisterTierConsumer: (() => void) | null = null;
+
+  // The frame-time measurement.
+  private lastFrameStartMs: number | null = null;
+  private lastFrameTimeMs = -1;
+
+  // The render-cost measurement.
+  private lastFrameDrawCalls = 0;
+  private lastFrameTriangles = 0;
+  private lastShadowCasters = 0;
+  private lastMaterialCount = 0;
+  private frameCounter = 0;
+
+  // The budget's verdict.
+  private lastBudgetSample: RenderBudgetSample | null = null;
+  private lastBudgetViolations: readonly RenderBudgetViolation[] = [];
+  private lastBudgetFailure: RenderBudgetExceededError | null = null;
+  private lastBudgetSignature = '';
+
   constructor(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
@@ -153,11 +533,21 @@ export class PS1RenderingPipeline {
       ditheringIntensity: config.ditheringIntensity ?? (stableOrRelease ? 0.12 : 0.3),
       enableDepthFog: config.enableDepthFog !== false,
       fogIntensity: config.fogIntensity ?? 0.8,
-      enableFilmGrain: config.enableFilmGrain ?? !stableOrRelease,
+      enableFilmGrain: config.enableFilmGrain !== !stableOrRelease,
       filmGrainIntensity: config.filmGrainIntensity ?? 0.08,
       enableVignette: config.enableVignette !== false,
       vignetteIntensity: config.vignetteIntensity ?? (stableOrRelease ? 0.25 : 0.6),
     };
+
+    // The loop starts at the scale the pipeline was configured with, and the
+    // TIER narrows the range it may travel in. Both are settled BEFORE the
+    // render targets are built, so the very first frame is already at a scale
+    // the tier allows — a first frame at the wrong scale is a frame the
+    // player sees.
+    this.adaptive = new AdaptiveResolutionController({}, this.config.internalResolutionScale);
+    this.unregisterTierConsumer = qualityTierController.registerConsumer((tier) => {
+      this.applyTierBand(tier);
+    });
 
     this.initialize();
 
@@ -242,6 +632,39 @@ export class PS1RenderingPipeline {
    * has to be after the world.
    */
   render(): void {
+    // The frame's start, for the frame-time measurement the adaptive loop
+    // runs on. Taken at the TOP, before any of the frame's own work, so the
+    // interval between two of them is the whole frame and not the frame
+    // minus its first instruction.
+    const frameStartMs = performance.now();
+
+    // The frame's COST, in draw calls and triangles.
+    //
+    // `renderer.info` is reset at the START of every `render()` call, and this
+    // pipeline issues several of them per frame (world, viewmodel, 2D layers,
+    // then the fullscreen composite), so reading the counters after the frame
+    // reports the COMPOSITE alone — one draw call and two triangles, which is
+    // the same "worse than no number at all" trap the cinematic benchmark's
+    // `beginGpuCapture` documents.
+    //
+    // So `autoReset` is off for the length of the frame and the counters
+    // ACCUMULATE across the passes, and the frame's cost is the DIFFERENCE
+    // between the counters before and after. The difference, not the absolute
+    // value, is what makes this safe to read alongside another reader of the
+    // same counters: nothing here RESETS them, so the cinematic benchmark's
+    // accumulated totals survive.
+    //
+    // And the flag itself is restored afterwards, because a flag is owned by
+    // every reader of it, not by the writer: `FlythroughCameraRuntime` also
+    // owns `info.autoReset`, and a fly-through that ended with it flipped
+    // would change how every other system on the page reads its frame
+    // statistics.
+    const info = this.renderer.info;
+    const previousAutoReset = info.autoReset;
+    const callsBefore = info.render.calls;
+    const trianglesBefore = info.render.triangles;
+    info.autoReset = false;
+
     // Origin-rebase window. Open the world→render-space shift for exactly the
     // duration of the frame and close it again in `finally`.
     //
@@ -280,7 +703,156 @@ export class PS1RenderingPipeline {
         restoreEntityRootAfterRenderWindow(displacedEntityRoot);
         origin.endRenderFrame(activeCamera);
       }
+      info.autoReset = previousAutoReset;
     }
+
+    // The frame's cost, measured over the passes that just ran.
+    this.lastFrameDrawCalls = Math.max(0, info.render.calls - callsBefore);
+    this.lastFrameTriangles = Math.max(0, info.render.triangles - trianglesBefore);
+
+    // And the frame's TIME, plus the budget check. Both AFTER the frame, so
+    // neither can cost the player a drawn picture.
+    this.afterFrame(frameStartMs);
+  }
+
+  /**
+   * What happens after a frame: the adaptive loop's measurement, and the
+   * render budget's check.
+   */
+  private afterFrame(frameStartMs: number): void {
+    this.frameCounter += 1;
+    this.sampleFrameTime(frameStartMs);
+    this.sampleRenderCost();
+  }
+
+  /**
+   * Feed the frame's time to the adaptive loop.
+   *
+   * The measurement is the interval between the starts of two consecutive
+   * frames, which is the whole frame: the world pass, the composite, and
+   * everything the engine did in between. It is a wall-clock measurement of a
+   * machine, not a deterministic property of a simulation, which is why it
+   * lives here — in the render path — and not in the update path.
+   */
+  private sampleFrameTime(frameStartMs: number): void {
+    const previousStart = this.lastFrameStartMs;
+    this.lastFrameStartMs = frameStartMs;
+    // The first frame has no previous frame to be an interval from.
+    if (previousStart === null) return;
+
+    const frameTimeMs = frameStartMs - previousStart;
+    this.lastFrameTimeMs = frameTimeMs;
+
+    // A frame this long is a PAUSE, not a frame: the tab was hidden, a
+    // breakpoint was hit, the process was suspended. Reacting to it would
+    // walk the scale to the floor for a reason that has nothing to do with
+    // the machine's speed.
+    if (frameTimeMs > MAX_PLAUSIBLE_FRAME_MS) return;
+
+    if (this.scaleAuthority === 'manual' || this.scaleAuthority === 'off') return;
+
+    if (this.scaleAuthority === 'suspended') {
+      this.resumeCountdown -= 1;
+      if (this.resumeCountdown > 0) return;
+      // The scene has settled: the loop takes the scale back, and pulls it
+      // into the tier's band first — the benchmark's last rung may have left
+      // it outside.
+      this.scaleAuthority = 'auto';
+      const adopted = this.adaptive.setBand(this.adaptive.band.min, this.adaptive.band.max);
+      if (adopted !== null) this.applyInternalScale(adopted);
+      return;
+    }
+
+    const nextScale = this.adaptive.submit(frameTimeMs);
+    if (nextScale === null) return;
+    this.applyInternalScale(nextScale);
+  }
+
+  /**
+   * Measure what the frame cost and hold it to the render budgets.
+   *
+   * The draw calls and the triangles are the frame's own numbers, read from
+   * the renderer. The shadow casters and the materials are SCENE numbers —
+   * every shadow caster is a potential draw call in the sun's map, and every
+   * material is a shader program — and they are counted by walking the scene,
+   * which is far too expensive to do every frame over ten thousand objects.
+   * So they are sampled on an interval and the last count is carried
+   * forward, which is the safe direction: a stale count can only be too
+   * LOW, and a budget that is checked against a lower number misses less.
+   */
+  private sampleRenderCost(): void {
+    if (this.frameCounter % SCENE_COST_SAMPLE_INTERVAL === 0) {
+      const sceneCost = this.measureSceneCost();
+      this.lastShadowCasters = sceneCost.shadowCasters;
+      this.lastMaterialCount = sceneCost.materials;
+    }
+
+    const sample: RenderBudgetSample = {
+      drawCalls: this.lastFrameDrawCalls,
+      triangles: this.lastFrameTriangles,
+      shadowCasters: this.lastShadowCasters,
+      materials: this.lastMaterialCount,
+    };
+    this.lastBudgetSample = sample;
+    this.enforceRenderBudgets(sample);
+  }
+
+  /**
+   * Walk the scene for the two numbers the renderer does not report: the
+   * shadow casters and the distinct materials.
+   *
+   * The rule is the same one the budget measurement uses
+   * (`test/client/render/RenderBudgetMeasurement.test.ts`): an object that is
+   * not visible is not counted, because it is not drawn.
+   */
+  private measureSceneCost(): { shadowCasters: number; materials: number } {
+    let shadowCasters = 0;
+    const materials = new Set<THREE.Material>();
+    this.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.geometry) return;
+      if (mesh.visible === false) return;
+      if (mesh.castShadow) shadowCasters += 1;
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        for (const entry of material) materials.add(entry);
+      } else if (material) {
+        materials.add(material);
+      }
+    });
+    return { shadowCasters, materials: materials.size };
+  }
+
+  /**
+   * Hold the frame to the render budgets.
+   *
+   * A dev build FAILS on a budget overrun — the throw is the gate, exactly as
+   * the webpack build fails on an oversized bundle. A production build
+   * records the failure instead: a shipped game must not die because a scene
+   * has one draw call too many, but a developer must never find out about it
+   * from a player.
+   *
+   * The failure is raised ONCE per distinct set of broken budgets, so a scene
+   * that is permanently over budget says so once rather than sixty times a
+   * second, and the CURRENT numbers stay readable through
+   * {@link getLastRenderBudgetFailure}.
+   */
+  private enforceRenderBudgets(sample: RenderBudgetSample): void {
+    const violations = evaluateRenderBudgets(sample);
+    this.lastBudgetViolations = violations;
+    if (violations.length === 0) {
+      this.lastBudgetSignature = '';
+      this.lastBudgetFailure = null;
+      return;
+    }
+
+    const signature = violations.map((violation) => violation.metric).sort().join(',');
+    if (signature === this.lastBudgetSignature) return;
+    this.lastBudgetSignature = signature;
+
+    const failure = new RenderBudgetExceededError(violations);
+    this.lastBudgetFailure = failure;
+    if (IS_DEV_BUILD) throw failure;
   }
 
   /**
@@ -569,12 +1141,173 @@ export class PS1RenderingPipeline {
     const scalingChanged = previousScalingEnabled !== this.config.enableResolutionScaling
       || Math.abs(previousScale - this.config.internalResolutionScale) > 1e-6;
     if (scalingChanged) {
-      this.renderTarget?.dispose();
-      this.scaledRenderTarget?.dispose();
-      this.renderTarget = null;
-      this.scaledRenderTarget = null;
-      this.initialize();
+      this.rebuildRenderTargets();
     }
+
+    // An override that moved the scale is SOMEBODY ELSE driving it. The
+    // cinematic benchmark's rungs do exactly this, once per rung, and a loop
+    // that fought them would measure a rung the benchmark never asked for.
+    //
+    // So the loop yields: the scale is the override's until the scene has
+    // settled, and the loop takes it back afterwards. A yield, not a
+    // surrender — the benchmark restores the game's own configuration when it
+    // ends, and the loop picks the scale up again from there.
+    if (Math.abs(previousScale - this.config.internalResolutionScale) > 1e-6) {
+      this.suspendAdaptiveScale();
+    }
+  }
+
+  /**
+   * Rebuild the offscreen buffers after a change of scale or of the scaling
+   * mode.
+   *
+   * The only path in this class that allocates: a change of scale changes the
+   * SIZE of the buffer the world is drawn into, so the old one has to go
+   * first. The LOOK materials are not rebuilt — they are not size-dependent,
+   * and rebuilding them would recompile their shaders, which is the one cost
+   * a measurement must never include.
+   */
+  private rebuildRenderTargets(): void {
+    this.renderTarget?.dispose();
+    this.scaledRenderTarget?.dispose();
+    this.renderTarget = null;
+    this.scaledRenderTarget = null;
+    this.initialize();
+  }
+
+  /**
+   * Apply a scale the LOOP chose. The pipeline's own path — an external
+   * override goes through {@link applyOverrides}, which is a different thing
+   * entirely and says so.
+   */
+  private applyInternalScale(scale: number): void {
+    this.config = { ...this.config, internalResolutionScale: scale };
+    this.rebuildRenderTargets();
+  }
+
+  /**
+   * The quality tier's band, applied.
+   *
+   * The tier is the player's choice and the band is how it becomes a number
+   * the renderer obeys. The scale is pulled into the band when it falls
+   * outside it, so switching from 'high' to 'low' actually changes the
+   * picture rather than only changing what the loop is allowed to do later.
+   */
+  private applyTierBand(tier: QualityTier): void {
+    const band = RENDER_RESOLUTION_SCALE_BANDS[tier];
+    if (!band) return;
+    const next = this.adaptive.setBand(band.min, band.max);
+    if (next === null) return;
+    this.config = { ...this.config, internalResolutionScale: next };
+    // Before the first `initialize()` there are no targets to rebuild, and
+    // the constructor's own `initialize()` will build them at the right size.
+    if (this.renderTarget !== null || this.scaledRenderTarget !== null) {
+      this.rebuildRenderTargets();
+    }
+  }
+
+  /**
+   * Hand the scale to somebody else for a while.
+   *
+   * The loop's own scale is ADOPTED to the override's, so that when the loop
+   * takes the scale back it resumes from where the override left it rather
+   * than from where it was.
+   */
+  private suspendAdaptiveScale(): void {
+    // A player's pinned scale outranks a benchmark: the pin is an explicit
+    // instruction and a benchmark is not.
+    if (this.scaleAuthority === 'manual' || this.scaleAuthority === 'off') return;
+    this.scaleAuthority = 'suspended';
+    this.resumeCountdown = RESUME_DELAY_FRAMES;
+    this.adaptive.adoptScale(this.config.internalResolutionScale);
+  }
+
+  // ── The adaptive-quality API the settings panel reads ─────────────────
+
+  /**
+   * The state of the adaptive quality system, for a panel that shows it.
+   *
+   * A control that reads nothing is a field that lies, so this is the
+   * READER's side of the tier: the settings panel shows what the loop is
+   * actually doing rather than what it was told to do.
+   */
+  getAdaptiveQualityState(): AdaptiveQualityState {
+    const band = RENDER_RESOLUTION_SCALE_BANDS[qualityTierController.getTier()];
+    return {
+      enabled: this.scaleAuthority === 'auto',
+      authority: this.scaleAuthority,
+      scale: this.config.internalResolutionScale,
+      minScale: this.adaptive.band.min,
+      maxScale: this.adaptive.band.max,
+      targetFrameMs: this.adaptive.targetFrameMs,
+      frameTimeMs: this.lastFrameTimeMs,
+      medianFrameTimeMs: this.adaptive.medianFrameTimeMs,
+      tier: qualityTierController.getTier(),
+      tierBand: band,
+    };
+  }
+
+  /**
+   * Turn the adaptive loop on or off.
+   *
+   * OFF leaves the scale exactly where it is; ON hands the scale back to the
+   * loop, which pulls it into the tier's band and works inside it.
+   *
+   * A MANUALLED scale is not touched by either: the pin is an explicit
+   * instruction, and releasing it is `setManualResolutionScale(null)`.
+   */
+  setAdaptiveQualityEnabled(enabled: boolean): boolean {
+    if (this.scaleAuthority === 'manual') return false;
+    if (enabled) {
+      this.scaleAuthority = 'auto';
+      const adopted = this.adaptive.setBand(this.adaptive.band.min, this.adaptive.band.max);
+      if (adopted !== null) this.applyInternalScale(adopted);
+      return true;
+    }
+    this.scaleAuthority = 'off';
+    return true;
+  }
+
+  /**
+   * Pin the internal resolution scale, or release the pin with `null`.
+   *
+   * The scale is clamped into the shared budget's bounds — the same bounds
+   * the loop works inside — so a pinned scale can never be one the panel
+   * would not otherwise allow.
+   */
+  setManualResolutionScale(scale: number | null): boolean {
+    if (scale === null) {
+      if (this.scaleAuthority !== 'manual') return false;
+      this.scaleAuthority = 'auto';
+      const adopted = this.adaptive.setBand(this.adaptive.band.min, this.adaptive.band.max);
+      if (adopted !== null) this.applyInternalScale(adopted);
+      return true;
+    }
+    if (!Number.isFinite(scale)) return false;
+    const bounded = clamp(
+      scale,
+      RENDER_PERFORMANCE_BUDGETS.minInternalResolutionScale,
+      RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale,
+    );
+    this.scaleAuthority = 'manual';
+    this.adaptive.adoptScale(bounded);
+    this.applyInternalScale(bounded);
+    return true;
+  }
+
+  /** The last render-budget failure, for a diagnostic to read. */
+  getLastRenderBudgetFailure(): RenderBudgetExceededError | null {
+    return this.lastBudgetFailure;
+  }
+
+  /** The last render-budget sample, for a diagnostic to read. */
+  getLastRenderBudgetSample(): RenderBudgetSample | null {
+    return this.lastBudgetSample;
+  }
+
+  /** The last frame's measured time, in milliseconds, or -1 before the second frame. */
+  getLastFrameTimeMs(): number {
+    return this.lastFrameTimeMs;
   }
 
   /**
@@ -586,6 +1319,12 @@ export class PS1RenderingPipeline {
     for (const material of Object.values(this.lookMaterials)) {
       if (material) material.dispose();
     }
+    // The tier consumer holds a reference to this pipeline, and the tier
+    // controller is a singleton that outlives every pipeline: a pipeline that
+    // did not let go would be called by a tier change long after its render
+    // targets were disposed.
+    this.unregisterTierConsumer?.();
+    this.unregisterTierConsumer = null;
   }
 }
 
@@ -650,4 +1389,48 @@ export function applyActiveCrunchySettings(settings: Partial<CrunchyLookSettings
   if (activePipeline === null) return false;
   activePipeline.setCrunchySettings(settings);
   return true;
+}
+
+// ─── The adaptive-quality API ───────────────────────────────────────────
+//
+// The settings panel's way in. It is a MODULE-level API for the same reason
+// the rest of this file's registry is: the pipeline is constructed inside a
+// bootstrap closure and the panel is a different package, so without a
+// handle here there is no way for a control to reach the thing it is
+// supposed to control.
+//
+// Every one of these has a READER on the other side: the panel writes, the
+// pipeline reads. A control whose value nothing reads is a field that lies,
+// and a field that lies is worse than no field.
+
+/**
+ * Turn the adaptive-resolution loop on or off on the live pipeline.
+ *
+ * False when no pipeline is registered, so a caller can say so rather than
+ * assume the change took.
+ */
+export function setActiveAdaptiveQualityEnabled(enabled: boolean): boolean {
+  if (activePipeline === null) return false;
+  return activePipeline.setAdaptiveQualityEnabled(enabled);
+}
+
+/**
+ * Pin the live pipeline's internal resolution scale, or release the pin with
+ * `null`.
+ */
+export function setActiveManualResolutionScale(scale: number | null): boolean {
+  if (activePipeline === null) return false;
+  return activePipeline.setManualResolutionScale(scale);
+}
+
+/** The live pipeline's adaptive-quality state, or null when there is none. */
+export function getActiveAdaptiveQualityState(): AdaptiveQualityState | null {
+  if (activePipeline === null) return null;
+  return activePipeline.getAdaptiveQualityState();
+}
+
+/** The live pipeline's last render-budget failure, or null. */
+export function getActiveRenderBudgetFailure(): RenderBudgetExceededError | null {
+  if (activePipeline === null) return null;
+  return activePipeline.getLastRenderBudgetFailure();
 }
