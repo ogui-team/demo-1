@@ -11,130 +11,124 @@
  *
  *     await new Promise((r) => setTimeout(r, duration));
  *     const result = generateMockTestResult(key, Math.random() > 0.05);
- *     …  "✅ GATE 0A PASS"  …
+ *     …  "✓ GATE 0A PASS" …
  *
  * No browser was launched. No frame was measured. `Math.random()` decided the
  * outcome, and the output claimed to be evidence about the engine's stability.
  *
  * WHY IT MATTERED MORE THAN LOOKING DUMB
  * --------------------------------------
- * A missing test is a gap. A test that reports success without testing anything is
- * a FALSE SIGNAL, and a false signal is worse than a gap: it is read as "this has
- * been covered". It was printed under "TIER 0A", phrased as a gate, and wired to
+ * A missing test is a gap. A test that reports success without testing anything is a
+ * FALSE SIGNAL, and a false signal is worse than a gap: it is read as "this has been
+ * covered". It was printed under "TIER 0A", phrased as a gate, and wired to
  * npm scripts, so it looked like the strongest evidence in the repository.
  *
- * Two sibling validators have the same shape — `validate:streaming` and
- * `validate:scale` define their own snapshot interfaces inside their own test
- * files and exercise a self-contained dummy. They are at least honest about it,
- * and this file now is too.
+ * WHAT THIS IS NOW
+ * ----------------
+ * A THIN FRONT DOOR over the real load harness in `scripts/load-harness/`.
  *
- * WHAT THIS DOES NOW
- * ------------------
- * It reports what can actually be measured from a terminal, which is almost
- * nothing, and it names the commands that do the real work. It exits NON-ZERO
- * unless asked to accept itself, so nothing can silently chain a fabricated pass
- * into a release.
+ * `client/package.json` advertises three commands that point here:
  *
- *   npm run test:stress              # this, exits 1
- *   npm run test:stress -- --allow   # prints the inventory and exits 0
- *   npm test                          # the unit suite — real
- *   npm run type-check                # the type gate — real
+ *     test:stress:5knpc        -> node ../scripts/stress-test.mjs --test 5knpc
+ *     test:stress:multiplayer  -> node ../scripts/stress-test.mjs --test multiplayer
+ *     test:stress:quick        -> node ../scripts/stress-test.mjs --quick
+ *
+ * They used to be three names for one fabricated result. They are now three REAL load
+ * profiles, and this file maps the legacy flags onto them:
+ *
+ *     --test 5knpc        the frontier at its mob ceiling, with players moving
+ *     --test multiplayer  N players in one persistent frontier
+ *     --quick             a short smoke run
+ *     --test modes        the inventory of what is actually runnable (this file)
+ *
+ * The harness opens real WebSocket clients against a real server and reports what it
+ * observed: CPU, RSS, the server's tick cadence, snapshot bytes and bandwidth. It is
+ * the "then measure" half of the capacity work — the numbers that go into
+ * `server/src/system/RoomCapacity.ts`'s docblock, which still says "Nothing here is
+ * measured yet".
+ *
+ * WHAT IT STILL CANNOT DO
+ * -----------------------
+ * It does not launch a browser, so it cannot measure frame time, GPU time or draw
+ * calls. Those exist only inside a page with a live WebGL context. For those, use the
+ * camera fly-through's own instruments:
+ *
+ *     npm --prefix client run dev:client
+ *     F9            start the fly-through
+ *     Shift+B       geometry benchmark ladder  (draw calls, triangles, GPU ms)
+ *     Shift+P       post-processing ladder   (per-effect marginal cost)
+ *
+ * EXIT CODES
+ *   0  the load ran and the verdict is ok
+ *   1  the load did not happen, or the verdict failed
+ *   2  the arguments were wrong
+ *
+ * USAGE
+ *   node scripts/stress-test.mjs
+ *   node scripts/stress-test.mjs --test multiplayer --clients 16 --seconds 30
+ *   node scripts/stress-test.mjs --quick --spawn
+ *   node scripts/stress-test.mjs --test modes
  */
 
-import { existsSync, readFileSync } from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(__dirname, '..');
-const acceptMock = process.argv.includes('--allow');
+import { buildRunOptions, executeHarness, parseHarnessArgs, scenarioInventory } from './load-harness/cli.mjs';
+import { mapLegacyArgs } from './load-harness/legacy.mjs';
 
 const LINE = '='.repeat(78);
 
-/** Read a value out of a package.json script, or null when absent. */
-function scriptOf(manifestRelativePath, scriptName) {
-  const manifest = path.join(projectRoot, manifestRelativePath);
-  if (!existsSync(manifest)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(manifest, 'utf8'));
-    return parsed?.scripts?.[scriptName] ?? null;
-  } catch {
-    return null;
-  }
+const argv = process.argv.slice(2);
+const mapped = mapLegacyArgs(argv);
+if (mapped.error) {
+  console.error(`stress-test: ${mapped.error}`);
+  process.exit(2);
 }
 
-console.log('\n' + LINE);
-console.log('STRESS TEST RUNNER');
-console.log(LINE);
+if (mapped.inventoryOnly) {
+  console.log('\n' + LINE);
+  console.log('STRESS TEST RUNNER');
+  console.log(LINE);
+  console.log(scenarioInventory());
+  console.log(LINE);
+  console.log('WHAT IS ACTUALLY RUNNABLE FROM A TERMINAL');
+  console.log(LINE);
+  console.log(`
+  load harness          node scripts/stress-test.mjs --test multiplayer --clients 16 --seconds 30
+  load harness (spawn)  node scripts/stress-test.mjs --quick --spawn
+  type gate             npm run type-check
+  unit suite            npm test
+  flight recorder       npm --prefix client run validate:flight
+  streaming validation  npm --prefix client run validate:streaming
+  scale validation      npm --prefix client run validate:scale
+  server type gate      npm --prefix server run type-check
 
-console.log(`
-This runner previously fabricated its results: it slept for two seconds and
-printed a pass or fail decided by Math.random(), then reported "GATE 0A PASS".
-Nothing was launched and nothing was measured.
-
-It has been replaced rather than patched, because there was nothing to patch —
-the measurement code did not exist.
+The load harness measures the SERVER: CPU, RSS, tick cadence, snapshot bytes and
+bandwidth. It cannot measure the CLIENT's frame time, GPU time or draw calls — those
+need a page with a live WebGL context, and the fly-through's own instruments (F9,
+Shift+B, Shift+P) are the way to get them.
 `);
-
-console.log(LINE);
-console.log('WHAT IS ACTUALLY RUNNABLE FROM A TERMINAL');
-console.log(LINE);
-console.log(`
-The engine is a browser application. Frame time, GPU time and draw calls only
-exist inside a page with a live WebGL context, so a Node process cannot measure
-any of the things this runner claimed to.
-`);
-
-const realCommands = [
-  ['type gate', 'npm run type-check'],
-  ['unit suite', 'npm test'],
-  ['flight recorder harness', 'npm --prefix client run validate:flight'],
-  ['streaming validation', 'npm --prefix client run validate:streaming'],
-  ['scale validation', 'npm --prefix client run validate:scale'],
-  ['server type gate', 'npm --prefix server run type-check'],
-];
-
-for (const [label, command] of realCommands) {
-  console.log(`  ${label.padEnd(26)} ${command}`);
-}
-
-console.log(`
-${LINE}
-MEASURED IN THE BROWSER
-${LINE}
-
-For real frame-time evidence, use the camera fly-through's own instruments:
-
-  npm --prefix client run dev:client
-
-  F9            start the fly-through
-  Shift+B       geometry benchmark ladder  (draw calls, triangles, GPU ms)
-  Shift+P       post-processing ladder   (per-effect marginal cost)
-
-The GPU numbers come from EXT_disjoint_timer_query_webgl2 and are reported as
-` + '`ceiling = 1000 / gpuMs`' + ` — frames per second the hardware could sustain,
-independent of vsync. A frame counter cannot distinguish GPU-bound from
-CPU-bound from idle, because all three report the same number.
-
-The outstanding gap is an automated browser harness. Playwright is already a
-devDependency; nothing drives it yet.
-
-${LINE}
-`);
-
-const devClient = scriptOf('client/package.json', 'dev:client');
-console.log(`dev client script: ${devClient ?? '(not found)'}`);
-
-if (acceptMock) {
-  console.log('\n--allow given: exiting 0. No result was produced.\n');
+  console.log(LINE + '\n');
   process.exit(0);
 }
 
-console.log(`
-This runner produces no result, so it cannot pass. Exiting 1 on purpose: an
-invented green check is the failure mode this file exists to remove, and an
-invented one that cannot fail is still one.
+const { values, error } = parseHarnessArgs(mapped.harnessArgs);
+if (error) {
+  console.error(`stress-test: ${error}`);
+  process.exit(2);
+}
 
-Pass --allow if you only wanted the inventory above.
-`);
-process.exit(1);
+const built = buildRunOptions(values);
+if (built.error) {
+  console.error(`stress-test: ${built.error}`);
+  process.exit(2);
+}
+
+// The report quotes the command line that produced it, and the command line a human
+// runs is the LEGACY one — so the report names the command as it was typed here.
+built.options.command = `node scripts/stress-test.mjs ${argv.join(' ')}`.trim();
+
+const { exitCode } = await executeHarness(built.options);
+
+// SET, not forced — see the note in `scripts/load-harness/index.mjs`. A forced exit
+// on Windows tears the process down while libuv is closing the sockets the run just
+// opened, and the teardown asserts, which turns a successful measurement into a
+// non-zero exit code.
+process.exitCode = exitCode;
