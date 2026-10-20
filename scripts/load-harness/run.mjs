@@ -34,7 +34,7 @@
 
 import { SimulatedClient } from './client.mjs';
 import { createBinarySnapshotReader } from './binary-snapshot.mjs';
-import { machineSpec, ProcessSampler, discoverPidOnPort } from './process.mjs';
+import { machineSpec, ProcessSampler, SystemCpuSampler, discoverPidOnPort } from './process.mjs';
 import { compareHandshake, resolveHandshake } from './protocol.mjs';
 import { readStatus, scrapeMetrics, packSenderRate } from './server-metrics.mjs';
 import { spawnServer } from './spawn-server.mjs';
@@ -283,6 +283,9 @@ export async function runLoad(options) {
   sampler.start();
   const harnessSampler = new ProcessSampler(process.pid, options.processSampleMs);
   harnessSampler.start();
+  // The whole machine's load, so the server's CPU number can be read in context.
+  const systemSampler = new SystemCpuSampler(options.processSampleMs);
+  systemSampler.start();
 
   const clients = [];
   let window = { start: 0, end: 0 };
@@ -341,6 +344,7 @@ export async function runLoad(options) {
   } finally {
     sampler.stop();
     harnessSampler.stop();
+    systemSampler.stop();
     for (const client of clients) client.close();
     if (spawned) await spawned.stop();
   }
@@ -458,6 +462,12 @@ export async function runLoad(options) {
       url: httpUrl,
       wsUrl,
       pid: serverPid,
+      launchMode: spawned?.launchMode ?? 'attached',
+      launchNote: spawned?.launchMode === 'ts-node'
+        ? 'the server ran under ts-node, so its resident set includes the TypeScript compiler and is NOT a production memory figure'
+        : (spawned?.launchMode === 'built'
+          ? 'the server ran the built bundle in server/dist, the same shape a deployment runs'
+          : 'the harness attached to a server it did not start'),
       process: serverProcess,
       statusAvailable: status?.available ?? false,
       statusReason: status?.reason ?? null,
@@ -465,6 +475,7 @@ export async function runLoad(options) {
       sessionCount: status?.sessions ?? null,
       tickRate: status?.tickRate ?? null,
       snapshotBytes: status?.snapshotBytes ?? null,
+      frontierPack: status?.frontierPack ?? null,
       packSender: packSenderRate(status?.packSender ?? null),
     },
     harness: {
@@ -472,6 +483,7 @@ export async function runLoad(options) {
       process: harnessProcess,
       note: 'the load generator shares the machine with the server it is measuring; its own cpu is the load it added to the box',
     },
+    machineLoad: systemSampler.summary(),
     tick: {
       observedPeriodMs: headlineStream
         ? { ...headlineStream.periodMs, source: 'the gap between consecutive server frames of one message type, divided by the server tick delta when there was one' }

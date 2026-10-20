@@ -389,11 +389,13 @@ export function packSenderRate(packSender) {
   if (!packSender || typeof packSender !== 'object') {
     return { bytesPerSecond: null, sent: null, note: 'the server published no pack-sender diagnostics' };
   }
-  return {
-    bytesPerSecond: typeof packSender.bytesPerSecond === 'number' ? packSender.bytesPerSecond : null,
-    sent: typeof packSender.sent === 'number' ? packSender.sent : null,
-    note: 'the server\'s own count of what the pack sender wrote; it is the egress of ONE shared stream, not the per-client cost',
-  };
+  const bytesPerSecond = typeof packSender.bytesPerSecond === 'number' ? packSender.bytesPerSecond : null;
+  const sent = typeof packSender.sent === 'number' ? packSender.sent : null;
+  const note = 'the server\'s own count of what the pack sender wrote; it is the egress of ONE shared stream, not the per-client cost'
+    + (bytesPerSecond === 0
+      ? ' — and it reads ZERO while the per-player AoI router is on, because the router bypasses this sender entirely. The bytes the clients actually received are the number to read.'
+      : '');
+  return { bytesPerSecond, sent, note };
 }
 
 /**

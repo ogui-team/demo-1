@@ -207,6 +207,10 @@ export function printReport(report) {
   console.log(LINE);
   printProcess('server ', report.server.process);
   printProcess('harness', report.harness.process);
+  if (report.machineLoad) {
+    const busy = report.machineLoad.busyPercent;
+    console.log(`${'machine'.padEnd(8)} busy min ${fmt(busy.min)}%  p50 ${fmt(busy.p50)}%  max ${fmt(busy.max)}%   (the whole box, for context)`);
+  }
 
   if (scenario.requestedNpcCount !== null) {
     console.log('\n' + LINE);

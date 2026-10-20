@@ -52,8 +52,17 @@ export function sharedContractsState(repoRoot = REPO_ROOT) {
 /**
  * Start a server and wait until it answers.
  *
+ * THE BUILT SERVER IS PREFERRED, AND THE REASON IS RSS
+ * ---------------------------------------------------
+ * ts-node type-checks the whole server at startup, and the compiler it loads stays in
+ * the process: the ts-node server's resident set is measured at roughly 440 MiB,
+ * almost all of it the TypeScript compiler, and NONE of it the thing a capacity
+ * number is about. So the harness runs the BUILT server when `server/dist` exists,
+ * and falls back to ts-node only when it does not — and it says which one it ran, so
+ * nobody reads a compiler's memory as a server's memory.
+ *
  * @param {{repoRoot?: string, port?: number, timeoutMs?: number, env?: Record<string, string>}} [options]
- * @returns {Promise<{pid: number, port: number, baseUrl: string, stop: () => Promise<void>, output: string[]}>}
+ * @returns {Promise<{pid: number, port: number, baseUrl: string, launchMode: 'built'|'ts-node', stop: () => Promise<void>, output: string[]}>}
  */
 export async function spawnServer(options = {}) {
   const repoRoot = options.repoRoot ?? REPO_ROOT;
@@ -70,21 +79,33 @@ export async function spawnServer(options = {}) {
     );
   }
 
+  const serverDir = path.join(repoRoot, 'server');
+  const builtEntry = path.join(serverDir, 'dist', 'server', 'src', 'index.js');
   const tsNodeBin = path.join(repoRoot, 'node_modules', 'ts-node', 'dist', 'bin.js');
-  if (!existsSync(tsNodeBin)) {
-    throw new Error(`ts-node was not found at ${tsNodeBin}; run npm ci in the worktree first.`);
+
+  let launchMode = 'ts-node';
+  let command;
+  let args;
+  let cwd;
+  if (existsSync(builtEntry)) {
+    launchMode = 'built';
+    command = process.execPath;
+    args = [builtEntry];
+    cwd = serverDir;
+  } else {
+    if (!existsSync(tsNodeBin)) {
+      throw new Error(`ts-node was not found at ${tsNodeBin}; run npm ci in the worktree first.`);
+    }
+    command = process.execPath;
+    args = [tsNodeBin, '-r', 'tsconfig-paths/register', 'src/index.ts'];
+    cwd = serverDir;
   }
 
-  const serverDir = path.join(repoRoot, 'server');
-  const child = spawn(
-    process.execPath,
-    [tsNodeBin, '-r', 'tsconfig-paths/register', 'src/index.ts'],
-    {
-      cwd: serverDir,
-      env: { ...process.env, PORT: String(port), ...(options.env ?? {}) },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  const child = spawn(command, args, {
+    cwd,
+    env: { ...process.env, PORT: String(port), ...(options.env ?? {}) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 
   const output = [];
   const record = (chunk) => {
@@ -114,6 +135,7 @@ export async function spawnServer(options = {}) {
           pid: child.pid,
           port,
           baseUrl,
+          launchMode,
           output,
           stop: async () => {
             if (exited) return;
