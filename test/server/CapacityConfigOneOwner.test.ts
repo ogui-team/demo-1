@@ -64,12 +64,34 @@ const REPO_ROOT = process.cwd();
 const CLIENT_ROOT = path.join(REPO_ROOT, 'client', 'src');
 const SERVER_ROOT = path.join(REPO_ROOT, 'server', 'src');
 const SHARED_ROOT = path.join(REPO_ROOT, 'packages', 'shared-contracts', 'src');
+const CAPACITY_CONFIG_FILE = path.join(SERVER_ROOT, 'system', 'CapacityConfig.ts');
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'archive', 'coverage', '.git', '.typescript_cache']);
 
 /** Repo-relative, POSIX-separated. The ONE shape a path is reported in here. */
 function repoRelative(file: string): string {
   return path.relative(REPO_ROOT, file).split(path.sep).join('/');
+}
+
+/**
+ * The body of a top-level `function <name>` in a source file.
+ *
+ * The closing brace of a top-level function is at column 0 in this codebase's
+ * style, which is what makes the cut unambiguous — a brace counter would have
+ * to understand strings, comments and template literals, and a brace counter
+ * that gets those wrong extracts the WRONG function and reports a confident
+ * answer about it.
+ *
+ * Returns an EMPTY string when the function is not found, so the caller can
+ * assert that it found something rather than scanning an empty string and
+ * concluding that the answer is "no".
+ */
+function extractFunctionBody(source: string, functionName: string): string {
+  const start = source.indexOf(`function ${functionName}`);
+  if (start < 0) return '';
+  const end = source.indexOf('\n}', start);
+  if (end < 0) return '';
+  return source.slice(start, end);
 }
 
 function collectSourceFiles(dir: string, found: string[] = []): string[] {
@@ -356,6 +378,42 @@ describe('the server reads its capacity knobs from one place', () => {
 
     expect(importers.map(repoRelative).length).toBeGreaterThan(0);
     expect(importers.map(repoRelative)).toContain('server/src/actor/FrontierPackRuntime.ts');
+  });
+
+  it('builds the simulation profile FROM the shared constants, not from copies of them', () => {
+    // THE GUARD THAT A VALUE COMPARISON CANNOT BE.
+    //
+    // `expect(profile.maxPackActors).toBe(MAX_FRONTIER_PACK_ACTORS)` passes
+    // against a server-side copy of the number, because the copy has the same
+    // value — which is exactly what a copy looks like until somebody tunes
+    // the original. The only thing that distinguishes "reads the authority"
+    // from "restates what the authority said today" is the SOURCE, so the
+    // guard reads the source.
+    //
+    // It is a scan, so it has to prove it matched: the extracted body is
+    // asserted to be non-empty and to contain all three shared identifiers,
+    // and a body that mentions none of them is a failure, not a pass.
+    const source = fs.readFileSync(CAPACITY_CONFIG_FILE, 'utf8');
+    const body = extractFunctionBody(source, 'buildSimulationProfile');
+
+    expect(body.length, 'buildSimulationProfile was not found in CapacityConfig.ts').toBeGreaterThan(0);
+    expect(body, 'the extracted body is not the function').toContain('tickRateHz');
+    expect(
+      body,
+      'buildSimulationProfile does not read MAX_FRONTIER_PACK_ACTORS. The transported cap must be '
+        + 'the shared-contracts constant, not a number the server restated.',
+    ).toContain('MAX_FRONTIER_PACK_ACTORS');
+    expect(
+      body,
+      'buildSimulationProfile does not read SNAPSHOT_RELEVANCE_RADIUS.',
+    ).toContain('SNAPSHOT_RELEVANCE_RADIUS');
+    expect(
+      body,
+      'buildSimulationProfile does not read SNAPSHOT_SCHEMA_VERSION.',
+    ).toContain('SNAPSHOT_SCHEMA_VERSION');
+
+    // And the constants are IMPORTED, not declared here.
+    expect(source).toMatch(/import\s*\{[^}]*MAX_FRONTIER_PACK_ACTORS[^}]*\}\s*from\s*'@shared\/contracts'/s);
   });
 });
 

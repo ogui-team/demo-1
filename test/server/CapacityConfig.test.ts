@@ -241,6 +241,43 @@ describe('the simulation profile is what the client is told', () => {
 
     expect(Object.keys(original)).toEqual(['snapshotSchemaVersion']);
   });
+
+  it('composes with the envelope the server really sends', async () => {
+    // The REAL `GameSession.getProtocolHandshake()`, not a literal shaped like
+    // it. A literal is a guess about a shape, and a guess is exactly what goes
+    // stale: the day the handshake grows a field, the literal keeps describing
+    // the old one and the test still passes.
+    const { GameSession } = await import('../../server/src/core/GameSession');
+    const session = new GameSession({
+      id: 'capacity-probe-room',
+      name: 'Capacity Probe',
+      players: new Map(),
+      selectedMap: 'map_default',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      hostId: 'host-1',
+      maxPlayers: 4,
+      killLimit: 10,
+      roundDurationSec: 60,
+      spawnPoints: [{ x: 0, y: 1, z: 0 }],
+    } as never, 60);
+
+    const handshake = session.getProtocolHandshake();
+    const envelope = withSimulationProfile(handshake);
+
+    // The two fields the client's `_validateServerProtocol` reads are intact.
+    expect(envelope.collisionAuthority).toBeDefined();
+    expect(typeof envelope.collisionAuthority.version).toBe('number');
+    expect(typeof envelope.collisionAuthority.checksum).toBe('string');
+    expect(envelope.snapshotSchemaVersion).toBe(SNAPSHOT_SCHEMA_VERSION);
+
+    // And the block rides along.
+    expect(envelope.simulation.tickRateHz).toBe(60);
+    expect(envelope.simulation.maxPackActors).toBe(MAX_FRONTIER_PACK_ACTORS);
+
+    session.stop();
+  });
 });
 
 describe('the capacity is reported, not hidden', () => {
