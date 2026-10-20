@@ -171,18 +171,19 @@ describe('LatencySimulator — frame level', () => {
 
   it('preserves order per direction: a jittered packet holds up the ones behind it', () => {
     const clock = new FakeClock()
-    // A jitter stream that produces a big delay for the FIRST packet.
+    // The FIRST packet gets the WORST jitter (+20 ms) and the second the
+    // best (-20 ms). Without head-of-line blocking the second is delivered
+    // FIRST — a UDP behaviour the client never gets to see, because the
+    // transport it uses is TCP.
     let call = 0
     const simulator = new LatencySimulator({
-      config: { sendDelay: 10, receiveDelay: 0, jitter: 0 },
+      config: { sendDelay: 10, receiveDelay: 0, jitter: 20, packetLoss: 0 },
       now: clock.now,
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
       random: () => {
         call += 1
-        // The jitter is applied first in `_computeDelay`, so the first call
-        // that matters is the first packet's.
-        return call === 1 ? 1 : 0.5
+        return call === 1 ? 1 : 0
       },
     })
 
@@ -195,7 +196,7 @@ describe('LatencySimulator — frame level', () => {
 
     clock.advance(1_000)
 
-    // Order, not just membership: the transport is TCP.
+    // Order, not just membership.
     expect(sent).toEqual(['first', 'second', 'third'])
   })
 
