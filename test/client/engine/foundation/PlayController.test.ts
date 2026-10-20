@@ -224,6 +224,38 @@ describe('PlayController', () => {
     expect(rotation.y).not.toBe(0)
   })
 
+  it('applies the accumulated look rotation to the camera every frame', () => {
+    // The view has to TURN, not just accumulate. `lookRotation` is the single
+    // source of truth for yaw and pitch, and the input path reads it directly —
+    // so a controller that accumulates the look but never writes it back moves
+    // the player correctly while the rendered view stays fixed. The symptom is
+    // "I can look around and nothing happens", which is indistinguishable from
+    // the input not registering at all.
+    //
+    // The camera's own rotation is the assertion, not `getViewRotation()`: the
+    // accumulated value existing is not the same as the camera having been
+    // given it.
+    const controller = new PlayController()
+    controller.enable()
+    ;(controller as any).mouseLocked = true
+    const moveEvent = new MouseEvent('pointermove', { clientX: 5, clientY: 10, buttons: 1 })
+    ;(moveEvent as any).movementX = 100
+    ;(moveEvent as any).movementY = 50
+
+    controller.handlePointerMove(moveEvent)
+    const beforeX = controller.camera.rotation.x
+    const beforeY = controller.camera.rotation.y
+
+    controller.update(0.016)
+
+    // BOTH axes. The write is two assignments, and a guard that only covers one
+    // of them passes against a controller that yaws but never pitches — a view
+    // that turns but will not look up or down. Mutation-checked: removing
+    // either assignment fails this case.
+    expect(controller.camera.rotation.y).not.toBe(beforeY)
+    expect(controller.camera.rotation.x).not.toBe(beforeX)
+  })
+
   it('provides diagnostics about its current state', () => {
     const controller = new PlayController()
     const diag = controller.getDiagnostics()

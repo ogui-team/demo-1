@@ -1,5 +1,22 @@
 import * as THREE from 'three';
-import { EventBus, gameBus, type RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+// The EventBus VALUE comes from the module that DEFINES it, not through the
+// core barrel.
+//
+// The barrel rule is "all exports from the core domain MUST go through
+// `core/public-api`" — that is a rule about the CORE DOMAIN'S OWN modules,
+// not about every consumer. A consumer that needs a RUNTIME VALUE out of the
+// barrel has to be reachable without the barrel, and this one was not:
+// `core/public-api` re-exports `gameBus` from `./EventBus`, whose module scope
+// does `new EventBus()` — and the barrel's own earlier exports transitively
+// reach this file. So the barrel was mid-evaluation when this line ran, line 67
+// had not been evaluated yet, and `EventBus` was still in its temporal dead
+// zone: "EventBus is not a constructor".
+//
+// The failure was not here — it was in the test file that imported the whole
+// engine facade, and it read as a broken import rather than a broken cycle.
+// The cycle is broken at the point where a runtime value is needed.
+import { EventBus, gameBus } from '@engine/0-foundation/foundation/EventBus';
+import { type RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import { editorWarn } from '../EditorLogger';
 
 export type GroundTextureKind = 'dirt' | 'grass' | 'brick' | 'concrete' | 'wood';
