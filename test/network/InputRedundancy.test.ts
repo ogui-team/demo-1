@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { MultiplayerClient } from '../../client/src/3-network/network/MultiplayerClient'
-import { INPUT_REDUNDANCY_WINDOW } from '../../client/src/3-network/network/InputRedundancy'
+import { INPUT_REDUNDANCY_WINDOW, MAX_REDUNDANCY_MESSAGES_PER_SECOND } from '../../client/src/3-network/network/InputRedundancy'
 import {
   MAX_REDUNDANT_INPUT_AGE,
   processPlayerInput,
@@ -276,5 +276,34 @@ describe('input redundancy', () => {
    */
   it('the client window and the server acceptance age are the same width', () => {
     expect(MAX_REDUNDANT_INPUT_AGE).toBe(INPUT_REDUNDANCY_WINDOW)
+  })
+
+  /**
+   * THE RATE SAFETY VALVE.
+   *
+   * The window multiplies the number of PLAYER_INPUT messages, and the
+   * server refuses a socket that sends more than 90 of them a second. A
+   * client that crossed that line would have its INPUTS dropped — a far
+   * worse failure than losing a redundancy window.
+   *
+   * So the redundancy is capped: the OLDEST commands of the window are
+   * dropped when the budget is spent, and the newest always goes out.
+   */
+  it('caps the redundancy so it can never be the reason the client is rate limited', () => {
+    const { client, sent } = makeClient()
+
+    // 200 input ticks inside one second: far more than the redundancy
+    // budget allows.
+    for (let seq = 1; seq <= 200; seq += 1) {
+      client.sendMovementCommand({ seq, ts: seq, input: input() })
+    }
+
+    // 200 inputs (one per tick, unavoidable) plus the redundancy budget.
+    expect(sent.length).toBeLessThanOrEqual(200 + MAX_REDUNDANCY_MESSAGES_PER_SECOND)
+    // The NEWEST command is always sent — it is the one the server needs.
+    expect(sent[sent.length - 1]!.seq).toBe(200)
+    // And the redundancy is the part that was dropped, not the input.
+    const uniqueSeqs = new Set(sent.map((message) => message.seq))
+    expect(uniqueSeqs.size).toBe(200)
   })
 })

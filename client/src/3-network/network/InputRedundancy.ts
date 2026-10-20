@@ -41,6 +41,27 @@
 export const INPUT_REDUNDANCY_WINDOW = 3;
 
 /**
+ * The most REDUNDANT messages the client may send in one second.
+ *
+ * The redundancy is what the window adds ON TOP of the input itself: one
+ * message per input tick, plus the older commands the window re-sends.
+ *
+ * The server refuses a socket that sends more than 90 PLAYER_INPUT messages
+ * per second (`server/src/index.ts`, `RATE_LIMIT_RULES.PLAYER_INPUT`), and
+ * a client that crosses that line has its inputs DROPPED — a far worse
+ * failure than losing a redundancy window, because the player stops
+ * moving.
+ *
+ * 40 is what a window of three costs at the 20 Hz the client sends today
+ * (two redundant messages a tick), and it leaves the total under the
+ * server's limit for any input rate up to 50 Hz. If the input rate is
+ * raised past that, the redundancy is what gives: the client drops the
+ * OLDEST commands of the window, because those are the ones a lost packet
+ * would need recovered, and sends the newest regardless.
+ */
+export const MAX_REDUNDANCY_MESSAGES_PER_SECOND = 40;
+
+/**
  * One input command as the client produced it.
  *
  * The shape is the wire shape of a PLAYER_INPUT message, minus the envelope:

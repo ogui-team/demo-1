@@ -31,7 +31,7 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
-import { InputRedundancyWindow } from './InputRedundancy';
+import { InputRedundancyWindow, MAX_REDUNDANCY_MESSAGES_PER_SECOND } from './InputRedundancy';
 import { validateSnapshotPositionHash } from './SnapshotHashValidator';
 import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
 
@@ -613,6 +613,11 @@ export class MultiplayerClient {
   private _bytesInCurrentWindow = 0;
   private _bytesOutWindowStartedAt = 0;
   private _bytesOutCurrentWindow = 0;
+  /**
+   * The PLAYER_INPUT redundancy budget for the current second.
+   */
+  private _redundancyWindowStartedAt = 0;
+  private _redundancyMessageCount = 0;
   private _spawnDiagnosticsSeenPlayers = new Set<string>();
   private _lastLobbyState: LobbyState | null = null;
   /**
@@ -848,7 +853,42 @@ export class MultiplayerClient {
       input: command.input as unknown as Record<string, unknown>,
     });
 
-    for (const entry of this._inputRedundancyWindow.snapshot()) {
+    // THE RATE SAFETY VALVE.
+    //
+    // The window multiplies the number of PLAYER_INPUT messages, and the
+    // server refuses a socket that sends more than 90 of them a second. A
+    // client that crossed that line would have its INPUTS dropped, which is
+    // a far worse failure than losing a redundancy window — so the
+    // redundancy is capped: when the budget for the second is spent, the
+    // OLDEST commands of the window are dropped and the newest is still
+    // sent.
+    const now = Date.now();
+    if (now - this._redundancyWindowStartedAt >= 1000) {
+      this._redundancyWindowStartedAt = now;
+      this._redundancyMessageCount = 0;
+    }
+
+    const commands = this._inputRedundancyWindow.snapshot();
+    const newest = commands[commands.length - 1];
+    if (!newest) {
+      return;
+    }
+
+    // The redundancy goes out while the budget lasts, oldest first, and the
+    // NEWEST goes out LAST.
+    //
+    // THE ORDER IS LOAD-BEARING. The server applies the commands in the
+    // order they arrive, and a rising edge only means something if the
+    // press is seen BEFORE the release. A window sent newest-first would
+    // have the server see the release first and the press second, which is
+    // a different set of events entirely.
+    const older = commands.slice(0, commands.length - 1);
+    const affordable = Math.max(
+      0,
+      Math.min(older.length, MAX_REDUNDANCY_MESSAGES_PER_SECOND - this._redundancyMessageCount),
+    );
+    this._redundancyMessageCount += affordable;
+    for (const entry of older.slice(older.length - affordable)) {
       this._send({
         type: 'PLAYER_INPUT',
         seq: entry.seq,
@@ -856,6 +896,14 @@ export class MultiplayerClient {
         input: entry.input,
       });
     }
+
+    // The input itself always goes out.
+    this._send({
+      type: 'PLAYER_INPUT',
+      seq: newest.seq,
+      ts: newest.ts,
+      input: newest.input,
+    });
   }
 
   setReady(ready: boolean): void {
