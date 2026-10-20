@@ -34,7 +34,7 @@
  * - No object creation during the broadcast loop
  */
 
-import { SpatialHashGrid, QueryResultBuffer } from './SpatialHashGrid';
+import { SpatialHashGrid } from './SpatialHashGrid';
 import type { SnapshotEntity, SnapshotPlayer } from './SnapshotBroadcast';
 
 export interface AoiBroadcasterOptions {
@@ -46,35 +46,10 @@ export interface AoiBroadcasterOptions {
   relevanceRadius?: number;
 }
 
-/**
- * Reused query result buffer for zero-allocation queries.
- */
-class ReusedQueryBuffer {
-  ids: string[] = [];
-  x: Float32Array;
-  z: Float32Array;
-  count = 0;
-
-  constructor(capacity: number) {
-    this.x = new Float32Array(capacity);
-    this.z = new Float32Array(capacity);
-  }
-
-  reset(): void {
-    this.count = 0;
-  }
-}
-
 export class AoiBroadcaster {
   private readonly grid: SpatialHashGrid;
   private readonly relevanceRadius: number;
   private readonly relevanceRadiusSq: number;
-
-  /**
-   * Reused buffers for query results.
-   */
-  private readonly queryBuffer: ReusedQueryBuffer;
-  private readonly entityIdSet: Set<string>;
 
   /**
    * Statistics for diagnostics.
@@ -94,8 +69,6 @@ export class AoiBroadcaster {
     this.relevanceRadiusSq = this.relevanceRadius * this.relevanceRadius;
 
     this.grid = new SpatialHashGrid(cellSize, maxEntities);
-    this.queryBuffer = new ReusedQueryBuffer(maxEntities);
-    this.entityIdSet = new Set<string>();
   }
 
   /**
@@ -113,80 +86,47 @@ export class AoiBroadcaster {
   }
 
   /**
-   * Get entities relevant to a player using the spatial hash grid.
-   * Returns a reused array — copy if you need to retain results.
+   * THE LIVE QUERY: the ids of the entities that may be relevant to a player.
    *
-   * This replaces the O(N) linear scan with an O(1) grid query.
+   * This is the ONE way the grid is asked a question. The two methods it
+   * replaces (`getRelevantEntities` and `getRelevantEntitiesInto`) had zero
+   * call sites — the grid was rebuilt every tick and thrown away, and the
+   * broadcast went on scanning every entity for every player. They also
+   * answered the wrong question: they took the WHOLE entity list and
+   * filtered it, which is the O(N) scan the grid exists to avoid. This one
+   * returns the CANDIDATES and lets the caller decide what to do with them,
+   * so the caller can iterate the candidates instead of the world.
+   *
+   * WHAT IT PROMISES
+   * ----------------
+   * The result is a SUPERSET of the entities that pass the broadcast's
+   * three-dimensional distance test: everything inside `relevanceRadius` in
+   * the XZ plane. The Y axis is not tested, so an entity high above or below
+   * the player is in the candidate set even when the distance test would
+   * drop it — the candidate set is deliberately generous, because a
+   * candidate that is dropped later costs one distance test, and a candidate
+   * that is MISSING costs a player that vanishes.
+   *
+   * The ids are COPIED out of the grid's shared query buffer, so the caller
+   * may keep them for the rest of its tick.
    */
-  getRelevantEntities<TEntity extends SnapshotEntity>(
-    player: SnapshotPlayer,
-    allEntities: TEntity[],
-  ): TEntity[] {
+  collectCandidateEntityIds(player: SnapshotPlayer, radius: number, out: string[]): number {
     const result = this.grid.queryRadius(
       player.position.x,
       player.position.z,
-      this.relevanceRadius,
+      radius,
     );
 
-    // Build a set of relevant entity IDs for O(1) lookup
-    this.entityIdSet.clear();
-    for (let i = 0; i < result.count; i++) {
-      this.entityIdSet.add(result.ids[i]);
-    }
-
-    // Filter the original entity array
-    const relevant: TEntity[] = [];
-    for (const entity of allEntities) {
-      if (this.entityIdSet.has(entity.id)) {
-        relevant.push(entity);
-      }
-    }
-
-    // Update stats
-    this.stats.totalQueries++;
-    this.stats.totalEntitiesScanned += allEntities.length;
-    this.stats.totalEntitiesRelevant += relevant.length;
-
-    return relevant;
-  }
-
-  /**
-   * Get entities relevant to a player into a caller-provided array.
-   * Zero-allocation: writes into the provided array.
-   * Returns the number of relevant entities.
-   */
-  getRelevantEntitiesInto<TEntity extends SnapshotEntity>(
-    player: SnapshotPlayer,
-    allEntities: TEntity[],
-    out: TEntity[],
-  ): number {
     out.length = 0;
-    const result = this.grid.queryRadius(
-      player.position.x,
-      player.position.z,
-      this.relevanceRadius,
-    );
-
-    // Build a set of relevant entity IDs
-    this.entityIdSet.clear();
     for (let i = 0; i < result.count; i++) {
-      this.entityIdSet.add(result.ids[i]);
+      out.push(result.ids[i]);
     }
 
-    // Filter into output array
-    let count = 0;
-    for (const entity of allEntities) {
-      if (this.entityIdSet.has(entity.id)) {
-        out[count++] = entity;
-      }
-    }
-
-    // Update stats
     this.stats.totalQueries++;
-    this.stats.totalEntitiesScanned += allEntities.length;
-    this.stats.totalEntitiesRelevant += count;
+    this.stats.totalEntitiesScanned += result.count;
+    this.stats.totalEntitiesRelevant += result.count;
 
-    return count;
+    return out.length;
   }
 
   /**

@@ -31,6 +31,8 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
+import { InputRedundancyWindow } from './InputRedundancy';
+import { validateSnapshotPositionHash } from './SnapshotHashValidator';
 import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
 
 /**
@@ -225,6 +227,11 @@ export interface AuthoritativeSnapshotPayload {
   round?: RoundState;
   events: AuthoritativeGameplayEvent[];
   timestamp?: number;
+  /**
+   * The server's determinism fingerprint of the player positions in this
+   * snapshot. Present on every hundredth tick.
+   */
+  positionHash?: string;
 }
 
 interface SnapshotEnvelope {
@@ -239,6 +246,7 @@ interface SnapshotEnvelope {
   round?: unknown;
   events?: unknown;
   timestamp?: number;
+  positionHash?: unknown;
 }
 
 export interface WorldObjectData {
@@ -321,6 +329,14 @@ export interface MultiplayerDebugStats {
   packetsOutPerSec: number;
   latencySimulation: string;
   interpolationDelayMs: number;
+  /**
+   * How many snapshots arrived whose determinism hash did not describe the
+   * payload it came with.
+   *
+   * It is a counter because a mismatch is a fact about the wire, and a fact
+   * that only lives in a console line is a fact nobody acts on.
+   */
+  snapshotHashMismatches: number;
 }
 
 export interface MultiplayerProtocolDiagnostics {
@@ -344,6 +360,17 @@ type EventMap = {
   game_start: { map: string; mode: string; sessionId: string; late?: boolean };
   sync_required: { map: string; mode: string; sessionId: string; late?: boolean };
   authoritative_snapshot: AuthoritativeSnapshotPayload;
+  /**
+   * The server's determinism fingerprint did not describe the snapshot it
+   * arrived with. The client has already discarded its accumulated view and
+   * asked for a fresh one by the time this fires.
+   */
+  snapshot_hash_mismatch: {
+    tick: number;
+    expected: string | null;
+    calculated: string;
+    playerIds: string[];
+  };
   full_sync_data: {
     playerId: string | null;
     tick: number;
@@ -548,6 +575,25 @@ export class MultiplayerClient {
   private _interpolationDelayMs = 0;
   private _latencySimulationLabel = 'off';
   private _entitySyncCache: Map<string, Partial<WorldEntity>> = new Map();
+  /**
+   * The rolling window of recent input commands.
+   *
+   * It is NOT pruned by the server's acknowledgement: the acknowledgement is
+   * the HIGHEST sequence the server processed, so a command that was lost —
+   * and therefore never processed — sits below it and would be pruned by an
+   * ack-driven rule even though the server has still never seen it. The
+   * window is bounded by COUNT, which is what "recover one lost packet"
+   * means.
+   */
+  private readonly _inputRedundancyWindow = new InputRedundancyWindow();
+  /**
+   * How many snapshots arrived whose determinism hash did not describe them.
+   */
+  private _snapshotHashMismatches = 0;
+  /**
+   * When the last FULL_SYNC_REQ was sent because of a hash mismatch.
+   */
+  private _lastSnapshotHashRecoveryAt = 0;
   private _spawnDiagnosticsSeenPlayers = new Set<string>();
   private _lastLobbyState: LobbyState | null = null;
   /**
@@ -758,16 +804,39 @@ export class MultiplayerClient {
     this._collisionAuthoritySystem = null;
   }
 
+  /**
+   * Send the player's input — TOGETHER WITH THE COMMANDS THAT PRECEDED IT.
+   *
+   * The old body sent one command per packet: the state the player was
+   * holding at that instant. The server was strictly "latest wins", so a
+   * packet that never arrived took its RISING EDGE with it — a jump pressed
+   * on a lost packet was never seen, and nothing could recover it, because
+   * the client only ever sent the state it was holding NOW.
+   *
+   * The window re-sends the last few commands with every packet, in
+   * ASCENDING SEQUENCE ORDER, so a lost packet's command arrives with the
+   * next one and the server can honour its rising edge. See
+   * `./InputRedundancy.ts` for why the window is three and what it costs.
+   */
   sendMovementCommand(command: { seq: number; ts: number; input: InputState }): void {
     if (!this._connected || !this._inGame) {
       return;
     }
-    this._send({
-      type: 'PLAYER_INPUT',
+
+    this._inputRedundancyWindow.push({
       seq: command.seq,
       ts: command.ts,
-      input: command.input,
+      input: command.input as unknown as Record<string, unknown>,
     });
+
+    for (const entry of this._inputRedundancyWindow.snapshot()) {
+      this._send({
+        type: 'PLAYER_INPUT',
+        seq: entry.seq,
+        ts: entry.ts,
+        input: entry.input,
+      });
+    }
   }
 
   setReady(ready: boolean): void {
@@ -1226,6 +1295,7 @@ sendItemPickupIntent(dropId: string): boolean {
       packetsOutPerSec: this._outgoingPacketTimes.length,
       latencySimulation: this._latencySimulationLabel,
       interpolationDelayMs: this._interpolationDelayMs,
+      snapshotHashMismatches: this._snapshotHashMismatches,
     };
   }
 
@@ -2522,10 +2592,15 @@ private _validateServerProtocol(
       round,
       events,
       timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
+      positionHash: typeof msg.positionHash === 'string' ? msg.positionHash : undefined,
     };
   }
 
   private _emitSnapshotPayload(payload: AuthoritativeSnapshotPayload): void {
+    // THE SERVER'S DETERMINISM HASH, CHECKED AGAINST THE PAYLOAD IT CAME
+    // WITH. This is the only place a `positionHash` was ever read.
+    this._checkSnapshotPositionHash(payload);
+
     if (payload.entities.length === 0) {
       this._lastWorldDeltaAt = Date.now();
       this._shouldRecoverFromEmptySnapshot(payload);
@@ -2569,6 +2644,71 @@ private _validateServerProtocol(
     }
     for (const event of payload.events) {
       this._emitAuthoritativeGameplayEvent(event);
+    }
+  }
+
+  /**
+   * CHECK THE SERVER'S DETERMINISM HASH AGAINST THE PAYLOAD.
+   *
+   * Every hundredth tick the server fingerprints the player positions it
+   * sent. Until now nothing read that field: the hash was computed, put on
+   * the wire, and dropped — and the computation was over an EMPTY set,
+   * because it filtered the DELTA payload by `type === 'player'` and a
+   * delta does not carry `type`. It was the same constant for every player
+   * on every tick.
+   *
+   * The server now fingerprints the player entities it actually included and
+   * puts `type` on every player record, so the client can reproduce the
+   * fingerprint from the payload alone. When the two disagree, the snapshot
+   * does not describe itself, and the client's own accumulated view cannot be
+   * checked against it — so the client throws the accumulated view away and
+   * asks for a fresh one.
+   *
+   * THE CORRECTION IS VISIBLE, NOT A LOG LINE
+   * -----------------------------------------
+   * The mismatch is counted, emitted as an event, and answered with a
+   * FULL_SYNC_REQ on the wire. A correction that only prints is a correction
+   * nobody can assert on.
+   */
+  private _checkSnapshotPositionHash(payload: AuthoritativeSnapshotPayload): void {
+    if (!payload.positionHash) {
+      return;
+    }
+
+    const result = validateSnapshotPositionHash(payload.entities, payload.positionHash);
+    if (result.valid) {
+      return;
+    }
+
+    this._snapshotHashMismatches += 1;
+    console.error('[SnapshotHash] Server determinism hash does not describe the snapshot it came with', {
+      tick: payload.tick,
+      expected: result.expected,
+      calculated: result.calculated,
+      playerIds: result.playerIds,
+      entityCount: payload.entities.length,
+      timestamp: Date.now(),
+    });
+    this.emit('snapshot_hash_mismatch', {
+      tick: payload.tick,
+      expected: result.expected,
+      calculated: result.calculated,
+      playerIds: result.playerIds,
+    });
+
+    // THE CLIENT'S OWN VIEW IS DISCARDED. The fingerprint and the payload
+    // disagree, so the state the client accumulated from earlier frames
+    // cannot be reconciled against the server's — and the equipment
+    // signatures with it, because they are diffs against that same state.
+    this._entitySyncCache.clear();
+    this._forcedSnapshotEquipmentSignatures.clear();
+
+    // …AND A FRESH ONE IS ASKED FOR. Throttled, because a mismatching
+    // server would otherwise be asked once per frame.
+    const now = Date.now();
+    if (now - this._lastSnapshotHashRecoveryAt >= 1000) {
+      this._lastSnapshotHashRecoveryAt = now;
+      this.requestFullSync();
     }
   }
 
@@ -2852,6 +2992,10 @@ private _validateServerProtocol(
 
   private _resetSessionCaches(): void {
     this._entitySyncCache.clear();
+    // The redundancy window holds input commands addressed to the PREVIOUS
+    // session's server. Re-sending them after a reconnect would make the new
+    // session process commands whose sequences belong to the old one.
+    this._inputRedundancyWindow.clear();
     // Same reason as `_entitySyncCache`: a stale signature suppresses the first
     // real equipment change after a reconnect, so the remote avatar would keep
     // rendering the dead session's gear until the player changed weapons twice.

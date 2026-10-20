@@ -24,6 +24,32 @@ export interface SnapshotDiagnostics {
   forcedRefreshes: number;
   snapshotsSent: number;
   lastUpdatedAt: number;
+  /**
+   * True when the broadcast consulted the AOI index instead of scanning every
+   * entity for every player.
+   *
+   * It is here because the index being PRESENT proves nothing: the grid used
+   * to be rebuilt every tick and thrown away, and every per-system profile
+   * stayed green while the full O(players x entities) scan ran anyway.
+   */
+  aoiEnabled: boolean;
+  /**
+   * How many entities the LAST player's scan actually visited.
+   *
+   * This is the number that says whether the scan is bounded: with the index
+   * it is the size of the AOI neighbourhood, without it it is the size of the
+   * world.
+   */
+  lastEntitiesScanned: number;
+  /**
+   * How many candidate ids the AOI index returned for the LAST player.
+   */
+  lastAoiCandidates: number;
+  /**
+   * The number of entity scans the whole broadcast performed, over all
+   * players. The thing the AOI is supposed to reduce.
+   */
+  lastTotalEntitiesScanned: number;
 }
 
 export interface SnapshotPlayer {
@@ -71,6 +97,50 @@ export interface EntityVisibilityOptions {
   nowMs?: () => number;
 }
 
+/**
+ * The area-of-interest index the broadcast consults INSTEAD of scanning every
+ * entity for every player.
+ *
+ * WHY IT IS AN OPTION AND NOT A CONSTRUCTOR ARGUMENT
+ * --------------------------------------------------
+ * The index is owned by the SESSION (one grid per session, rebuilt every
+ * tick), and the broadcast is a pure function of its options. A caller that
+ * has no session — a test, a single-player broadcast — has no grid, and
+ * making the grid mandatory would mean every caller owning one. So the
+ * fallback is the full scan, which is exactly the behaviour that predates the
+ * index.
+ *
+ * WHAT THE INDEX PROMISES
+ * -----------------------
+ * `collectCandidateEntityIds` returns a SUPERSET of the entities that can be
+ * relevant to the player: everything inside the relevance radius in the XZ
+ * plane. The distance test the broadcast applies is three-dimensional, so
+ * anything that passes it is inside the XZ circle as well — an entity the
+ * index drops is an entity the distance test would have dropped too.
+ *
+ * The one thing the index does NOT decide is player entities: a remote player
+ * is included by the VISIBILITY gate, not by distance, so the broadcast adds
+ * the player entities back in itself.
+ */
+export interface SnapshotRelevanceIndex {
+  /**
+   * Write the ids of the entities that may be relevant to `player` into `out`
+   * and return how many were written.
+   *
+   * `out` is reused across calls — the index owns no allocation here.
+   *
+   * THE RADIUS IS AN ARGUMENT, NOT A PROPERTY OF THE INDEX.
+   * --------------------------------------------------
+   * The index and the broadcast both need to know how far "relevant" reaches,
+   * and if the index kept its own copy of the number, the two could drift:
+   * an index built for a 72 m radius answering a query about a 120 m one
+   * would silently DROP every entity between the two radii, and a player
+   * would watch the world empty out around them with no error anywhere.
+   * Passing the broadcast's own radius in makes that impossible.
+   */
+  collectCandidateEntityIds(player: SnapshotPlayer, radius: number, out: string[]): number;
+}
+
 interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity extends SnapshotEntity> {
   tick: number;
   timestamp: number;
@@ -82,6 +152,15 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
   snapshotDiagnostics: SnapshotDiagnostics;
   relevanceRadius: number;
   visibility?: EntityVisibilityOptions;
+  /**
+   * The AOI index, when the caller has one.
+   *
+   * `GameSession` owns an `AoiBroadcaster` and rebuilds it every tick; that
+   * grid used to be thrown away, so the full scan below ran for every player
+   * anyway. Passing it here is what turns the grid into the thing that
+   * decides what a player can see.
+   */
+  aoi?: SnapshotRelevanceIndex;
   canSendToPlayer: (player: TPlayer) => boolean;
   sendToPlayer: (player: TPlayer, payload: string | Buffer) => void;
   lastProcessedInputSeqForPlayer: (player: TPlayer) => number;
@@ -187,6 +266,10 @@ export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
     forcedRefreshes: 0,
     snapshotsSent: 0,
     lastUpdatedAt: 0,
+    aoiEnabled: false,
+    lastEntitiesScanned: 0,
+    lastAoiCandidates: 0,
+    lastTotalEntitiesScanned: 0,
   };
 }
 
@@ -244,6 +327,33 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
   // broadcast is one tick's fan-out.
   const binaryEncodingOn = binarySnapshotsOn();
 
+  // ── THE AOI SETUP, ONCE PER BROADCAST ─────────────────────────────────
+  //
+  // The index is asked PER PLAYER (each player has a different
+  // neighbourhood), but the two things the per-player work needs from the
+  // WORLD are the same for every player: the entity by id, and the list of
+  // player entities. Both are built here, once, instead of per player.
+  //
+  // The player entity list exists because a remote player is included by the
+  // VISIBILITY GATE, not by distance: the index narrows the world to the
+  // neighbourhood, and the player entities are added back in by hand.
+  const relevanceIndex = options.aoi;
+  const entityById = new Map<string, TEntity>();
+  const playerEntities: TEntity[] = [];
+  if (relevanceIndex) {
+    for (const entity of snapshotEntities) {
+      entityById.set(entity.id, entity);
+      if ((entity as any).type === 'player') {
+        playerEntities.push(entity);
+      }
+    }
+  }
+
+  const candidateIdScratch: string[] = [];
+  let lastEntitiesScanned = 0;
+  let lastAoiCandidates = 0;
+  let totalEntitiesScanned = 0;
+
   for (const player of players) {
     if (!options.canSendToPlayer(player)) continue;
 
@@ -255,6 +365,16 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     const relevantEntityIds = new Set<string>();
     const payloadEntities: Array<Record<string, unknown>> = [];
+    /**
+     * THE PLAYER POSITIONS THE DETERMINISM HASH IS COMPUTED OVER.
+     *
+     * Collected from the SOURCE entities, not from the payload records. The
+     * payload records are deltas, and a delta does not carry `type` — so the
+     * hash used to be computed over an EMPTY set, which made it the same
+     * constant for every player on every tick: a hash that describes
+     * nothing, generated on every hundredth tick, and validated by nobody.
+     */
+    const hashParticipants: PositionHashData[] = [];
     // ? ENTITY-DELTA PATH: DEFAULT ON since 2026-10-11 ????????????????????
     //
     // The switch used to BE the whole feature, which is why it shipped default
@@ -300,7 +420,51 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       forcedRefreshes += 1;
     }
 
-    for (const entity of snapshotEntities) {
+    // ── THE SCAN LIST ────────────────────────────────────────────────────
+    //
+    // Without an index this is every entity in the world: the full
+    // O(players x entities) scan the AoiBroadcaster grid was built to
+    // replace. With one it is the entities inside the relevance radius plus
+    // the player entities, which the distance test never filtered.
+    //
+    // The list is built per player because the neighbourhood is per player.
+    // The number of entities it holds is what `lastEntitiesScanned`
+    // reports, and that number is the honest measure of whether the AOI is
+    // doing anything: a grid that is rebuilt and consulted but still returns
+    // the whole world has changed nothing.
+    let entitiesToScan: TEntity[];
+    if (relevanceIndex) {
+      const candidateCount = relevanceIndex.collectCandidateEntityIds(player, options.relevanceRadius, candidateIdScratch);
+      lastAoiCandidates = candidateCount;
+      entitiesToScan = [];
+      for (let index = 0; index < candidateCount; index += 1) {
+        const candidate = entityById.get(candidateIdScratch[index]!);
+        if (candidate) {
+          entitiesToScan.push(candidate);
+        }
+      }
+      // The player entities the neighbourhood did not contain. A remote
+      // player is included by the visibility gate, so dropping the ones
+      // outside the radius would delete players from the roster.
+      for (const entity of playerEntities) {
+        let alreadyIncluded = false;
+        for (const candidate of entitiesToScan) {
+          if (candidate.id === entity.id) {
+            alreadyIncluded = true;
+            break;
+          }
+        }
+        if (!alreadyIncluded) {
+          entitiesToScan.push(entity);
+        }
+      }
+    } else {
+      entitiesToScan = snapshotEntities;
+    }
+    lastEntitiesScanned = entitiesToScan.length;
+    totalEntitiesScanned += entitiesToScan.length;
+
+    for (const entity of entitiesToScan) {
       // ? PLAYER REPLICATION, AND WHERE POINT 17 CHANGES IT ????????????????
       //
       // The original rule was an unconditional `isPlayerEntity || ...`: a player
@@ -325,7 +489,6 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       const isPlayerEntity = (entity as any).type === 'player';
       const isLocalPlayer = isPlayerEntity && isEntityControlledByPlayer(entity, player.id);
 
-      const withinRelevance = isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
       let shouldInclude: boolean;
       if (isPlayerEntity) {
         if (isLocalPlayer) {
@@ -351,7 +514,13 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
           );
         }
       } else {
-        shouldInclude = withinRelevance;
+        // THE DISTANCE TEST, ONLY WHERE IT IS THE DECISION.
+        //
+        // It used to be computed for every entity, including the player
+        // entities, whose inclusion is decided by the visibility gate and
+        // never by distance. The result was thrown away — a square root and
+        // three subtractions per player entity per player per tick.
+        shouldInclude = isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
       }
       if (!shouldInclude) continue;
       
@@ -370,6 +539,17 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       }
       nextSnapshot.isPlayerControlled = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
       nextSnapshot.IS_PLAYER_CONTROLLED = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
+
+      if (isPlayerEntity) {
+        // The position the hash is computed over: the AUTHORITATIVE one, the
+        // same number the client will be told.
+        hashParticipants.push({
+          playerId: entity.id,
+          x: entity.position.x,
+          y: entity.position.y,
+          z: entity.position.z,
+        });
+      }
 
       snapshotStore.set(entity.id, nextSnapshot);
 
@@ -404,7 +584,23 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       // position and nothing else. A moving entity still ships its position and
       // saves its other fields � which is why the win here is modest and
       // concentrated on static and idle entities, not on a moving crowd.
-      payloadEntities.push({ id: entity.id, position: nextSnapshot.position, ...(delta ?? {}) });
+      payloadEntities.push({
+        id: entity.id,
+        position: nextSnapshot.position,
+        ...(delta ?? {}),
+        // `type` ON EVERY PLAYER RECORD.
+        //
+        // A delta carries the fields that CHANGED, and `type` is not one of
+        // the comparable fields — so a delta record did not say what it was,
+        // and the client could not tell a player from a prop. That is why the
+        // determinism hash was computed over an EMPTY set (it filtered the
+        // payload by `type === 'player'`), and why the client could not
+        // reproduce the hash even if it wanted to.
+        //
+        // It costs fifteen bytes per player per frame and it makes the hash
+        // a fact about the world instead of a constant.
+        ...(isPlayerEntity ? { type: 'player' } : {}),
+      });
     }
 
       if (isLocalPlayer) {
@@ -501,15 +697,17 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       round: options.round,
       events: options.events,
       // MILESTONE 4: Determinism hash every 100 ticks for collision desync detection
-      positionHash: shouldIncludeDeterminismHash(options.tick) 
-        ? calculatePositionHash(payloadEntities
-            .filter((e) => (e as any).type === 'player')
-            .map((e) => ({
-              playerId: e.id,
-              x: (e as any).position?.x ?? 0,
-              y: (e as any).position?.y ?? 0,
-              z: (e as any).position?.z ?? 0,
-            } as PositionHashData)))
+      //
+      // COMPUTED OVER THE SOURCE ENTITIES, NOT OVER THE PAYLOAD.
+      //
+      // The payload is a delta and a delta does not carry `type`, so
+      // filtering the payload by `type === 'player'` matched NOTHING and the
+      // hash was the FNV basis — the same constant for every player, on
+      // every tick, forever. A hash that describes nothing, checked by
+      // nobody, is not a determinism check; it is a number that looks like
+      // one.
+      positionHash: shouldIncludeDeterminismHash(options.tick)
+        ? calculatePositionHash(hashParticipants)
         : undefined,
     };
     
@@ -597,6 +795,10 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     forcedRefreshes,
     snapshotsSent: options.snapshotDiagnostics.snapshotsSent + snapshotsSent,
     lastUpdatedAt: options.timestamp,
+    aoiEnabled: relevanceIndex !== undefined,
+    lastEntitiesScanned,
+    lastAoiCandidates,
+    lastTotalEntitiesScanned: totalEntitiesScanned,
   };
 }
 
