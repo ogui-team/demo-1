@@ -43,6 +43,7 @@ import {
   SessionLifecycle,
   resolveIdleSweepIntervalMs,
   resolveIdleUnloadMs,
+  type IdleUnloadCandidate,
 } from '../../server/src/session/sessionLifecycle'
 import { PERSISTENT_WORLD_IDLE_UNLOAD_MS } from '../../server/src/system/RoomCapacity'
 import type { LobbyRoom } from '../../server/src/sessionContracts'
@@ -531,6 +532,46 @@ describe('the room is put back into a startable shape', () => {
     lobby.onSessionUnloaded(room.id)
 
     expect(lobbyVotes(ws)).toEqual({})
+  })
+})
+
+describe('the hookup the request asks for', () => {
+  const GAME_SESSION = 'server/src/core/GameSession.ts'
+
+  it('the real session satisfies the policy\'s shape, so the hookup will compile', () => {
+    // The hookup in `GameSession` is a LEAD-ONLY request, and a request whose target
+    // does not type-check is a request that comes back. This is that check, as a
+    // runtime assertion: the real `GameSession` IS an `IdleUnloadCandidate`.
+    const session = new GameSession(room('lobby_shape'), 60)
+    const candidate: IdleUnloadCandidate = session
+
+    expect(candidate.sessionId).toBe('lobby_shape')
+    expect(candidate.isPersistentWorld()).toBe(true)
+    expect(candidate.getPlayerCount()).toBe(0)
+    expect(typeof candidate.stop).toBe('function')
+  })
+
+  it('when the hookup lands, it registers on construction and unregisters on stop', () => {
+    // ARMED, NOT FIRED: the hookup is an open request, so this cannot fail today. It is
+    // here so that the hookup cannot land WRONG: a `register(this)` in the constructor
+    // and an `unregister(this.sessionId)` in `stop()` are the two halves, and a half
+    // applied hookup is a session that is either never tracked (the policy does
+    // nothing) or tracked forever (the policy unloads a session that was stopped for
+    // another reason an hour ago).
+    //
+    // The scan PROVES IT MATCHED: the region below is the `GameSession` class, and the
+    // test asserts it is there before it looks for the hookup inside it. A guard that
+    // scans a file that moved would otherwise pass on any input whatsoever.
+    const text = readFileSync(resolve(REPO_ROOT, GAME_SESSION), 'utf8')
+    expect(text, `${GAME_SESSION} no longer contains the GameSession class`).toContain('export class GameSession')
+
+    if (!text.includes('sessionLifecycle')) {
+      // The request has not been applied yet. Nothing to assert.
+      return
+    }
+
+    expect(text).toMatch(/sessionLifecycle\.register\(\s*this\s*\)/)
+    expect(text).toMatch(/sessionLifecycle\.unregister\(\s*this\.sessionId\s*\)/)
   })
 })
 
