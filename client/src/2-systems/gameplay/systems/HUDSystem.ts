@@ -30,6 +30,7 @@ import type { ToolbarSlot, ToolbarSystem } from './inventory/ToolbarSystem';
 import { tomeTagForItem } from '@shared/contracts';
 import { DEFAULT_THEME, HUD_GUTTER, HUD_GUTTER_STACK, HUD_REFERENCE_MIN_DIM, HUD_SCALE_MAX, HUD_SCALE_MIN, HUD_SCALABLE_PROPS, PANEL_BOX_SHADOW, XP_BAR_FILL, LOW_AMMO_THRESHOLD, CRITICAL_HP_FRACTION } from './HUDSystemConstants';
 import type { HUDTheme, HealthSystemAdapter, PanelAnchor, PlayerHUDMode, StateManagerAdapter, WeaponDefinitionAdapter, WeaponSystemAdapter, HUDConfig, HUDRuntimeControlDefinition, HUDRuntimePanelDefinition } from './HUDSystemTypes';
+import { t, onLocaleChange } from '@engine/0-foundation/foundation/i18n';
 
 /**
  * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
@@ -69,24 +70,50 @@ export function isHudScalableStyleProp(prop: string): boolean {
 }
 
 /** Positions a panel against one edge without repeating the same string 6×. */
+/**
+ * Whether the document is right-to-left.
+ *
+ * The HUD's panels are pinned to corners, and a right-to-left language reads
+ * from the other side: the health panel belongs on the right when the text
+ * starts on the right. `dir` on `<html>` is the single source of truth for
+ * that — the same attribute the browser itself uses — so the HUD asks the
+ * document rather than keeping a second copy of the direction that could
+ * disagree with it.
+ */
+function isRtlDocument(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.documentElement?.getAttribute('dir') === 'rtl';
+}
+
+/**
+ * The two inline sides, swapped under RTL.
+ *
+ * `start` is the side the text begins on, `end` the side it finishes on.
+ * Mirroring the HUD means using `start` where the layout used "left".
+ */
+function inlineSides(): { start: 'left' | 'right'; end: 'left' | 'right' } {
+  return isRtlDocument() ? { start: 'right', end: 'left' } : { start: 'left', end: 'right' };
+}
+
 function anchorPanel(el: HTMLElement, anchor: PanelAnchor, scale: number = 1): void {
   const style = el.style;
   const gutter = scaleCssText(HUD_GUTTER, scale) as string;
+  const sides = inlineSides();
   switch (anchor) {
     case 'topLeft':
-      Object.assign(style, { top: gutter, left: gutter });
+      Object.assign(style, { top: gutter, [sides.start]: gutter, [sides.end]: '' });
       return;
     case 'topCenter':
       Object.assign(style, { top: gutter, left: '50%', transform: 'translateX(-50%)' });
       return;
     case 'topRight':
-      Object.assign(style, { top: gutter, right: gutter });
+      Object.assign(style, { top: gutter, [sides.end]: gutter, [sides.start]: '' });
       return;
     case 'bottomLeft':
-      Object.assign(style, { bottom: gutter, left: gutter });
+      Object.assign(style, { bottom: gutter, [sides.start]: gutter, [sides.end]: '' });
       return;
     case 'bottomRight':
-      Object.assign(style, { bottom: gutter, right: gutter });
+      Object.assign(style, { bottom: gutter, [sides.end]: gutter, [sides.start]: '' });
       return;
     case 'centerTop':
       Object.assign(style, { top: '13%', left: '50%', transform: 'translateX(-50%)' });
@@ -171,6 +198,10 @@ export class HUDSystem {
   private notificationEl:   HTMLDivElement | null = null;
   private archetypeBadgeEl: HTMLDivElement | null = null;
   private editorEntityCountEl: HTMLDivElement | null = null;
+  /** The "Health" caption above the bar — text, so it follows the language. */
+  private healthLabelEl:    HTMLDivElement | null = null;
+  /** The "Editor Mode" heading inside the editor badge. */
+  private editorBadgeHeadingEl: HTMLDivElement | null = null;
 
   // Mode-specific layers
   private playLayerEl:       HTMLDivElement | null = null;  // round timer + kills (top-centre)
@@ -184,6 +215,18 @@ export class HUDSystem {
 
   private readonly runtimePanelDefinitions = new Map<string, HUDRuntimePanelDefinition>();
   private readonly runtimePanelElements = new Map<string, HTMLDivElement>();
+
+  /**
+   * How the HUD's panels are pinned to the corners.
+   *
+   * Re-applied when the language changes, because a right-to-left language
+   * MIRRORS the corners: the panels are positioned from the document's
+   * direction, and the direction is part of the language. Without this the
+   * Arabic HUD would keep the health panel on the left while its text ran
+   * from the right — a layout that reads as a mistake even though every
+   * string is correct.
+   */
+  private readonly anchorAppliers: Array<() => void> = [];
 
   private visible:           boolean = false;
   private mounted:           boolean = false;
@@ -226,6 +269,15 @@ export class HUDSystem {
 
   // Unsubscribe handles
   private unsubs: Array<() => void> = [];
+  /**
+   * The language-change subscription.
+   *
+   * Held on the instance and released in `unmount()`: a HUD that is mounted
+   * and unmounted a hundred times (the editor's play cycle) would otherwise
+   * leave a hundred listeners on the localisation module, each one holding a
+   * DOM tree that is no longer in the document.
+   */
+  private localeUnsubscribe: (() => void) | null = null;
 
   constructor(config: HUDConfig = {}) {
     this.health       = config.health       ?? null;
@@ -308,6 +360,11 @@ export class HUDSystem {
     this._buildDOM();
     this._attachStateSubscriptions();
     this.mounted = true;
+    // The HUD is built in the active language, and a language change has to
+    // RE-BUILD the text — a caption that said "Health" in every language was
+    // never localised at all. The subscription is what makes the switch real
+    // rather than a table nobody reads.
+    this.localeUnsubscribe = onLocaleChange(() => this._applyLocaleStrings());
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.onViewportResize);
       this.unsubs.push(() => {
@@ -324,6 +381,13 @@ export class HUDSystem {
     if (!this.mounted || !this.root) return;
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
+    // Released here, not in `_resetStateSubscriptions`: the language
+    // subscription belongs to the MOUNT, not to the state channels, and a
+    // subscription that outlives the DOM keeps a detached tree alive.
+    if (this.localeUnsubscribe) {
+      this.localeUnsubscribe();
+      this.localeUnsubscribe = null;
+    }
     document.body.removeChild(this.root);
     this.root = null;
     this.runtimePanelHostEl = null;
@@ -565,16 +629,16 @@ export class HUDSystem {
     this.unsubs.push(
       gameBus.on('itemPickedFeedback', ({ ok, itemId, quantity, reason }) => {
         if (ok) {
-          const label = itemId.length > 0 ? itemId.replace(/_/g, ' ') : 'item';
+          const label = itemId.length > 0 ? itemId.replace(/_/g, ' ') : t('hud.itemFallback');
           this.showNotification(
-            quantity > 1 ? `+${quantity} ${label}` : `+1 ${label}`,
+            t('hud.pickupGain', { count: quantity > 1 ? quantity : 1, item: label }),
             1.5,
           );
           return;
         }
         // Longer than a pickup message, because a refusal is the case where the
         // player is looking for an explanation.
-        this.showNotification(reason ?? 'Pickup refused.', 3);
+        this.showNotification(reason ?? t('hud.pickupRefused'), 3);
       }),
     );
   }
@@ -627,7 +691,7 @@ export class HUDSystem {
     // guaranteed markup-free.
     this.debugEl.textContent = '';
     const fps = this._el('div', { color: this.theme.accent });
-    fps.textContent = `FPS ${this.fps}`;
+    fps.textContent = t('hud.fps', { fps: this.fps });
     this.debugEl.appendChild(fps);
     for (const [key, value] of Object.entries(info)) {
       const line = this._el('div', { color: this.theme.text });
@@ -660,8 +724,22 @@ export class HUDSystem {
 
   // ─── DOM building ──────────────────────────────────────────────────────────
 
+  /**
+   * Pin a panel to a corner, and remember how.
+   *
+   * The second half is the point: a language change can mirror the corners,
+   * and a panel that was pinned once and never re-pinned would stay on the
+   * wrong side for the rest of the session.
+   */
+  private _anchorPanel(el: HTMLElement, anchor: PanelAnchor): void {
+    anchorPanel(el, anchor, this.hudScale);
+    this.anchorAppliers.push(() => anchorPanel(el, anchor, this.hudScale));
+  }
   private _buildDOM(): void {
-    const t = this.theme;
+    const theme = this.theme;
+    // The anchor list is rebuilt with the DOM: a stale closure would keep
+    // positioning an element that is no longer in the document.
+    this.anchorAppliers.length = 0;
 
     // Root container
     this.root = this._el('div', {
@@ -671,7 +749,7 @@ export class HUDSystem {
     });
 
     this.atmosphereEl = this._el('div', {
-      position: 'absolute', inset: '0', background: t.atmosphere,
+      position: 'absolute', inset: '0', background: theme.atmosphere,
       opacity: '1', mixBlendMode: 'screen',
     });
     this.root.appendChild(this.atmosphereEl);
@@ -679,7 +757,7 @@ export class HUDSystem {
     // ── Damage flash vignette
     this.damageFlashEl = this._el('div', {
       position: 'absolute', inset: '0',
-      background: `radial-gradient(ellipse at center, transparent 40%, ${t.damageFlash} 100%)`,
+      background: `radial-gradient(ellipse at center, transparent 40%, ${theme.damageFlash} 100%)`,
       opacity: '0', display: 'none', transition: 'opacity 0.08s',
     });
     this.root.appendChild(this.damageFlashEl);
@@ -702,8 +780,8 @@ export class HUDSystem {
     const tick = (partial: Partial<CSSStyleDeclaration>): void => {
       const el = this._el('div', {
         position: 'absolute',
-        background: t.crosshair,
-        boxShadow: `0 0 3px ${t.shadow}`,
+        background: theme.crosshair,
+        boxShadow: `0 0 3px ${theme.shadow}`,
         ...partial,
       });
       this.crosshairEl?.appendChild(el);
@@ -719,7 +797,7 @@ export class HUDSystem {
     this.crosshairEl.appendChild(this._el('div', {
       position: 'absolute', top: '50%', left: '50%',
       width: '2px', height: '2px',
-      background: t.crosshair,
+      background: theme.crosshair,
       opacity: '0.65',
       transform: 'translate(-50%, -50%)',
     }));
@@ -730,18 +808,17 @@ export class HUDSystem {
     const healthArea = this._el('div', {
       position: 'absolute',
       padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
-      background: t.panel,
-      border: `1px solid ${t.border}`,
+      background: theme.panel,
+      border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.none,
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '168px',
-    });
-    anchorPanel(healthArea, 'bottomLeft', this.hudScale);
+    });    this._anchorPanel(healthArea, 'bottomLeft');
     this.healthAreaEl = healthArea;
     healthArea.dataset['hud'] = 'health';
 
     this.archetypeBadgeEl = this._el('div', {
-      color: t.accent,
+      color: theme.accent,
       fontSize: '9px',
       letterSpacing: '2px',
       lineHeight: '1.4',
@@ -762,12 +839,19 @@ export class HUDSystem {
       marginBottom: OGUI_SPACE.xs,
     });
 
-    const hpLabel = this._el('div', labelStyle(t.accent));
-    hpLabel.textContent = 'Health';
+    const hpLabel = this._el('div', labelStyle(theme.accent));
+    hpLabel.textContent = t('hud.health');
     hpHeader.appendChild(hpLabel);
+    // `id` follows the other `_hud_*` anchors: the caption is the one piece of
+    // the HUD a language test can point at from outside.
+    hpLabel.id = '_hud_health_label';
+    // Kept so a language change can re-label the bar: the label is TEXT, and
+    // a bar that says "Health" in every language is a bar that was never
+    // localised at all.
+    this.healthLabelEl = hpLabel;
 
     this.healthText = this._el('div', {
-      color: t.text, fontSize: '15px', fontWeight: 'bold',
+      color: theme.text, fontSize: '15px', fontWeight: 'bold',
       lineHeight: '1', letterSpacing: '0.5px',
       fontVariantNumeric: 'tabular-nums',
     });
@@ -776,22 +860,22 @@ export class HUDSystem {
     healthArea.appendChild(hpHeader);
 
     this.healthBar = this._el('div', {
-      width: '148px', height: '6px', background: t.background,
-      border: `1px solid ${t.border}`, position: 'relative',
+      width: '148px', height: '6px', background: theme.background,
+      border: `1px solid ${theme.border}`, position: 'relative',
       borderRadius: OGUI_RADIUS.sm,
       overflow: 'hidden',
     });
     this.healthFill = this._el('div', {
       position: 'absolute', top: '0', left: '0',
       height: '100%', width: '100%',
-      background: t.healthFull, transition: `width ${OGUI_MOTION.fast} linear, background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
+      background: theme.healthFull, transition: `width ${OGUI_MOTION.fast} linear, background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
     this.healthBar.appendChild(this.healthFill);
     healthArea.appendChild(this.healthBar);
 
     this.shieldBar = this._el('div', {
-      width: '148px', height: '3px', background: t.background,
-      border: `1px solid ${t.border}`, position: 'relative',
+      width: '148px', height: '3px', background: theme.background,
+      border: `1px solid ${theme.border}`, position: 'relative',
       marginTop: OGUI_SPACE.xxs,
       borderRadius: OGUI_RADIUS.sm,
       overflow: 'hidden',
@@ -813,18 +897,17 @@ export class HUDSystem {
       position: 'absolute',
       textAlign: 'right',
       padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
-      background: t.panel,
-      border: `1px solid ${t.border}`,
+      background: theme.panel,
+      border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.none,
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '132px',
-    });
-    anchorPanel(ammoArea, 'bottomRight', this.hudScale);
+    });    this._anchorPanel(ammoArea, 'bottomRight');
     this.ammoAreaEl = ammoArea;
     ammoArea.dataset['hud'] = 'ammo';
 
     this.weaponNameEl = this._el('div', {
-      color: t.accent, fontSize: '9px', letterSpacing: '2px',
+      color: theme.accent, fontSize: '9px', letterSpacing: '2px',
       lineHeight: '1', marginBottom: OGUI_SPACE.xs,
       textTransform: 'uppercase',
     });
@@ -837,7 +920,7 @@ export class HUDSystem {
     // was as quiet as the number you cannot. Split: magazine large, reserve
     // small and dim, with the separator left as whitespace.
     this.ammoEl = this._el('div', {
-      color: t.text, fontSize: '20px', fontWeight: 'bold',
+      color: theme.text, fontSize: '20px', fontWeight: 'bold',
       lineHeight: '1', letterSpacing: '1px',
       fontVariantNumeric: 'tabular-nums',
     });
@@ -845,7 +928,7 @@ export class HUDSystem {
     ammoArea.appendChild(this.ammoEl);
 
     this.ammoReserveEl = this._el('div', {
-      color: t.text, fontSize: '10px', letterSpacing: '0.5px',
+      color: theme.text, fontSize: '10px', letterSpacing: '0.5px',
       lineHeight: '1', marginTop: '3px',
       fontVariantNumeric: 'tabular-nums',
       opacity: '0.6',
@@ -854,11 +937,11 @@ export class HUDSystem {
     ammoArea.appendChild(this.ammoReserveEl);
 
     this.reloadingEl = this._el('div', {
-      color: t.healthLow, fontSize: '9px', letterSpacing: '3px',
+      color: theme.healthLow, fontSize: '9px', letterSpacing: '3px',
       marginTop: OGUI_SPACE.xs, display: 'none',
       textTransform: 'uppercase',
     });
-    this.reloadingEl.textContent = 'Reloading';
+    this.reloadingEl.textContent = t('hud.reloading');
     ammoArea.appendChild(this.reloadingEl);
 
     // ── Mana bar (bottom-right, under ammo; only visible when a skill tome is active)
@@ -867,7 +950,7 @@ export class HUDSystem {
       lineHeight: '1', marginTop: '4px', textTransform: 'uppercase',
       display: 'none',
     });
-    this.manaLabelEl.textContent = 'Mana';
+    this.manaLabelEl.textContent = t('hud.mana');
     ammoArea.appendChild(this.manaLabelEl);
 
     this.manaEl = this._el('div', {
@@ -880,16 +963,16 @@ export class HUDSystem {
 
     // ── Satchel fill bar (bottom-right, under mana; shows backpack fill level)
     this.satchelLabelEl = this._el('div', {
-      color: t.text, fontSize: '8px', letterSpacing: '1px',
+      color: theme.text, fontSize: '8px', letterSpacing: '1px',
       lineHeight: '1', marginTop: '4px', textTransform: 'uppercase',
       display: 'none',
     });
     this.satchelLabelEl.id = '_hud_satchel_label';
-    this.satchelLabelEl.textContent = 'Satchel';
+    this.satchelLabelEl.textContent = t('hud.satchel');
     ammoArea.appendChild(this.satchelLabelEl);
 
     this.satchelBarEl = this._el('div', {
-      background: 'rgba(120,150,200,0.15)', border: `1px solid ${t.border}`,
+      background: 'rgba(120,150,200,0.15)', border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.sm, height: '6px', width: '60px',
       marginTop: '2px', overflow: 'hidden', display: 'none',
     });
@@ -897,14 +980,14 @@ export class HUDSystem {
     ammoArea.appendChild(this.satchelBarEl);
 
     this.satchelFillEl = this._el('div', {
-      background: t.accent, height: '100%', width: '0%',
+      background: theme.accent, height: '100%', width: '0%',
       transition: 'width 0.2s',
     });
     this.satchelFillEl.id = '_hud_satchel_fill';
     this.satchelBarEl.appendChild(this.satchelFillEl);
 
     this.satchelTextEl = this._el('div', {
-      color: t.text, fontSize: '9px', letterSpacing: '0.5px',
+      color: theme.text, fontSize: '9px', letterSpacing: '0.5px',
       lineHeight: '1', marginTop: '2px', fontVariantNumeric: 'tabular-nums',
       display: 'none',
     });
@@ -917,9 +1000,9 @@ export class HUDSystem {
     // ── Top-left: debug
     this.debugEl = this._el('div', {
       position: 'absolute',
-      color: t.text, fontSize: '10px', lineHeight: '1.5',
-      background: t.panel, padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
-      border: `1px solid ${t.border}`,
+      color: theme.text, fontSize: '10px', lineHeight: '1.5',
+      background: theme.panel, padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
+      border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.none,
       fontFamily: OGUI.font,
       fontVariantNumeric: 'tabular-nums',
@@ -928,11 +1011,21 @@ export class HUDSystem {
     });
     // Sits BELOW the editor badge rather than on top of it: both are
     // top-left, and the badge is the one that must never be covered.
-    Object.assign(this.debugEl.style, {
-      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
-      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
-    });
-    this.debugEl.textContent = 'FPS: --';
+    //
+    // The side is the INLINE side, so it mirrors with the language: the
+    // debug panel belongs on the side the text starts on.
+    const debugEl = this.debugEl;
+    const applyDebugAnchor = (): void => {
+      const sides = inlineSides();
+      Object.assign(debugEl.style, {
+        top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+        [sides.start]: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+        [sides.end]: '',
+      });
+    };
+    this.anchorAppliers.push(applyDebugAnchor);
+    applyDebugAnchor();
+    this.debugEl.textContent = t('hud.fps', { fps: '--' });
     this.root.appendChild(this.debugEl);
 
     // ── Top-right: player list
@@ -955,14 +1048,13 @@ export class HUDSystem {
       // 2 border = 164px and quietly eat the gap.
       maxWidth: '150px',
       boxSizing: 'border-box',
-      background: t.panel,
+      background: theme.panel,
       padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
-      border: `1px solid ${t.border}`,
+      border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.none,
       fontFamily: OGUI.font,
       boxShadow: PANEL_BOX_SHADOW,
-    });
-    anchorPanel(this.playerListEl, 'topRight', this.hudScale);
+    });    this._anchorPanel(this.playerListEl, 'topRight');
     // Named like the other `_hud_*` anchors so the corner budget can be asserted
     // from outside — `test/client/engine/ui/HUDCornerBudget.test.ts` reads this
     // element and the ADMIN button together, because a budget only held by two
@@ -984,10 +1076,17 @@ export class HUDSystem {
       pointerEvents: 'none',
     });
     // Below the player list, which is what occupies the top-right corner.
-    Object.assign(this.runtimePanelHostEl.style, {
-      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
-      right: scaleCssText(HUD_GUTTER, this.hudScale) as string,
-    });
+    const runtimePanelHostEl = this.runtimePanelHostEl;
+    const applyRuntimePanelAnchor = (): void => {
+      const sides = inlineSides();
+      Object.assign(runtimePanelHostEl.style, {
+        top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+        [sides.end]: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+        [sides.start]: '',
+      });
+    };
+    this.anchorAppliers.push(applyRuntimePanelAnchor);
+    applyRuntimePanelAnchor();
     this.root.appendChild(this.runtimePanelHostEl);
 
     // ── Centre-top: notification
@@ -998,20 +1097,19 @@ export class HUDSystem {
     // so an appearing message registers as an event.
     this.notificationEl = this._el('div', {
       position: 'absolute',
-      color: t.notification, fontSize: '12px', fontWeight: 'bold',
+      color: theme.notification, fontSize: '12px', fontWeight: 'bold',
       letterSpacing: '2px',
       textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
       opacity: '0', transition: `opacity ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
       textAlign: 'center', fontFamily: OGUI.font,
       padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
-      background: t.panel,
-      border: `1px solid ${t.border}`,
+      background: theme.panel,
+      border: `1px solid ${theme.border}`,
       borderRadius: OGUI_RADIUS.none,
       boxShadow: PANEL_BOX_SHADOW,
       pointerEvents: 'none',
       maxWidth: 'min(520px, 60vw)',
-    });
-    anchorPanel(this.notificationEl, 'centerTop', this.hudScale);
+    });    this._anchorPanel(this.notificationEl, 'centerTop');
     this.root.appendChild(this.notificationEl);
 
     // ── Play layer: round timer + kills (top-centre)
@@ -1019,10 +1117,9 @@ export class HUDSystem {
       position: 'absolute',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       gap: '2px', pointerEvents: 'none',
-    });
-    anchorPanel(this.playLayerEl, 'topCenter', this.hudScale);
+    });    this._anchorPanel(this.playLayerEl, 'topCenter');
     const timerEl = this._el('div', {
-      color: t.text, fontSize: '16px', fontWeight: 'bold',
+      color: theme.text, fontSize: '16px', fontWeight: 'bold',
       letterSpacing: '4px',
       textShadow: `0 1px 3px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
@@ -1033,7 +1130,7 @@ export class HUDSystem {
     this.playLayerEl.appendChild(timerEl);
 
     const roundInfoEl = this._el('div', {
-      color: t.accent, fontSize: '11px', fontWeight: 'bold',
+      color: theme.accent, fontSize: '11px', fontWeight: 'bold',
       letterSpacing: '2px', textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
     });
@@ -1042,7 +1139,7 @@ export class HUDSystem {
     this.playLayerEl.appendChild(roundInfoEl);
 
     const enemyInfoEl = this._el('div', {
-      color: t.text, fontSize: '10px', letterSpacing: '2px',
+      color: theme.text, fontSize: '10px', letterSpacing: '2px',
       textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
     });
@@ -1055,22 +1152,24 @@ export class HUDSystem {
     // ── Editor badge: top-left mode indicator
     this.editorBadgeEl = this._el('div', {
       position: 'absolute',
-      background: t.panel, border: `1px solid ${t.border}`,
-      color: t.accent, fontSize: '10px', letterSpacing: '2px',
+      background: theme.panel, border: `1px solid ${theme.border}`,
+      color: theme.accent, fontSize: '10px', letterSpacing: '2px',
       padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
       fontFamily: OGUI.font,
       textTransform: 'uppercase',
       display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
-    });
-    anchorPanel(this.editorBadgeEl, 'topLeft', this.hudScale);
+    });    this._anchorPanel(this.editorBadgeEl, 'topLeft');
 
     const badgeHeading = this._el('div', { letterSpacing: '2px' });
-    badgeHeading.textContent = 'Editor Mode';
+    badgeHeading.textContent = t('hud.editorMode');
     this.editorBadgeEl.appendChild(badgeHeading);
+    // Kept for the language change: the badge's heading is text, and it is
+    // rebuilt nowhere else.
+    this.editorBadgeHeadingEl = badgeHeading;
 
     this.editorEntityCountEl = this._el('div', {
-      color: t.text, fontSize: '10px', letterSpacing: '1px',
+      color: theme.text, fontSize: '10px', letterSpacing: '1px',
     });
     // `id` is kept: `_updateEditorBadge` looks the count up by it, and an
     // external debug hook may too.
@@ -1082,15 +1181,14 @@ export class HUDSystem {
     // ── Spectator banner: centre-top below notification
     this.spectatorBannerEl = this._el('div', {
       position: 'absolute',
-      background: t.panel, border: `1px solid ${t.border}`,
-      color: t.text, fontSize: '11px', letterSpacing: '2px',
+      background: theme.panel, border: `1px solid ${theme.border}`,
+      color: theme.text, fontSize: '11px', letterSpacing: '2px',
       padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.lg}`,
       textAlign: 'center',
       textTransform: 'uppercase',
       fontFamily: OGUI.font, display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
-    });
-    anchorPanel(this.spectatorBannerEl, 'centerTop', this.hudScale);
+    });    this._anchorPanel(this.spectatorBannerEl, 'centerTop');
     this.root.appendChild(this.spectatorBannerEl);
 
     // ── Team bar: coloured accent line above health bar
@@ -1101,10 +1199,17 @@ export class HUDSystem {
       transition: `background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
     // Directly above the health panel, matching its width and its left gutter.
-    Object.assign(this.teamBarEl.style, {
-      bottom: scaleCssText('86px', this.hudScale) as string,
-      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
-    });
+    const teamBarEl = this.teamBarEl;
+    const applyTeamBarAnchor = (): void => {
+      const sides = inlineSides();
+      Object.assign(teamBarEl.style, {
+        bottom: scaleCssText('86px', this.hudScale) as string,
+        [sides.start]: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+        [sides.end]: '',
+      });
+    };
+    this.anchorAppliers.push(applyTeamBarAnchor);
+    applyTeamBarAnchor();
     this.root.appendChild(this.teamBarEl);
 
     // ── Centre-bottom: XP bar (current/max for the level, HUD-003)
@@ -1121,7 +1226,7 @@ export class HUDSystem {
     this.xpText.textContent = '';
     this.xpBar.appendChild(this.xpText);
     const xpTrack = this._el('div', {
-      width: '200px', height: '4px', background: t.background,
+      width: '200px', height: '4px', background: theme.background,
       border: `1px solid ${OGUI.borderDim}`, borderRadius: OGUI_RADIUS.sm,
       overflow: 'hidden', position: 'relative',
     });
@@ -1234,7 +1339,9 @@ export class HUDSystem {
       // Magazin and reserve on separate lines — see `_buildDOM`.
       this.ammoEl.textContent = String(current);
       if (this.ammoReserveEl) {
-        this.ammoReserveEl.textContent = reserve === -1 ? '∞ reserve' : `of ${reserve} reserve`;
+        this.ammoReserveEl.textContent = reserve === -1
+          ? t('hud.reserveInfinite')
+          : t('hud.reserve', { count: reserve });
       }
     }
 
@@ -1317,7 +1424,7 @@ export class HUDSystem {
     // just pushed.
     this.debugEl.textContent = '';
     const fps = this._el('div', { color: this.theme.accent });
-    fps.textContent = `FPS ${this.fps}`;
+    fps.textContent = t('hud.fps', { fps: this.fps });
     this.debugEl.appendChild(fps);
   }
 
@@ -1375,8 +1482,8 @@ export class HUDSystem {
     const frac = atCap ? 1 : Math.min(1, cur / max);
     this.xpFill.style.width = `${frac * 100}%`;
     this.xpText.textContent = atCap
-      ? `LV ${level} · MAX`
-      : `LV ${level} · ${Math.round(cur)} / ${Math.round(max)} XP`;
+      ? t('hud.levelMax', { level })
+      : t('hud.levelXp', { level, cur: Math.round(cur), max: Math.round(max) });
   }
 
   private _applyMode(): void {
@@ -1447,9 +1554,11 @@ export class HUDSystem {
     }
     if (roundInfoEl) {
       if (this.isHordeModeActive) {
-        roundInfoEl.textContent = this.roundNumber > 0 ? `WAVE ${this.roundNumber}` : 'HORDE';
+        roundInfoEl.textContent = this.roundNumber > 0
+          ? t('hud.wave', { wave: this.roundNumber })
+          : t('hud.horde');
       } else if (this.roundNumber > 0) {
-        roundInfoEl.textContent = `ROUND ${this.roundNumber}`;
+        roundInfoEl.textContent = t('hud.round', { round: this.roundNumber });
       } else {
         roundInfoEl.textContent = '';
       }
@@ -1457,14 +1566,17 @@ export class HUDSystem {
     if (enemyInfoEl) {
       if (this.enemiesRemaining !== null) {
         enemyInfoEl.textContent = this.kills > 0
-          ? `${this.kills} KILLS  ·  ${this.enemiesRemaining} LEFT`
-          : `${this.enemiesRemaining} ENEMIES REMAINING`;
+          ? t('hud.killsLeft', { kills: this.kills, left: this.enemiesRemaining })
+          : t('hud.enemiesRemaining', { count: this.enemiesRemaining });
       } else if (this.waveStatusText) {
+        // A different sentence from the branch above: that one counts what is
+        // LEFT, this one names the wave's state. One key for both would put
+        // the English "LEFT" after "Wave active".
         enemyInfoEl.textContent = this.kills > 0
-          ? `${this.kills} KILLS  ·  ${this.waveStatusText}`
+          ? t('hud.killsStatus', { kills: this.kills, status: this.waveStatusText })
           : this.waveStatusText;
       } else if (this.killLimit > 0) {
-        enemyInfoEl.textContent = `${this.kills} / ${this.killLimit} kills`;
+        enemyInfoEl.textContent = t('hud.killsLimit', { kills: this.kills, limit: this.killLimit });
       } else {
         enemyInfoEl.textContent = '';
       }
@@ -1488,30 +1600,34 @@ export class HUDSystem {
     if (typeof payload.status === 'string') {
       switch (payload.status) {
         case 'waiting_to_start':
-          this.waveStatusText = 'Press Z to start Horde';
+          this.waveStatusText = t('hud.horde.start');
           break;
         case 'waiting':
-          this.waveStatusText = 'Preparing next wave';
+          this.waveStatusText = t('hud.horde.preparing');
           break;
         case 'active':
-          this.waveStatusText = 'Wave active';
+          this.waveStatusText = t('hud.horde.active');
           break;
         case 'stopped':
-          this.waveStatusText = 'Horde ended';
+          this.waveStatusText = t('hud.horde.ended');
           this.isHordeModeActive = false;
           break;
         case 'victory':
-          this.waveStatusText = 'Victory! All waves cleared!';
+          this.waveStatusText = t('hud.horde.victory');
           break;
         case 'initiated':
-          this.waveStatusText = 'Horde launched';
+          this.waveStatusText = t('hud.horde.launched');
           break;
         default:
+          // The raw status, on purpose. An unknown status is still VISIBLE:
+          // the machine value reaches the player instead of being replaced by
+          // a generic sentence that would hide the fact that the server sent
+          // something this build does not know.
           this.waveStatusText = payload.status;
       }
     }
     if (typeof payload.nextWaveIn === 'number') {
-      this.waveStatusText = `Next wave in ${Math.ceil(payload.nextWaveIn)}s`;
+      this.waveStatusText = t('hud.horde.nextWave', { seconds: Math.ceil(payload.nextWaveIn) });
     }
     // When a wave is actively in progress and enemies are known, clear the
     // generic wave status text so the enemy count line takes priority.
@@ -1525,7 +1641,7 @@ export class HUDSystem {
     // Prefers the direct element reference and falls back to the id lookup,
     // because the id is part of what this HUD exposes to debug tooling.
     const countEl = this.editorEntityCountEl ?? document.getElementById('_hud_entcount');
-    if (countEl) countEl.textContent = `${this.entityCount} entities`;
+    if (countEl) countEl.textContent = t('hud.entities', { count: this.entityCount });
   }
 
   private _updateSpectatorBanner(): void {
@@ -1541,14 +1657,14 @@ export class HUDSystem {
 
     const heading = this._el('div', { letterSpacing: '2px' });
     heading.textContent = this.spectatingName
-      ? `Spectating ${this.spectatingName}`
-      : 'Spectator Mode';
+      ? t('hud.spectating', { name: this.spectatingName })
+      : t('hud.spectatorMode');
     this.spectatorBannerEl.appendChild(heading);
 
     const sub = this._el('div', {
       fontSize: '10px', color: this.theme.text, letterSpacing: '1px',
     });
-    sub.textContent = 'Free camera';
+    sub.textContent = t('hud.freeCamera');
     this.spectatorBannerEl.appendChild(sub);
   }
 
@@ -1587,22 +1703,58 @@ export class HUDSystem {
     }
   }
 
+  /**
+   * Re-label the HUD in the active language.
+   *
+   * Called when the language changes, and from nothing else — the DOM is
+   * BUILT in the active language, so a HUD that was built in English and
+   * never re-labelled is a HUD that says "Health" to an Arabic player.
+   *
+   * Everything with a WORD in it is re-derived. The numbers are not: a
+   * magazine count is a number in every language.
+   */
+  private _applyLocaleStrings(): void {
+    if (this.healthLabelEl) this.healthLabelEl.textContent = t('hud.health');
+    if (this.reloadingEl) this.reloadingEl.textContent = t('hud.reloading');
+    if (this.manaLabelEl) this.manaLabelEl.textContent = t('hud.mana');
+    if (this.satchelLabelEl) this.satchelLabelEl.textContent = t('hud.satchel');
+    if (this.editorBadgeHeadingEl) this.editorBadgeHeadingEl.textContent = t('hud.editorMode');
+
+    // The corners mirror with the language, so the anchors are re-applied —
+    // a panel that stayed on the left while the text ran from the right
+    // would read as a layout bug even though every string was correct.
+    for (const apply of this.anchorAppliers) apply();
+
+    // The dynamic lines are re-derived rather than re-read: they are built
+    // from live state, and the state has not changed — only the language
+    // has.
+    this._updateEditorBadge();
+    this._updateSpectatorBanner();
+    this._updatePlayLayer();
+    this._updateXP();
+    this._updateDebug();
+    this._updateAmmo();
+    for (const [panelId, panel] of this.runtimePanelDefinitions.entries()) {
+      this._renderRuntimePanel(panelId, panel);
+    }
+  }
+
   private _applyTheme(): void {
-    const t = this.theme;
+    const theme = this.theme;
 
     if (this.atmosphereEl) {
-      this.atmosphereEl.style.background = t.atmosphere;
+      this.atmosphereEl.style.background = theme.atmosphere;
     }
     if (this.damageFlashEl) {
-      this.damageFlashEl.style.background = `radial-gradient(ellipse at center, transparent 40%, ${t.damageFlash} 100%)`;
+      this.damageFlashEl.style.background = `radial-gradient(ellipse at center, transparent 40%, ${theme.damageFlash} 100%)`;
     }
     if (this.crosshairEl) {
       // The crosshair is four ticks plus a dot (see `_buildDOM`), so the theme
       // has to reach the children — restyling the container's own border, as it
       // did when the crosshair was a single element, changes nothing visible.
       for (const part of Array.from(this.crosshairEl.children)) {
-        (part as HTMLElement).style.background = t.crosshair;
-        (part as HTMLElement).style.boxShadow = `0 0 3px ${t.shadow}`;
+        (part as HTMLElement).style.background = theme.crosshair;
+        (part as HTMLElement).style.boxShadow = `0 0 3px ${theme.shadow}`;
       }
     }
 
@@ -1615,46 +1767,46 @@ export class HUDSystem {
       this.spectatorBannerEl,
     ].forEach((panel) => {
       if (!panel) return;
-      panel.style.background = t.panel;
-      panel.style.border = `1px solid ${t.border}`;
+      panel.style.background = theme.panel;
+      panel.style.border = `1px solid ${theme.border}`;
       panel.style.boxShadow = PANEL_BOX_SHADOW;
     });
 
     if (this.healthBar) {
-      this.healthBar.style.background = t.background;
-      this.healthBar.style.border = `1px solid ${t.border}`;
+      this.healthBar.style.background = theme.background;
+      this.healthBar.style.border = `1px solid ${theme.border}`;
     }
     if (this.shieldBar) {
-      this.shieldBar.style.background = t.background;
-      this.shieldBar.style.border = `1px solid ${t.border}`;
+      this.shieldBar.style.background = theme.background;
+      this.shieldBar.style.border = `1px solid ${theme.border}`;
     }
     if (this.weaponNameEl) {
-      this.weaponNameEl.style.color = t.accent;
+      this.weaponNameEl.style.color = theme.accent;
     }
     if (this.manaLabelEl) {
-      this.manaLabelEl.style.color = t.accent;
+      this.manaLabelEl.style.color = theme.accent;
     }
     if (this.manaEl) {
       this.manaEl.style.color = '#c084ff';
     }
     if (this.notificationEl) {
-      this.notificationEl.style.color = t.notification;
-      this.notificationEl.style.textShadow = `0 0 12px ${t.shadow}, 0 1px 2px #000`;
+      this.notificationEl.style.color = theme.notification;
+      this.notificationEl.style.textShadow = `0 0 12px ${theme.shadow}, 0 1px 2px #000`;
     }
     if (this.timerEl) {
-      this.timerEl.style.color = t.text;
-      this.timerEl.style.textShadow = `0 0 8px ${t.shadow}`;
+      this.timerEl.style.color = theme.text;
+      this.timerEl.style.textShadow = `0 0 8px ${theme.shadow}`;
     }
     if (this.roundInfoEl) {
-      this.roundInfoEl.style.color = t.accent;
-      this.roundInfoEl.style.textShadow = `0 0 6px ${t.shadow}`;
+      this.roundInfoEl.style.color = theme.accent;
+      this.roundInfoEl.style.textShadow = `0 0 6px ${theme.shadow}`;
     }
     if (this.enemyInfoEl) {
-      this.enemyInfoEl.style.color = t.text;
-      this.enemyInfoEl.style.textShadow = `0 0 6px ${t.shadow}`;
+      this.enemyInfoEl.style.color = theme.text;
+      this.enemyInfoEl.style.textShadow = `0 0 6px ${theme.shadow}`;
     }
     if (this.editorBadgeEl) {
-      this.editorBadgeEl.style.color = t.accent;
+      this.editorBadgeEl.style.color = theme.accent;
     }
 
     this._updateArchetypeBadge();
@@ -1883,7 +2035,7 @@ export class HUDSystem {
         button.type = 'button';
         button.disabled = control.disabled === true;
         const on = control.value === true;
-        button.textContent = on ? 'ON' : 'OFF';
+        button.textContent = on ? t('common.on') : t('common.off');
         button.setAttribute('aria-pressed', on ? 'true' : 'false');
         styleControl(button, '54px');
         // ON/OFF as colour, not as a text change: the word stays legible in
@@ -1938,7 +2090,7 @@ export class HUDSystem {
         const button = document.createElement('button');
         button.type = 'button';
         button.disabled = control.disabled === true;
-        button.textContent = 'RUN';
+        button.textContent = t('common.run');
         styleControl(button, '54px');
         Object.assign(button.style, { letterSpacing: '1px' });
         button.addEventListener('click', () => {
