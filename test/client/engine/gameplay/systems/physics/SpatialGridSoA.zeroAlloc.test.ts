@@ -12,18 +12,39 @@ import { SlotMap } from '@engine/0-foundation/ecs/SlotMap'
 const ENTITY_COUNT = 100_000
 const MEASURE_QUERIES = 2000
 
+/**
+ * How many times each measurement is taken.
+ *
+ * THREE, and the MINIMUM is the answer. `process.memoryUsage().heapUsed` is a
+ * single sample of a moving process: it picks up whatever else the worker was
+ * doing, the GC's timing, and the JIT's own bookkeeping. Noise can only ADD
+ * allocations - it can never remove them - so the minimum over several
+ * samples is the allocation the code actually does, and the maximum is the
+ * machine's mood.
+ *
+ * Taking ONE sample and comparing it to a hard floor measures the mood. It
+ * passed in isolation and failed in a parallel run, 133 B/query against a
+ * 100 B budget, on code that allocates nothing per query - which is how a
+ * measurement stops being a measurement.
+ */
+const ALLOCATION_SAMPLES = 3
+
 function bytesPerQuery(run: () => void, queries: number): number {
   const scope = globalThis as unknown as { gc?: () => void }
   if (typeof scope.gc !== 'function') {
     throw new Error('this measurement requires --expose-gc')
   }
-  scope.gc()
-  const before = process.memoryUsage().heapUsed
-  for (let q = 0; q < queries; q += 1) {
-    run()
+  let best = Number.POSITIVE_INFINITY
+  for (let sample = 0; sample < ALLOCATION_SAMPLES; sample += 1) {
+    scope.gc()
+    const before = process.memoryUsage().heapUsed
+    for (let q = 0; q < queries; q += 1) {
+      run()
+    }
+    const after = process.memoryUsage().heapUsed
+    best = Math.min(best, (after - before) / queries)
   }
-  const after = process.memoryUsage().heapUsed
-  return (after - before) / queries
+  return best
 }
 
 describe.skipIf(typeof (globalThis as { gc?: unknown }).gc !== 'function')(

@@ -15,7 +15,7 @@ client/src/**/*.d.ts
 !client/src/**/webpack.config.js
 client/.typescript_cache
 
-coverage/*
+/coverage/*
 .webpack_cache/*
 client/.webpack_cache/
 # OS/editor noise
@@ -29,7 +29,14 @@ build/
 .cache/
 
 # Test and coverage output
-coverage/
+#
+# ANCHORED to the repository root on purpose. An unanchored `coverage/`
+# matches a directory named `coverage` at ANY depth - and `test/coverage/`
+# is not output: it holds 29 real test files (the import smoke suite and the
+# coverage-suite coverage). They were never tracked, so CI ran 641 files while
+# a local run ran 670, and the coverage floors were measured against a tree
+# CI never sees.
+/coverage/
 vitest-report.log
 
 # Scratch / audit artifacts (solo-dev noise)
