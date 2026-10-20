@@ -171,6 +171,7 @@ import { serverMetrics } from '../../server/src/system/RuntimeMetricsStore';
 // and its routes — exist before the first assertion. Importing it lazily
 // inside a test would mean the first case ran against an app that had not
 // been built yet.
+import { startServerInstrumentation } from '../../server/src/index';
 import '../../server/src/index';
 
 interface MockApp {
@@ -286,5 +287,44 @@ describe('a started session is WIRED into the metrics, not merely constructed', 
     // The timer MATCHED the session's tick method.
     expect(metrics!.tickInstrumented).toBe(true);
     expect(metrics!.tickInstrumentationReason).toContain('tick timing installed');
+  });
+});
+
+describe('the collector is TICKED, not merely constructed', () => {
+  it('runs on its own timer once it is started', async () => {
+    serverMetrics.reset();
+    const handle = startServerInstrumentation();
+    try {
+      // The collection interval is one second; wait long enough for at least
+      // one tick of it. A collector that was BUILT and never TICKED would
+      // leave the count at zero, and the difference between "the server has
+      // no metrics" and "the metrics have not been collected yet" is exactly
+      // what this count is for.
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+      expect(serverMetrics.getCollectionCount()).toBeGreaterThan(0);
+      // And the event-loop sampler, started by the same call, is feeding it.
+      expect(serverMetrics.getEventLoopLag().count).toBeGreaterThan(0);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  it('collects synchronously when asked, and reports the collection', () => {
+    serverMetrics.reset();
+    const handle = startServerInstrumentation();
+    try {
+      handle.collect();
+      expect(serverMetrics.getCollectionCount()).toBe(1);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  it('puts the console back when it is stopped', () => {
+    const before = console.log;
+    const handle = startServerInstrumentation();
+    expect(console.log, 'the governor was never installed').not.toBe(before);
+    handle.stop();
+    expect(console.log).toBe(before);
   });
 });

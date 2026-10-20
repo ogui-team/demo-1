@@ -642,6 +642,7 @@ function processAdmissionAllowed(): boolean {
  */
 function collectServerMetrics(): void {
   const now = Date.now();
+  serverMetrics.recordCollection(now);
 
   // The log governor's pending suppressions are REPORTED here, once a
   // second. A flood that stops would otherwise never be reported at all: the
@@ -775,6 +776,7 @@ function renderMetrics(): string {
     shedCount: bandwidthController.getShedCount(),
     admissionRefusalCount: bandwidthController.getAdmissionRefusalCount(),
     logSuppressedCount: logGovernor?.stats().suppressed ?? 0,
+    collectionCount: serverMetrics.getCollectionCount(),
     diagnostics: collectDiagnosticPublishers(),
   });
 }
@@ -782,22 +784,60 @@ function renderMetrics(): string {
 /** The collector's interval handle. Started with the server. */
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 
-function startServerInstrumentation(): void {
-  if (metricsTimer) return;
-  logGovernor = installLogVolumeGovernor();
-  startEventLoopSampler();
-  metricsTimer = setInterval(() => {
-    try {
-      collectServerMetrics();
-    } catch (error) {
-      // The collector must never take the server down: it runs on a timer
-      // that the rest of the process depends on staying alive.
-      logServerEvent('error', 'metrics.collect_failed', {
-        error: (error as Error).message,
-      });
-    }
-  }, METRICS_COLLECT_INTERVAL_MS);
-  metricsTimer.unref?.();
+/** The running instrumentation, so it can be stopped on shutdown. */
+let instrumentation: ServerInstrumentationHandle | null = null;
+
+/**
+ * A handle on the instrumentation, so it can be STOPPED.
+ *
+ * "Constructed" is not "wired", and "wired" is not "ticked" — and a thing
+ * that cannot be stopped is a thing that cannot be tested. The handle is
+ * what lets a test start the collector, watch it tick, and take it down
+ * again without leaving a timer behind.
+ */
+export interface ServerInstrumentationHandle {
+  /** Run one collection, synchronously. */
+  collect(): void;
+  /** Stop the timers and put the console back. Safe to call more than once. */
+  stop(): void;
+}
+
+export function startServerInstrumentation(): ServerInstrumentationHandle {
+  if (!metricsTimer) {
+    logGovernor = installLogVolumeGovernor();
+    startEventLoopSampler();
+    metricsTimer = setInterval(() => {
+      try {
+        collectServerMetrics();
+      } catch (error) {
+        // The collector must never take the server down: it runs on a timer
+        // that the rest of the process depends on staying alive.
+        logServerEvent('error', 'metrics.collect_failed', {
+          error: (error as Error).message,
+        });
+      }
+    }, METRICS_COLLECT_INTERVAL_MS);
+    metricsTimer.unref?.();
+  }
+
+  let stopped = false;
+  return {
+    collect: () => collectServerMetrics(),
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      if (metricsTimer) {
+        clearInterval(metricsTimer);
+        metricsTimer = null;
+      }
+      if (eventLoopTimer) {
+        clearInterval(eventLoopTimer);
+        eventLoopTimer = null;
+      }
+      logGovernor?.uninstall();
+      logGovernor = null;
+    },
+  };
 }
 
 function readFiniteNumber(value: unknown): number | undefined {
@@ -2264,6 +2304,7 @@ function installShutdownHandler(): void {
     const saved = collectWorldSnapshots();
     if (frontierSnapshotTimer) clearInterval(frontierSnapshotTimer);
     if (metricsTimer) clearInterval(metricsTimer);
+    instrumentation?.stop();
     console.log(`[Server] SIGTERM: saved ${saved} frontier world(s). Exiting.`);
     // Exit explicitly rather than letting the event loop drain. A WebSocket server holds open
     // handles indefinitely, so there is nothing to drain to and the process would hang until
@@ -2285,7 +2326,7 @@ if (shouldStartServer) {
   // with no metrics. It is started HERE, next to the listener, so there is
   // one place that says "the server is up" and it starts the instruments
   // with it.
-  startServerInstrumentation();
+  instrumentation = startServerInstrumentation();
   server.listen(PORT, HOST, () => {
     console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
     logServerEvent('info', 'server.started', {

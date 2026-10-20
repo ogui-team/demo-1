@@ -612,6 +612,16 @@ export class ServerMetricsRegistry {
   private readonly eventLoopLag = new RollingWindow();
   private slowTickThresholdMs: number;
   private tickStallThresholdMs: number;
+  /**
+   * How many times the collector has run.
+   *
+   * A HEARTBEAT, and the proof that the instrumentation is TICKED rather than
+   * merely constructed: a registry that was built and never fed is
+   * indistinguishable from a server with no metrics, and the difference is
+   * invisible from the code that built it.
+   */
+  private collectionCount = 0;
+  private lastCollectionAtMs = 0;
 
   constructor(options: { slowTickThresholdMs?: number; tickStallThresholdMs?: number } = {}) {
     this.slowTickThresholdMs = options.slowTickThresholdMs ?? DEFAULT_SLOW_TICK_THRESHOLD_MS;
@@ -719,6 +729,20 @@ export class ServerMetricsRegistry {
     this.eventLoopLag.push(lagMs);
   }
 
+  /** Called once per collection. The heartbeat of the instrumentation. */
+  recordCollection(nowMs: number): void {
+    this.collectionCount += 1;
+    this.lastCollectionAtMs = nowMs;
+  }
+
+  getCollectionCount(): number {
+    return this.collectionCount;
+  }
+
+  getLastCollectionAtMs(): number {
+    return this.lastCollectionAtMs;
+  }
+
   /**
    * Sessions whose tick counter has not advanced inside the stall window.
    *
@@ -794,6 +818,8 @@ export class ServerMetricsRegistry {
   reset(): void {
     this.sessions.clear();
     this.eventLoopLag.reset();
+    this.collectionCount = 0;
+    this.lastCollectionAtMs = 0;
   }
 
   private ensureEntry(sessionId: string): SessionEntry {
@@ -839,6 +865,8 @@ export interface PrometheusRenderOptions {
   shedCount: number;
   admissionRefusalCount: number;
   logSuppressedCount: number;
+  /** How many times the collector has run. The heartbeat of the instrumentation. */
+  collectionCount: number;
   /**
    * The `getDiagnostics()` collectors, flattened.
    *
@@ -1025,6 +1053,10 @@ export function renderPrometheusMetrics(options: PrometheusRenderOptions): strin
   lines.push('# HELP game_server_log_suppressed_total Log lines collapsed by the log volume governor.');
   lines.push('# TYPE game_server_log_suppressed_total counter');
   lines.push(`game_server_log_suppressed_total ${formatNumber(options.logSuppressedCount)}`);
+
+  lines.push('# HELP game_server_metrics_collections_total Collections run by the metrics collector.');
+  lines.push('# TYPE game_server_metrics_collections_total counter');
+  lines.push(`game_server_metrics_collections_total ${formatNumber(options.collectionCount)}`);
 
   lines.push('# HELP game_server_diagnostic A scalar published by one of the server diagnostics collectors.');
   lines.push('# TYPE game_server_diagnostic gauge');
