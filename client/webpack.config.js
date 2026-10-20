@@ -1,10 +1,64 @@
 const path = require('path');
+const crypto = require('node:crypto');
 const webpack = require('webpack');
 const HtmlPlugin = require('html-webpack-plugin');
 const { BundleAnalyzerPlugin } = require('webpack-bundle-analyzer');
 const SpeedMeasurePlugin = require('speed-measure-webpack-plugin');
 
 const smp = new SpeedMeasurePlugin();
+
+/**
+ * A cache key that changes whenever the SOURCE changes.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * The production build uses webpack's filesystem cache, and with it the build
+ * is fast: a warm rebuild is under two seconds against a cold one of about a
+ * minute. But a warm build after a SOURCE EDIT failed with:
+ *
+ *   RealContentHashPlugin: An asset was cached with a reference to another
+ *   asset (947dbc...) that is not in the compilation anymore.
+ *
+ * `realContentHash` computes each chunk's hash from its content AFTER the
+ * chunk graph is built, and the filesystem cache can hand back a chunk whose
+ * recorded hash belongs to the PREVIOUS graph. The build then emits a chunk
+ * that points at an asset it never produced.
+ *
+ * The fix is to make the cache key move with the source, so a source edit
+ * misses the cache instead of half-hitting it. Size and mtime are enough and
+ * cost a directory walk; the content is not hashed, because a content hash of
+ * the whole tree would cost more than the rebuild it saves.
+ *
+ * The direction of the error is the safe one: a false "changed" costs a
+ * minute, a false "unchanged" costs a WRONG BUILD.
+ */
+function sourceTreeVersion(root) {
+  const hash = crypto.createHash('sha1');
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      try {
+        const stat = fs.statSync(full);
+        hash.update(full + ':' + stat.size + ':' + stat.mtimeMs + '\n');
+      } catch {
+        // A file that vanished between readdir and stat is not a build input.
+      }
+    }
+  };
+  walk(root);
+  return hash.digest('hex').slice(0, 16);
+}
 
 /**
  * Normalise a native absolute path into a forward-slash glob root.
@@ -99,13 +153,18 @@ module.exports = (_env, argv = {}) => {
       ? {
           type: 'filesystem',
           cacheDirectory: path.resolve(__dirname, '.webpack_cache'),
+          // The source tree is the cache key. See `sourceTreeVersion` above:
+          // a warm build after a source edit used to emit a chunk pointing at
+          // an asset that did not exist, and the only way out was to delete
+          // the cache directory by hand.
+          version: sourceTreeVersion(path.resolve(__dirname, 'src')),
           buildDependencies: {
             config: [__filename],
           },
         }
       : {
-          type: 'memory',
-        },
+        type: 'memory',
+      },
     snapshot: {
       // Disable node_modules managed-path optimization to avoid false
       // "isn't a directory" warnings from FileSystemInfo on some setups.
