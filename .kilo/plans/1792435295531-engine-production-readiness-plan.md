@@ -435,6 +435,24 @@ Then leads merge worker branches into their team integration branch one at a tim
 
 **The engine SDK packaging track** (semver, npm publish, examples, plugin API stability) — deferred in favour of the game.
 
+**The "multiplayer boxed experience"** — the idea of shipping the game as a
+*boxed* multiplayer experience: one self-contained server image plus the
+client bundle, deployed as a unit, with the whole session (lobby, world,
+mobs, progression) contained inside it. Listed here at the owner's request
+so it is not lost between waves; it is **not** planned in this wave, and it
+is deliberately NOT the same thing as Milestone 4's box — M4's box is the
+infrastructure (Hetzner, systemd, Caddy) that this wave already builds, and
+this is the *product* shape built on top of it: a single bounded session
+rather than a persistent world, which is the shape the frontier's current
+`RoomCapacity` / sharding notes keep describing as the path to many players.
+
+The overlap is deliberate and worth stating plainly: the *tick protocol* and
+the *60 Hz premise* work in M1 is what makes a boxed session cheap, because a
+self-contained session does not need the 60/s `TICK_SYNC` to keep a handful
+of clients in step. The order the plan already has is the right one — the
+protocol first, the box second, the product shape third.
+
+
 ---
 
 ## 9. Risks
