@@ -47,6 +47,7 @@ import {
   type AssetLoadReport as AssetLoadReportType,
 } from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
 import type { AssetCache, AssetCacheManifest } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
+import { contentHash } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -714,6 +715,29 @@ async function readManifestHash(url: string): Promise<string | null> {
   if (!cache || typeof cache.getEntry !== 'function') return null;
   const entry = await cache.getEntry(url);
   return entry?.contentHash ?? null;
+}
+
+/**
+ * The content hash last seen for a URL, from the shared content-addressed
+ * cache.
+ *
+ * This is the value a cache-bust is built from. A URL cannot say whether the
+ * file behind it changed — the URL is exactly what did not change — so the
+ * request has to carry the hash of what was last fetched from it.
+ */
+export async function getLastKnownContentHash(url: string): Promise<string | null> {
+  return await readManifestHash(url);
+}
+
+/**
+ * Remember the hash of the bytes that were just fetched for a URL.
+ *
+ * Returns the hash so the caller can use it straight away.
+ */
+export async function setContentHash(url: string, bytes: ArrayBuffer): Promise<string> {
+  const hash = contentHash(bytes);
+  await writeManifestHash(url, hash, bytes.byteLength);
+  return hash;
 }
 
 async function writeManifestHash(url: string, hash: string, size: number): Promise<void> {

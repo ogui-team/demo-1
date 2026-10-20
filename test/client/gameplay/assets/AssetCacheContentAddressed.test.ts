@@ -32,6 +32,7 @@ import {
   withContentHashBust,
 } from '@engine/gameplay/systems/assets/AssetCache';
 import { FakeIndexedDbFactory, FailingIndexedDbFactory } from './support/FakeIndexedDb';
+import { getLastKnownContentHash, setContentHash } from '@engine/gameplay/systems/assets/AssetLoader';
 
 describe('IndexedDbAssetCache — the real backend', () => {
   it('uses IndexedDB when it is available, and says so', async () => {
@@ -141,8 +142,20 @@ describe('content addressing', () => {
   });
 });
 
-describe('the cache-bust is derived from the content', () => {
-  it('is empty when nothing is known about the URL', () => {
+describe('the manifest helpers the loaders share', () => {
+  it('round-trips a URL -> hash through the shared cache', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]).buffer;
+    const hash = await setContentHash('/models/shared.glb', bytes);
+    expect(hash).toBe(contentHash(bytes));
+    expect(await getLastKnownContentHash('/models/shared.glb')).toBe(hash);
+  });
+
+  it('knows nothing about a URL it has never seen', async () => {
+    expect(await getLastKnownContentHash('/models/never-seen.glb')).toBeNull();
+  });
+});
+
+describe('the cache-bust is derived from the content', () => {  it('is empty when nothing is known about the URL', () => {
     expect(cacheBustQuery(null)).toBe('');
     expect(cacheBustQuery(undefined)).toBe('');
     expect(withContentHashBust('/models/tree.glb', null)).toBe('/models/tree.glb');
