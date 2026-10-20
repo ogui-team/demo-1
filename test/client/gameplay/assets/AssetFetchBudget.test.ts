@@ -82,6 +82,25 @@ describe('AssetFetchBudget — the concurrency cap', () => {
 });
 
 describe('AssetFetchBudget — the per-request timeout', () => {
+  /**
+   * Settle the fetch, but FAIL FAST if it never settles.
+   *
+   * A planted defect that stops the budget from ever rejecting would
+   * otherwise be discovered by the harness's 30-second timeout, which reports
+   * "test timed out" and not WHICH property broke. Racing a deadline turns
+   * that into an assertion about the budget: it settled, and it settled with
+   * a timeout error.
+   */
+  async function settleWithin<T>(promise: Promise<T>, windowMs: number): Promise<T | 'still-pending'> {
+    return await Promise.race([
+      promise.then(
+        (value) => value,
+        (error: unknown) => error,
+      ),
+      new Promise<'still-pending'>((resolve) => setTimeout(() => resolve('still-pending'), windowMs)),
+    ]);
+  }
+
   it('aborts a request that outlives its time budget', async () => {
     let aborted = false;
     const fetchFn = vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
@@ -99,7 +118,9 @@ describe('AssetFetchBudget — the per-request timeout', () => {
       maxRetries: 0,
     });
 
-    await expect(budget.fetchBytes('/hangs-forever')).rejects.toBeInstanceOf(AssetFetchTimeoutError);
+    const outcome = await settleWithin(budget.fetchBytes('/hangs-forever'), 2000);
+    expect(outcome).not.toBe('still-pending');
+    expect(outcome).toBeInstanceOf(AssetFetchTimeoutError);
     // The AbortController really fired — a timeout that only rejects the
     // promise would leave the request running and the slot held.
     expect(aborted).toBe(true);
@@ -120,7 +141,9 @@ describe('AssetFetchBudget — the per-request timeout', () => {
       maxRetries: 0,
     });
 
-    await expect(budget.fetchBytes('/hangs')).rejects.toBeInstanceOf(AssetFetchTimeoutError);
+    const outcome = await settleWithin(budget.fetchBytes('/hangs'), 2000);
+    expect(outcome).not.toBe('still-pending');
+    expect(outcome).toBeInstanceOf(AssetFetchTimeoutError);
     expect(budget.inFlightCount).toBe(0);
     expect(budget.getDiagnostics().queued).toBe(0);
   });

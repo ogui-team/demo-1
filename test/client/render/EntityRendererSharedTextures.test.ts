@@ -278,7 +278,7 @@ describe('the memory the leak actually costs', () => {
     const { renderer, spawn } = makeRenderer();
 
     gc();
-    const baseline = process.memoryUsage().heapUsed;
+    const baseline = process.memoryUsage().arrayBuffers;
 
     for (let index = 0; index < ENTITY_COUNT; index++) {
       spawn(makeEntity(`mem-${index}`, '#7a7a7a'));
@@ -288,16 +288,23 @@ describe('the memory the leak actually costs', () => {
     // only ADD allocations, so the smallest reading is the closest estimate
     // of what the code retains; a single reading against a hard floor passes
     // alone and fails in a parallel run.
+    //
+    // `arrayBuffers`, NOT `heapUsed`: a canvas's pixels are a typed array's
+    // backing store, and V8 keeps those OUTSIDE the JavaScript heap. Reading
+    // `heapUsed` here would have measured the objects that POINT at the
+    // pixels — a few hundred bytes each — and the leak would have been
+    // invisible to it. The bytes that cost VRAM are the ones the browser
+    // allocates for the texture, so those are the ones to measure.
     const samples: number[] = [];
     for (let sample = 0; sample < 5; sample++) {
       gc();
-      samples.push(process.memoryUsage().heapUsed - baseline);
+      samples.push(process.memoryUsage().arrayBuffers - baseline);
     }
     const retained = Math.min(...samples);
 
     // 128×128×4 bytes is 64 KiB per texture. Two hundred of them is 12.5 MiB;
     // one is 64 KiB. The floor sits between the two, with room for the two
-    // hundred meshes and materials themselves.
+    // hundred meshes' own geometry buffers.
     const FLOOR_BYTES = 6 * 1024 * 1024;
     expect(retained).toBeLessThan(FLOOR_BYTES);
     expect(renderer).toBeDefined();
