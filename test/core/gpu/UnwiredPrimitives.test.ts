@@ -138,6 +138,68 @@ const MANIFEST_OWNED_FILES = [
  */
 const WEBGPU_PROBE_FILE = 'client/src/0-foundation/gpu/WebGPUDevice.ts';
 
+/**
+ * The whole source tree, read ONCE.
+ *
+ * This suite walked the tree six times - once per case - and each walk read
+ * every file in `client/src`, `server/src` and `packages` from disk and
+ * parsed it with the TypeScript compiler. That was the suite's single
+ * biggest cost: the scan cases took 35 seconds EACH under the coverage
+ * provider, and the file was over two minutes of a five-minute budget.
+ *
+ * Six walks of the same tree is six owners of one scan. The index below is
+ * walked once and every case reads it, and it keeps the file TEXT because
+ * four of the six cases need the contents (an `Atomics.` call, a pool
+ * construction) and two need only the imports - and reading a file twice to
+ * get the second thing out of it is the same mistake one level down.
+ *
+ * It is built lazily, on first use, so a case that never needs the tree does
+ * not pay for it.
+ */
+interface SourceIndexEntry {
+  /** The path relative to the repository root, with forward slashes. */
+  relative: string
+  /** The file contents. */
+  text: string
+  /**
+   * The PARSED file.
+   *
+   * The parse is the expensive part - the TypeScript compiler walked every
+   * file in the tree six times, once per case - so it is done once, here, and
+   * the AST is what the cases read. `imports` is derived from it rather than
+   * parsed a second time.
+   */
+  source: ts.SourceFile
+  /** The module specifiers the file imports. */
+  imports: string[]
+}
+
+let sourceIndex: SourceIndexEntry[] | null = null
+
+function allSourceFiles(): SourceIndexEntry[] {
+  if (sourceIndex !== null) return sourceIndex
+  const entries: SourceIndexEntry[] = []
+  for (const root of SOURCE_ROOTS) {
+    for (const file of sourceFiles(root)) {
+      let text = ''
+      try {
+        text = fs.readFileSync(file, 'utf8')
+      } catch {
+        continue
+      }
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+      entries.push({
+        relative: path.relative(REPO_ROOT, file).split(path.sep).join('/'),
+        text,
+        source,
+        imports: importSpecifiersOf(source),
+      })
+    }
+  }
+  sourceIndex = entries
+  return entries
+}
+
 /** Every `.ts` under `dir`, recursively. */
 function sourceFiles(dir: string): string[] {
   const out: string[] = []
@@ -165,8 +227,8 @@ function sourceFiles(dir: string): string[] {
 }
 
 /** Every module specifier imported by `file`, via the AST. */
-function importsOf(file: string): string[] {
-  const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+/** The module specifiers a PARSED file imports. */
+function importSpecifiersOf(source: ts.SourceFile): string[] {
   const specifiers: string[] = []
   const visit = (node: ts.Node): void => {
     if (
@@ -197,10 +259,16 @@ function importsOf(file: string): string[] {
   return specifiers
 }
 
+/** The module specifiers a FILE imports - the one-file wrapper. */
+function importsOf(file: string): string[] {
+  const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+  return importSpecifiersOf(source)
+}
+
 /** `relative/import` strings that point into `0-foundation` at a manifest module. */
-function relativeMatches(file: string): string[] {
-  const dir = path.dirname(file)
-  return importsOf(file).filter((specifier) => {
+function relativeMatches(entry: SourceIndexEntry): string[] {
+  const dir = path.dirname(path.join(REPO_ROOT, entry.relative))
+  return entry.imports.filter((specifier) => {
     if (!specifier.startsWith('.')) return false
     const resolved = path.resolve(dir, specifier).replace(/\\/g, '/')
     return UNWIRED_FILE_SUFFIXES.some((target) => resolved.endsWith(target))
@@ -209,11 +277,26 @@ function relativeMatches(file: string): string[] {
 
 function isTestFile(file: string): boolean {
   const normalised = file.replace(/\\/g, '/')
-  return normalised.includes('/test/')
+  // BOTH forms. The predicate used to be handed absolute paths, and it matched
+  // the leading `/test/`. The index hands it paths RELATIVE to the repository
+  // root, which have no leading slash - so `includes('/test/')` stopped
+  // matching, the test files stopped being excluded, and the guard reported
+  // the test suite as a production consumer of the very modules it claims are
+  // unwired.
+  //
+  // A predicate that only understands one shape of path is a predicate that
+  // will silently answer a different question the next time its input changes
+  // shape. This one now answers it for both.
+  return normalised.startsWith('test/') || normalised.includes('/test/')
 }
 
 function isInsideFoundation(file: string): boolean {
-  return file.replace(/\\/g, '/').includes('/client/src/0-foundation/')
+  const normalised = file.replace(/\\/g, '/')
+  // The same shape change, and the same reason.
+  return (
+    normalised.startsWith('client/src/0-foundation/')
+    || normalised.includes('/client/src/0-foundation/')
+  )
 }
 
 describe('unwired primitives manifest', () => {
@@ -271,19 +354,17 @@ describe('unwired primitives manifest', () => {
     // That is good news — and the manifest is now wrong. Update
     // docs/UNWIRED_PRIMITIVES.md and remove it from UNWIRED_SPECIFIERS.
     const consumers: string[] = []
-    for (const root of SOURCE_ROOTS) {
-      for (const file of sourceFiles(root)) {
-        if (isTestFile(file) || isInsideFoundation(file)) {
-          continue
-        }
-        const aliasHits = importsOf(file).filter((specifier) => UNWIRED_SPECIFIERS.includes(specifier))
-        if (aliasHits.length > 0) {
-          consumers.push(`${path.relative(REPO_ROOT, file)} -> ${aliasHits.join(', ')}`)
-        }
-        const relativeHits = relativeMatches(file)
-        if (relativeHits.length > 0) {
-          consumers.push(`${path.relative(REPO_ROOT, file)} -> ${relativeHits.join(', ')}`)
-        }
+    for (const entry of allSourceFiles()) {
+      if (isTestFile(entry.relative) || isInsideFoundation(entry.relative)) {
+        continue
+      }
+      const aliasHits = entry.imports.filter((specifier) => UNWIRED_SPECIFIERS.includes(specifier))
+      if (aliasHits.length > 0) {
+        consumers.push(`${entry.relative} -> ${aliasHits.join(', ')}`)
+      }
+      const relativeHits = relativeMatches(entry)
+      if (relativeHits.length > 0) {
+        consumers.push(`${entry.relative} -> ${relativeHits.join(', ')}`)
       }
     }
 
@@ -321,21 +402,18 @@ describe('unwired primitives manifest', () => {
     // `CACHE_LINE_BYTES` — so the module cannot be listed wholesale. This checks
     // the half that has no caller, by export name.
     const consumers: string[] = []
-    for (const root of SOURCE_ROOTS) {
-      for (const file of sourceFiles(root)) {
-        if (isTestFile(file) || isInsideFoundation(file)) {
-          continue
-        }
-        const imported = importsOf(file)
-        if (!imported.includes(PARTIALLY_WIRED.specifier)) continue
-        const text = fs.readFileSync(file, 'utf8')
-        for (const name of PARTIALLY_WIRED.deadExports) {
-          // A named import is the signal; a bare module import that only mentions
-          // the live constant is fine and must not trip this.
-          const usesNamedImport = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`).test(text)
-          if (usesNamedImport) {
-            consumers.push(`${path.relative(REPO_ROOT, file)} -> ${name}`)
-          }
+    for (const entry of allSourceFiles()) {
+      if (isTestFile(entry.relative) || isInsideFoundation(entry.relative)) {
+        continue
+      }
+      if (!entry.imports.includes(PARTIALLY_WIRED.specifier)) continue
+      const text = entry.text
+      for (const name of PARTIALLY_WIRED.deadExports) {
+        // A named import is the signal; a bare module import that only mentions
+        // the live constant is fine and must not trip this.
+        const usesNamedImport = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`).test(text)
+        if (usesNamedImport) {
+          consumers.push(`${entry.relative} -> ${name}`)
         }
       }
     }
@@ -391,14 +469,13 @@ describe('unwired primitives manifest', () => {
     // barrel (`0-foundation/index.ts`) is the same shape one level up: it
     // re-exports the gpu barrel, which re-exports the probe. A re-export
     // chain is packaging, not wiring.
-    const files = SOURCE_ROOTS.flatMap(sourceFiles)
     const consumers: string[] = []
-    for (const file of files) {
-      if (isTestFile(file)) continue
-      const relative = path.relative(REPO_ROOT, file).replace(/\\/g, '/')
+    for (const entry of allSourceFiles()) {
+      if (isTestFile(entry.relative)) continue
+      const relative = entry.relative
       if (relative.startsWith('client/src/0-foundation/gpu/')) continue
       if (relative.endsWith('/index.ts')) continue
-      const specifiers = importsOf(file)
+      const specifiers = entry.imports
       const wiresIt = specifiers.some((specifier) => {
         if (specifier.includes('WebGPUDevice')) return true
         // Through the barrel: `.../foundation/gpu` (the alias resolves to the
@@ -423,8 +500,7 @@ describe('unwired primitives manifest', () => {
  * property named `Atomics` on some other object are all different things from
  * `Atomics.wait(...)`, and only the last one is a second thread.
  */
-function usesAtomicsCall(text: string): boolean {
-  const source = ts.createSourceFile('scan.ts', text, ts.ScriptTarget.Latest, true);
+function usesAtomicsCall(source: ts.SourceFile): boolean {
   let found = false;
   const visit = (node: ts.Node): void => {
     if (
@@ -442,10 +518,9 @@ function usesAtomicsCall(text: string): boolean {
 }
 
   it('CLAIM: still no Atomics outside CacheLine, so cache-line isolation has no target', () => {
-    const files = SOURCE_ROOTS.flatMap(sourceFiles)
     const offenders: string[] = []
-    for (const file of files) {
-      if (isTestFile(file) || isInsideFoundation(file)) continue
+    for (const entry of allSourceFiles()) {
+      if (isTestFile(entry.relative) || isInsideFoundation(entry.relative)) continue
       // The AST, not the text.
       //
       // A raw `.includes('Atomics.')` also matches PROSE, and it did:
@@ -454,8 +529,8 @@ function usesAtomicsCall(text: string): boolean {
       // reported a second thread that does not exist. A comment is not a
       // capability, and a guard that trips on one is a guard that teaches people
       // to ignore it.
-      if (usesAtomicsCall(fs.readFileSync(file, 'utf8'))) {
-        offenders.push(path.relative(REPO_ROOT, file))
+      if (usesAtomicsCall(entry.source)) {
+        offenders.push(entry.relative)
       }
     }
     // The reason CacheLineRegion has no caller is that there is exactly one
