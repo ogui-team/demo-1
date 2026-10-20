@@ -68,7 +68,12 @@ before touching one of them a second time.
 | `features_complete/` | the input throttle, invisible entities, snap-back elimination and idle-bob work |
 | `completed_gates/` | the gate reports and action lists |
 | `historical/` | the earliest set, including the 51 KB project audit and roadmap |
-| `root-md/2026-05-11/` | the repository-root markdown as it stood on 2026-05-11 |
+
+The eleventh directory of the original set, `root-md/`, is **not** here: it
+is the repository-root markdown archive, and it went to
+[`archive/root-md/`](../../archive/root-md) at the repository root, which is
+where `ENGINE_OVERVIEW.md:3` and `ENGINE_OVERVIEW.md:15` have always pointed.
+
 
 ## A note on the original directory name
 
@@ -77,6 +82,3 @@ rather than restored in place, because a one-letter directory at the
 repository root reads as a shell-redirect accident — and there are about
 seventy of those on the same branches, so the name was actively misleading.
 
-`root-md/2026-05-11/` is the same idea applied to the old repository-root
-markdown: the documents that used to sit at the top level, filed by the date
-they were written.
