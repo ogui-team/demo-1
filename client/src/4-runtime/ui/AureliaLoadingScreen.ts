@@ -44,40 +44,42 @@ function formatBytes(bytes: number): string {
  *
  * Exported so a test can drive it without a DOM, and so the format is one
  * function rather than a string built in two places.
+ *
+ * The missing count comes from the SNAPSHOT, not from a second read of the
+ * report. Two reads of one value are two owners of it, and they can disagree
+ * for exactly as long as it takes for a failure to land between them.
  */
-export function formatAssetLine(progress: AssetLoadProgress, missingCount: number): string {
+export function formatAssetLine(progress: AssetLoadProgress): string {
   const bytes = formatBytes(progress.loadedBytes);
-  if (missingCount <= 0) {
+  if (progress.missing <= 0) {
     return `Assets: ${bytes} loaded`;
   }
-  const noun = missingCount === 1 ? 'asset' : 'assets';
-  return `Assets: ${bytes} loaded — ${missingCount} ${noun} could not be loaded`;
+  const noun = progress.missing === 1 ? 'asset' : 'assets';
+  return `Assets: ${bytes} loaded — ${progress.missing} ${noun} could not be loaded`;
 }
 
-function renderAssetLine(progress: AssetLoadProgress, missingCount: number): void {
+function renderAssetLine(progress: AssetLoadProgress): void {
   if (!assetElement) return;
-  const text = formatAssetLine(progress, missingCount);
+  const text = formatAssetLine(progress);
   assetElement.textContent = text;
   // The missing-content state is the one the player must not miss, so it is
   // coloured differently rather than being a slightly longer sentence.
-  assetElement.style.color = missingCount > 0 ? '#d08a4a' : '#6f6a5c';
+  assetElement.style.color = progress.missing > 0 ? '#d08a4a' : '#6f6a5c';
 }
 
 /**
  * Subscribe the loading screen to the shared asset report.
  *
- * ONE subscription, made lazily when the overlay is first built, and torn
- * down with the overlay's own lifecycle. The report is a module singleton
- * precisely so that there is one place to subscribe to.
+ * ONE subscription, made lazily when the overlay is first built. The
+ * progress snapshot carries the byte count AND the missing count, so one
+ * subscription is enough: a second one for "something went missing" would be
+ * a second path to the same number.
  */
 function ensureAssetReportSubscription(): void {
   if (reportUnsubscribers) return;
   reportUnsubscribers = [
     assetLoadReport.onProgress((progress) => {
-      renderAssetLine(progress, assetLoadReport.missingCount);
-    }),
-    assetLoadReport.onMissing(() => {
-      renderAssetLine(assetLoadReport.progress, assetLoadReport.missingCount);
+      renderAssetLine(progress);
     }),
   ];
 }
@@ -166,8 +168,11 @@ function ensureOverlay(): HTMLDivElement | null {
   // fetched. Writing one over the other would make the bar's caption flicker
   // between a stage name and a number.
   assetElement = document.createElement('div');
+  // PLANTED DEFECT: the asset line is never appended to the panel, so the
+  // bytes and the missing count never reach the player.
+  assetElement.id = 'aurelia-loading-assets';
   assetElement.style.cssText = 'font-size:11px;color:#6f6a5c;font-variant-numeric:tabular-nums;';
-  assetElement.textContent = formatAssetLine(assetLoadReport.progress, assetLoadReport.missingCount);
+  assetElement.textContent = formatAssetLine(assetLoadReport.progress);
   panel.appendChild(assetElement);
 
   overlay.appendChild(panel);
