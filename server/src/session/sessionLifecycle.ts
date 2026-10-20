@@ -347,8 +347,13 @@ export class SessionLifecycle {
   /**
    * Is this session eligible to be unloaded right now?
    *
-   * The predicate the sweep uses, exposed so a caller (and a test) can ask the same
-   * question the sweep asks, rather than a second implementation of it.
+   * THE DECISION, IN ONE PLACE. The sweep calls THIS, and a caller asking the same
+   * question calls THIS. There is deliberately no second implementation of the rule: a
+   * policy whose decision lives in two places is a policy whose two places can disagree,
+   * and the one that disagrees is the one nobody is looking at.
+   *
+   * IT IS ASKED BEFORE THE CLOCK IS TOUCHED, and that ordering is what makes the
+   * player-count check load-bearing rather than decorative. See `sweep()`.
    */
   isIdleUnloadEligible(sessionId: string, at: number = this.now()): boolean {
     // A disabled policy is not an "everything is eligible" policy. Zero means never.
@@ -359,10 +364,39 @@ export class SessionLifecycle {
     // the moment its last player leaves; a policy that also unloaded arenas would race it.
     if (!session.isPersistentWorld()) return false;
     // THE CASE THAT MUST NEVER BE GOT WRONG: somebody is in the world.
+    //
+    // Read HERE, and not only in the clock's bookkeeping, because the world may have been
+    // occupied since the last sweep: its idle clock still says "empty since ages", and
+    // the only thing that can refuse to unload it is this check.
     if (session.getPlayerCount() > 0) return false;
     const emptySince = this.emptySince.get(sessionId);
     if (emptySince === undefined) return false;
-    return at - emptySince >= this.idleUnloadMs;
+    return at - emptySince >= this.timeoutMs;
+  }
+
+  /**
+   * Maintain one session's idle clock.
+   *
+   * The clock answers ONE question — "how long has this world been without anybody in
+   * it?" — and it is NOT the unload decision. That is `isIdleUnloadEligible`, and the
+   * sweep asks the decision FIRST.
+   *
+   * The anchor is the first sweep that SEES the world empty, which is the LATE end of
+   * the possible range: the sweep cannot know when the world emptied, only that it is
+   * empty, so "now" is the only honest answer. Late is the safe direction — the world
+   * is never unloaded earlier than the timeout after it was last known to be occupied.
+   */
+  private updateIdleClock(sessionId: string, session: IdleUnloadCandidate, now: number): void {
+    if (session.getPlayerCount() > 0) {
+      // OCCUPIED: the clock does not run while somebody is in the world, and it is
+      // CLEARED so that the next time the world empties the clock starts again from THAT
+      // moment rather than from whenever it was last empty.
+      this.emptySince.delete(sessionId);
+      return;
+    }
+    if (!this.emptySince.has(sessionId)) {
+      this.emptySince.set(sessionId, now);
+    }
   }
 
   /**
@@ -386,30 +420,28 @@ export class SessionLifecycle {
     for (const [sessionId, session] of this.sessions) {
       if (!session.isPersistentWorld()) continue;
 
-      const playerCount = session.getPlayerCount();
-      if (playerCount > 0) {
-        // OCCUPIED. The clock does not run while somebody is in the world, so it is
-        // cleared: the world is not idle, and the next time it empties the clock starts
-        // again from that moment.
-        this.emptySince.delete(sessionId);
+      // THE DECISION IS ASKED FIRST, AND THE ORDER IS LOAD-BEARING.
+      //
+      // The decision sees the world as it is RIGHT NOW — before the clock has been
+      // tidied up — so a world somebody has just walked back into still carries the idle
+      // clock from the empty period before it. Refusing THAT world is the decision's
+      // job, not something the clock's bookkeeping happens to have already prevented.
+      //
+      // Ask the other way round and the player-count guard stops being load-bearing: the
+      // clock would have been cleared a moment earlier, and the guard would look
+      // redundant — which is exactly how a guard that is protecting nothing gets
+      // deleted by the next person who reads it.
+      if (!this.isIdleUnloadEligible(sessionId, now)) {
+        this.updateIdleClock(sessionId, session, now);
         continue;
       }
-
-      const emptySince = this.emptySince.get(sessionId);
-      if (emptySince === undefined) {
-        // First sweep that has SEEN it empty. The clock starts now, not before — the sweep
-        // cannot know when it emptied, only that it is empty.
-        this.emptySince.set(sessionId, now);
-        continue;
-      }
-
-      if (now - emptySince < this.timeoutMs) continue;
 
       // STALE. Unload it.
       //
       // The registry entry goes FIRST, so that a `stop()` that re-enters this module (the
       // session unregisters itself when it stops) cannot find a half-unloaded session and
       // unload it twice.
+      const emptySince = this.emptySince.get(sessionId) ?? now;
       this.sessions.delete(sessionId);
       this.emptySince.delete(sessionId);
       session.stop();

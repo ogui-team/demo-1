@@ -219,16 +219,27 @@ describe('the case the policy must never get wrong', () => {
     // makes it idle. If the sweep ever tears this down, a player loses their world with
     // no error anywhere — so the guard is the first thing checked and the last thing
     // relaxed.
+    //
+    // THE STRONG FORM, and the one that matters: the world's idle clock says it has been
+    // empty for ages, and it is stale by every measure the policy has — and there is a
+    // player in it. A sweep that measured "how long has this world been empty" and
+    // stopped there would tear it down.
     const session = new GameSession(room('lobby_busy'), 60)
     const ws = fakeWs()
+    lifecycle.register(session)
+
+    // Empty long enough that the clock has something to say.
+    clock = 30 * 60 * 1000
+    expect(lifecycle.sweep()).toEqual([])
+
+    // And then somebody walks in.
     session.addPlayer(ws, 'p1', 'Vaelen')
     expect(session.getPlayerCount()).toBe(1)
 
     const stopSpy = vi.spyOn(session, 'stop')
-    lifecycle.register(session)
 
-    // A hundred hours. Four days short of the real timeout, so the elapsed time alone
-    // cannot be what saves the world.
+    // A hundred hours. The idle clock still says "empty since zero" — a hundred hours of
+    // it — and the world must not be unloaded, because somebody is standing in it.
     clock = 100 * HOUR
     expect(lifecycle.sweep()).toEqual([])
     expect(stopSpy).not.toHaveBeenCalled()
@@ -239,26 +250,21 @@ describe('the case the policy must never get wrong', () => {
     expect(session.getPlayerCount()).toBe(1)
   })
 
-  it('does NOT unload a world a player walked back into', () => {
-    // The same case with a history: the world sat empty long enough to look stale, and
-    // then somebody came back. A sweep that measured "how long since the world was
-    // CREATED" rather than "how long since it was EMPTY" would tear this down.
-    const session = new GameSession(room('lobby_returned'), 60)
+  it('does NOT unload a world that has been occupied since it was created', () => {
+    // The simple form of the same case: a world somebody never left. There is no stale
+    // clock to argue about here — the world simply has a player in it.
+    const session = new GameSession(room('lobby_never_left'), 60)
     const ws = fakeWs()
-    lifecycle.register(session)
-
-    // Empty and nearly stale.
-    clock = 30 * 60 * 1000
-    expect(lifecycle.sweep()).toEqual([])
-
-    // Somebody walks in.
     session.addPlayer(ws, 'p1', 'Vaelen')
     expect(session.getPlayerCount()).toBe(1)
 
     const stopSpy = vi.spyOn(session, 'stop')
+    lifecycle.register(session)
+
     clock = 100 * HOUR
     expect(lifecycle.sweep()).toEqual([])
     expect(stopSpy).not.toHaveBeenCalled()
+    expect(lifecycle.trackedSessionIds).toContain('lobby_never_left')
   })
 
   it('clears the idle clock while the world is occupied, and starts it again when it empties', () => {
