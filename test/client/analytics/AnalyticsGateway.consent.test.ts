@@ -204,6 +204,31 @@ describe('AnalyticsGateway — the consent gates what leaves the client', () => 
     errorSpy.mockRestore();
   });
 
+  it('a network failure is a failure too', async () => {
+    const storage = installMemoryStorage();
+    storage.setItem(CONSENT_KEY, 'true');
+
+    const { gateway, service } = await loadAnalyticsModules();
+    const fetchMock = vi.fn().mockRejectedValue(new Error('network offline'));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const instance = new gateway.AnalyticsGateway();
+    instance.start({ fetchImpl: fetchMock as unknown as typeof fetch, flushIntervalMs: 60_000 });
+
+    service.AnalyticsService.track('enemy_spawned', { entityId: 'mob_42', type: 'stalker' });
+
+    const result = await instance.flushNow();
+
+    expect(result.sent).toBe(false);
+    expect(result.attempted).toBe(true);
+    expect(result.error).toContain('network offline');
+    expect(instance.getHealth().failedBatches).toBe(1);
+    expect(instance.getHealth().sentBatches).toBe(0);
+    expect(errorSpy).toHaveBeenCalled();
+
+    errorSpy.mockRestore();
+  });
+
   it('keeps the batch when the send fails, and sends it on the next attempt', async () => {
     const storage = installMemoryStorage();
     storage.setItem(CONSENT_KEY, 'true');
