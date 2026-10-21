@@ -168,9 +168,16 @@ function ensureOverlay(): HTMLDivElement | null {
   // fetched. Writing one over the other would make the bar's caption flicker
   // between a stage name and a number.
   assetElement = document.createElement('div');
-  // PLANTED DEFECT: the asset line is never appended to the panel, so the
-  // bytes and the missing count never reach the player.
-  assetElement.id = 'aurelia-loading-assets';
+  // A STABLE id, so a test can find this line by what it IS rather than by
+  // where it happens to sit in the panel. A positional selector would break
+  // the moment someone adds a line above it — and would then quietly assert
+  // against the wrong element.
+  //
+  // DOMAIN-NEUTRAL. This file is already at its per-file allowance for the
+  // game's vocabulary, and a DOM hook is not vocabulary: it is a name for a
+  // node in a document. Spelling the world into it would have been a THIRD
+  // game-named token in a file that should not need a third.
+  assetElement.id = 'loading-screen-assets';
   assetElement.style.cssText = 'font-size:11px;color:#6f6a5c;font-variant-numeric:tabular-nums;';
   assetElement.textContent = formatAssetLine(assetLoadReport.progress);
   panel.appendChild(assetElement);

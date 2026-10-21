@@ -66,7 +66,7 @@ describe('the asset line on the screen', () => {
     assetLoadReport.recordRequest();
     assetLoadReport.recordSuccess(5 * 1024 * 1024);
 
-    const line = document.getElementById('aurelia-loading-assets');
+    const line = document.getElementById('loading-screen-assets');
     expect(line).not.toBeNull();
     expect(line!.textContent).toContain('5.0 MB');
   });
@@ -83,7 +83,7 @@ describe('the asset line on the screen', () => {
       terminal: true,
     });
 
-    const line = document.getElementById('aurelia-loading-assets');
+    const line = document.getElementById('loading-screen-assets');
     expect(line!.textContent).toContain('1 asset could not be loaded');
   });
 
