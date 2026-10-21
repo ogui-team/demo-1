@@ -25,6 +25,16 @@ const fakeRenderer = () => {
     getRenderTarget: vi.fn(() => null),
     getDrawingBufferSize: vi.fn((target: THREE.Vector2) => target.set(640, 480)),
     autoClear: true,
+    // The pipeline measures what a frame cost out of `renderer.info`, and it
+    // borrows `info.autoReset` for the length of the frame and restores it
+    // afterwards — the flag belongs to every reader of it, and the cinematic
+    // benchmark reads it too. A stub without an `info` is a stub that cannot
+    // be measured.
+    info: {
+      autoReset: true,
+      render: { calls: 0, triangles: 0, frame: 0, points: 0, lines: 0 },
+      reset: vi.fn(),
+    },
   }
   return renderer as unknown as THREE.WebGLRenderer
 }
