@@ -145,6 +145,14 @@ while [ "$#" -gt 0 ]; do
 done
 echo "rsync $src -> $dst" >> "$STUB_LOG"
 code="\${FAKE_RSYNC_CODE:-0}"
+# FAKE_RSYNC_FAIL_MATCH makes ONE copy fail and the others succeed, so a
+# guard can pin WHICH copy failed instead of merely "some copy failed".
+if [ -n "\${FAKE_RSYNC_FAIL_MATCH:-}" ]; then
+  case "$src" in
+    *"\${FAKE_RSYNC_FAIL_MATCH}"*) ;;
+    *) code=0 ;;
+  esac
+fi
 if [ "$code" != "0" ]; then exit "$code"; fi
 [ -n "$src" ] && [ -n "$dst" ] || exit 1
 case "$dst" in

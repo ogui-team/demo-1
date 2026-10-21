@@ -100,10 +100,22 @@ describeShell('deploy/deploy.sh', () => {
 
   it('fails loudly when rsync fails, and does not restart the service', async () => {
     const workspace = createWorkspace()
-    const result = await runDeploy(workspace, localArgs(workspace), { FAKE_RSYNC_CODE: '23' })
+    // ONLY the server-bundle copy fails, so the assertion can pin WHICH copy
+    // failed. A stub that fails every copy would let a swallowed error on one
+    // of them hide behind another copy's honest failure.
+    const result = await runDeploy(workspace, localArgs(workspace), {
+      FAKE_RSYNC_CODE: '23',
+      FAKE_RSYNC_FAIL_MATCH: 'dist-bundle',
+    })
     expect(result.status).not.toBe(0)
     expect(result.output).not.toContain(SUCCESS_MARKER)
     expect(result.stderr).toContain('DEPLOY_FAILED')
+    // The failure must be REPORTED AS THE rsync failure, not merely noticed
+    // downstream. A swallowed rsync ( `|| true` ) still ends in a non-zero
+    // exit — the release check catches the missing files — so asserting only
+    // on the exit code would pass against the swallowed copy and would
+    // prove nothing about the swallowed error.
+    expect(result.stderr).toContain('rsync failed for the server bundle')
     // The service must NOT be restarted onto a release that did not land.
     expect(stubLog(workspace).some((line) => line.startsWith('systemctl'))).toBe(false)
   }, SHELL_TEST_TIMEOUT)

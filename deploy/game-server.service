@@ -36,7 +36,10 @@
 
 [Unit]
 Description=PS1 Game Server - Multiplayer Engine
-Documentation=file:///opt/game-server/deploy/README.md
+# The operator runbook for this unit is `deploy/README.md` in the repository.
+# It is not shipped to the box, so there is deliberately no `Documentation=`
+# file:// URL here: a link that resolves to nothing is a broken promise in a
+# file whose whole job is to be true.
 After=network-online.target
 Wants=network-online.target
 
