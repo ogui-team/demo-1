@@ -183,6 +183,37 @@ function bothNotNull(a: number | null, b: number | null): boolean {
   return a !== null && b !== null;
 }
 
+// ── render budget (the pipeline's own gate) ───────────────────────────────────
+
+/**
+ * The render budget, as a check.
+ *
+ * A dev build FAILS on a broken budget — the pipeline throws out of its
+ * render — and both bootstraps catch and log the throw, so a harness had no
+ * way to see it. This check is the machine-readable half of the diagnostics
+ * surface: it FAILS on the same event, with the violation as evidence.
+ *
+ * `unknown` when no pipeline is registered: a budget nobody measured is not
+ * a budget that was respected.
+ */
+const renderBudgetRespected: Check = check('r1_render_budget', 'Render budgets respected (no budget failure)', (s) => {
+  const budget = s.renderBudget;
+  // A probe must not throw. A snapshot assembled by hand (a harness, a test
+  // fixture) can lack the section, and a check that throws takes every other
+  // check down with it.
+  if (!budget || !budget.available) {
+    return { status: 'unknown', evidence: { available: false } };
+  }
+  return {
+    status: budget.failed ? 'fail' : 'pass',
+    evidence: {
+      failed: budget.failed,
+      message: budget.message,
+      violations: budget.violations,
+    },
+  };
+});
+
 // ── registry ────────────────────────────────────────────────────────────────
 
 /** All single-snapshot invariant checks, order = display order. */
@@ -195,6 +226,7 @@ export const HUB_CHECKS: readonly Check[] = [
   networkSessionHealthy,
   snapshotsFlowing,
   entitiesSpawned,
+  renderBudgetRespected,
 ];
 
 /** Evaluate all single-snapshot checks. Pure: same snapshot in, same results out. */

@@ -140,12 +140,24 @@ export function registerRuntimeDiagnosticsDebugBindings(options: RuntimeDiagnost
 
   debugManager.addParameter('Rendering Diagnostics', {
     id: 'render_culling_warnings',
-    name: 'Cull Health',
+    name: 'Render Health',
     type: 'input',
     get: () => {
       const warnings = runtimeDiagnosticsCoordinator.getRenderingHealthWarnings();
       return warnings.length > 0 ? warnings.join(' | ') : 'ok';
     },
+    set: () => {},
+  });
+
+  // The render budget is a GATE in a dev build — the pipeline throws and the
+  // bootstrap catches and logs it — so without a line of its own here the
+  // failure exists only in a console that scrolls away. `ok` / `FAILED: …` /
+  // `no render pipeline`: the three states an operator can act on.
+  debugManager.addParameter('Rendering Diagnostics', {
+    id: 'render_budget_status',
+    name: 'Render Budget',
+    type: 'input',
+    get: () => runtimeDiagnosticsCoordinator.getRenderBudgetStatusSummary(),
     set: () => {},
   });
 
