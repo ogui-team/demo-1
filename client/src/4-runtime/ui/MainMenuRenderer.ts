@@ -8,6 +8,7 @@ import { DEFAULT_NEWS_FEED, type NewsEntry, type NewsFeed } from '@shared/contra
 
 import { OGUI, injectOGUIStylesheet } from '@engine/2-systems/render/ui/OGUITheme';
 import { fetchNewsFeed } from './NewsFeedClient';
+import { t, onLocaleChange } from '@engine/0-foundation/foundation/i18n';
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -58,6 +59,15 @@ const NEWS_TAG_COLORS: Readonly<Record<string, string>> = {
 /** Fallback chip colour — readable, deliberately not one of the accents. */
 const NEWS_TAG_FALLBACK_COLOR = '#8ea1be';
 
+/**
+ * The build stamp in the menu's footer.
+ *
+ * A PARAMETER of the localised string, not part of it: the version is a fact
+ * about the build and the tagline around it is prose, and a translator should
+ * never have to touch a version number to fix a sentence.
+ */
+const ENGINE_VERSION_STAMP = 'v0.3.11';
+
 // ─── MainMenuRenderer ─────────────────────────────────────────────────
 
 export class MainMenuRenderer {
@@ -79,6 +89,30 @@ export class MainMenuRenderer {
   onClose: (() => void) | null = null;
 
   private _currentItems: SubMenuItemDef[] = [];
+
+  /**
+   * The last rendered menu, kept so a language change can re-render it.
+   *
+   * The menu's ITEM LABELS come from the caller (data, not strings this
+   * module owns) — but the toggle badges, the title row's chrome and the
+   * updates panel are this module's, and they are TEXT.
+   */
+  private _currentDef: SubMenuDef | null = null;
+
+  /** The last rendered feed, for the same reason. */
+  private _lastFeed: NewsFeed | null = null;
+
+  /** The last selected row, so a re-render keeps the selection. */
+  private _selectedIndex = 0;
+
+  /**
+   * The language-change subscription.
+   *
+   * Released in `destroy()`: the renderer is created and destroyed with every
+   * visit to the main menu, and a listener that outlives the panel keeps a
+   * detached DOM tree alive.
+   */
+  private _unsubscribeLocale: (() => void) | null = null;
 
   /** Set by `destroy()`. A fetch that resolves late must not write into a dead panel. */
   private _destroyed = false;
@@ -104,7 +138,7 @@ export class MainMenuRenderer {
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';
     this.closeBtn.textContent = '✕';
-    this.closeBtn.title = 'Close menu (ESC)';
+    this.closeBtn.title = t('menu.close');
     Object.assign(this.closeBtn.style, {
       marginLeft: 'auto',
       background: 'transparent',
@@ -157,7 +191,7 @@ export class MainMenuRenderer {
 
     this.versionEl = document.createElement('div');
     this.applyVersionStyle();
-    this.versionEl.textContent = 'NEXUS ENGINE v0.3.11 | High-Performance DOD';
+    this.versionEl.textContent = t('menu.version', { version: ENGINE_VERSION_STAMP });
     this.root.appendChild(this.versionEl);
 
     // Event delegation
@@ -189,8 +223,36 @@ export class MainMenuRenderer {
     this.renderNewsFeed(DEFAULT_NEWS_FEED);
     void this.refreshNewsFeed();
 
+    // The menu is built in the active language, and a language change has to
+    // RE-RENDER the text — a menu that said "Close menu (ESC)" in every
+    // language was never localised at all.
+    this._unsubscribeLocale = onLocaleChange(() => this._applyLocaleStrings());
+
     document.body.appendChild(this.root);
     this.hide();
+  }
+
+  /**
+   * Re-render this panel's own text in the active language.
+   *
+   * The item LABELS are not re-rendered: they are data handed in by
+   * `MainMenu`, and the caller owns their language. What IS re-rendered is
+   * everything this module writes itself — the close button, the version
+   * stamp, the toggle badges and the updates panel.
+   */
+  private _applyLocaleStrings(): void {
+    if (this._destroyed) return;
+    this.closeBtn.title = t('menu.close');
+    this.versionEl.textContent = t('menu.version', { version: ENGINE_VERSION_STAMP });
+    if (this._currentDef) {
+      this.render(this._currentDef);
+      // The selection is the caller's state, and a re-render drops it unless
+      // it is put back.
+      this.updateSelection(this._selectedIndex);
+    }
+    if (this._lastFeed) {
+      this.renderNewsFeed(this._lastFeed);
+    }
   }
 
   /**
@@ -208,6 +270,7 @@ export class MainMenuRenderer {
   // ─── Public API ──────────────────────────────────────────────────────
 
   render(def: SubMenuDef): void {
+    this._currentDef = def;
     this._currentItems = def.items;
     this.titleEl.textContent = def.title;
     this.subtitleEl.textContent = def.subtitle ?? '';
@@ -228,7 +291,7 @@ export class MainMenuRenderer {
         row.appendChild(labelSpan);
 
         const badge = document.createElement('span');
-        badge.textContent = item.toggleState ? ' [ON]' : ' [OFF]';
+        badge.textContent = item.toggleState ? t('common.on') : t('common.off');
         badge.style.color = item.toggleState ? OGUI.toggleOn : OGUI.toggleOff;
         badge.style.marginLeft = '8px';
         badge.style.fontWeight = 'bold';
@@ -252,6 +315,7 @@ export class MainMenuRenderer {
   }
 
   updateSelection(selectedIndex: number): void {
+    this._selectedIndex = selectedIndex;
     const rows = this.listEl.children;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] as HTMLDivElement;
@@ -329,6 +393,10 @@ export class MainMenuRenderer {
 
   destroy(): void {
     this._destroyed = true;
+    if (this._unsubscribeLocale) {
+      this._unsubscribeLocale();
+      this._unsubscribeLocale = null;
+    }
     this.root.remove();
   }
 
@@ -565,6 +633,7 @@ export class MainMenuRenderer {
    * know the content is asynchronous.
    */
   renderNewsFeed(feed: NewsFeed): void {
+    this._lastFeed = feed;
     this.updatesBelow.innerHTML = '';
 
     const header = document.createElement('div');
@@ -595,7 +664,7 @@ export class MainMenuRenderer {
 
     if (feed.updatedAt !== undefined) {
       const stamp = document.createElement('div');
-      stamp.textContent = `Updated ${feed.updatedAt}`;
+      stamp.textContent = t('news.updated', { date: feed.updatedAt });
       stamp.style.fontSize = '10px';
       stamp.style.color = '#7387a2';
       stamp.style.marginBottom = '12px';
@@ -608,7 +677,7 @@ export class MainMenuRenderer {
       // Falling back to the bundled notes here would show players updates the
       // operator deliberately removed.
       const empty = document.createElement('div');
-      empty.textContent = 'No updates posted yet.';
+      empty.textContent = t('news.empty');
       empty.style.fontSize = '11px';
       empty.style.color = '#8ea1be';
       this.updatesBelow.appendChild(empty);
