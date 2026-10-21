@@ -1,0 +1,3562 @@
+{
+  "schema": "load-harness/report@1",
+  "generatedAt": "2026-10-21T05:51:04.828Z",
+  "label": "B4-series3-16clients",
+  "command": "node scripts/load-harness/index.mjs --scenario multiplayer --clients 16 --seconds 30 --spawn --port 8099 --label B4-series3-16clients --json C:\\Users\\OGUI-U~1\\AppData\\Local\\Temp\\b4-s3-16.json --quiet",
+  "machine": {
+    "cpuModel": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+    "cpuCores": 8,
+    "totalRamBytes": 34270773248,
+    "os": "win32",
+    "osRelease": "10.0.19045",
+    "arch": "x64",
+    "nodeVersion": "v24.14.1",
+    "note": "The load generator runs on the same machine as the server unless --server-url names a different host."
+  },
+  "scenario": {
+    "name": "multiplayer",
+    "description": "The load profile for \"how many players can one session hold\": N players in one persistent frontier.",
+    "requestedClients": 16,
+    "startedClients": 16,
+    "map": "aurelia_frontier",
+    "mode": "aurelia_frontier",
+    "persistent": true,
+    "inputHz": 20,
+    "windowSeconds": 30,
+    "requestedNpcCount": null,
+    "observedPackActors": 340,
+    "packActorCeiling": 512,
+    "npcTargetReached": null,
+    "npcNote": null
+  },
+  "server": {
+    "url": "http://127.0.0.1:8099",
+    "wsUrl": "ws://127.0.0.1:8099",
+    "pid": 9576,
+    "launchMode": "built",
+    "launchNote": "the server ran the built bundle in server/dist, the same shape a deployment runs",
+    "process": {
+      "pid": 9576,
+      "sampleCount": 15,
+      "cpuPercent": {
+        "count": 15,
+        "min": 50.287,
+        "p50": 68.714,
+        "p95": 83.97,
+        "max": 83.97,
+        "mean": 69.96
+      },
+      "rssBytes": {
+        "count": 16,
+        "min": 87400448,
+        "p50": 227336192,
+        "p95": 241106944,
+        "max": 241106944,
+        "mean": 205519104
+      },
+      "reason": null
+    },
+    "statusAvailable": true,
+    "statusReason": null,
+    "connectedClients": 16,
+    "sessionCount": 1,
+    "tickRate": 60,
+    "snapshotBytes": {
+      "lastSnapshotBytes": 23648,
+      "averageSnapshotBytes": 22984.717105263164,
+      "peakSnapshotBytes": 203296,
+      "lastBytesPerSnapshot": 1478,
+      "averageBytesPerSnapshot": 1436.5448190789477,
+      "peakBytesPerSnapshot": 13024,
+      "samples": 608
+    },
+    "frontierPack": {
+      "mobCount": 340,
+      "zoneCount": 23,
+      "maxActors": 512,
+      "freeSlotCount": 172,
+      "slotGenerationsExhausted": false,
+      "lastTickSpawned": 0,
+      "lastTickRemoved": 0,
+      "lastTickDamageEvents": 0,
+      "lastDropsSpawned": 0,
+      "occupancyRatio": 0.6640625
+    },
+    "packSender": {
+      "bytesPerSecond": 0,
+      "sent": 0,
+      "note": "the server's own count of what the pack sender wrote; it is the egress of ONE shared stream, not the per-client cost — and it reads ZERO while the per-player AoI router is on, because the router bypasses this sender entirely. The bytes the clients actually received are the number to read."
+    }
+  },
+  "harness": {
+    "pid": 23536,
+    "process": {
+      "pid": 23536,
+      "sampleCount": 15,
+      "cpuPercent": {
+        "count": 15,
+        "min": 5.388,
+        "p50": 10.336,
+        "p95": 26.083,
+        "max": 26.083,
+        "mean": 11.776
+      },
+      "rssBytes": {
+        "count": 16,
+        "min": 68018176,
+        "p50": 82505728,
+        "p95": 104251392,
+        "max": 104251392,
+        "mean": 83726848
+      },
+      "reason": null
+    },
+    "note": "the load generator shares the machine with the server it is measuring; its own cpu is the load it added to the box"
+  },
+  "machineLoad": {
+    "sampleCount": 16,
+    "method": "windows-perf-counter",
+    "reason": null,
+    "busyPercent": {
+      "count": 16,
+      "min": 99,
+      "p50": 100,
+      "p95": 100,
+      "max": 100,
+      "mean": 99.875
+    },
+    "note": "the share of the WHOLE machine that was busy while the measurement ran; it is context, not a correction — the server number is NOT adjusted for it"
+  },
+  "tick": {
+    "observedPeriodMs": {
+      "count": 9346,
+      "min": 1,
+      "p50": 47,
+      "p95": 83,
+      "max": 189,
+      "mean": 51.048,
+      "source": "the gap between consecutive server frames of one message type, divided by the server tick delta when there was one"
+    },
+    "observedRateHz": 21.277,
+    "observedStreamType": "TICK_SYNC",
+    "streams": [
+      {
+        "type": "WORLD_DELTA",
+        "framesUsed": 9423,
+        "rateHz": 21.277,
+        "framesPerSecondPerClient": 19.631,
+        "periodMs": {
+          "count": 9373,
+          "min": 1,
+          "p50": 47,
+          "p95": 83,
+          "max": 200,
+          "mean": 51.086
+        }
+      },
+      {
+        "type": "TICK_SYNC",
+        "framesUsed": 9408,
+        "rateHz": 21.277,
+        "framesPerSecondPerClient": 19.6,
+        "periodMs": {
+          "count": 9346,
+          "min": 1,
+          "p50": 47,
+          "p95": 83,
+          "max": 189,
+          "mean": 51.048
+        }
+      }
+    ],
+    "binarySnapshotStream": {
+      "available": true,
+      "reason": null,
+      "headerChecks": 16,
+      "headerChecksAgreed": 16
+    },
+    "serverDurationMs": {
+      "p50": null,
+      "p95": null,
+      "max": null,
+      "shape": "unknown",
+      "metricNames": [],
+      "note": "not measured: the server has no /metrics route, so the tick DURATION is unknown from here"
+    },
+    "metricsRoute": {
+      "available": false,
+      "status": 404,
+      "bodyBytes": 0,
+      "reason": "the server published no /metrics route (HTTP 404)"
+    }
+  },
+  "bandwidth": {
+    "aggregate": {
+      "clientsReporting": 16,
+      "clientsStarted": 16,
+      "distinctAccounts": 16,
+      "distinctSessionPlayers": 16,
+      "bytesReceived": 32576579,
+      "bytesReceivedPerSecond": 1085885.967,
+      "bytesSent": 1788596,
+      "bytesSentPerSecond": 59619.867,
+      "bytesReceivedPerClientPerSecond": 67867.873,
+      "perClientBytesPerSecond": [
+        68030.567,
+        68060.2,
+        67998.233,
+        67998.233,
+        67981.167,
+        67993.367,
+        68014.533,
+        68073.567,
+        68192.367,
+        67998.233,
+        68077.933,
+        68037.967,
+        68075.267,
+        65064.833,
+        68287.967,
+        68001.533
+      ]
+    },
+    "perClient": [
+      {
+        "name": "load-client-1",
+        "playerId": "guest_load49b12c10c1a9c4910cb50000",
+        "sessionPlayerId": "guest_load49b12c10c1a9c4910cb50000",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2040917,
+        "bytesReceivedPerSecond": 68030.567,
+        "stateFrames": 962,
+        "stateBytes": 1787702,
+        "stateBytesPerSecond": 59590.067,
+        "bytesSent": 112271,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 845048,
+            "bytesPerSecond": 28168.267
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 892553,
+            "bytesPerSecond": 29751.767
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 53,
+            "bytes": 271545,
+            "bytesPerSecond": 9051.5
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 18,
+            "bytes": 48035,
+            "bytesPerSecond": 1601.167
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 16,
+            "bytes": 3732,
+            "bytesPerSecond": 124.4
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 422,
+            "bytesPerSecond": 14.067
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 585,
+              "min": 28,
+              "p50": 46,
+              "p95": 84,
+              "max": 179,
+              "mean": 51.166
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 187,
+              "mean": 51.058
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-2",
+        "playerId": "guest_load410c0fd2e77412c416980001",
+        "sessionPlayerId": "guest_load410c0fd2e77412c416980001",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2041806,
+        "bytesReceivedPerSecond": 68060.2,
+        "stateFrames": 962,
+        "stateBytes": 1788591,
+        "stateBytesPerSecond": 59619.7,
+        "bytesSent": 112025,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 845937,
+            "bytesPerSecond": 28197.9
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 893442,
+            "bytesPerSecond": 29781.4
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 51,
+            "bytes": 270073,
+            "bytesPerSecond": 9002.433
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 17,
+            "bytes": 47741,
+            "bytesPerSecond": 1591.367
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 15,
+            "bytes": 3521,
+            "bytesPerSecond": 117.367
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 585,
+              "min": 14,
+              "p50": 46,
+              "p95": 84,
+              "max": 200,
+              "mean": 51.164
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 187,
+              "mean": 51.058
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-3",
+        "playerId": "guest_loada0280f52fb59089ddcc80002",
+        "sessionPlayerId": "guest_loada0280f52fb59089ddcc80002",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2039947,
+        "bytesReceivedPerSecond": 67998.233,
+        "stateFrames": 962,
+        "stateBytes": 1786732,
+        "stateBytesPerSecond": 59557.733,
+        "bytesSent": 111802,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 844078,
+            "bytesPerSecond": 28135.933
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 891583,
+            "bytesPerSecond": 29719.433
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 49,
+            "bytes": 267763,
+            "bytesPerSecond": 8925.433
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 16,
+            "bytes": 47158,
+            "bytesPerSecond": 1571.933
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 14,
+            "bytes": 3280,
+            "bytesPerSecond": 109.333
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 585,
+              "min": 15,
+              "p50": 46,
+              "p95": 82,
+              "max": 198,
+              "mean": 51.159
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 187,
+              "mean": 51.058
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-4",
+        "playerId": "guest_loadc469d7083626bd38eed30003",
+        "sessionPlayerId": "guest_loadc469d7083626bd38eed30003",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2039947,
+        "bytesReceivedPerSecond": 67998.233,
+        "stateFrames": 962,
+        "stateBytes": 1786732,
+        "stateBytesPerSecond": 59557.733,
+        "bytesSent": 111889,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 844078,
+            "bytesPerSecond": 28135.933
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 891583,
+            "bytesPerSecond": 29719.433
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 47,
+            "bytes": 264615,
+            "bytesPerSecond": 8820.5
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 15,
+            "bytes": 46286,
+            "bytesPerSecond": 1542.867
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 13,
+            "bytes": 3039,
+            "bytesPerSecond": 101.3
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 12,
+              "p50": 47,
+              "p95": 82,
+              "max": 195,
+              "mean": 51.072
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 187,
+              "mean": 51.058
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-5",
+        "playerId": "guest_load46ee5fba93ed18cc91510004",
+        "sessionPlayerId": "guest_load46ee5fba93ed18cc91510004",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2039435,
+        "bytesReceivedPerSecond": 67981.167,
+        "stateFrames": 962,
+        "stateBytes": 1786220,
+        "stateBytesPerSecond": 59540.667,
+        "bytesSent": 111812,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 843566,
+            "bytesPerSecond": 28118.867
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 891071,
+            "bytesPerSecond": 29702.367
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 45,
+            "bytes": 260629,
+            "bytesPerSecond": 8687.633
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 14,
+            "bytes": 45125,
+            "bytesPerSecond": 1504.167
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 12,
+            "bytes": 2798,
+            "bytesPerSecond": 93.267
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 587,
+              "min": 1,
+              "p50": 47,
+              "p95": 80,
+              "max": 192,
+              "mean": 50.978
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 585,
+              "min": 1,
+              "p50": 47,
+              "p95": 83,
+              "max": 187,
+              "mean": 50.971
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-6",
+        "playerId": "guest_loada3834b9f0a8e151372870005",
+        "sessionPlayerId": "guest_loada3834b9f0a8e151372870005",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2039801,
+        "bytesReceivedPerSecond": 67993.367,
+        "stateFrames": 962,
+        "stateBytes": 1786586,
+        "stateBytesPerSecond": 59552.867,
+        "bytesSent": 111849,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 843932,
+            "bytesPerSecond": 28131.067
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 891437,
+            "bytesPerSecond": 29714.567
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 43,
+            "bytes": 255805,
+            "bytesPerSecond": 8526.833
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 13,
+            "bytes": 43675,
+            "bytesPerSecond": 1455.833
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 11,
+            "bytes": 2557,
+            "bytesPerSecond": 85.233
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 586,
+              "min": 15,
+              "p50": 46,
+              "p95": 82,
+              "max": 190,
+              "mean": 51.063
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 188,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-7",
+        "playerId": "guest_load69424ae91ead4bf230d80006",
+        "sessionPlayerId": "guest_load69424ae91ead4bf230d80006",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2040436,
+        "bytesReceivedPerSecond": 68014.533,
+        "stateFrames": 962,
+        "stateBytes": 1787221,
+        "stateBytesPerSecond": 59574.033,
+        "bytesSent": 111704,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 844567,
+            "bytesPerSecond": 28152.233
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 892072,
+            "bytesPerSecond": 29735.733
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 41,
+            "bytes": 250143,
+            "bytesPerSecond": 8338.1
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 12,
+            "bytes": 41936,
+            "bytesPerSecond": 1397.867
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 10,
+            "bytes": 2316,
+            "bytesPerSecond": 77.2
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 17,
+              "p50": 47,
+              "p95": 80,
+              "max": 189,
+              "mean": 51.061
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 188,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-8",
+        "playerId": "guest_loade3b7b2e016e8bc240be30007",
+        "sessionPlayerId": "guest_loade3b7b2e016e8bc240be30007",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2290,
+        "bytesReceived": 2042207,
+        "bytesReceivedPerSecond": 68073.567,
+        "stateFrames": 962,
+        "stateBytes": 1788891,
+        "stateBytesPerSecond": 59629.7,
+        "bytesSent": 111761,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 846237,
+            "bytesPerSecond": 28207.9
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "DAMAGE_TAKEN",
+            "frames": 1,
+            "bytes": 101,
+            "bytesPerSecond": 3.367
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 893742,
+            "bytesPerSecond": 29791.4
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 39,
+            "bytes": 243643,
+            "bytesPerSecond": 8121.433
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 11,
+            "bytes": 39908,
+            "bytesPerSecond": 1330.267
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 9,
+            "bytes": 2075,
+            "bytesPerSecond": 69.167
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          },
+          {
+            "type": "DAMAGE_TAKEN",
+            "frames": 1,
+            "bytes": 101,
+            "bytesPerSecond": 3.367
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 18,
+              "p50": 47,
+              "p95": 82,
+              "max": 185,
+              "mean": 51.056
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 188,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-9",
+        "playerId": "guest_loadcfa2169b70e67ef2c4430008",
+        "sessionPlayerId": "guest_loadcfa2169b70e67ef2c4430008",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2045771,
+        "bytesReceivedPerSecond": 68192.367,
+        "stateFrames": 962,
+        "stateBytes": 1792556,
+        "stateBytesPerSecond": 59751.867,
+        "bytesSent": 111720,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 849902,
+            "bytesPerSecond": 28330.067
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 897407,
+            "bytesPerSecond": 29913.567
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 37,
+            "bytes": 236305,
+            "bytesPerSecond": 7876.833
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 10,
+            "bytes": 37591,
+            "bytesPerSecond": 1253.033
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 8,
+            "bytes": 1834,
+            "bytesPerSecond": 61.133
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 19,
+              "p50": 47,
+              "p95": 83,
+              "max": 180,
+              "mean": 51.051
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 82,
+              "max": 188,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-10",
+        "playerId": "guest_loade926dd8e0712e37b69a70009",
+        "sessionPlayerId": "guest_loade926dd8e0712e37b69a70009",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2039947,
+        "bytesReceivedPerSecond": 67998.233,
+        "stateFrames": 962,
+        "stateBytes": 1786732,
+        "stateBytesPerSecond": 59557.733,
+        "bytesSent": 111764,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 844078,
+            "bytesPerSecond": 28135.933
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 891583,
+            "bytesPerSecond": 29719.433
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 35,
+            "bytes": 228129,
+            "bytesPerSecond": 7604.3
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 9,
+            "bytes": 35015,
+            "bytesPerSecond": 1167.167
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 7,
+            "bytes": 1623,
+            "bytesPerSecond": 54.1
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 22,
+              "p50": 47,
+              "p95": 83,
+              "max": 178,
+              "mean": 51.049
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 82,
+              "max": 188,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-11",
+        "playerId": "guest_load242bdd92807196c1a0570010",
+        "sessionPlayerId": "guest_load242bdd92807196c1a0570010",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2042338,
+        "bytesReceivedPerSecond": 68077.933,
+        "stateFrames": 962,
+        "stateBytes": 1789123,
+        "stateBytesPerSecond": 59637.433,
+        "bytesSent": 111907,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 846469,
+            "bytesPerSecond": 28215.633
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 893974,
+            "bytesPerSecond": 29799.133
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 33,
+            "bytes": 219113,
+            "bytesPerSecond": 7303.767
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 8,
+            "bytes": 32151,
+            "bytesPerSecond": 1071.7
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 6,
+            "bytes": 1384,
+            "bytesPerSecond": 46.133
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 25,
+              "p50": 47,
+              "p95": 83,
+              "max": 175,
+              "mean": 51.109
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 83,
+              "max": 189,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-12",
+        "playerId": "guest_loade4b2e145fcd5c7ae63440011",
+        "sessionPlayerId": "guest_loade4b2e145fcd5c7ae63440011",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2041139,
+        "bytesReceivedPerSecond": 68037.967,
+        "stateFrames": 962,
+        "stateBytes": 1787924,
+        "stateBytesPerSecond": 59597.467,
+        "bytesSent": 111758,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 845270,
+            "bytesPerSecond": 28175.667
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 892775,
+            "bytesPerSecond": 29759.167
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 31,
+            "bytes": 209257,
+            "bytesPerSecond": 6975.233
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 7,
+            "bytes": 28998,
+            "bytesPerSecond": 966.6
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 5,
+            "bytes": 1144,
+            "bytesPerSecond": 38.133
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 27,
+              "p50": 47,
+              "p95": 83,
+              "max": 173,
+              "mean": 51.109
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 83,
+              "max": 189,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-13",
+        "playerId": "guest_loadab825aba23339b1abc1c0012",
+        "sessionPlayerId": "guest_loadab825aba23339b1abc1c0012",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2042258,
+        "bytesReceivedPerSecond": 68075.267,
+        "stateFrames": 962,
+        "stateBytes": 1789043,
+        "stateBytesPerSecond": 59634.767,
+        "bytesSent": 111583,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 846389,
+            "bytesPerSecond": 28212.967
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 893894,
+            "bytesPerSecond": 29796.467
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 29,
+            "bytes": 198561,
+            "bytesPerSecond": 6618.7
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 6,
+            "bytes": 25585,
+            "bytesPerSecond": 852.833
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 4,
+            "bytes": 933,
+            "bytesPerSecond": 31.1
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 29,
+              "p50": 47,
+              "p95": 82,
+              "max": 171,
+              "mean": 51.102
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 83,
+              "max": 189,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-14",
+        "playerId": "guest_loadb624afaddbbf715eebc70013",
+        "sessionPlayerId": "guest_loadb624afaddbbf715eebc70013",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 1951945,
+        "bytesReceivedPerSecond": 65064.833,
+        "stateFrames": 962,
+        "stateBytes": 1698730,
+        "stateBytesPerSecond": 56624.333,
+        "bytesSent": 111607,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 756076,
+            "bytesPerSecond": 25202.533
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 803581,
+            "bytesPerSecond": 26786.033
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 27,
+            "bytes": 187025,
+            "bytesPerSecond": 6234.167
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 5,
+            "bytes": 21910,
+            "bytesPerSecond": 730.333
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 3,
+            "bytes": 720,
+            "bytesPerSecond": 24
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 30,
+              "p50": 47,
+              "p95": 84,
+              "max": 168,
+              "mean": 51.094
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 83,
+              "max": 189,
+              "mean": 51.06
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-15",
+        "playerId": "guest_load5dba918b0a51253bf4520014",
+        "sessionPlayerId": "guest_load5dba918b0a51253bf4520014",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2289,
+        "bytesReceived": 2048639,
+        "bytesReceivedPerSecond": 68287.967,
+        "stateFrames": 962,
+        "stateBytes": 1795424,
+        "stateBytesPerSecond": 59847.467,
+        "bytesSent": 111548,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 589,
+            "bytes": 852770,
+            "bytesPerSecond": 28425.667
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 900275,
+            "bytesPerSecond": 30009.167
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 25,
+            "bytes": 174649,
+            "bytesPerSecond": 5821.633
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 4,
+            "bytes": 17945,
+            "bytesPerSecond": 598.167
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 2,
+            "bytes": 479,
+            "bytesPerSecond": 15.967
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 586,
+              "min": 29,
+              "p50": 47,
+              "p95": 83,
+              "max": 166,
+              "mean": 51.09
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 584,
+              "min": 29,
+              "p50": 46,
+              "p95": 83,
+              "max": 189,
+              "mean": 51.058
+            }
+          }
+        ]
+      },
+      {
+        "name": "load-client-16",
+        "playerId": "guest_load1f82d789772904af832d0015",
+        "sessionPlayerId": "guest_load1f82d789772904af832d0015",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 2288,
+        "bytesReceived": 2040046,
+        "bytesReceivedPerSecond": 68001.533,
+        "stateFrames": 961,
+        "stateBytes": 1786831,
+        "stateBytesPerSecond": 59561.033,
+        "bytesSent": 111596,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 373,
+            "bytes": 942654,
+            "bytesPerSecond": 31421.8
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 588,
+            "bytes": 844177,
+            "bytesPerSecond": 28139.233
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 499,
+            "bytes": 149326,
+            "bytesPerSecond": 4977.533
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 210,
+            "bytes": 52104,
+            "bytesPerSecond": 1736.8
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 588,
+            "bytes": 45196,
+            "bytesPerSecond": 1506.533
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 376,
+            "bytes": 950665,
+            "bytesPerSecond": 31688.833
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 610,
+            "bytes": 893160,
+            "bytesPerSecond": 29772
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 23,
+            "bytes": 161433,
+            "bytesPerSecond": 5381.1
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 504,
+            "bytes": 150822,
+            "bytesPerSecond": 5027.4
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 211,
+            "bytes": 52253,
+            "bytesPerSecond": 1741.767
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 610,
+            "bytes": 46862,
+            "bytesPerSecond": 1562.067
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 3,
+            "bytes": 13691,
+            "bytesPerSecond": 456.367
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 13189,
+            "bytesPerSecond": 439.633
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 30,
+            "bytes": 6589,
+            "bytesPerSecond": 219.633
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.967
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 16,
+            "bytes": 4208,
+            "bytesPerSecond": 140.267
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.3
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.233
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 22
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.767
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.867
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 408,
+            "bytesPerSecond": 13.6
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 282,
+            "bytesPerSecond": 9.4
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 1,
+            "bytes": 239,
+            "bytesPerSecond": 7.967
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.6
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 21.277,
+            "periodMs": {
+              "count": 585,
+              "min": 1,
+              "p50": 47,
+              "p95": 84,
+              "max": 187,
+              "mean": 51.05
+            }
+          },
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 21.739,
+            "periodMs": {
+              "count": 585,
+              "min": 1,
+              "p50": 46,
+              "p95": 83,
+              "max": 186,
+              "mean": 50.971
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "snapshotBytes": {
+    "worldDeltaAndFullSync": {
+      "count": 9423,
+      "min": 344,
+      "p50": 1478,
+      "p95": 1478,
+      "max": 13024,
+      "mean": 1426.571
+    },
+    "frontierPack": {
+      "count": 5968,
+      "min": 2515,
+      "p50": 2527,
+      "p95": 2534,
+      "max": 2537,
+      "mean": 2527.223
+    },
+    "note": "the byte size of the frames the clients actually received, per frame type"
+  },
+  "handshake": {
+    "provenance": "server",
+    "serverAttemptError": null,
+    "agreedWithServer": true,
+    "differences": [],
+    "sent": {
+      "collisionAuthority": {
+        "version": 1,
+        "checksum": "8917b941"
+      },
+      "snapshotSchemaVersion": 2
+    },
+    "received": {
+      "collisionAuthority": {
+        "version": 1,
+        "checksum": "8917b941",
+        "colliderChecksum": "51753a14"
+      },
+      "snapshotSchemaVersion": 2
+    }
+  },
+  "verdict": {
+    "ok": true,
+    "failures": []
+  }
+}

@@ -1,0 +1,472 @@
+{
+  "schema": "load-harness/report@1",
+  "generatedAt": "2026-10-21T05:47:56.811Z",
+  "label": "B4-series3-1client",
+  "command": "node scripts/load-harness/index.mjs --scenario quick --clients 1 --seconds 30 --spawn --port 8099 --label B4-series3-1client --json C:\\Users\\OGUI-U~1\\AppData\\Local\\Temp\\b4-s3-1.json --quiet",
+  "machine": {
+    "cpuModel": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+    "cpuCores": 8,
+    "totalRamBytes": 34270773248,
+    "os": "win32",
+    "osRelease": "10.0.19045",
+    "arch": "x64",
+    "nodeVersion": "v24.14.1",
+    "note": "The load generator runs on the same machine as the server unless --server-url names a different host."
+  },
+  "scenario": {
+    "name": "quick",
+    "description": "A smoke run: a handful of players on the frontier, a short window. Proves the harness works end to end.",
+    "requestedClients": 1,
+    "startedClients": 1,
+    "map": "aurelia_frontier",
+    "mode": "aurelia_frontier",
+    "persistent": true,
+    "inputHz": 20,
+    "windowSeconds": 30.005,
+    "requestedNpcCount": null,
+    "observedPackActors": 340,
+    "packActorCeiling": 512,
+    "npcTargetReached": null,
+    "npcNote": null
+  },
+  "server": {
+    "url": "http://127.0.0.1:8099",
+    "wsUrl": "ws://127.0.0.1:8099",
+    "pid": 17656,
+    "launchMode": "built",
+    "launchNote": "the server ran the built bundle in server/dist, the same shape a deployment runs",
+    "process": {
+      "pid": 17656,
+      "sampleCount": 14,
+      "cpuPercent": {
+        "count": 14,
+        "min": 5.594,
+        "p50": 12.878,
+        "p95": 24.344,
+        "max": 24.344,
+        "mean": 14.254
+      },
+      "rssBytes": {
+        "count": 16,
+        "min": 85905408,
+        "p50": 88969216,
+        "p95": 102473728,
+        "max": 102473728,
+        "mean": 91203072
+      },
+      "reason": null
+    },
+    "statusAvailable": true,
+    "statusReason": null,
+    "connectedClients": 1,
+    "sessionCount": 1,
+    "tickRate": 60,
+    "snapshotBytes": {
+      "lastSnapshotBytes": 344,
+      "averageSnapshotBytes": 361.18687589158304,
+      "peakSnapshotBytes": 1196,
+      "lastBytesPerSnapshot": 344,
+      "averageBytesPerSnapshot": 361.18687589158304,
+      "peakBytesPerSnapshot": 1196,
+      "samples": 701
+    },
+    "frontierPack": {
+      "mobCount": 340,
+      "zoneCount": 23,
+      "maxActors": 512,
+      "freeSlotCount": 172,
+      "slotGenerationsExhausted": false,
+      "lastTickSpawned": 0,
+      "lastTickRemoved": 0,
+      "lastTickDamageEvents": 0,
+      "lastDropsSpawned": 0,
+      "occupancyRatio": 0.6640625
+    },
+    "packSender": {
+      "bytesPerSecond": 0,
+      "sent": 0,
+      "note": "the server's own count of what the pack sender wrote; it is the egress of ONE shared stream, not the per-client cost — and it reads ZERO while the per-player AoI router is on, because the router bypasses this sender entirely. The bytes the clients actually received are the number to read."
+    }
+  },
+  "harness": {
+    "pid": 16380,
+    "process": {
+      "pid": 16380,
+      "sampleCount": 15,
+      "cpuPercent": {
+        "count": 15,
+        "min": 0.756,
+        "p50": 1.86,
+        "p95": 6.443,
+        "max": 6.443,
+        "mean": 2.2
+      },
+      "rssBytes": {
+        "count": 16,
+        "min": 64311296,
+        "p50": 65290240,
+        "p95": 65765376,
+        "max": 65765376,
+        "mean": 65226496
+      },
+      "reason": null
+    },
+    "note": "the load generator shares the machine with the server it is measuring; its own cpu is the load it added to the box"
+  },
+  "machineLoad": {
+    "sampleCount": 15,
+    "method": "windows-perf-counter",
+    "reason": null,
+    "busyPercent": {
+      "count": 15,
+      "min": 100,
+      "p50": 100,
+      "p95": 100,
+      "max": 100,
+      "mean": 100
+    },
+    "note": "the share of the WHOLE machine that was busy while the measurement ran; it is context, not a correction — the server number is NOT adjusted for it"
+  },
+  "tick": {
+    "observedPeriodMs": {
+      "count": 641,
+      "min": 1,
+      "p50": 41,
+      "p95": 88,
+      "max": 259,
+      "mean": 46.802,
+      "source": "the gap between consecutive server frames of one message type, divided by the server tick delta when there was one"
+    },
+    "observedRateHz": 24.39,
+    "observedStreamType": "TICK_SYNC",
+    "streams": [
+      {
+        "type": "TICK_SYNC",
+        "framesUsed": 656,
+        "rateHz": 24.39,
+        "framesPerSecondPerClient": 21.863,
+        "periodMs": {
+          "count": 641,
+          "min": 1,
+          "p50": 41,
+          "p95": 88,
+          "max": 259,
+          "mean": 46.802
+        }
+      },
+      {
+        "type": "WORLD_DELTA",
+        "framesUsed": 655,
+        "rateHz": 24.39,
+        "framesPerSecondPerClient": 21.83,
+        "periodMs": {
+          "count": 640,
+          "min": 5,
+          "p50": 41,
+          "p95": 100,
+          "max": 250,
+          "mean": 46.864
+        }
+      }
+    ],
+    "binarySnapshotStream": {
+      "available": true,
+      "reason": null,
+      "headerChecks": 1,
+      "headerChecksAgreed": 1
+    },
+    "serverDurationMs": {
+      "p50": null,
+      "p95": null,
+      "max": null,
+      "shape": "unknown",
+      "metricNames": [],
+      "note": "not measured: the server has no /metrics route, so the tick DURATION is unknown from here"
+    },
+    "metricsRoute": {
+      "available": false,
+      "status": 404,
+      "bodyBytes": 0,
+      "reason": "the server published no /metrics route (HTTP 404)"
+    }
+  },
+  "bandwidth": {
+    "aggregate": {
+      "clientsReporting": 1,
+      "clientsStarted": 1,
+      "distinctAccounts": 1,
+      "distinctSessionPlayers": 1,
+      "bytesReceived": 1308561,
+      "bytesReceivedPerSecond": 43611.431,
+      "bytesSent": 96321,
+      "bytesSentPerSecond": 3210.165,
+      "bytesReceivedPerClientPerSecond": 43611.431,
+      "perClientBytesPerSecond": [
+        43611.431
+      ]
+    },
+    "perClient": [
+      {
+        "name": "load-client-1",
+        "playerId": "guest_loadc49fc56880c60b34da5b0000",
+        "sessionPlayerId": "guest_loadc49fc56880c60b34da5b0000",
+        "gameStarted": true,
+        "errorMessage": null,
+        "closedReason": "1006",
+        "frames": 1888,
+        "bytesReceived": 1308561,
+        "bytesReceivedPerSecond": 43611.431,
+        "stateFrames": 1036,
+        "stateBytes": 1203297,
+        "stateBytesPerSecond": 40103.216,
+        "bytesSent": 96321,
+        "channels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 381,
+            "bytes": 966921,
+            "bytesPerSecond": 32225.329
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 655,
+            "bytes": 236376,
+            "bytesPerSecond": 7877.887
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 656,
+            "bytes": 50457,
+            "bytesPerSecond": 1681.62
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 144,
+            "bytes": 43181,
+            "bytesPerSecond": 1439.127
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 33,
+            "bytes": 7218,
+            "bytesPerSecond": 240.56
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 18,
+            "bytes": 4307,
+            "bytesPerSecond": 143.543
+          },
+          {
+            "type": "DAMAGE_TAKEN",
+            "frames": 1,
+            "bytes": 101,
+            "bytesPerSecond": 3.366
+          }
+        ],
+        "lifetimeChannels": [
+          {
+            "type": "FRONTIER_PACK_SNAPSHOT",
+            "frames": 385,
+            "bytes": 977515,
+            "bytesPerSecond": 32578.404
+          },
+          {
+            "type": "WORLD_DELTA",
+            "frames": 703,
+            "bytes": 254809,
+            "bytesPerSecond": 8492.218
+          },
+          {
+            "type": "TICK_SYNC",
+            "frames": 702,
+            "bytes": 53946,
+            "bytesPerSecond": 1797.9
+          },
+          {
+            "type": "WORLD_OBJECT_UPDATE",
+            "frames": 151,
+            "bytes": 45279,
+            "bytesPerSecond": 1509.048
+          },
+          {
+            "type": "ENVIRONMENT_SYNC",
+            "frames": 35,
+            "bytes": 7661,
+            "bytesPerSecond": 255.324
+          },
+          {
+            "type": "LOBBY_UPDATE",
+            "frames": 8,
+            "bytes": 5887,
+            "bytesPerSecond": 196.201
+          },
+          {
+            "type": "QUEST_STATE",
+            "frames": 1,
+            "bytes": 4919,
+            "bytesPerSecond": 163.939
+          },
+          {
+            "type": "AUDIO_EVENT",
+            "frames": 19,
+            "bytes": 4456,
+            "bytesPerSecond": 148.509
+          },
+          {
+            "type": "INITIAL_MAP_SYNC",
+            "frames": 1,
+            "bytes": 3339,
+            "bytesPerSecond": 111.281
+          },
+          {
+            "type": "FULL_SYNC_DATA",
+            "frames": 1,
+            "bytes": 1229,
+            "bytesPerSecond": 40.96
+          },
+          {
+            "type": "SCORE_UPDATE",
+            "frames": 3,
+            "bytes": 882,
+            "bytesPerSecond": 29.395
+          },
+          {
+            "type": "ROUND_START",
+            "frames": 3,
+            "bytes": 667,
+            "bytesPerSecond": 22.23
+          },
+          {
+            "type": "INVENTORY_SYNC",
+            "frames": 1,
+            "bytes": 660,
+            "bytesPerSecond": 21.996
+          },
+          {
+            "type": "AUTH_CONTEXT",
+            "frames": 1,
+            "bytes": 563,
+            "bytesPerSecond": 18.764
+          },
+          {
+            "type": "JOIN_ACK",
+            "frames": 1,
+            "bytes": 422,
+            "bytesPerSecond": 14.064
+          },
+          {
+            "type": "GAME_START",
+            "frames": 1,
+            "bytes": 416,
+            "bytesPerSecond": 13.864
+          },
+          {
+            "type": "PLAYER_APPEARANCE",
+            "frames": 1,
+            "bytes": 263,
+            "bytesPerSecond": 8.765
+          },
+          {
+            "type": "WORLD_OBJECT_PLACE",
+            "frames": 1,
+            "bytes": 252,
+            "bytesPerSecond": 8.399
+          },
+          {
+            "type": "ENTITY_SPAWNED",
+            "frames": 1,
+            "bytes": 210,
+            "bytesPerSecond": 6.999
+          },
+          {
+            "type": "SPAWN_AUTHORITY",
+            "frames": 1,
+            "bytes": 168,
+            "bytesPerSecond": 5.599
+          },
+          {
+            "type": "DAMAGE_TAKEN",
+            "frames": 1,
+            "bytes": 101,
+            "bytesPerSecond": 3.366
+          }
+        ],
+        "binaryHeaderCheck": {
+          "agreed": true,
+          "differences": []
+        },
+        "tickStreams": [
+          {
+            "type": "TICK_SYNC",
+            "rateHz": 24.39,
+            "periodMs": {
+              "count": 641,
+              "min": 1,
+              "p50": 41,
+              "p95": 88,
+              "max": 259,
+              "mean": 46.802
+            }
+          },
+          {
+            "type": "WORLD_DELTA",
+            "rateHz": 24.39,
+            "periodMs": {
+              "count": 640,
+              "min": 5,
+              "p50": 41,
+              "p95": 100,
+              "max": 250,
+              "mean": 46.864
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "snapshotBytes": {
+    "worldDeltaAndFullSync": {
+      "count": 655,
+      "min": 344,
+      "p50": 368,
+      "p95": 368,
+      "max": 376,
+      "mean": 360.879
+    },
+    "frontierPack": {
+      "count": 381,
+      "min": 2519,
+      "p50": 2538,
+      "p95": 2547,
+      "max": 2551,
+      "mean": 2537.85
+    },
+    "note": "the byte size of the frames the clients actually received, per frame type"
+  },
+  "handshake": {
+    "provenance": "server",
+    "serverAttemptError": null,
+    "agreedWithServer": true,
+    "differences": [],
+    "sent": {
+      "collisionAuthority": {
+        "version": 1,
+        "checksum": "8917b941"
+      },
+      "snapshotSchemaVersion": 2
+    },
+    "received": {
+      "collisionAuthority": {
+        "version": 1,
+        "checksum": "8917b941",
+        "colliderChecksum": "51753a14"
+      },
+      "snapshotSchemaVersion": 2
+    }
+  },
+  "verdict": {
+    "ok": true,
+    "failures": []
+  }
+}
