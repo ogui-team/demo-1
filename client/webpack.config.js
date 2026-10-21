@@ -31,8 +31,27 @@ const smp = new SpeedMeasurePlugin();
  *
  * The direction of the error is the safe one: a false "changed" costs a
  * minute, a false "unchanged" costs a WRONG BUILD.
+ *
+ * THE KEY MUST COVER EVERYTHING IN THE COMPILATION
+ * ------------------------------------------------
+ * This function is given the roots to walk, and the caller has to pass ALL of
+ * them. It used to be given `client/src` only, while the compilation ALSO
+ * includes `packages/shared-contracts/src` (the `@shared/contracts` alias).
+ * So a change to a shared contract moved no part of the key, the filesystem
+ * cache handed back chunks from the PREVIOUS chunk graph, and the build
+ * failed with:
+ *
+ *   RealContentHashPlugin: An asset was cached with a reference to another
+ *   asset (bb922d...) that is not in the compilation anymore.
+ *
+ * The docblock above promised "a source edit misses the cache", and for a
+ * quarter of the compilation that promise was FALSE — a cache key that
+ * covers part of the input is a cache key that can go stale on the part it
+ * does not cover. A guard that watches one file and claims to watch the
+ * build is the same shape as a guard that scans for something and does not
+ * prove it matched.
  */
-function sourceTreeVersion(root) {
+function sourceTreeVersion(...roots) {
   const hash = crypto.createHash('sha1');
   const walk = (dir) => {
     let entries;
@@ -56,7 +75,9 @@ function sourceTreeVersion(root) {
       }
     }
   };
-  walk(root);
+  for (const root of roots) {
+    walk(root);
+  }
   return hash.digest('hex').slice(0, 16);
 }
 
@@ -157,7 +178,16 @@ module.exports = (_env, argv = {}) => {
           // a warm build after a source edit used to emit a chunk pointing at
           // an asset that did not exist, and the only way out was to delete
           // the cache directory by hand.
-          version: sourceTreeVersion(path.resolve(__dirname, 'src')),
+          //
+          // BOTH roots, because BOTH are in the compilation: `client/src` and
+          // the shared contracts behind the `@shared/contracts` alias. A key
+          // that covered only the first one left the build able to emit a
+          // chunk pointing at an asset it never produced, the moment a shared
+          // contract changed.
+          version: sourceTreeVersion(
+            path.resolve(__dirname, 'src'),
+            path.resolve(__dirname, '../packages/shared-contracts/src'),
+          ),
           buildDependencies: {
             config: [__filename],
           },
