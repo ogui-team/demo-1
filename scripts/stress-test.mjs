@@ -68,6 +68,13 @@
  *   node scripts/stress-test.mjs --test multiplayer --clients 16 --seconds 30
  *   node scripts/stress-test.mjs --quick --spawn
  *   node scripts/stress-test.mjs --test modes
+ *
+ * WHERE IT POINTS
+ *   Without `--spawn` the harness ATTACHES to a server that is already running, on
+ *   port 8099 by default. 8099 and not 8080: the wave's lead runs the game server in
+ *   the main tree on 8080, and a load harness that connects to — or kills — somebody
+ *   else's server is a neighbour nobody wants. `--port` moves it, and `--spawn` makes
+ *   the harness start its own server on that port and shut it down afterwards.
  */
 
 import { buildRunOptions, executeHarness, parseHarnessArgs, scenarioInventory } from './load-harness/cli.mjs';
@@ -76,21 +83,40 @@ import { mapLegacyArgs } from './load-harness/legacy.mjs';
 const LINE = '='.repeat(78);
 
 const argv = process.argv.slice(2);
-const mapped = mapLegacyArgs(argv);
-if (mapped.error) {
-  console.error(`stress-test: ${mapped.error}`);
-  process.exit(2);
-}
 
-if (mapped.inventoryOnly) {
-  console.log('\n' + LINE);
-  console.log('STRESS TEST RUNNER');
-  console.log(LINE);
-  console.log(scenarioInventory());
-  console.log(LINE);
-  console.log('WHAT IS ACTUALLY RUNNABLE FROM A TERMINAL');
-  console.log(LINE);
-  console.log(`
+/**
+ * The entry point, in a function.
+ *
+ * WHY NOT AT THE TOP LEVEL
+ * ------------------------
+ * A top-level `process.exit(0)` after a `console.log` is a TRUNCATION BUG on
+ * Windows: stdout is a pipe, the write is asynchronous, and the forced exit throws
+ * the pending write away. The inventory printed in full and the process still came
+ * back with exit code -1 — a successful run that reported itself as a failure, which
+ * is the exact defect this file existed to remove.
+ *
+ * So the exit code is SET and the process ends on its own, and the branches live in
+ * a function so that "set the code and stop" is expressible.
+ *
+ * @returns {Promise<void>}
+ */
+async function main() {
+  const mapped = mapLegacyArgs(argv);
+  if (mapped.error) {
+    console.error(`stress-test: ${mapped.error}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  if (mapped.inventoryOnly) {
+    console.log('\n' + LINE);
+    console.log('STRESS TEST RUNNER');
+    console.log(LINE);
+    console.log(scenarioInventory());
+    console.log(LINE);
+    console.log('WHAT IS ACTUALLY RUNNABLE FROM A TERMINAL');
+    console.log(LINE);
+    console.log(`
   load harness          node scripts/stress-test.mjs --test multiplayer --clients 16 --seconds 30
   load harness (spawn)  node scripts/stress-test.mjs --quick --spawn
   type gate             npm run type-check
@@ -105,30 +131,36 @@ bandwidth. It cannot measure the CLIENT's frame time, GPU time or draw calls —
 need a page with a live WebGL context, and the fly-through's own instruments (F9,
 Shift+B, Shift+P) are the way to get them.
 `);
-  console.log(LINE + '\n');
-  process.exit(0);
+    console.log(LINE + '\n');
+    process.exitCode = 0;
+    return;
+  }
+
+  const { values, error } = parseHarnessArgs(mapped.harnessArgs);
+  if (error) {
+    console.error(`stress-test: ${error}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  const built = buildRunOptions(values);
+  if (built.error) {
+    console.error(`stress-test: ${built.error}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  // The report quotes the command line that produced it, and the command line a human
+  // runs is the LEGACY one — so the report names the command as it was typed here.
+  built.options.command = `node scripts/stress-test.mjs ${argv.join(' ')}`.trim();
+
+  const { exitCode } = await executeHarness(built.options);
+
+  // SET, not forced — see the note in `scripts/load-harness/index.mjs`. A forced exit
+  // on Windows tears the process down while libuv is closing the sockets the run just
+  // opened, and the teardown asserts, which turns a successful measurement into a
+  // non-zero exit code.
+  process.exitCode = exitCode;
 }
 
-const { values, error } = parseHarnessArgs(mapped.harnessArgs);
-if (error) {
-  console.error(`stress-test: ${error}`);
-  process.exit(2);
-}
-
-const built = buildRunOptions(values);
-if (built.error) {
-  console.error(`stress-test: ${built.error}`);
-  process.exit(2);
-}
-
-// The report quotes the command line that produced it, and the command line a human
-// runs is the LEGACY one — so the report names the command as it was typed here.
-built.options.command = `node scripts/stress-test.mjs ${argv.join(' ')}`.trim();
-
-const { exitCode } = await executeHarness(built.options);
-
-// SET, not forced — see the note in `scripts/load-harness/index.mjs`. A forced exit
-// on Windows tears the process down while libuv is closing the sockets the run just
-// opened, and the teardown asserts, which turns a successful measurement into a
-// non-zero exit code.
-process.exitCode = exitCode;
+await main();
