@@ -57,7 +57,6 @@ describe('the capacity configuration resolves from the environment', () => {
     expect(config.maxPlayersPerPersistentRoom).toBe(CAPACITY_DEFAULTS.maxPlayersPerPersistentRoom);
     expect(config.wsMaxPayloadBytes).toBe(CAPACITY_DEFAULTS.wsMaxPayloadBytes);
     expect(config.httpJsonLimit).toBe(CAPACITY_DEFAULTS.httpJsonLimit);
-    expect(config.persistentWorldIdleUnloadMs).toBe(CAPACITY_DEFAULTS.persistentWorldIdleUnloadMs);
   });
 
   it('reads every documented variable', () => {
@@ -66,7 +65,6 @@ describe('the capacity configuration resolves from the environment', () => {
       [CAPACITY_ENV_VARS.maxSessionsPerProcess]: '4',
       [CAPACITY_ENV_VARS.maxPlayersPerRoundRoom]: '8',
       [CAPACITY_ENV_VARS.maxPlayersPerPersistentRoom]: '64',
-      [CAPACITY_ENV_VARS.persistentWorldIdleUnloadMs]: '900000',
       [CAPACITY_ENV_VARS.wsMaxPayloadBytes]: '131072',
       [CAPACITY_ENV_VARS.httpJsonLimit]: '256kb',
     });
@@ -75,10 +73,25 @@ describe('the capacity configuration resolves from the environment', () => {
     expect(config.maxSessionsPerProcess).toBe(4);
     expect(config.maxPlayersPerRoundRoom).toBe(8);
     expect(config.maxPlayersPerPersistentRoom).toBe(64);
-    expect(config.persistentWorldIdleUnloadMs).toBe(900000);
     expect(config.wsMaxPayloadBytes).toBe(131072);
     expect(config.httpJsonLimit).toBe('256kb');
     expect(config.httpJsonLimitBytes).toBe(256 * 1024);
+  });
+
+  it('does not resolve the idle-unload policy knob', () => {
+    // The idle-unload timeout is a LIFECYCLE POLICY, and it is read by the
+    // policy module (`server/src/session/sessionLifecycle.ts`), which warns and
+    // falls back and treats `0` as "disable the policy". This module's policy
+    // is the opposite one — an unparseable value is a startup failure — and
+    // the two are INCOMPATIBLE on that `0`: a capacity module that resolved
+    // the policy knob would have REJECTED a value the policy documents as
+    // supported.
+    //
+    // So the field is GONE from here rather than merely unused, and this test
+    // says so: a field that is present but unread is a field that lies.
+    expect('persistentWorldIdleUnloadMs' in capacityConfig).toBe(false);
+    expect('persistentWorldIdleUnloadMs' in CAPACITY_DEFAULTS).toBe(false);
+    expect('persistentWorldIdleUnloadMs' in CAPACITY_ENV_VARS).toBe(false);
   });
 
   it('treats an empty variable as unset, because a compose file writes one', () => {
@@ -340,8 +353,18 @@ describe('the capacity numbers have one home', () => {
     expect(roomCapacity.MAX_PLAYERS_PER_PERSISTENT_ROOM).toBe(capacityConfig.maxPlayersPerPersistentRoom);
     expect(roomCapacity.MAX_PLAYERS_PER_SESSION).toBe(capacityConfig.maxPlayersPerSession);
     expect(roomCapacity.MAX_SESSIONS_PER_PROCESS).toBe(capacityConfig.maxSessionsPerProcess);
-    expect(roomCapacity.PERSISTENT_WORLD_IDLE_UNLOAD_MS).toBe(capacityConfig.persistentWorldIdleUnloadMs);
     expect(roomCapacity.MAX_FRONTIER_PACK_ACTORS).toBe(MAX_FRONTIER_PACK_ACTORS);
+  });
+
+  it('leaves the idle-unload default written down in RoomCapacity, where the policy reads it', async () => {
+    const roomCapacity = await import('../../server/src/system/RoomCapacity');
+
+    // NOT a re-export of the config: the policy module owns the environment
+    // read, and it IMPORTS this constant as the value it falls back to. The
+    // number is written down once, here, and the module that resolves the
+    // environment is the module that owns the policy.
+    expect(roomCapacity.PERSISTENT_WORLD_IDLE_UNLOAD_MS).toBe(6 * 60 * 60 * 1000);
+    expect(roomCapacity.PERSISTENT_WORLD_IDLE_UNLOAD_MS).toBeGreaterThan(60 * 60 * 1000);
   });
 
   it('keeps playersPerWorld() and the persistent ceiling in agreement', async () => {

@@ -65,6 +65,59 @@ const CLIENT_ROOT = path.join(REPO_ROOT, 'client', 'src');
 const SERVER_ROOT = path.join(REPO_ROOT, 'server', 'src');
 const SHARED_ROOT = path.join(REPO_ROOT, 'packages', 'shared-contracts', 'src');
 const CAPACITY_CONFIG_FILE = path.join(SERVER_ROOT, 'system', 'CapacityConfig.ts');
+const CAPACITY_CONFIG_FILE_REL = 'server/src/system/CapacityConfig.ts';
+const SESSION_LIFECYCLE_FILE_REL = 'server/src/session/sessionLifecycle.ts';
+const SERVER_INDEX_FILE_REL = 'server/src/index.ts';
+
+/**
+ * THE OWNER MAP: which server file is allowed to read which environment knob.
+ *
+ * A map rather than a list of "variables this task added", because the rule is
+ * not about which variables exist — it is about who READS them. A knob with
+ * two readers is two knobs that can disagree, and the disagreement is silent:
+ * both readers parse, both succeed, and the second one to be edited is the one
+ * nobody edits.
+ *
+ * `transitionalReaders` are readers allowed IN ADDITION to the owner while a
+ * filed request to remove them is still pending. They are NAMED, so the hole
+ * is visible and dated, and the assertion accepts the tree before AND after
+ * the request lands — so landing the request does not turn this guard red.
+ */
+interface KnobOwner {
+  /** The environment variable's name. */
+  readonly variable: string;
+  /** The ONE file allowed to read it. */
+  readonly owner: string;
+  /** Extra readers allowed while a filed request is pending. */
+  readonly transitionalReaders?: readonly string[];
+}
+
+const KNOB_OWNERS: readonly KnobOwner[] = [
+  // CAPACITY ceilings. Owned by the capacity module, which resolves them once
+  // at startup and refuses to boot on a value it cannot use.
+  { variable: 'SERVER_TICK_RATE_HZ', owner: CAPACITY_CONFIG_FILE_REL },
+  { variable: 'MAX_SESSIONS_PER_PROCESS', owner: CAPACITY_CONFIG_FILE_REL },
+  { variable: 'MAX_PLAYERS_PER_ROUND_ROOM', owner: CAPACITY_CONFIG_FILE_REL },
+  { variable: 'MAX_PLAYERS_PER_PERSISTENT_ROOM', owner: CAPACITY_CONFIG_FILE_REL },
+  // LIFECYCLE POLICY knobs. Owned by the policy module, whose policy is
+  // "warn and fall back", and where `0` means "disable the policy" rather
+  // than "not a number". The default they fall back to is written down in
+  // `RoomCapacity.ts` and imported from there.
+  { variable: 'PERSISTENT_WORLD_IDLE_UNLOAD_MS', owner: SESSION_LIFECYCLE_FILE_REL },
+  { variable: 'PERSISTENT_WORLD_IDLE_SWEEP_MS', owner: SESSION_LIFECYCLE_FILE_REL },
+  // The two payload ceilings: `index.ts` still reads them itself until the
+  // filed request replaces its two local reads with the resolved ones.
+  {
+    variable: 'WS_MAX_PAYLOAD_BYTES',
+    owner: CAPACITY_CONFIG_FILE_REL,
+    transitionalReaders: [SERVER_INDEX_FILE_REL],
+  },
+  {
+    variable: 'HTTP_JSON_LIMIT',
+    owner: CAPACITY_CONFIG_FILE_REL,
+    transitionalReaders: [SERVER_INDEX_FILE_REL],
+  },
+];
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'archive', 'coverage', '.git', '.typescript_cache']);
 
@@ -343,34 +396,119 @@ describe('the client does not own a capacity the server owns', () => {
 });
 
 describe('the server reads its capacity knobs from one place', () => {
-  it('reads every new capacity variable in exactly one server file', () => {
-    // The five variables this task added. Each must be READ in
-    // `CapacityConfig.ts` and NOWHERE ELSE, so that "which environment
-    // variables does this server read?" has one answer and a second reader of
-    // a knob cannot disagree with the first.
+  it('has exactly one reader per knob, and the reader is the owner', () => {
+    // THE OWNER MAP.
     //
-    // READ, not mentioned: `RoomCapacity.ts` re-exports the resolved
-    // constants and explains them in prose, and neither of those is a second
-    // reader of the environment.
-    const variables = [
+    // The rule is not "the variables this task added". The rule is "exactly ONE
+    // server file reads each knob, and it is the file that owns it" — and the
+    // map says which file owns which knob, because a guard that cannot name the
+    // owner cannot tell a second reader from the owner.
+    //
+    // The map has THREE kinds of entry, and the difference between them is the
+    // whole point:
+    //
+    //   1. A CAPACITY ceiling, owned by `CapacityConfig.ts`. This module
+    //      resolves it from the environment and every other module reads the
+    //      resolved value. The policy is "an unparseable value is a startup
+    //      failure", because a server that comes up with the wrong capacity is
+    //      worse than one that does not come up.
+    //
+    //   2. A LIFECYCLE POLICY knob, owned by `sessionLifecycle.ts`. The policy
+    //      there is the opposite one — a malformed value earns a warning, `0`
+    //      is a MEANINGFUL value (it disables the policy) — and the two
+    //      policies are INCOMPATIBLE on a documented value. A ceiling module
+    //      whose "unparseable means do not boot" rule governed a policy knob
+    //      would have REJECTED that `0`. So the policy keeps the knob, and the
+    //      default it falls back to stays written down in `RoomCapacity`.
+    //
+    //   3. A knob with a TRANSITIONAL reader: `index.ts` still reads the two
+    //      payload ceilings itself until the filed request replaces its two
+    //      local reads with the resolved ones. The extra reader is NAMED, so
+    //      the hole is visible and dated rather than implied — and the
+    //      assertion is written to accept the tree AFTER the request lands as
+    //      well as before it, so fixing the tree does not break this guard.
+    //
+    // READ, not mentioned: `RoomCapacity.ts` re-exports the resolved constants
+    // and explains them in prose, and neither of those is a second reader of
+    // the environment.
+    for (const knob of KNOB_OWNERS) {
+      const readers = SERVER_FILES
+        .filter((file) => readsEnvVariable(fs.readFileSync(file, 'utf8'), knob.variable))
+        .map(repoRelative);
+
+      const allowed = [knob.owner, ...(knob.transitionalReaders ?? [])];
+      const offenders = readers.filter((reader) => !allowed.includes(reader));
+      expect(
+        offenders,
+        `${knob.variable} is read by a file that does not own it. One module reads the `
+          + 'environment for a knob, and the rest read its resolved value.',
+      ).toEqual([]);
+
+      const ownerExists = fs.existsSync(path.join(REPO_ROOT, knob.owner));
+      if (ownerExists) {
+        expect(
+          readers,
+          `${knob.variable} must be read by its owner (${knob.owner}). A knob whose owner is in `
+            + 'the tree and does not read it is a knob nobody reads.',
+        ).toContain(knob.owner);
+      } else {
+        // The owner is not in THIS tree (it lives on another branch). Then
+        // nobody may read the knob here either: a reader without an owner is
+        // the second reader this whole map exists to prevent.
+        expect(
+          readers,
+          `${knob.variable} has no owner in this tree, so no file may read it here.`,
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it('the owner map is not vacuous — the owners are in the tree and they read', () => {
+    // A map that names owners which do not exist, and a map whose owners read
+    // nothing, would both pass the test above. So the map is shown its own
+    // contents: at least one owner exists, and the knobs it owns are read by
+    // it.
+    const ownersInTree = KNOB_OWNERS.filter((knob) =>
+      fs.existsSync(path.join(REPO_ROOT, knob.owner)),
+    );
+
+    expect(
+      ownersInTree.length,
+      'not one knob in the owner map has an owner in this tree, so the map asserts nothing.',
+    ).toBeGreaterThan(0);
+
+    const capacityConfig = path.join(REPO_ROOT, CAPACITY_CONFIG_FILE_REL);
+    expect(fs.existsSync(capacityConfig)).toBe(true);
+    const source = fs.readFileSync(capacityConfig, 'utf8');
+    for (const variable of [
       'SERVER_TICK_RATE_HZ',
       'MAX_SESSIONS_PER_PROCESS',
       'MAX_PLAYERS_PER_ROUND_ROOM',
       'MAX_PLAYERS_PER_PERSISTENT_ROOM',
-      'PERSISTENT_WORLD_IDLE_UNLOAD_MS',
-    ];
-
-    for (const variable of variables) {
-      const readers = SERVER_FILES.filter((file) =>
-        readsEnvVariable(fs.readFileSync(file, 'utf8'), variable),
-      );
-
+      'WS_MAX_PAYLOAD_BYTES',
+      'HTTP_JSON_LIMIT',
+    ]) {
       expect(
-        readers.map(repoRelative),
-        `${variable} is read outside CapacityConfig.ts. One module resolves the environment; `
-          + 'every other module reads the resolved value.',
-      ).toEqual(['server/src/system/CapacityConfig.ts']);
+        readsEnvVariable(source, variable),
+        `CapacityConfig.ts does not read ${variable}, so it does not own it either.`,
+      ).toBe(true);
     }
+  });
+
+  it('the capacity module does not read the idle-unload policy knob', () => {
+    // The decision this map encodes, stated directly: the idle-unload timeout
+    // is a LIFECYCLE POLICY, the policy module reads the environment for it,
+    // and the capacity module does not. A capacity module that resolved a
+    // policy knob would reject the `0` that the policy documents as "disable
+    // the policy", and two readers of one knob is the failure this whole file
+    // exists to prevent.
+    const source = fs.readFileSync(path.join(REPO_ROOT, CAPACITY_CONFIG_FILE_REL), 'utf8');
+
+    expect(
+      readsEnvVariable(source, 'PERSISTENT_WORLD_IDLE_UNLOAD_MS'),
+      'CapacityConfig.ts reads the idle-unload knob. The policy module owns it; a second reader '
+        + 'of one knob is two readers who can disagree about what 0 means.',
+    ).toBe(false);
   });
 
   it('declares no local copy of the pack actor cap', () => {

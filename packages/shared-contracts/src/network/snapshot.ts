@@ -49,6 +49,48 @@ export interface SnapshotProtocolHandshake {
   snapshotSchemaVersion: number;
 }
 
+/**
+ * The `simulation` block that travels in the protocol handshake.
+ *
+ * WHY IT EXISTS
+ * -------------
+ * The server's tick rate used to be an assumption on both sides: the client
+ * hard-coded 60 Hz, and the server broadcast a `TICK_SYNC` message 60 times
+ * a second to tell the client what it already believed. A tick rate is
+ * constant for the life of a session, so putting it in the handshake replaces
+ * a per-second broadcast with a value that is stated once and cannot be
+ * missed.
+ *
+ * ONE CAP, ONE OWNER, TRANSPORTED
+ * --------------------------------
+ * `maxPackActors`, `relevanceRadiusM` and `snapshotSchemaVersion` are fixed by
+ * the wire, and they live in shared-contracts BECAUSE the client has to agree
+ * with the server about them. They are NOT env-tunable, and the client must
+ * not read an env var for them either: a cap that both sides read from their
+ * own environment is two caps, and two caps will disagree.
+ *
+ * `tickRateHz` IS a property of the running process rather than of the wire
+ * format, so the server resolves it from the environment and the client
+ * LEARNS it from here instead of assuming 60.
+ *
+ * THE SERVER IS THE ONLY WRITER
+ * -----------------------------
+ * Nothing in this package constructs a `SimulationProfile`; it is the shape
+ * of a block the server puts on the wire. The server's own builder derives
+ * its return type from the constants it carries, so the members that must
+ * not drift cannot drift.
+ */
+export interface SimulationProfile {
+  /** Server simulation ticks per second. The client reads this; it never assumes 60. */
+  tickRateHz: number;
+  /** Ceiling on frontier pack actors. Fixed by the wire — see `MAX_FRONTIER_PACK_ACTORS`. */
+  maxPackActors: number;
+  /** Relevance radius in metres. Fixed by the wire — see `SNAPSHOT_RELEVANCE_RADIUS`. */
+  relevanceRadiusM: number;
+  /** Snapshot schema version. Fixed by the wire — see `SNAPSHOT_SCHEMA_VERSION`. */
+  snapshotSchemaVersion: number;
+}
+
 export interface SnapshotEnvelopeContract {
   schemaVersion: number;
   deltaMode: typeof SNAPSHOT_DELTA_MODE;
