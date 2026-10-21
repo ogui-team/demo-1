@@ -37,6 +37,12 @@ import {
   type MotionPreference,
 } from '@engine/2-systems/render/ui/AccessibilityPreferences';
 import { QualityTier, QUALITY_TIER_PROFILES, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
+import {
+  getActiveAdaptiveQualityState,
+  setActiveAdaptiveQualityEnabled,
+  setActiveManualResolutionScale,
+} from '@engine/2-systems/render/PS1RenderingPipeline';
+import { RENDER_PERFORMANCE_BUDGETS } from '@engine/1-kernel/core/PerformanceBudgets';
 import { setGraphicsLook } from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   KEYBINDING_ACTIONS,
@@ -236,6 +242,19 @@ interface LiveControl {
 }
 
 export type SettingsTab = 'controls' | 'video' | 'audio' | 'accessibility';
+
+/**
+ * The adaptive-resolution modes the panel offers.
+ *
+ * `Auto` is the feedback loop: the pipeline moves the internal resolution
+ * inside the tier's band to hold the frame rate. `Off` holds the resolution
+ * where it is. A MANUAL OVERRIDE is not a third mode here — it is the scale
+ * slider, and it can only be in force while the loop is on, because the
+ * pipeline refuses the Auto/Off call while a pin is held. The panel releases
+ * the pin before it changes the mode, so the two controls cannot end up
+ * contradicting each other.
+ */
+export type AdaptiveQualityMode = 'Auto' | 'Off';
 
 export class SettingsPanel {
   public readonly element: HTMLDivElement;
@@ -489,6 +508,27 @@ export class SettingsPanel {
           qualityTierController.setTier(value);
         },
         (value) => qualityTierController.getProfile().label,
+      ));
+      panel.appendChild(this.createSectionHeader('Resolution', 'How the frame is scaled to hold the frame rate.'));
+      panel.appendChild(this.createCycleRow(
+        'Adaptive resolution',
+        () => this.adaptiveQualityMode(),
+        ['Auto', 'Off'] as AdaptiveQualityMode[],
+        this.describeAdaptiveQuality(),
+        (value) => this.setAdaptiveQualityMode(value),
+        () => this.describeAdaptiveQuality(),
+        () => this.adaptiveQualityAvailable(),
+      ));
+      panel.appendChild(this.createSliderRow(
+        'Resolution scale',
+        this.adaptiveQualityScale(),
+        RENDER_PERFORMANCE_BUDGETS.minInternalResolutionScale,
+        RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale,
+        0.05,
+        'Pins the internal resolution. The loop stops moving it while the pin is held, and Adaptive resolution releases the pin again.',
+        (value) => this.setManualResolutionScale(value),
+        true,
+        () => this.adaptiveQualityAvailable(),
       ));
       panel.appendChild(this.createSliderRow(
         'Pixel size',
@@ -946,6 +986,100 @@ export class SettingsPanel {
   // ── Style descriptions ────────────────────────────────────────────
 
   /**
+   * Is there a live render pipeline to talk to?
+   *
+   * The adaptive-resolution controls reach the pipeline through a MODULE-level
+   * API, and that API answers `null` when no pipeline is registered. That is
+   * the honest signal that the control cannot do anything here, and the rows
+   * are dimmed and disabled rather than left looking live.
+   */
+  private adaptiveQualityAvailable(): boolean {
+    return getActiveAdaptiveQualityState() !== null;
+  }
+
+  /**
+   * The mode the panel shows, read from the LIVE pipeline.
+   *
+   * The pipeline owns the adaptive state, and the panel is its editor — the
+   * same relationship the tier row has with the quality-tier controller. The
+   * panel keeps no copy of the value, because a second copy of a number that
+   * changes every frame is a second owner of it.
+   */
+  private adaptiveQualityMode(): AdaptiveQualityMode {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) return 'Off';
+    return state.enabled ? 'Auto' : 'Off';
+  }
+
+  /** The internal resolution currently in force, for the slider. */
+  private adaptiveQualityScale(): number {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) return RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale;
+    return state.scale;
+  }
+
+  /**
+   * What the adaptive-resolution row is doing right now, in one sentence.
+   *
+   * The AUTHORITY is in the sentence on purpose. The pipeline keeps the loop
+   * ON while it yields to a pinned scale, so a row that only said "Auto"
+   * would be telling the player their resolution is being chosen when it is
+   * actually being held.
+   *
+   * It is a SNAPSHOT of the last repaint, not a live readout: the panel is
+   * not in the frame loop, and a sentence that quoted a frame time would be
+   * quoting a number from the last time the player touched something. The
+   * per-frame numbers live in the diagnostic, which is where a number that
+   * moves belongs.
+   */
+  private describeAdaptiveQuality(): string {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) {
+      return 'The render pipeline is not running, so there is nothing to adapt. This applies in a match.';
+    }
+    const percent = Math.round(state.scale * 100);
+    if (!state.enabled) {
+      return `Off — the internal resolution is held at ${percent}%.`;
+    }
+    if (state.authority === 'manual') {
+      return `Auto — the loop is on, but a manual override is holding the internal resolution at ${percent}%.`;
+    }
+    return `Auto — the loop moves the internal resolution between ${Math.round(state.minScale * 100)}% and ${Math.round(state.maxScale * 100)}% to hold ${state.targetFrameMs.toFixed(2)} ms.`;
+  }
+
+  /**
+   * Set the adaptive-resolution mode.
+   *
+   * ORDER MATTERS, and this is the whole point of the method.
+   *
+   * The pipeline REFUSES the Auto/Off call while a manual pin is held
+   * (`setAdaptiveQualityEnabled` answers false when the authority is
+   * 'manual'), because a pin is an explicit instruction and the loop must not
+   * quietly take the scale back. So the pin is RELEASED first.
+   *
+   * Without that, a player who had dragged the scale slider and then chose
+   * "Off" would watch the control do nothing at all — a switch that changes
+   * nothing, which is the exact defect this panel was rebuilt to remove.
+   */
+  private setAdaptiveQualityMode(mode: AdaptiveQualityMode): void {
+    setActiveManualResolutionScale(null);
+    setActiveAdaptiveQualityEnabled(mode === 'Auto');
+    this.refreshVisibleControls();
+  }
+
+  /**
+   * Pin the internal resolution.
+   *
+   * The pipeline clamps the pin into the same bounds this slider's range is
+   * built from, so the slider can never show a value the pipeline would
+   * refuse.
+   */
+  private setManualResolutionScale(scale: number): void {
+    setActiveManualResolutionScale(scale);
+    this.refreshVisibleControls();
+  }
+
+  /**
    * True when the selected style actually READS the pixel/colour/dither
    * tuning.
    *
@@ -1095,6 +1229,7 @@ export class SettingsPanel {
     description: string,
     set: (value: T) => void,
     describe?: (value: T) => string,
+    enabled?: (state: SettingsState) => boolean,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -1129,6 +1264,10 @@ export class SettingsPanel {
     // original one — the value visibly snapped back and the control had to be
     // clicked twice to move two steps.
     valueButton.addEventListener('click', () => {
+      // A disabled control must not answer the click either: a control that
+      // is visibly inert and still changes something is worse than one that
+      // is visibly inert and does not.
+      if (valueButton.disabled) return;
       const index = options.indexOf(get(this.state));
       const nextIndex = index < 0 ? 0 : (index + 1) % options.length;
       set(options[nextIndex]);
@@ -1155,7 +1294,22 @@ export class SettingsPanel {
     row.appendChild(labelWrapper);
     row.appendChild(desc);
 
-    this.liveControls.push({ sync: (state) => paint(get(state)) });
+    this.liveControls.push({
+      sync: (state) => {
+        // A control that only applies in some modes is DIMMED and DISABLED,
+        // so a player can see that it does not apply here instead of
+        // pressing it and watching nothing happen.
+        const active = enabled ? enabled(state) : true;
+        valueButton.disabled = !active;
+        valueButton.style.opacity = active ? '1' : '0.45';
+        valueButton.style.cursor = active ? 'pointer' : 'not-allowed';
+        paint(get(state));
+      },
+    });
+    const initiallyActive = enabled ? enabled(this.state) : true;
+    valueButton.disabled = !initiallyActive;
+    valueButton.style.opacity = initiallyActive ? '1' : '0.45';
+    valueButton.style.cursor = initiallyActive ? 'pointer' : 'not-allowed';
     paint(get(this.state));
     return row;
   }

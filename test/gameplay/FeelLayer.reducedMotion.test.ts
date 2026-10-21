@@ -57,8 +57,12 @@ const fakeAdapter = () => new RecordingAdapter() as never;
  * per-entity, so the double has to carry that marker and an `emissive`
  * channel — otherwise the flash is skipped and the test would be measuring
  * the skip, not the cue.
+ *
+ * Typed as `never` so the double satisfies the port WITHOUT importing
+ * three.js: this suite's whole point is that the feel systems need no
+ * renderer to be exercised.
  */
-function flashableMesh(): { mesh: unknown; material: { emissiveIntensity: number } } {
+function flashableMesh(): { mesh: never; material: { emissiveIntensity: number } } {
   const makeColor = () => ({
     r: 0,
     g: 0,
@@ -80,7 +84,7 @@ function flashableMesh(): { mesh: unknown; material: { emissiveIntensity: number
     material,
     traverse(callback: (object: unknown) => void) { callback(mesh); },
   };
-  return { mesh, material };
+  return { mesh: mesh as never, material };
 }
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
