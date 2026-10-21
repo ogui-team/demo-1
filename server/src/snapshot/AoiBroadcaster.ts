@@ -18,14 +18,22 @@
  *
  * HOW IT INTEGRATES
  * ------------------
- * This class wraps the existing `broadcastWorldDelta` function. It:
- * 1. Builds a spatial hash grid from the current entity set
- * 2. For each player, queries the grid for relevant entities
- * 3. Passes the filtered entity list to the existing broadcast function
+ * The session owns one of these, rebuilds its grid every tick, and passes
+ * it to `broadcastWorldDelta` as the `aoi` option. The broadcast then asks
+ * it, per player, for the CANDIDATE entities — the ids inside the
+ * relevance radius in the XZ plane — and iterates those instead of the
+ * world. The broadcast still does the delta encoding, the visibility
+ * checks and the per-player snapshot management; this class only replaces
+ * the O(N*M) relevance scan.
  *
- * The existing `broadcastWorldDelta` function is unchanged — it still
- * does delta encoding, visibility checks, and per-player snapshot
- * management. This class only replaces the O(N²) relevance scan.
+ * IT WAS BUILT AND THROWN AWAY
+ * ----------------------------
+ * Until 2026-10-21 the grid was rebuilt every tick and never queried:
+ * `getRelevantEntities` had zero call sites, so the full scan ran anyway
+ * and every per-system profile stayed green while it did. The query API
+ * is now `collectCandidateEntityIds` and it is the only one — the two
+ * methods that answered the same question by filtering the whole entity
+ * list (which is the scan the grid exists to avoid) are gone.
  *
  * ZERO-ALLOCATION
  * ---------------
@@ -49,7 +57,6 @@ export interface AoiBroadcasterOptions {
 export class AoiBroadcaster {
   private readonly grid: SpatialHashGrid;
   private readonly relevanceRadius: number;
-  private readonly relevanceRadiusSq: number;
 
   /**
    * Statistics for diagnostics.
@@ -66,7 +73,6 @@ export class AoiBroadcaster {
     const cellSize = options.cellSize ?? 100;
     const maxEntities = options.maxEntities ?? 1024;
     this.relevanceRadius = options.relevanceRadius ?? 72;
-    this.relevanceRadiusSq = this.relevanceRadius * this.relevanceRadius;
 
     this.grid = new SpatialHashGrid(cellSize, maxEntities);
   }
@@ -129,20 +135,6 @@ export class AoiBroadcaster {
     return out.length;
   }
 
-  /**
-   * Check if an entity is relevant to a player using the grid.
-   * Useful for single-entity checks without building a full list.
-   */
-  isEntityRelevant(
-    playerX: number,
-    playerZ: number,
-    entityX: number,
-    entityZ: number,
-  ): boolean {
-    const dx = entityX - playerX;
-    const dz = entityZ - playerZ;
-    return dx * dx + dz * dz <= this.relevanceRadiusSq;
-  }
 
   /**
    * Get diagnostics for monitoring.
@@ -184,22 +176,4 @@ export class AoiBroadcaster {
   }
 }
 
-/**
- * Helper function to check if a player should receive updates for an entity
- * based on the spatial hash grid.
- *
- * This is a drop-in replacement for `isEntityRelevantToPlayer` that uses
- * the grid for O(1) lookup instead of O(N) scan.
- */
-export function createAoiRelevanceChecker(
-  grid: SpatialHashGrid,
-  relevanceRadius: number,
-): (playerX: number, playerZ: number, entityX: number, entityZ: number) => boolean {
-  const radiusSq = relevanceRadius * relevanceRadius;
 
-  return (playerX: number, playerZ: number, entityX: number, entityZ: number): boolean => {
-    const dx = entityX - playerX;
-    const dz = entityZ - playerZ;
-    return dx * dx + dz * dz <= radiusSq;
-  };
-}
