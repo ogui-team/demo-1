@@ -91,13 +91,18 @@ describe('AssetFetchBudget — the per-request timeout', () => {
    * that into an assertion about the budget: it settled, and it settled with
    * a timeout error.
    */
-  async function settleWithin<T>(promise: Promise<T>, windowMs: number): Promise<T | 'still-pending'> {
-    return await Promise.race([
+  async function settleWithin<T>(promise: Promise<T>, windowMs: number): Promise<T | Error | 'still-pending'> {
+    const timeout = new Promise<'still-pending'>((resolve) => setTimeout(() => resolve('still-pending'), windowMs));
+    return await Promise.race<T | Error | 'still-pending'>([
       promise.then(
         (value) => value,
-        (error: unknown) => error,
+        // The rejection is carried as a VALUE, not thrown, so the caller can
+        // assert on the settled outcome (`toBeInstanceOf(AssetFetchTimeout
+        // Error)`) rather than on a rejected promise. A non-Error rejection
+        // is wrapped, so the outcome's type says what it is.
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
       ),
-      new Promise<'still-pending'>((resolve) => setTimeout(() => resolve('still-pending'), windowMs)),
+      timeout,
     ]);
   }
 

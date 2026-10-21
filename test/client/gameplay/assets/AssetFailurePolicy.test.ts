@@ -180,6 +180,7 @@ describe('loadWithUnifiedFailurePolicy — the policy function itself', () => {
       url: '/u',
       kind: 'texture',
       load: async () => 'value',
+      fallback: () => 'fallback',
     });
     expect(outcome.failed).toBe(false);
     expect(outcome.value).toBe('value');

@@ -3,6 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { cli, legacy, scenarios } from './loadHarnessApi';
 
 /**
+ * A scenario that EXISTS, or the test fails with a message that says which.
+ *
+ * `resolveScenario` answers `LoadScenario | null` because "no such scenario"
+ * is a real answer. Every call site here wants the scenario to exist, so the
+ * absence is a test bug — and a bare `!` would hide the difference between
+ * "the scenario is missing" and "the scenario is null".
+ */
+type Scenario = NonNullable<ReturnType<typeof scenarios.resolveScenario>>;
+
+function requireScenario(name: Parameters<typeof scenarios.resolveScenario>[0]): Scenario {
+  const found = scenarios.resolveScenario(name);
+  if (!found) {
+    throw new Error(`scenario '${name}' should exist`);
+  }
+  return found;
+}
+
+/**
  * THE SCENARIOS, AND THE LEGACY NAMES THAT POINT AT THEM
  * ========================================================
  *
@@ -64,7 +82,7 @@ describe('load harness scenarios', () => {
 
   describe('applyOverrides', () => {
     it('applies a client count, a window and a map', () => {
-      const base = scenarios.resolveScenario('quick');
+      const base = requireScenario('quick');
       const next = scenarios.applyOverrides(base, { clients: 32, seconds: 90, map: 'map_default' });
       expect(next.clients).toBe(32);
       expect(next.seconds).toBe(90);
@@ -72,7 +90,7 @@ describe('load harness scenarios', () => {
     });
 
     it('REJECTS a scale that would produce a report of nothing', () => {
-      const base = scenarios.resolveScenario('quick');
+      const base = requireScenario('quick');
       expect(() => scenarios.applyOverrides(base, { clients: 0 })).toThrow(/positive integer/);
       expect(() => scenarios.applyOverrides(base, { seconds: 0 })).toThrow(/positive number/);
       expect(() => scenarios.applyOverrides(base, { clients: 1.5 })).toThrow(/positive integer/);

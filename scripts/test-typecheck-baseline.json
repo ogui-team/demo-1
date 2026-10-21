@@ -1,5 +1,5 @@
 {
-  "maxErrors": 586,
+  "maxErrors": 581,
   "_comment": [
     "The TRUE measured number of type errors in the test tree.",
     "",
@@ -13,5 +13,5 @@
     "",
     "Lower it with: node scripts/validate-test-typecheck.mjs --update"
   ],
-  "measuredAt": "2026-10-20"
+  "measuredAt": "2026-10-21"
 }

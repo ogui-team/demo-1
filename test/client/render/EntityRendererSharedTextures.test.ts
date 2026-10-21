@@ -161,7 +161,12 @@ function makeEntity(id: string, colorA: string) {
 function makeRenderer() {
   const scene = new THREE.Scene();
   const entityManager = makeEntityManager();
-  const renderer = new EntityRenderer(entityManager.manager, scene, false);
+  // The third slot is the ENTITY ROOT (a `THREE.Group`), and the fourth is
+  // the logging flag. A `false` in the third slot is the exact mistake the
+  // constructor's own docblock warns about — "a boolean in the third slot
+  // becomes the scene" — and the constructor tolerates it, so the mistake is
+  // invisible until something else breaks. The flag goes in its own slot.
+  const renderer = new EntityRenderer(entityManager.manager, scene, undefined, false);
   return { renderer, scene, ...entityManager };
 }
 
