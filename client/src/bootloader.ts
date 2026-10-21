@@ -10,7 +10,7 @@ import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRun
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { DisplayController } from '@engine/2-systems/render/DisplayController';
-<import { ErrorBoundary, setErrorBoundary } from '@engine/4-runtime/runtime/foundation/ErrorBoundary';
+import { ErrorBoundary, setErrorBoundary } from '@engine/4-runtime/runtime/foundation/ErrorBoundary';
 import { createCrashDialog, createErrorPanel } from '@engine/4-runtime/ui/ErrorPanel';
 import { saveMap } from '@engine/4-runtime/runtime/foundation/Engine';
 import {

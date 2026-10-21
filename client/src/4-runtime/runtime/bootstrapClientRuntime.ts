@@ -10,6 +10,10 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
 import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import {
+  hasAnalyticsConsent,
+  setAnalyticsConsent,
+} from '@engine/4-runtime/analytics/AnalyticsConsent';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
@@ -552,7 +556,17 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // ─ EXPOSE ENGINE: Make Engine available to debug menu and global scope
   (window as any).__Engine = Engine;
 
-  const telemetryOptIn = typeof window !== 'undefined' && window.localStorage?.getItem('engine_analytics_optin') === 'true';
+  // THE CONSENT IS READ FROM ITS OWNER, not from localStorage.
+  //
+  // It used to read the storage key raw:
+  //   `window.localStorage?.getItem('engine_analytics_optin') === 'true'`
+  // while the analytics subsystem read the SAME key through
+  // `AnalyticsConsent`. Two readers of one key, and both looked like they
+  // worked: the checkbox was labelled and it persisted, and the telemetry
+  // never moved because nothing read the answer. A second reader of a
+  // consent decision is a decision with two owners, and the owner is
+  // `AnalyticsConsent` now.
+  const telemetryOptIn = hasAnalyticsConsent();
   const telemetryService = telemetryOptIn ? initializeDiagnosticsFeature() : null;
   if (!telemetryService) {
     console.log('[DiagnosticsFeature] Telemetry disabled by user opt-in state');
@@ -4360,7 +4374,9 @@ const report = {
 
 export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {
   if (config.telemetryOptIn === true && typeof window !== 'undefined') {
-    window.localStorage?.setItem('engine_analytics_optin', 'true');
+    // THROUGH THE OWNER, not a raw write to the storage key. A second writer
+    // of the consent key is a second owner of the consent.
+    setAnalyticsConsent(true);
   }
 
   await bootstrapRuntime(config);
