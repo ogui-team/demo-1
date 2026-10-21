@@ -41,9 +41,6 @@ vi.mock('express', () => {
     post: vi.fn(),
     static: vi.fn(() => app),
   }
-  const express = vi.fn(() => app)
-  express.json = vi.fn(() => vi.fn())
-  express.static = app.static
   const router = {
     use: vi.fn(),
     get: vi.fn(),
@@ -51,13 +48,25 @@ vi.mock('express', () => {
     delete: vi.fn(),
     put: vi.fn(),
   }
-  express.Router = vi.fn(() => router)
+  // `Object.assign` rather than three separate assignments onto the mock
+  // function: assigning a property onto a `vi.fn()` is a type error, because
+  // the mock's type is the FUNCTION's type and it has no such member.
+  // `Object.assign` returns the intersection, so the mock keeps its call
+  // signature AND its statics, with no `any` anywhere.
+  const express = Object.assign(vi.fn(() => app), {
+    json: vi.fn(() => vi.fn()),
+    static: app.static,
+    Router: vi.fn(() => router),
+  })
   return { default: express, Router: express.Router }
 })
 
 vi.mock('ws', () => {
-  class WebSocket {}
-  WebSocket.OPEN = 1
+  // A STATIC FIELD, not an assignment after the class body: `WebSocket.OPEN`
+  // is a member of the class, and the type says so.
+  class WebSocket {
+    static OPEN = 1
+  }
   class WebSocketServer {
     on = vi.fn()
     constructor(_opts: unknown) {}
