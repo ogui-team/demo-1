@@ -596,6 +596,17 @@ export class MultiplayerClient {
    * rate once, in the handshake, and this is where the client reads it.
    */
   private _serverTickRateHz: number = DEFAULT_SERVER_TICK_RATE_HZ;
+  /**
+   * Whether the rate came from a HANDSHAKE.
+   *
+   * It matters because the two sources have a priority: the handshake states
+   * the rate once and is authoritative, while the per-tick message is a
+   * legacy fallback for a server that sends no handshake. Without this flag
+   * the client could not tell "60 because the handshake said so" from "60
+   * because nothing said anything", and it would have to prefer one of them
+   * blindly.
+   */
+  private _serverTickRateFromHandshake = false;
   private _playerName = '';
   private _pendingJoinRoomId: string | undefined;
   private _pendingAllowLateJoin = false;
@@ -1742,6 +1753,7 @@ sendItemPickupIntent(dropId: string): boolean {
     const profile = readSimulationProfile(protocol);
     if (profile.tickRateHz !== undefined) {
       this._serverTickRateHz = profile.tickRateHz;
+      this._serverTickRateFromHandshake = true;
     } else {
       console.info(
         '[MultiplayerClient] Handshake carried no simulation.tickRateHz; keeping the default server tick rate',
@@ -2630,14 +2642,21 @@ sendItemPickupIntent(dropId: string): boolean {
         break;
       }
         case 'TICK_SYNC': {
-          // A legacy server may still broadcast this. The RATE does not come
-          // from the message any more: the handshake states it once, and this
-          // client reads it there. The literal 60 that used to be the fallback
-          // is gone — a client that assumes 60 against a 20 Hz server has
-          // every interpolation window wrong by a factor of three.
+          // A legacy server may still broadcast this. The RATE comes from the
+          // HANDSHAKE when there was one — the handshake states the rate
+          // once, and it is authoritative — and from the message only when
+          // there was no handshake to learn from.
+          //
+          // So the order is: the handshake wins, the per-tick message is the
+          // fallback, and the documented default is the last resort. The
+          // literal 60 that used to be the middle case is gone: a client
+          // that assumes 60 against a 20 Hz server has every interpolation
+          // window wrong by a factor of three.
           const serverTick = typeof msg.tick === 'number' ? msg.tick : null;
           const serverTimestamp = typeof msg.timestamp === 'number' ? msg.timestamp : null;
-          const serverTickRate = this._serverTickRateHz;
+          const serverTickRate = this._serverTickRateFromHandshake
+            ? this._serverTickRateHz
+            : (typeof msg.targetTickRate === 'number' ? msg.targetTickRate : this._serverTickRateHz);
           if (serverTick !== null && serverTimestamp !== null) {
             this.emit('tick_sync', { tick: serverTick, timestamp: serverTimestamp, tickRate: serverTickRate });
           }

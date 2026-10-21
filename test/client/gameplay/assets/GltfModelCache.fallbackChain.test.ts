@@ -52,10 +52,18 @@ describe('GltfModelCache fallback chain', () => {
     // First call triggers a load (report is undefined, cache empty).
     const first = createBestAvailableInstance('model_barrel_rust')
     expect(first).not.toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(1)
 
-    // Await the load so the report lands.
+    // THE REQUEST IS NO LONGER SYNCHRONOUS, and that is a real change.
+    //
+    // The URL's content hash is AWAITED before the fetch, because a
+    // content-addressed cache-bust has to look the hash up first — and the
+    // old literal `?v=1` never changed, so it never invalidated anything.
+    // The fetch therefore starts one microtask later than it used to.
+    //
+    // `loadGltfModel` returns the SHARED in-flight promise, so awaiting it
+    // here awaits the very request `createBestAvailableInstance` started.
     await loadGltfModel('model_barrel_rust')
+    expect(fetch).toHaveBeenCalledTimes(1)
     expect(getGltfModelReport('model_barrel_rust')!.status).toBe('missing')
 
     fetch.mockClear()
@@ -82,6 +90,9 @@ describe('GltfModelCache fallback chain', () => {
 
     fetch.mockClear()
     createBestAvailableInstance('model_rock_large')
+    // Awaited for the same reason as above: the content-hash lookup makes
+    // the request start a microtask later than the call that triggers it.
+    await loadGltfModel('model_rock_large')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
