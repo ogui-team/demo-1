@@ -102,7 +102,20 @@ DRY_RUN=0
 usage() {
   # The header comment above IS the usage text. One definition, not two — a
   # second copy of the flag list is a second thing that can drift.
-  awk 'NR > 1 && /^set -euo/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"
+  # Pure bash, because the usage is printed on the argument-error path,
+  # which runs BEFORE the tool check.
+  local line
+  local first=1
+  while IFS= read -r line; do
+    if [ "$first" = 1 ]; then
+      first=0
+      continue
+    fi
+    case "$line" in
+      set\ -euo*) break ;;
+    esac
+    printf '%s\n' "${line#\# }"
+  done < "$0"
 }
 
 fail() {
