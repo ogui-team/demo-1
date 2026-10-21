@@ -143,6 +143,18 @@ export class TraumaShake {
   /** True only while this class actually owns the camera channels. */
   private channelsWritten = false;
 
+  /**
+   * The multiplier applied to the camera motion this class produces.
+   *
+   * 1 is the full shake, 0 is no shake at all. The accessibility layer owns
+   * the number: a player who asked for reduced motion gets no camera shake,
+   * and the hit is still reported — through the COLOUR cue (the struck
+   * entity's hit flash), which is not motion. The scale is applied at the
+   * ONE place the offset reaches the camera, so there is no second copy of
+   * the answer to drift.
+   */
+  private motionScale = 1;
+
   // Reused so the render path allocates nothing per frame.
   private readonly posOffset = { x: 0, y: 0, z: 0 };
   private readonly rotOffset = { x: 0, y: 0, z: 0 };
@@ -174,6 +186,28 @@ export class TraumaShake {
   get traumaLevel(): number { return this.trauma; }
   get isActive(): boolean { return this.active; }
 
+  /**
+   * The motion multiplier, 0..1. Read by the tests and by the debug overlay.
+   */
+  get motionAmount(): number { return this.motionScale; }
+
+  /**
+   * Set the motion multiplier.
+   *
+   * 0 releases the camera channels immediately rather than waiting for the
+   * next update: a player who turns reduced motion on mid-shake should not
+   * have to sit through the rest of that shake.
+   */
+  setMotionScale(scale: number): void {
+    const next = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+    if (next === this.motionScale) return;
+    this.motionScale = next;
+    if (next <= 0) {
+      this.active = false;
+      this.releaseChannels();
+    }
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) this.releaseChannels();
@@ -204,11 +238,19 @@ export class TraumaShake {
       return;
     }
 
-    this.active = true;
+    this.active = this.motionScale > 0;
     this.applyTrauma();
   }
 
   private applyTrauma(): void {
+    // Reduced motion: the camera does not move. The channels are RELEASED
+    // rather than written as zero, so the camera's own offset stack is not
+    // left holding an entry for an effect that is not running.
+    if (this.motionScale <= 0) {
+      this.releaseChannels();
+      return;
+    }
+
     const c = this.config;
     const t = this.time;
     const squared = this.trauma * this.trauma;
@@ -222,15 +264,20 @@ export class TraumaShake {
     const positionGain = c.maxPositionOffset * (1 - c.rollShare);
     const rollGain = c.maxRollRadians * c.rollShare;
 
-    this.posOffset.x = nx * squared * positionGain;
-    this.posOffset.y = ny * squared * positionGain;
+    // The motion scale is applied HERE — the one place the offset reaches
+    // the camera. Applying it to the trauma instead would change how fast
+    // the shake decays, which is a different (and wrong) thing to change.
+    const gain = this.motionScale;
+
+    this.posOffset.x = nx * squared * positionGain * gain;
+    this.posOffset.y = ny * squared * positionGain * gain;
     this.posOffset.z = 0;
 
     // A touch of pitch on top of the roll: pure roll alone can look mechanical,
     // because a real head impact rotates on two axes.
-    this.rotOffset.x = ny * squared * rollGain * 0.25;
+    this.rotOffset.x = ny * squared * rollGain * 0.25 * gain;
     this.rotOffset.y = 0;
-    this.rotOffset.z = nr * squared * rollGain;
+    this.rotOffset.z = nr * squared * rollGain * gain;
 
     if (!this.adapter) return;
     this.adapter.setPositionOffset(TRAUMA_POSITION_CHANNEL, this.posOffset);

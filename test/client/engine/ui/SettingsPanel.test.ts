@@ -338,13 +338,38 @@ describe('SettingsPanel — honest video controls', () => {
     invalidateSettingsCache()
   })
 
+  /**
+   * The range slider of the row whose label reads exactly `label`.
+   *
+   * By the ROW, not by "every range input in the panel": the panel has
+   * several sliders and they are disabled for different reasons, so a
+   * blanket assertion about all of them says less than it looks like it
+   * says.
+   */
+  function pixelTuningSlider(label: string): HTMLInputElement {
+    const row = Array.from(panel.element.querySelectorAll<HTMLElement>('div')).find((candidate) => {
+      const wrapper = candidate.firstElementChild as HTMLElement | null
+      const labelEl = wrapper?.firstElementChild as HTMLElement | null
+      return labelEl?.textContent === label
+    })
+    const slider = row?.querySelector<HTMLInputElement>('input[type="range"]')
+    if (!slider) throw new Error(`no range slider in row "${label}"`)
+    return slider
+  }
+
   it('disables the pixel tuning the style does not read', () => {
     // A control that visibly changes nothing is worse than no control. Only
     // the Crunchy stage of the pipeline reads the pixel/colour/dither values,
     // so the rows are dim and inert under every other style.
-    const sliders = Array.from(panel.element.querySelectorAll<HTMLInputElement>('input[type="range"]'))
-    expect(sliders.length).toBeGreaterThanOrEqual(2)
-    expect(sliders.every((slider) => slider.disabled)).toBe(true)
+    //
+    // The PIXEL tuning sliders, by their rows. Scoped on purpose: the panel
+    // has other range sliders now (the adaptive-resolution scale), and they
+    // are disabled for their OWN reason - there is no render pipeline behind
+    // a unit test. A blanket "every slider in the panel" assertion would be
+    // asserting about a control this test is not about, and it would pass
+    // for the wrong reason the moment one of them was live.
+    expect(pixelTuningSlider('Pixel size').disabled).toBe(true)
+    expect(pixelTuningSlider('Colour bits').disabled).toBe(true)
   })
 
   it('keeps them disabled under Pixelated, whose pipeline stage hardcodes its own pixel size', () => {
@@ -356,8 +381,8 @@ describe('SettingsPanel — honest video controls', () => {
     findCycle()!.click()
     findCycle()!.click()
     expect(panel.element.textContent).toContain('Pixelated')
-    const sliders = Array.from(panel.element.querySelectorAll<HTMLInputElement>('input[type="range"]'))
-    expect(sliders.every((slider) => slider.disabled)).toBe(true)
+    expect(pixelTuningSlider('Pixel size').disabled).toBe(true)
+    expect(pixelTuningSlider('Colour bits').disabled).toBe(true)
   })
 
   it('enables the same tuning once the Crunchy style is chosen', () => {
@@ -371,9 +396,8 @@ describe('SettingsPanel — honest video controls', () => {
     findCycle()!.click()
     expect(panel.element.textContent).toContain('Crunchy')
 
-    const sliders = Array.from(panel.element.querySelectorAll<HTMLInputElement>('input[type="range"]'))
-    expect(sliders.length).toBeGreaterThanOrEqual(2)
-    expect(sliders.every((slider) => !slider.disabled)).toBe(true)
+    expect(pixelTuningSlider('Pixel size').disabled).toBe(false)
+    expect(pixelTuningSlider('Colour bits').disabled).toBe(false)
   })
 })
 describe('SettingsPanel — returning player migration', () => {
