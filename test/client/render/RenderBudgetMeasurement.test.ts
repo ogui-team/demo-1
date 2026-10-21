@@ -258,6 +258,15 @@ describe('the render budgets are armed at the real frontier world', () => {
     // mobs, each a 22-mesh model (the frontier pack presenter draws the
     // registered model, not the composite rig) — so the budget may exceed the
     // static measurement by exactly that allowance and no more.
+    //
+    // BOTH ends of that band are asserted, because each of them catches a
+    // different mistake: the FLOOR catches a budget that a full mob pack
+    // would trip on every frame, and the CEILING catches a budget that is a
+    // decoration with a hundred times the headroom it needs.
+    expect(
+      RENDER_PERFORMANCE_BUDGETS.maxDrawCalls,
+      `the draw-call budget (${RENDER_PERFORMANCE_BUDGETS.maxDrawCalls}) does not cover the measured world (${worst.drawCalls}) plus the 64-mob pack allowance (${MOB_PACK_DRAW_CALL_ALLOWANCE})`,
+    ).toBeGreaterThanOrEqual(worst.drawCalls + MOB_PACK_DRAW_CALL_ALLOWANCE);
     expect(
       RENDER_PERFORMANCE_BUDGETS.maxDrawCalls,
       `the draw-call budget (${RENDER_PERFORMANCE_BUDGETS.maxDrawCalls}) is more than the measurement (${worst.drawCalls}) plus the 64-mob pack allowance (${MOB_PACK_DRAW_CALL_ALLOWANCE}) — re-arm it`,

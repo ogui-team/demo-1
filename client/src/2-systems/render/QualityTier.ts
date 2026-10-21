@@ -4,8 +4,26 @@
  * Every tier maps to a profile that scales the costs the player can feel:
  * foliage/prop density, particle capacity, shadow cost, and the crunchy
  * post-process pixel size. A tier is not a dead setting: consumers register
- * callbacks and are notified whenever the tier changes, and an adaptive
- * pass can auto-downgrade when frame time exceeds budget.
+ * callbacks and are notified whenever the tier changes.
+ *
+ * THE TIER IS THE PLAYER'S CHOICE, AND NOTHING MOVES IT BEHIND THEIR BACK
+ * ---------------------------------------------------------------------
+ * This controller used to carry an `applyAdaptive(frameTimeMs)` that stepped
+ * the tier DOWN on its own when a frame ran long, and it had no call site
+ * anywhere: a fully built mechanism, switched off. It was deleted rather than
+ * wired, for two reasons.
+ *
+ *   1. An auto-downgrade moves a PLAYER-FACING SETTING on its own. The tier
+ *      is what the settings panel shows, and a setting that changes under the
+ *      player's hand is a setting that lies about itself.
+ *   2. There is now a real adaptive mechanism, and it moves the thing the
+ *      tier does not own: the internal resolution scale. The tier BOUNDS that
+ *      scale (`PS1RenderingPipeline.RENDER_RESOLUTION_SCALE_BANDS`) and the
+ *      feedback loop works inside the bound. Two adaptive mechanisms, one of
+ *      them dead, is how the next one drifts.
+ *
+ * `test/client/render/QualityTier.test.ts` guards the deletion: the method
+ * must not come back.
  */
 
 export type QualityTier = 'low' | 'medium' | 'high';
@@ -63,11 +81,6 @@ export interface QualityTierConsumer {
 export class QualityTierController {
   private tier: QualityTier = 'medium';
   private readonly consumers = new Set<QualityTierConsumer>();
-  private readonly frameTimeBudgetMs: number;
-
-  constructor(frameTimeBudgetMs = 16.66) {
-    this.frameTimeBudgetMs = frameTimeBudgetMs;
-  }
 
   getTier(): QualityTier {
     return this.tier;
@@ -98,21 +111,6 @@ export class QualityTierController {
     for (const fn of this.consumers) {
       fn(tier, profile);
     }
-  }
-
-  /**
-   * Adaptive downgrade: if frame time exceeds the budget, step the tier down
-   * one level. Returns the new tier when a downgrade happened, null otherwise.
-   * Never downgrades below 'low' and never upgrades automatically (the player
-   * chooses upgrades; the engine only protects frame time).
-   */
-  applyAdaptive(frameTimeMs: number): QualityTier | null {
-    if (frameTimeMs <= this.frameTimeBudgetMs) return null;
-    const order: QualityTier[] = ['high', 'medium', 'low'];
-    const index = order.indexOf(this.tier);
-    if (index < 0 || index >= order.length - 1) return null;
-    this.setTier(order[index + 1]);
-    return order[index + 1];
   }
 
   private persistToGraphicsSettings(profile: QualityTierProfile): void {

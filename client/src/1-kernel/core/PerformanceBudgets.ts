@@ -65,21 +65,35 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // call figure is the FRAME's: the 754 visible meshes plus the 667 shadow
   // casters, which the sun's shadow map draws a second time.
   //
-  // Armed at:
+  // TWO RUNS OF THE SAME BUILD DISAGREED BY TWO DRAW CALLS (1,421 and 1,423
+  // at the Castle Gate, over 9,672 and 9,670 objects in the world), so the
+  // world build is not bit-identical from run to run and the numbers below
+  // are armed at the WORST of the runs.
   //
-  //   maxDrawCalls     3,150   (1,423 static + ~1,400 for the documented
-  //                               64-mob pack, whose models are 22 meshes
-  //                               each, + headroom for the entity and VFX
-  //                               population)
-  //   maxTriangles      700,000   (566,362 measured, +20 %)
-  //   maxShadowCasters    900   (667 measured, + the mob pack)
-  //   maxMaterials        140   (110 measured)
+  // Armed at, with the arithmetic written out rather than rounded to a
+  // percentage — a reader will rely on the number that is written down, and
+  // "20 %" and "11 %" are very different numbers:
+  //
+  //   maxDrawCalls      3,150 =   1,423 measured
+  //                              + 1,408 for the documented 64-mob pack
+  //                                (each mob is a 22-mesh model)
+  //                              +   319 for the entity and VFX population
+  //                              (11 % over the composed cost — the static
+  //                               world AND the mob pack — not 20 % over
+  //                               the static world alone)
+  //   maxTriangles      700,000 = 566,362 measured + 133,638 (+23.6 %),
+  //                              which covers the mob pack as well
+  //   maxShadowCasters     900 =   667 measured +   233 (the mob pack and
+  //                              headroom)
+  //   maxMaterials         140 =   110 measured +    30
   //
   // The measurement is reproduced by
   // `test/client/render/RenderBudgetMeasurement.test.ts`, which builds the
-  // real world and prints these numbers — and which also asserts that the
-  // measurement is still CLOSE to the budget, so a budget cannot quietly
-  // become a decoration with a hundred times the headroom it needs.
+  // real world and prints these numbers — and which also asserts the
+  // arithmetic from BOTH ends: the budget must cover the measured world plus
+  // the mob pack (or a full mob pack would trip it on every frame), and it
+  // must not exceed that by more than a quarter (or the budget is a
+  // decoration with a hundred times the headroom it needs).
   maxDrawCalls: 3150,
   maxTriangles: 700_000,
   maxShadowCasters: 900,
