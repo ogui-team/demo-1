@@ -37,6 +37,31 @@ export interface RuntimeMetricsReporterConfig {
   intervalSeconds?: number;
 }
 
+/**
+ * What the last publish attempt did.
+ *
+ * A publish that fails used to be invisible: the `fetch` sat inside a
+ * try/catch that swallowed everything, and the response STATUS was never
+ * read, so a 404, a 500 and a success all looked the same. The sample simply
+ * never arrived and nothing said so. This block is the difference between
+ * "telemetry is broken" being a fact the engine can report and it being a
+ * silence.
+ */
+export interface RuntimeMetricsPublishHealth {
+  /** Publish attempts that were made. */
+  attempts: number;
+  /** Publishes the server accepted. */
+  succeeded: number;
+  /** Publishes the server did not accept. */
+  failed: number;
+  /** The last HTTP status seen, or null if nothing was sent. */
+  lastStatus: number | null;
+  /** The last failure, as a message. */
+  lastError: string | null;
+  /** When the last publish was accepted. */
+  lastPublishedAt: number | null;
+}
+
 export class RuntimeMetricsReporter {
   private readonly config: RuntimeMetricsReporterConfig;
   private readonly intervalSeconds: number;
@@ -47,6 +72,14 @@ export class RuntimeMetricsReporter {
   private flushAccumulator = 0;
   private inFlight = false;
   private lastSample: RuntimeMetricsSample | null = null;
+  private readonly publishHealth: RuntimeMetricsPublishHealth = {
+    attempts: 0,
+    succeeded: 0,
+    failed: 0,
+    lastStatus: null,
+    lastError: null,
+    lastPublishedAt: null,
+  };
   private focusedFrames = 0;
   private visibleFrames = 0;
   private visibilityProbeCounter = 0;
@@ -133,19 +166,47 @@ export class RuntimeMetricsReporter {
     return this.lastSample ? { ...this.lastSample } : null;
   }
 
+  /**
+   * What the last publish attempt did. Readable at runtime, so a broken
+   * metrics endpoint is a reportable fact rather than a silence.
+   */
+  getPublishHealth(): RuntimeMetricsPublishHealth {
+    return { ...this.publishHealth };
+  }
+
   private async publish(payload: RuntimeMetricsSample): Promise<void> {
     const baseUrl = this.config.getBaseUrl();
     if (!baseUrl) return;
 
     this.inFlight = true;
+    this.publishHealth.attempts += 1;
     try {
-      await fetch(`${baseUrl}/runtime-metrics`, {
+      const response = await fetch(`${baseUrl}/runtime-metrics`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-    } catch {
-      // Best-effort diagnostics reporting only.
+
+      const status = typeof response?.status === 'number' ? response.status : 0;
+      this.publishHealth.lastStatus = status;
+
+      // The status was never read before, so every failure looked like a
+      // success. A 404 (no route) and a 500 (the server said no) are now
+      // failures, and the sample is NOT counted as published.
+      if (!response || !response.ok) {
+        throw new Error(`HTTP ${status}`);
+      }
+
+      this.publishHealth.succeeded += 1;
+      this.publishHealth.lastError = null;
+      this.publishHealth.lastPublishedAt = Date.now();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.publishHealth.failed += 1;
+      this.publishHealth.lastError = message;
+      // Loud on purpose: the sample did not arrive, and nobody else is going
+      // to say so.
+      console.error(`[RuntimeMetricsReporter] Publish failed (${baseUrl}/runtime-metrics):`, message);
     } finally {
       this.inFlight = false;
     }
