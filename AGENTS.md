@@ -732,6 +732,42 @@ visual tests with 6 parts against 22; deleting the model branch from the shared
 rule fails the same 2; restoring the archetype anchor fails exactly 1. Long form:
 `docs/AGENT_DOCTRINE.md` §1, "Two builders of one mapping".
 
+And one found on 2026-10-21, in the render path, from the wave that shipped
+the adaptive-quality work — the same shape wearing a fourth hat: the
+mechanism is right, the MEASUREMENT it is built on is about the machine rather
+than the code, and nothing in the code says so.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| The adaptive-resolution loop hunted: the scale moved up and down and never settled | the loop had a deadband, a median window and a settle window — all three present, all three documented | The deadband compared the MEDIAN against the target, the median window was one frame wide, and the settle window counted frames rather than milliseconds. Each was load-bearing and each was wrong by a factor: a loop that can change the thing it measures will eventually measure its own change. The same session also found a frame-time sample being taken in the UPDATE path (where §5's determinism rule lives) and a `renderer.info` counter reset that silently wiped the cinematic benchmark's accumulated totals. |
+
+Three rules, and all three are about a measurement's SCOPE:
+
+- **A frame-time measurement is a measurement of a MACHINE.** It belongs in
+  the render path, never in the update path, and it must never be compared
+  against a constant without saying which host produced it.
+- **`renderer.info` is owned by every reader of it.** three.js resets those
+  counters at the start of each `render()`, the PS1 pipeline issues several
+  renders per frame, and the cinematic benchmark reads the same object.
+  Borrow it, restore what you changed, and never reset the counters.
+- **A feedback loop needs three parts, and each of them must be proven by a
+  test that fails when the part is removed:** a deadband, a median window and
+  a settle window. And an auto-downgrade of a PLAYER-FACING setting is the
+  silent shape — the wave deleted a fully built
+  `QualityTierController.applyAdaptive()` rather than wiring it, because the
+  thing it would have changed belongs to the player.
+
+Guards: `test/client/render/AdaptiveQuality.test.ts` (19 tests — bounds,
+hysteresis, no-oscillation, the settle window, the warm-up, the wiring, the
+tier band), `test/client/render/RenderBudgets.test.ts` (11 — the check
+throws, the dev build fails through the render path, the production fold is
+real), `test/client/render/QualityTier.test.ts` (4 — the deletion guard,
+which first proves the REST of the class is still there, or it would pass on
+any input whatsoever). All mutation-checked: removing the deadband, zeroing
+the settle window, zeroing the warm-up, removing the band clamp, turning the
+throw into a warning, un-wiring the loop and un-reading the tier each fail
+the suite. Long form: `docs/AGENT_DOCTRINE.md` §1, "The frame the loop read".
+
 
 ## 9. Multi-Agent Worktree Workflow
 

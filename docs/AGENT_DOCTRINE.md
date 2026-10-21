@@ -826,6 +826,61 @@ after a 404 paid the full round trip again — one 404 per caller, forever,
 invisible while the only caller spawned a single entity at a time and a storm of
 hundreds once the pack called it. §2, "static detection lies".
 
+### The frame the loop read (2026-10-21)
+
+The adaptive-resolution wave shipped a feedback loop that HUNTED: the internal
+scale moved up and down and never settled, and every per-system profile was
+green while it happened.
+
+The loop had all three of the parts a feedback loop needs — a deadband, a
+median window, a settle window — and all three were documented, and all three
+were wrong by a factor:
+
+- the deadband compared the **MEDIAN** against the target, so the window
+  itself decided whether the loop was allowed to act;
+- the median window was **one frame wide**, so one slow frame moved the scale;
+- the settle window counted **frames** where it had to count **milliseconds**,
+  so on a machine that was not hitting the target the window elapsed before
+  the measurement it was supposed to stabilise.
+
+The shape is the fourth hat of the shape this document is about: the mechanism
+is right and the **MEASUREMENT it is built on is about the machine rather than
+the code**, and nothing in the code says so. A loop that can change the thing
+it measures will eventually measure its own change.
+
+Three rules, all about a measurement's SCOPE:
+
+- **A frame-time measurement is a measurement of a MACHINE.** It belongs in
+  the render path, never in the update path — AGENTS.md §5's determinism rule
+  is about simulation paths, and a frame-time sample in one of those paths
+  makes the simulation depend on how busy the host is. And a number compared
+  against a constant is meaningless without saying which host produced it.
+- **`renderer.info` is owned by every reader of it.** three.js resets those
+  counters at the start of each `render()`, the PS1 pipeline issues several
+  renders per frame, and the cinematic flythrough benchmark reads the same
+  object. Borrow it, restore what you changed, and never reset the counters —
+  a reset wipes the benchmark's accumulated totals and turns a measurement of
+  the machine into a measurement of your own reset.
+- **A feedback loop needs three parts, and each of them must be proven by a
+  test that fails when the part is removed.** A deadband, a median window, a
+  settle window: each is load-bearing, and the settle window is the easiest to
+  set to zero because zero looks like "no delay".
+
+And the fourth, from the same wave: an **auto-downgrade of a player-facing
+setting is the silent shape.** `QualityTierController.applyAdaptive()` was a
+fully built mechanism with no call site, and the wave DELETED it rather than
+wiring it, because the thing it would have changed belongs to the player. The
+deletion guard first proves the REST of the class is still there — a negative
+check that passes because the class had disappeared would pass on any input
+whatsoever.
+
+Guards: `test/client/render/AdaptiveQuality.test.ts` (19 tests),
+`test/client/render/RenderBudgets.test.ts` (11),
+`test/client/render/QualityTier.test.ts` (4). All mutation-checked: removing
+the deadband, zeroing the settle window, zeroing the warm-up, removing the band
+clamp, turning the throw into a warning, un-wiring the loop and un-reading the
+tier each fail the suite.
+
 ---
 
 ## 2. What is executable, and what cannot be

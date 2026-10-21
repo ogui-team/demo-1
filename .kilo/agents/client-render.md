@@ -59,6 +59,41 @@ session and wrong after a 256 m walk. Entries carry a `space` field, set by
 the registrar that KNOWS. Numeric world-space data - colliders, nav grids -
 is NOT affected by the shift.
 
+**"A frame-time measurement is a measurement of a MACHINE."** It is a
+wall-clock measurement, and it does not belong in the update path: the
+simulation's determinism rule (AGENTS.md §5) is about simulation paths, and a
+frame-time sample in one of those paths makes the simulation depend on how
+busy the host is. Measure in the render path. And write down the machine you
+measured on, or the number is meaningless to whoever reads it - the render
+budgets shipped in this wave were armed at a scene census on one particular
+host, and the docblock says so.
+
+**"`renderer.info` is owned by every reader of it."** three.js resets those
+counters at the start of each `render()` call, and the PS1 pipeline issues
+SEVERAL renders per frame - so anything that reads `renderer.info` after a
+render sees only the last one. The cinematic flythrough benchmark owns the
+same counters. BORROW the info object, RESTORE what you changed, and never
+RESET the counters: a reset wipes the benchmark's accumulated totals and
+makes a measurement of the machine a measurement of your own reset.
+
+**"A feedback loop with no hysteresis OSCILLATES."** Every adaptive mechanism
+in this repo needs three parts, and each of them is load-bearing: a DEADBAND
+(stops a machine sitting at its target from hunting), a MEDIAN WINDOW (stops
+one slow frame from moving the scale), and a SETTLE WINDOW (stops the loop
+reading its own change as evidence of the next frame). Remove any one of them
+and the guard must fail - and the settle window is the one that is easiest to
+set to zero, because zero looks like "no delay". A loop that can change the
+thing it measures will eventually measure its own change.
+
+**"An auto-downgrade behind the player's back is the silent shape."** If a
+mechanism moves a PLAYER-FACING setting on its own, it has to be visible
+somewhere, and it has to be reversible. The wave deleted a fully built
+`QualityTierController.applyAdaptive()` rather than wiring it, because the
+thing it would have changed is a setting the player owns. When you delete a
+mechanism, the test must fail if it comes back - and the negative check must
+first prove the REST of the class is still there, or it passes on any input
+whatsoever.
+
 ## Before you claim it works
 
 ```
