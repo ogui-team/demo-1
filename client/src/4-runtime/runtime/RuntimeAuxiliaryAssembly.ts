@@ -446,6 +446,23 @@ export class RuntimeAuxiliaryAssembly {
           },
           getDebugState: () => Engine.getInteractionManager()?.getDebugState() ?? null,
         },
+        // `ResourceManager` is the client's RESIDENCY authority: what is
+        // resident, what was evicted, and how many GPU bytes are held. It was
+        // constructed by `EngineBootstrapCore` and registered with the system
+        // registry, and then nothing ever ticked it — which is the
+        // "constructed is not wired" shape: a system nobody ticks has no
+        // answers, so its garbage collector never ran and the byte budget it
+        // holds was a number on a field.
+        //
+        // `update(dt)` is SYNCHRONOUS on purpose. The engine's per-frame
+        // system list calls `update` and catches what it throws; a method
+        // that returned a promise would turn any failure inside it into an
+        // unhandled rejection — invisible to the tick and fatal to the
+        // session.
+        resourceManager: {
+          update: (dt: number) => Engine.getResourceManager()?.update(dt),
+          getDebugState: () => Engine.getResourceManager()?.getDiagnostics() ?? null,
+        },
         pickupSystem: {
           update: (dt: number) => Engine.getPickupSystem()?.update(dt),
           getDebugState: () => Engine.getPickupSystem()?.getDebugState() ?? null,

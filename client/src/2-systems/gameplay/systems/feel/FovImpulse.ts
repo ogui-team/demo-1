@@ -84,6 +84,17 @@ export class FovImpulse {
   private channelsWritten = false;
   private enabled = true;
 
+  /**
+   * The multiplier applied to the camera motion this class produces.
+   *
+   * 1 is the full impulse, 0 is none. The accessibility layer owns the
+   * number: a FOV tightening and a lateral camera push are MOTION, and a
+   * player who asked for reduced motion gets the finisher reported through
+   * colour (the hit flash and the blood splat) instead of through the
+   * camera moving.
+   */
+  private motionScale = 1;
+
   constructor(config: Partial<FovImpulseConfig> = {}, adapter?: CameraStateAdapter | null) {
     this.config = { ...DEFAULT_FOV_IMPULSE_CONFIG, ...config };
     this.adapter = adapter ?? getCameraStateAdapter();
@@ -96,6 +107,23 @@ export class FovImpulse {
 
   get currentFovOffset(): number { return this.fovOffset; }
   get isActive(): boolean { return this.channelsWritten; }
+
+  /** The motion multiplier, 0..1. */
+  get motionAmount(): number { return this.motionScale; }
+
+  /**
+   * Set the motion multiplier.
+   *
+   * 0 releases the camera channels immediately: a player who turns reduced
+   * motion on during a finisher should not have to sit through the rest of
+   * that impulse.
+   */
+  setMotionScale(scale: number): void {
+    const next = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+    if (next === this.motionScale) return;
+    this.motionScale = next;
+    if (next <= 0) this.releaseChannels();
+  }
 
   /**
    * The framing point the spec describes:
@@ -183,11 +211,20 @@ export class FovImpulse {
     }
 
     if (!this.adapter) return;
-    this.adapter.setFovOffset(FOV_IMPULSE_CHANNEL, this.fovOffset);
+    // The motion scale is applied HERE — the one place the impulse reaches
+    // the camera. Scaling it at the trigger instead would leave the spring
+    // running on the full value, so turning reduced motion OFF mid-impulse
+    // would snap the camera to a jump it never had.
+    if (this.motionScale <= 0) {
+      this.releaseChannels();
+      return;
+    }
+    const gain = this.motionScale;
+    this.adapter.setFovOffset(FOV_IMPULSE_CHANNEL, this.fovOffset * gain);
     this.adapter.setPositionOffset(FOV_FOCUS_CHANNEL, {
-      x: clamp(this.focusX, -focus, focus),
-      y: clamp(this.focusY, -focus, focus),
-      z: clamp(this.focusZ, -focus, focus),
+      x: clamp(this.focusX * gain, -focus, focus),
+      y: clamp(this.focusY * gain, -focus, focus),
+      z: clamp(this.focusZ * gain, -focus, focus),
     });
     this.channelsWritten = true;
   }

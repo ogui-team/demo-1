@@ -38,6 +38,11 @@ import { FovImpulse, type FovImpulseConfig } from './FovImpulse';
 import { AudioDucking, type AudioDuckingConfig } from './AudioDucking';
 import type { FeelAudioPort } from './AudioDucking';
 import { HitFlash, type HitFlashConfig, type HitFlashMeshPort } from './HitFlash';
+// The accessibility state lives at 2-systems/render/ui because it is a
+// PRESENTATION preference, and this layer is 2-systems too — so the import
+// is sideways, not upward. The feel layer is the READER of the reduced-motion
+// preference; see `applyMotionPreference` below.
+import { isReducedMotion, onAccessibilityChange } from '@engine/2-systems/render/ui/AccessibilityPreferences';
 // `feel/` sits three levels below `2-systems/` (systems → gameplay → 2-systems).
 import type { CameraStateAdapter } from '../../../camera/CameraStateAdapter';
 import { triggerBulletTime } from '../../../graphics/BulletTimeClock';
@@ -151,6 +156,15 @@ export class FeelCoordinator {
   private poiseBroken = 0;
   private unresolvedPoise = 0;
 
+  /**
+   * Cancels the reduced-motion subscription.
+   *
+   * A subscription that cannot be cancelled is a leak, and this coordinator is
+   * rebuilt on every phase reload — so the old one would still be listening
+   * and would still be pushing a motion scale at a destroyed camera.
+   */
+  private unsubscribeAccessibility: (() => void) | null = null;
+
   private readonly fixedStep = FEEL_FIXED_STEP;
 
   private tick = 0;
@@ -235,6 +249,35 @@ export class FeelCoordinator {
     this.hitFlash = options.hitFlashPort
       ? new HitFlash(options.hitFlashPort, options.hitFlash ?? {})
       : null;
+
+    // The reduced-motion preference, applied once here so the very first
+    // impact already respects it, and subscribed so a change mid-match takes
+    // effect immediately.
+    this.applyMotionPreference();
+    this.unsubscribeAccessibility = onAccessibilityChange(() => this.applyMotionPreference());
+  }
+
+  /**
+   * THE READER OF THE REDUCED-MOTION PREFERENCE.
+   *
+   * This is the one place the feel layer asks "is motion reduced?", and the
+   * one place the answer is turned into an amplitude. Two consumers, one
+   * decision:
+   *
+   *   - the trauma shake drops to ZERO, so the camera does not move;
+   *   - the FOV impulse drops to ZERO, so the framing does not tighten.
+   *
+   * WHAT IS LEFT IS THE COLOUR CUE, and it is left ON PURPOSE. The struck
+   * entity still flashes (`HitFlash`), the blood still splats, and the HUD's
+   * damage vignette still fires. Reduced motion removes the CAMERA moving;
+   * it does not remove the player being told that they hit something. A
+   * "reduced motion" mode that also removed the feedback would be worse than
+   * no accessibility mode at all.
+   */
+  private applyMotionPreference(): void {
+    const scale = isReducedMotion() ? 0 : 1;
+    this.traumaShake.setMotionScale(scale);
+    this.fovImpulse.setMotionScale(scale);
   }
 
   /**
@@ -579,6 +622,12 @@ export class FeelCoordinator {
   }
 
   destroy(): void {
+    // First: stop listening. A coordinator that is still subscribed would
+    // push a motion scale into a destroyed camera.
+    if (this.unsubscribeAccessibility) {
+      this.unsubscribeAccessibility();
+      this.unsubscribeAccessibility = null;
+    }
     this.bus.drain(() => {});
     this.traumaShake.destroy();
     this.fovImpulse.destroy();

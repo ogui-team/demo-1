@@ -10,10 +10,44 @@
  *   const tex   = await AssetLoader.loadTexture('wall', 'assets/wall.png');
  *   const mesh  = AssetLoader.get<THREE.Group>('enemy')?.scene;   // typed retrieval
  *   AssetLoader.dispose('enemy');                                  // cleanup
+ *
+ * THE NETWORK IS NOT THIS MODULE'S BUSINESS ANY MORE
+ * -------------------------------------------------
+ * The bytes come from `AssetFetchBudget`, which owns the concurrency cap, the
+ * per-request timeout, the `AbortController`, the bounded retry and the
+ * content-addressed cache. This module owns the DECODE and the REGISTRY, and
+ * nothing else. The split matters because a loader that fetches its own
+ * bytes cannot be given a budget: it would have to be re-implemented per
+ * asset kind, and the second one would not get the budget.
+ *
+ * ONE FAILURE POLICY
+ * ------------------
+ * `loadGLTF` used to swallow a failure into a primitive placeholder that was
+ * cached forever and never retried; `loadTexture` used to rethrow. Both are
+ * gone. Both loaders now:
+ *
+ *   1. record the failure in the shared `assetLoadReport`,
+ *   2. RESOLVE with a degraded value the renderer can draw,
+ *   3. never throw at their API.
+ *
+ * The rule lives in `AssetLoadReport.loadWithUnifiedFailurePolicy` and is
+ * called by both, so the two cannot drift apart again. The old "a correct
+ * answer to a question nobody asked" — a log line nobody reads and a
+ * placeholder nobody can retry — is what the report replaces.
  */
 
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { AssetFetchBudget } from '@engine/2-systems/gameplay/systems/assets/AssetFetchBudget';
+import { IndexedDbAssetCache } from '@engine/2-systems/gameplay/systems/assets/IndexedDbAssetCache';
+import {
+  assetLoadReport,
+  loadWithUnifiedFailurePolicy,
+  type AssetLoadKind,
+  type AssetLoadReport as AssetLoadReportType,
+} from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
+import type { AssetCache, AssetCacheManifest } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
+import { contentHash } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,8 +80,46 @@ let _gltfLoaderPromise: Promise<{
     onProgress?: (event: ProgressEvent<EventTarget>) => void,
     onError?: (event: unknown) => void,
   ) => void;
+  parse: (
+    data: ArrayBuffer,
+    path: string,
+    onLoad: (gltf: GLTF) => void,
+    onError?: (event: unknown) => void,
+  ) => void;
   setPath: (base: string) => unknown;
 }> | null = null;
+
+/**
+ * The network budget the loader fetches through.
+ *
+ * A module-level singleton, like the registry beside it: there is ONE
+ * concurrency cap for the client, not one per asset kind. `setFetchBudget`
+ * exists so a test (or a host that wants its own cache) can replace it.
+ */
+let _fetchBudget: AssetFetchBudget | null = null;
+
+function resolveFetchBudget(): AssetFetchBudget {
+  if (!_fetchBudget) {
+    const cache: AssetCache & AssetCacheManifest = new IndexedDbAssetCache();
+    _fetchBudget = new AssetFetchBudget({ cache });
+  }
+  return _fetchBudget;
+}
+
+/** Replace the budget the loader fetches through. Pass `null` to restore. */
+export function setFetchBudget(budget: AssetFetchBudget | null): void {
+  _fetchBudget = budget;
+}
+
+/** The budget the loader fetches through. */
+export function getFetchBudget(): AssetFetchBudget {
+  return resolveFetchBudget();
+}
+
+/** The shared failure report. One owner, so the loader and the manager agree. */
+export function getLoadReport(): AssetLoadReportType {
+  return assetLoadReport;
+}
 
 function describeLoaderError(event: unknown): string {
   if (event instanceof Error) return event.message;
@@ -84,6 +156,12 @@ async function getGLTFLoader(): Promise<{
     url: string,
     onLoad: (gltf: GLTF) => void,
     onProgress?: (event: ProgressEvent<EventTarget>) => void,
+    onError?: (event: unknown) => void,
+  ) => void;
+  parse: (
+    data: ArrayBuffer,
+    path: string,
+    onLoad: (gltf: GLTF) => void,
     onError?: (event: unknown) => void,
   ) => void;
   setPath: (base: string) => unknown;
@@ -194,6 +272,34 @@ function createPlaceholderGLTF(modelAsset: string, prefabId?: string): GLTF {
   } as GLTF;
 }
 
+/**
+ * The degraded texture a failed `loadTexture` resolves with.
+ *
+ * Magenta at 1×1: unmistakable at a glance (a missing texture should never be
+ * mistaken for a dark one) and free (1×1 is not a texture anybody will
+ * mistake for art). It is marked `missingAsset` so the renderer and the
+ * diagnostics can tell it apart from a texture that really is magenta.
+ */
+export function createMissingTexture(): THREE.Texture {
+  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (!canvas) {
+    const texture = new THREE.Texture();
+    texture.userData.missingAsset = true;
+    return texture;
+  }
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#ff00ff';
+    context.fillRect(0, 0, 1, 1);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.userData.missingAsset = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // ─── GLTF ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -214,36 +320,60 @@ export async function loadGLTF(name: string, url?: string, prefabId?: string): P
   if (_pending.has(name)) return _pending.get(name) as Promise<GLTF>;
 
   const src = url ?? name;
-  const promise = getGLTFLoader().then((loader) => new Promise<GLTF>((resolve, reject) => {
-    loader.load(
-      src,
-      resolve,
-      undefined,
-      (event) => reject(new Error(`[AssetLoader] Failed to load GLTF '${src}': ${describeLoaderError(event)}`)),
-    );
-  })).then((gltf) => {
-    _registry.set(name, { kind: 'gltf', data: gltf });
-    _pending.delete(name);
-    notifyAssetReady(name);
-    return gltf;
-  }).catch((err: unknown) => {
-      _pending.delete(name);
-      const message = err instanceof Error ? err.message : String(err);
-      // Log ONCE: a 404 (or any load failure) is degraded to a primitive
-      // bounding-box fallback and cached so the asset is never retried.
-      // This path must stay headless-safe: it never throws and never touches
-      // the renderer.
+  const requestUrl = resolveUrl(src);
+  let fetchedBytes = 0;
+  const promise = loadWithUnifiedFailurePolicy<GLTF>({
+    key: name,
+    url: requestUrl,
+    kind: 'model',
+    report: assetLoadReport,
+    bytesOf: () => fetchedBytes,
+    load: async () => {
+      const knownHash = await readManifestHash(requestUrl);
+      const result = await resolveFetchBudget().fetchBytes(requestUrl, { knownContentHash: knownHash });
+      fetchedBytes = result.bytes.byteLength;
+      await writeManifestHash(requestUrl, result.contentHash, result.bytes.byteLength);
+      return await parseGLTFBuffer(name, result.bytes, requestUrl);
+    },
+    fallback: (failure) => {
       console.warn(
-        `[AssetLoader] GLB load failed for '${name}' (${src}) — ${message}. Caching primitive fallback; will not retry.`,
+        `[AssetLoader] GLB load failed for '${name}' (${requestUrl}) — ${failure.reason}. Caching primitive fallback; the failure is recorded and the player is told.`,
       );
-    const fallback = createPlaceholderGLTF(src, prefabId ?? name);
-    _registry.set(name, { kind: 'gltf', data: fallback });
+      const fallback = createPlaceholderGLTF(src, prefabId ?? name);
+      _registry.set(name, { kind: 'gltf', data: fallback });
+      notifyAssetReady(name);
+      return fallback;
+    },
+  }).then((outcome) => {
+    _pending.delete(name);
+    if (outcome.failed) return outcome.value;
+    _registry.set(name, { kind: 'gltf', data: outcome.value });
     notifyAssetReady(name);
-    return fallback;
+    return outcome.value;
   });
 
   _pending.set(name, promise);
   return promise;
+}
+
+/**
+ * Decode a GLTF from bytes the caller already has.
+ *
+ * Used by the resource manager, which fetches through the budget itself so
+ * the bytes can be content-addressed on the way in. Throws on a decode
+ * failure — the caller decides what a failure means, and for the registry
+ * that decision has already been made by the unified policy.
+ */
+export async function parseGLTFBuffer(name: string, bytes: ArrayBuffer, url: string): Promise<GLTF> {
+  const loader = await getGLTFLoader();
+  return await new Promise<GLTF>((resolve, reject) => {
+    loader.parse(
+      bytes,
+      directoryOf(url),
+      resolve,
+      (event) => reject(new Error(`[AssetLoader] Failed to parse GLTF '${url}': ${describeLoaderError(event)}`)),
+    );
+  });
 }
 
 // ─── Texture ──────────────────────────────────────────────────────────────────
@@ -272,30 +402,80 @@ export async function loadTexture(
   if (_pending.has(name)) return _pending.get(name) as Promise<THREE.Texture>;
 
   const src = url ?? name;
-  const promise = new Promise<THREE.Texture>((resolve, reject) => {
-    _textureLoader.load(
-      src,
-      resolve,
-      undefined,
-      (event) => reject(new Error(`[AssetLoader] Failed to load texture '${src}': ${(event as ErrorEvent).message ?? String(event)}`)),
-    );
-  }).then((tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    if (nearestFilter) {
-      tex.magFilter = THREE.NearestFilter;
-      tex.minFilter = THREE.NearestMipmapLinearFilter;
-    }
-    _registry.set(name, { kind: 'texture', data: tex });
+  const requestUrl = resolveUrl(src);
+  let fetchedBytes = 0;
+  const promise = loadWithUnifiedFailurePolicy<THREE.Texture>({
+    key: name,
+    url: requestUrl,
+    kind: 'texture',
+    report: assetLoadReport,
+    bytesOf: () => fetchedBytes,
+    load: async () => {
+      const knownHash = await readManifestHash(requestUrl);
+      const result = await resolveFetchBudget().fetchBytes(requestUrl, { knownContentHash: knownHash });
+      fetchedBytes = result.bytes.byteLength;
+      await writeManifestHash(requestUrl, result.contentHash, result.bytes.byteLength);
+      return await parseTextureBuffer(result.bytes, requestUrl, nearestFilter);
+    },
+    fallback: (failure) => {
+      console.warn(
+        `[AssetLoader] Texture load failed for '${name}' (${requestUrl}) — ${failure.reason}. Using the missing-texture fallback; the failure is recorded and the player is told.`,
+      );
+      const fallback = createMissingTexture();
+      _registry.set(name, { kind: 'texture', data: fallback });
+      notifyAssetReady(name);
+      return fallback;
+    },
+  }).then((outcome) => {
     _pending.delete(name);
+    if (outcome.failed) return outcome.value;
+    _registry.set(name, { kind: 'texture', data: outcome.value });
     notifyAssetReady(name);
-    return tex;
-  }).catch((err: unknown) => {
-    _pending.delete(name);
-    throw err;
+    return outcome.value;
   });
 
   _pending.set(name, promise);
   return promise;
+}
+
+/**
+ * Decode texture bytes into a `THREE.Texture`.
+ *
+ * The bytes go through a Blob and an object URL rather than being handed to
+ * the image decoder directly, because that keeps Three.js's own image path —
+ * `flipY`, the decode, the mipmap chain — exactly as it was when the loader
+ * fetched the URL itself. Only WHERE the bytes came from changed.
+ */
+export async function parseTextureBuffer(
+  bytes: ArrayBuffer,
+  url: string,
+  nearestFilter: boolean = true,
+): Promise<THREE.Texture> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    throw new Error(`[AssetLoader] Cannot decode texture '${url}' without a DOM.`);
+  }
+  const blob = new Blob([bytes]);
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const texture = await new Promise<THREE.Texture>((resolve, reject) => {
+      _textureLoader.load(
+        objectUrl,
+        resolve,
+        undefined,
+        (event) => reject(new Error(`[AssetLoader] Failed to decode texture '${url}': ${describeLoaderError(event)}`)),
+      );
+    });
+    texture.colorSpace = THREE.SRGBColorSpace;
+    if (nearestFilter) {
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestMipmapLinearFilter;
+    }
+    return texture;
+  } finally {
+    // The object URL is the loader's to release, and only after the decode
+    // has settled: revoking it earlier aborts the image load.
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 // ─── Manual registration ──────────────────────────────────────────────────────
@@ -438,3 +618,132 @@ export async function preloadGLTF(entries: Array<{ name: string; url: string }>)
 export async function preloadTextures(entries: Array<{ name: string; url: string }>): Promise<void> {
   await Promise.all(entries.map(({ name, url }) => loadTexture(name, url)));
 }
+
+// ─── GPU cost ─────────────────────────────────────────────────────────────────
+
+/**
+ * Measure the GPU bytes an asset is holding.
+ *
+ * A residency budget expressed in COUNTS is a budget about bookkeeping, not
+ * about memory: forty 4K textures and forty 2 KB sounds cost the same to it.
+ * So the number that matters is bytes, and it is measured from the asset
+ * rather than declared by it, because a declared number is a number nobody
+ * updates.
+ *
+ * Returns `null` when the asset's cost cannot be measured — a sound buffer is
+ * CPU memory and is NOT GPU memory, and reporting it as GPU bytes would
+ * charge the GPU budget for memory the GPU never sees.
+ */
+export function measureGpuBytes(asset: unknown): number | null {
+  if (!asset) return null;
+  if (asset instanceof ArrayBuffer) return null;
+  if (isTextureAsset(asset)) {
+    return textureGpuBytes(asset as THREE.Texture);
+  }
+  if (isObject3DAsset(asset)) {
+    return objectGpuBytes(asset as THREE.Object3D);
+  }
+  if (typeof asset === 'object' && asset !== null && 'scene' in (asset as Record<string, unknown>)) {
+    const scene = (asset as { scene?: THREE.Object3D }).scene;
+    if (scene) return objectGpuBytes(scene);
+  }
+  return null;
+}
+
+function textureGpuBytes(texture: THREE.Texture): number {
+  const image = texture.image as { width?: number; height?: number } | undefined;
+  const width = image?.width ?? 0;
+  const height = image?.height ?? 0;
+  if (width <= 0 || height <= 0) return 0;
+  // RGBA, plus a mip chain that is a third again on top.
+  const base = width * height * 4;
+  return Math.round(base * 1.34);
+}
+
+function objectGpuBytes(root: THREE.Object3D): number | null {
+  let total = 0;
+  let meshCount = 0;
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    meshCount += 1;
+    total += geometryGpuBytes(object.geometry);
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (!material) continue;
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) total += textureGpuBytes(value);
+      }
+    }
+  });
+  // NO MESHES MEANS "NOT MEASURABLE", not "FREE". A resource whose cost
+  // cannot be determined must not be charged zero: a zero makes the budget
+  // unbounded while looking exactly like a working budget.
+  if (meshCount === 0) return null;
+  return total;
+}
+
+function geometryGpuBytes(geometry: THREE.BufferGeometry | undefined): number {
+  if (!geometry) return 0;
+  let total = 0;
+  for (const attribute of Object.values(geometry.attributes)) {
+    const buffer = attribute as unknown as { array?: ArrayLike<number>; count?: number; itemSize?: number };
+    if (buffer.array && buffer.count && buffer.itemSize) {
+      total += buffer.count * buffer.itemSize * 4;
+    }
+  }
+  if (geometry.index) {
+    total += geometry.index.count * 4;
+  }
+  return total;
+}
+
+// ─── Internals ────────────────────────────────────────────────────────────────
+
+function resolveUrl(src: string): string {
+  if (!_baseUrl) return src;
+  if (src.startsWith(_baseUrl)) return src;
+  return `${_baseUrl}${src}`;
+}
+
+function directoryOf(url: string): string {
+  const index = url.lastIndexOf('/');
+  return index >= 0 ? url.slice(0, index + 1) : '';
+}
+
+async function readManifestHash(url: string): Promise<string | null> {
+  const cache = resolveFetchBudget().store;
+  if (!cache || typeof cache.getEntry !== 'function') return null;
+  const entry = await cache.getEntry(url);
+  return entry?.contentHash ?? null;
+}
+
+/**
+ * The content hash last seen for a URL, from the shared content-addressed
+ * cache.
+ *
+ * This is the value a cache-bust is built from. A URL cannot say whether the
+ * file behind it changed — the URL is exactly what did not change — so the
+ * request has to carry the hash of what was last fetched from it.
+ */
+export async function getLastKnownContentHash(url: string): Promise<string | null> {
+  return await readManifestHash(url);
+}
+
+/**
+ * Remember the hash of the bytes that were just fetched for a URL.
+ *
+ * Returns the hash so the caller can use it straight away.
+ */
+export async function setContentHash(url: string, bytes: ArrayBuffer): Promise<string> {
+  const hash = contentHash(bytes);
+  await writeManifestHash(url, hash, bytes.byteLength);
+  return hash;
+}
+
+async function writeManifestHash(url: string, hash: string, size: number): Promise<void> {
+  const cache = resolveFetchBudget().store;
+  if (!cache || typeof cache.setEntry !== 'function') return;
+  await cache.setEntry({ url, contentHash: hash, size, storedAt: Date.now() });
+}
+
+export type { AssetLoadKind };

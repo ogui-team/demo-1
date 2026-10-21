@@ -10,6 +10,19 @@
  * interpolate: visual = lerp(prev, curr, alpha), alpha = accumulator / fixedDt.
  *
  * Backed by SharedArrayBuffer when cross-origin isolated, else ArrayBuffer.
+ *
+ * ── TWO JOBS, ONE FILE ───────────────────────────────────────────────────────
+ *
+ * 1. `TripleBuffer.alpha(accumulator, fixedDt)` is THE definition of the
+ *    interpolation alpha: how far into the NEXT fixed step the renderer is.
+ *    The game loop's fixed-step backbone and the tick manager both read it, so
+ *    there is one formula and not two that agree today.
+ *
+ * 2. The buffer itself is the prev/curr publication. The game loop writes the
+ *    simulation frame state into it once per fixed step and flips, so the
+ *    render side can read a SMOOTHED simulation clock (the time between the
+ *    last completed step and the next one) without keeping a second copy of
+ *    the clock's state.
  */
 
 export interface TripleBufferConfig {

@@ -1,10 +1,63 @@
 /**
  * GameLoop module
  * Handles the main game loop and timing
+ *
+ * ── THE FIXED-STEP BACKBONE ───────────────────────────────────────────────────
+ *
+ * The loop used to hand every system a VARIABLE delta: the real time since the
+ * last frame, clamped to 0.1 s. A simulation that integrates with a variable
+ * delta is frame-rate dependent — the same input produces a different result
+ * at 30 fps than at 144 fps, which is the opposite of what a deterministic
+ * simulation needs and what the server (60 Hz) assumes.
+ *
+ * The loop now keeps an ACCUMULATOR: real elapsed time is carried into the
+ * next frame until it adds up to a whole fixed step, and the fixed steps are
+ * what the simulation runs. The leftover — the part of a step that has not
+ * happened yet — is the interpolation ALPHA, and it is what a renderer blends
+ * between the last two simulation states.
+ *
+ * TWO CHANNELS, TWO JOBS
+ * -----------------------
+ *   onFixedUpdate(cb)  the SIMULATION channel. Called 0..N times per frame,
+ *                      each time with exactly FIXED_TIMESTEP_SECONDS. It is
+ *                      the deterministic one, and it is the one a gameplay
+ *                      system belongs on.
+ *   onUpdate(cb)       the FRAME channel. Called once per frame with the real
+ *                      elapsed delta, scaled by the time scale. Presentation
+ *                      and per-frame housekeeping belong here.
+ *
+ * The frame channel kept its old contract on purpose. Converting it to fixed
+ * steps would make every consumer run at 60 Hz — including the local player's
+ * movement, whose rendered position comes straight from the ECS transform
+ * with NO render interpolation behind it. At 144 fps that reads as 60 Hz
+ * judder, which is a worse bug than the one the accumulator fixes. The
+ * conversion belongs with whoever also adds the interpolation.
+ *
+ * ── THE CLOCKS ───────────────────────────────────────────────────────────────
+ *
+ *   getSimulationTime()          the SIMULATION clock: seconds of SIMULATED
+ *                                 time, advancing only when a fixed step runs.
+ *                                 Frame-rate independent, and identical for
+ *                                 two runs of the same input.
+ *   getInterpolatedSimulationTime()  the same clock, smoothed across the
+ *                                 current step, for anything that animates.
+ *   getVisualDeltaTime()         the PRESENTATION delta: real elapsed time
+ *                                 multiplied by the bullet-time scale.
+ *
+ * `Engine.time.now()` is NOT one of these. It is a wall clock, and in the live
+ * client it is frozen at zero by the determinism shim — a stopped clock is
+ * indistinguishable from an unwired one.
  */
 
 import { runtimeFrameCostProfiler } from '@engine/4-runtime/diagnostics/debug/FrameCostProfiler';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
+import {
+  FIXED_TIMESTEP_SECONDS,
+  MAX_FIXED_STEPS_PER_FRAME,
+  TickManager,
+  type FixedStepAdvance,
+} from '@engine/1-kernel/core/kernel/TickManager';
+import { TripleBuffer } from '@engine/0-foundation/foundation/TripleBuffer';
 import {
   advanceBulletTime,
   getVisualTimeScale,
@@ -24,10 +77,17 @@ type UpdateCallback = (deltaTime: number) => void;
  */
 type RenderCallback = (visualDeltaTime: number) => void;
 
+/**
+ * A fixed-step callback. It receives the fixed step, in seconds — always
+ * `FIXED_TIMESTEP_SECONDS`, never a variable delta.
+ */
+type FixedUpdateCallback = (fixedDeltaTime: number) => void;
+
 let isRunning = false;
 const callbacks = {
   update: [] as UpdateCallback[],
   render: [] as RenderCallback[],
+  fixedUpdate: [] as FixedUpdateCallback[],
 };
 let lastTime = performance.now();
 let deltaTime = 0;
@@ -41,8 +101,46 @@ let lastUpdateMs = 0;
 let lastRenderMs = 0;
 let droppedFrameCount = 0;
 
-/** Deterministic delta used by frame-stepping so a stepped frame never depends on wall clock. */
-const FIXED_STEP_DELTA = 1 / 60;
+/**
+ * The fixed step, in seconds. ONE definition, owned by `TickManager` — the
+ * physics kernel and the render interpolation read the same number.
+ */
+export { FIXED_TIMESTEP_SECONDS, MAX_FIXED_STEPS_PER_FRAME };
+
+/**
+ * The fixed-step clock. It owns the accumulator, the simulation clock and the
+ * interpolation alpha.
+ *
+ * It is the ONLY accumulator in the client. A second one would be a second
+ * answer to "how far has the simulation got", and the two would disagree
+ * exactly when it matters — after a hitch.
+ */
+const fixedStepClock = new TickManager(60, MAX_FIXED_STEPS_PER_FRAME);
+
+/**
+ * The simulation frame state, published through the ping-pong buffer.
+ *
+ * Axis X carries the simulation time, axis Y the step index and axis Z the
+ * leftover accumulator. Only X is CONTINUOUS — Y and Z are step-quantised and
+ * are published for diagnostics, not for interpolation. The buffer exists so
+ * the render side can read a SMOOTHED simulation clock (the interpolated time
+ * between the last completed step and the next one) without keeping a second
+ * copy of the clock's state.
+ */
+const simulationState = new TripleBuffer({ capacity: 1 });
+
+/** Scratch for reading the interpolated simulation state. */
+const simulationStateScratch = { x: 0, y: 0, z: 0 };
+
+/** The last `advance()` result, for the stats panel and the diagnostics hub. */
+let lastAdvance: FixedStepAdvance = {
+  steps: 0,
+  droppedSteps: 0,
+  alpha: 0,
+  simulationTime: 0,
+  simulationTick: 0,
+  accumulator: 0,
+};
 
 let timeScale = 1;
 let pendingStepFrames = 0;
@@ -86,9 +184,101 @@ export function getVisualDeltaTime(): number {
 }
 
 /**
+ * THE SIMULATION CLOCK — seconds of SIMULATED time.
+ *
+ * It advances only when a fixed step runs, so it is frame-rate independent
+ * and two runs of the same input produce the same value. This is the clock an
+ * animation clip, a replay or a server-parity check must read.
+ *
+ * NOT `Engine.time.now()`: that is a wall clock, and in the live client it is
+ * frozen at zero by the determinism shim.
+ */
+export function getSimulationTime(): number {
+  return fixedStepClock.getSimulationTime();
+}
+
+/**
+ * The simulation clock, SMOOTHED across the current fixed step.
+ *
+ * `getSimulationTime()` jumps in whole steps of 1/60 s. Anything that
+ * animates — a walk cycle, a camera lerp — wants the time BETWEEN two steps,
+ * which is the simulation time plus the leftover accumulator, scaled by the
+ * interpolation alpha.
+ */
+export function getInterpolatedSimulationTime(): number {
+  const alpha = fixedStepClock.calculateRenderAlpha();
+  simulationState.sample(0, alpha, simulationStateScratch);
+  return simulationStateScratch.x;
+}
+
+/** The number of fixed steps executed since the loop started. */
+export function getSimulationTick(): number {
+  return fixedStepClock.getSimulationTick();
+}
+
+/**
+ * The interpolation alpha: how far into the NEXT fixed step the renderer is,
+ * in [0, 1].
+ */
+export function getRenderAlpha(): number {
+  return fixedStepClock.calculateRenderAlpha();
+}
+
+/**
+ * A snapshot of the fixed-step state, for the stats panel and the diagnostics
+ * hub.
+ */
+export interface FixedStepState {
+  /** Seconds of simulated time. */
+  simulationTime: number;
+  /** Fixed steps executed. */
+  simulationTick: number;
+  /** The fixed step, in seconds. */
+  fixedDelta: number;
+  /** The interpolation alpha, in [0, 1]. */
+  alpha: number;
+  /** Seconds still in the accumulator. */
+  accumulator: number;
+  /** Fixed steps run in the last frame. */
+  stepsLastFrame: number;
+  /** Fixed steps DISCARDED in the last frame because the budget ran out. */
+  droppedStepsLastFrame: number;
+}
+
+export function getFixedStepState(): FixedStepState {
+  return {
+    simulationTime: fixedStepClock.getSimulationTime(),
+    simulationTick: fixedStepClock.getSimulationTick(),
+    fixedDelta: FIXED_TIMESTEP_SECONDS,
+    alpha: fixedStepClock.calculateRenderAlpha(),
+    accumulator: fixedStepClock.getAccumulator(),
+    stepsLastFrame: lastAdvance.steps,
+    droppedStepsLastFrame: lastAdvance.droppedSteps,
+  };
+}
+
+/**
+ * Reset the simulation clock and the accumulator.
+ *
+ * For a mode transition: the next match starts at simulation time zero, not at
+ * whatever the editor session had accumulated.
+ */
+export function resetSimulationClock(): void {
+  fixedStepClock.reset();
+  lastAdvance = {
+    steps: 0,
+    droppedSteps: 0,
+    alpha: 0,
+    simulationTime: 0,
+    simulationTick: 0,
+    accumulator: 0,
+  };
+}
+
+/**
  * Queue N deterministic single-frame updates. Each stepped frame advances the
- * simulation by exactly FIXED_STEP_DELTA regardless of how long the previous
- * frame took, so replay/pause debugging stays reproducible.
+ * simulation by exactly FIXED_TIMESTEP_SECONDS regardless of how long the
+ * previous frame took, so replay/pause debugging stays reproducible.
  */
 export function requestEngineFrameStep(frames = 1): void {
   const count = Number.isFinite(frames) ? Math.max(0, Math.floor(frames)) : 0;
@@ -115,6 +305,47 @@ export interface GameLoopStats {
   lastRenderMs: number;
   droppedFrameCount: number;
   deltaTime: number;
+  /** Seconds of SIMULATED time — the simulation clock. */
+  simulationTime: number;
+  /** Fixed steps executed. */
+  simulationTick: number;
+  /** The interpolation alpha, in [0, 1]. */
+  fixedAlpha: number;
+  /** Fixed steps run in the last frame. */
+  fixedStepsLastFrame: number;
+  /** Fixed steps DISCARDED in the last frame because the budget ran out. */
+  droppedFixedSteps: number;
+}
+
+/**
+ * Run one fixed step: the simulation callbacks, then the frame-state
+ * publication.
+ *
+ * The publication is INSIDE the step, not after the loop over the steps, so
+ * the ping-pong buffer's "current" state is always the state the last
+ * completed step produced. A reader that samples it mid-frame sees the
+ * finished step, never a half-written one.
+ */
+function runFixedStep(fixedDelta: number): void {
+  for (let i = 0, len = callbacks.fixedUpdate.length; i < len; i++) {
+    callbacks.fixedUpdate[i](fixedDelta);
+  }
+
+  const slot = simulationState.beginWrite();
+  const simTime = fixedStepClock.getSimulationTime();
+  const simTick = fixedStepClock.getSimulationTick();
+  const accumulator = fixedStepClock.getAccumulator();
+  simulationState.write(
+    0,
+    slot,
+    simTime,
+    simTick,
+    accumulator,
+    simTime - fixedDelta,
+    simTick - 1,
+    accumulator + fixedDelta,
+  );
+  simulationState.flip(slot);
 }
 
 export function startGameLoop(): void {
@@ -131,7 +362,7 @@ export function startGameLoop(): void {
     // Clamp long RAF gaps so tab switches/debugger pauses cannot explode physics.
     const rawDeltaTime = (currentTime - lastTime) / 1000;
     if (rawDeltaTime > 0.1) {
-      droppedFrameCount += Math.max(0, Math.floor(rawDeltaTime / (1 / 60)) - 1);
+      droppedFrameCount += Math.max(0, Math.floor(rawDeltaTime / FIXED_TIMESTEP_SECONDS) - 1);
     }
     deltaTime = Math.min(rawDeltaTime, 0.1);
     lastTime = currentTime;
@@ -158,11 +389,25 @@ export function startGameLoop(): void {
     if (steppedThisFrame) {
       pendingStepFrames -= 1;
     }
-    const updateDelta = steppedThisFrame
-      ? FIXED_STEP_DELTA
-      : deltaTime * timeScale;
+
+    // ── THE FIXED-STEP BACKBONE ──────────────────────────────────────────────
+    //
+    // Real elapsed time is scaled by the time scale and carried in the
+    // accumulator; whole fixed steps are run and the leftover becomes the
+    // interpolation alpha. A manual step DISCARDS the leftover first, so a
+    // stepped frame advances the simulation by exactly one fixed step no
+    // matter how long the previous frame took.
+    if (steppedThisFrame) {
+      fixedStepClock.resetAccumulator();
+      lastAdvance = fixedStepClock.advance(FIXED_TIMESTEP_SECONDS, runFixedStep);
+    } else {
+      lastAdvance = fixedStepClock.advance(deltaTime * timeScale, runFixedStep);
+    }
 
     const updateStartedAt = performance.now();
+    const updateDelta = steppedThisFrame
+      ? FIXED_TIMESTEP_SECONDS
+      : deltaTime * timeScale;
     if (updateDelta > 0) {
       for (let i = 0, len = callbacks.update.length; i < len; i++) {
         callbacks.update[i](updateDelta);
@@ -225,6 +470,26 @@ export function onUpdate(callback: UpdateCallback): () => void {
   };
 }
 
+/**
+ * Subscribe to the SIMULATION channel.
+ *
+ * The callback is invoked once per fixed step — 0..N times per frame — and
+ * always receives `FIXED_TIMESTEP_SECONDS`. A gameplay system that must not
+ * depend on the frame rate belongs here.
+ *
+ * The returned function unsubscribes.
+ */
+export function onFixedUpdate(callback: FixedUpdateCallback): () => void {
+  callbacks.fixedUpdate.push(callback);
+
+  return () => {
+    const index = callbacks.fixedUpdate.indexOf(callback);
+    if (index > -1) {
+      callbacks.fixedUpdate.splice(index, 1);
+    }
+  };
+}
+
 export function onRender(callback: RenderCallback): () => void {
   callbacks.render.push(callback);
 
@@ -257,5 +522,10 @@ export function getGameLoopStats(): GameLoopStats {
     lastRenderMs: Number(lastRenderMs.toFixed(3)),
     droppedFrameCount,
     deltaTime,
+    simulationTime: Number(fixedStepClock.getSimulationTime().toFixed(6)),
+    simulationTick: fixedStepClock.getSimulationTick(),
+    fixedAlpha: Number(fixedStepClock.calculateRenderAlpha().toFixed(4)),
+    fixedStepsLastFrame: lastAdvance.steps,
+    droppedFixedSteps: lastAdvance.droppedSteps,
   };
 }

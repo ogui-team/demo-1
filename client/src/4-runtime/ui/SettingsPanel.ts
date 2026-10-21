@@ -23,8 +23,26 @@
  *    the visual style and its pixel/colour/dither tuning.
  */
 
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, UI_SCALE_MAX, UI_SCALE_MIN, type ColorVisionMode } from '@engine/2-systems/render/ui/OGUITheme';
+import {
+  getAccessibilityState,
+  getColorVisionMode,
+  getUiScale,
+  onAccessibilityChange,
+  resetAccessibilityState,
+  setCaptionsEnabled,
+  setColorVisionMode,
+  setMotionPreference,
+  setUiScale,
+  type MotionPreference,
+} from '@engine/2-systems/render/ui/AccessibilityPreferences';
 import { QualityTier, QUALITY_TIER_PROFILES, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
+import {
+  getActiveAdaptiveQualityState,
+  setActiveAdaptiveQualityEnabled,
+  setActiveManualResolutionScale,
+} from '@engine/2-systems/render/PS1RenderingPipeline';
+import { RENDER_PERFORMANCE_BUDGETS } from '@engine/1-kernel/core/PerformanceBudgets';
 import { setGraphicsLook } from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   KEYBINDING_ACTIONS,
@@ -223,7 +241,20 @@ interface LiveControl {
   sync: (state: SettingsState) => void;
 }
 
-export type SettingsTab = 'controls' | 'video' | 'audio';
+export type SettingsTab = 'controls' | 'video' | 'audio' | 'accessibility';
+
+/**
+ * The adaptive-resolution modes the panel offers.
+ *
+ * `Auto` is the feedback loop: the pipeline moves the internal resolution
+ * inside the tier's band to hold the frame rate. `Off` holds the resolution
+ * where it is. A MANUAL OVERRIDE is not a third mode here — it is the scale
+ * slider, and it can only be in force while the loop is on, because the
+ * pipeline refuses the Auto/Off call while a pin is held. The panel releases
+ * the pin before it changes the mode, so the two controls cannot end up
+ * contradicting each other.
+ */
+export type AdaptiveQualityMode = 'Auto' | 'Off';
 
 export class SettingsPanel {
   public readonly element: HTMLDivElement;
@@ -255,6 +286,17 @@ export class SettingsPanel {
   /** The code of the press being resolved, kept so the swap button can rebind it. */
   private lastCapturedCode: string | null = null;
 
+  /**
+   * Cancels the accessibility subscription.
+   *
+   * The accessibility values live in their own module, so the rows that edit
+   * them call that module rather than `updateState`. Without this
+   * subscription the button that was just clicked would keep showing the
+   * OLD value until the panel happened to be rebuilt — a control that lies
+   * about what it just did.
+   */
+  private unsubscribeAccessibility: (() => void) | null = null;
+
   constructor(initialState?: SettingsState) {
     this.state = initialState ? { ...initialState } : loadSettingsState();
     // Apply the saved tier to render consumers immediately so a returning
@@ -264,6 +306,7 @@ export class SettingsPanel {
     applyDebugGraphicsSettings(this.state);
     this.element = document.createElement('div');
     this.applyRootStyle();
+    this.unsubscribeAccessibility = onAccessibilityChange(() => this.refreshVisibleControls());
     this.render();
   }
 
@@ -327,6 +370,13 @@ export class SettingsPanel {
   /** Tear the panel down: cancel any capture and drop its window listeners. */
   destroy(): void {
     this.cancelCapture();
+    // A panel that is still subscribed would repaint controls that are no
+    // longer in the document, every time the player changed an accessibility
+    // preference anywhere else.
+    if (this.unsubscribeAccessibility) {
+      this.unsubscribeAccessibility();
+      this.unsubscribeAccessibility = null;
+    }
     this.onBackCb = null;
     this.onChangeCb = null;
     this.onResetAllCb = null;
@@ -370,6 +420,7 @@ export class SettingsPanel {
     tabs.appendChild(this.createTabButton('Controls', 'controls'));
     tabs.appendChild(this.createTabButton('Visual style', 'video'));
     tabs.appendChild(this.createTabButton('Audio', 'audio'));
+    tabs.appendChild(this.createTabButton('Accessibility', 'accessibility'));
     this.element.appendChild(tabs);
 
     const panel = document.createElement('div');
@@ -458,6 +509,27 @@ export class SettingsPanel {
         },
         (value) => qualityTierController.getProfile().label,
       ));
+      panel.appendChild(this.createSectionHeader('Resolution', 'How the frame is scaled to hold the frame rate.'));
+      panel.appendChild(this.createCycleRow(
+        'Adaptive resolution',
+        () => this.adaptiveQualityMode(),
+        ['Auto', 'Off'] as AdaptiveQualityMode[],
+        this.describeAdaptiveQuality(),
+        (value) => this.setAdaptiveQualityMode(value),
+        () => this.describeAdaptiveQuality(),
+        () => this.adaptiveQualityAvailable(),
+      ));
+      panel.appendChild(this.createSliderRow(
+        'Resolution scale',
+        this.adaptiveQualityScale(),
+        RENDER_PERFORMANCE_BUDGETS.minInternalResolutionScale,
+        RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale,
+        0.05,
+        'Pins the internal resolution. The loop stops moving it while the pin is held, and Adaptive resolution releases the pin again.',
+        (value) => this.setManualResolutionScale(value),
+        true,
+        () => this.adaptiveQualityAvailable(),
+      ));
       panel.appendChild(this.createSliderRow(
         'Pixel size',
         this.state.pixelSize,
@@ -487,7 +559,7 @@ export class SettingsPanel {
         (value) => this.updateState({ ditherEnabled: value }),
         (s) => this.styleUsesPixels(s.renderPipelineMode),
       ));
-    } else {
+    } else if (this.activeTab === 'audio') {
       panel.appendChild(this.createSectionHeader('Volume', 'Independent mixer channels.'));
       panel.appendChild(this.createSliderRow(
         'Master volume',
@@ -518,6 +590,62 @@ export class SettingsPanel {
         'The music mixer output level.',
         (value) => this.updateState({ musicVolume: value }),
         true,
+      ));
+    } else {
+      // ── Accessibility ──────────────────────────────────────────────
+      //
+      // EVERY ROW HERE HAS A READER, and the reader is the point:
+      //
+      //   Reduced motion  → the feel layer (the camera shake and the FOV
+      //                      impulse) and the stylesheet (every animation
+      //                      and transition).
+      //   Colour palette  → the OGUI token map, which every panel in the
+      //                      client reads.
+      //   UI scale        → the whole-HUD scale, and this panel with it.
+      //   Captions        → the NPC conversation caption strip.
+      //
+      // The four values are NOT part of `SettingsState`. They live in
+      // `AccessibilityPreferences`, which owns them, persists them and
+      // applies them; this panel is that module's editor — the same
+      // relationship the keyboard rows have with `KeybindingStore`. The
+      // reason is not tidiness: the feel layer lives at 2-systems and
+      // cannot import a 4-runtime module, and the OS's reduced-motion
+      // preference has to be in force from the first frame of a match,
+      // long before anybody opens this menu.
+      panel.appendChild(this.createSectionHeader('Motion', 'How much the camera and the interface move.'));
+      panel.appendChild(this.createCycleRow(
+        'Reduced motion',
+        () => getAccessibilityState().motion,
+        ['System', 'Reduced', 'Full'] as MotionPreference[],
+        describeMotionPreference(getAccessibilityState().motion),
+        (value) => setMotionPreference(value),
+        (value) => describeMotionPreference(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Colour vision', 'Remaps the interface colours so they stay apart.'));
+      panel.appendChild(this.createCycleRow(
+        'Colour palette',
+        () => getColorVisionMode(),
+        ['Default', 'Deuteranopia', 'Protanopia', 'Tritanopia'] as ColorVisionMode[],
+        describeColorVisionMode(getColorVisionMode()),
+        (value) => setColorVisionMode(value),
+        (value) => describeColorVisionMode(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Text size', 'Scales the whole interface, including the HUD in play.'));
+      panel.appendChild(this.createSliderRow(
+        'UI scale',
+        getUiScale(),
+        UI_SCALE_MIN,
+        UI_SCALE_MAX,
+        0.05,
+        'Makes everything larger or smaller. 1.00 is the default.',
+        (value) => setUiScale(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Speech', 'Text for anything that is spoken.'));
+      panel.appendChild(this.createToggleRow(
+        'Speech captions',
+        () => getAccessibilityState().captions,
+        'Shows every NPC line as a caption at the bottom of the screen.',
+        (value) => setCaptionsEnabled(value),
       ));
     }
 
@@ -843,6 +971,11 @@ export class SettingsPanel {
     // that no longer exists.
     this.cancelCapture();
     resetAllBindings();
+    // The accessibility preferences are owned by their own module, so they
+    // are restored through it. Leaving them behind would mean "Restore all
+    // defaults" restores everything EXCEPT the four things the player is
+    // most likely to have changed on purpose.
+    resetAccessibilityState();
     this.state = { ...DEFAULT_SETTINGS };
     saveSettingsState(this.state);
     this.onChangeCb?.(this.getState());
@@ -851,6 +984,100 @@ export class SettingsPanel {
   }
 
   // ── Style descriptions ────────────────────────────────────────────
+
+  /**
+   * Is there a live render pipeline to talk to?
+   *
+   * The adaptive-resolution controls reach the pipeline through a MODULE-level
+   * API, and that API answers `null` when no pipeline is registered. That is
+   * the honest signal that the control cannot do anything here, and the rows
+   * are dimmed and disabled rather than left looking live.
+   */
+  private adaptiveQualityAvailable(): boolean {
+    return getActiveAdaptiveQualityState() !== null;
+  }
+
+  /**
+   * The mode the panel shows, read from the LIVE pipeline.
+   *
+   * The pipeline owns the adaptive state, and the panel is its editor — the
+   * same relationship the tier row has with the quality-tier controller. The
+   * panel keeps no copy of the value, because a second copy of a number that
+   * changes every frame is a second owner of it.
+   */
+  private adaptiveQualityMode(): AdaptiveQualityMode {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) return 'Off';
+    return state.enabled ? 'Auto' : 'Off';
+  }
+
+  /** The internal resolution currently in force, for the slider. */
+  private adaptiveQualityScale(): number {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) return RENDER_PERFORMANCE_BUDGETS.maxInternalResolutionScale;
+    return state.scale;
+  }
+
+  /**
+   * What the adaptive-resolution row is doing right now, in one sentence.
+   *
+   * The AUTHORITY is in the sentence on purpose. The pipeline keeps the loop
+   * ON while it yields to a pinned scale, so a row that only said "Auto"
+   * would be telling the player their resolution is being chosen when it is
+   * actually being held.
+   *
+   * It is a SNAPSHOT of the last repaint, not a live readout: the panel is
+   * not in the frame loop, and a sentence that quoted a frame time would be
+   * quoting a number from the last time the player touched something. The
+   * per-frame numbers live in the diagnostic, which is where a number that
+   * moves belongs.
+   */
+  private describeAdaptiveQuality(): string {
+    const state = getActiveAdaptiveQualityState();
+    if (!state) {
+      return 'The render pipeline is not running, so there is nothing to adapt. This applies in a match.';
+    }
+    const percent = Math.round(state.scale * 100);
+    if (!state.enabled) {
+      return `Off — the internal resolution is held at ${percent}%.`;
+    }
+    if (state.authority === 'manual') {
+      return `Auto — the loop is on, but a manual override is holding the internal resolution at ${percent}%.`;
+    }
+    return `Auto — the loop moves the internal resolution between ${Math.round(state.minScale * 100)}% and ${Math.round(state.maxScale * 100)}% to hold ${state.targetFrameMs.toFixed(2)} ms.`;
+  }
+
+  /**
+   * Set the adaptive-resolution mode.
+   *
+   * ORDER MATTERS, and this is the whole point of the method.
+   *
+   * The pipeline REFUSES the Auto/Off call while a manual pin is held
+   * (`setAdaptiveQualityEnabled` answers false when the authority is
+   * 'manual'), because a pin is an explicit instruction and the loop must not
+   * quietly take the scale back. So the pin is RELEASED first.
+   *
+   * Without that, a player who had dragged the scale slider and then chose
+   * "Off" would watch the control do nothing at all — a switch that changes
+   * nothing, which is the exact defect this panel was rebuilt to remove.
+   */
+  private setAdaptiveQualityMode(mode: AdaptiveQualityMode): void {
+    setActiveManualResolutionScale(null);
+    setActiveAdaptiveQualityEnabled(mode === 'Auto');
+    this.refreshVisibleControls();
+  }
+
+  /**
+   * Pin the internal resolution.
+   *
+   * The pipeline clamps the pin into the same bounds this slider's range is
+   * built from, so the slider can never show a value the pipeline would
+   * refuse.
+   */
+  private setManualResolutionScale(scale: number): void {
+    setActiveManualResolutionScale(scale);
+    this.refreshVisibleControls();
+  }
 
   /**
    * True when the selected style actually READS the pixel/colour/dither
@@ -1002,6 +1229,7 @@ export class SettingsPanel {
     description: string,
     set: (value: T) => void,
     describe?: (value: T) => string,
+    enabled?: (state: SettingsState) => boolean,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -1036,6 +1264,10 @@ export class SettingsPanel {
     // original one — the value visibly snapped back and the control had to be
     // clicked twice to move two steps.
     valueButton.addEventListener('click', () => {
+      // A disabled control must not answer the click either: a control that
+      // is visibly inert and still changes something is worse than one that
+      // is visibly inert and does not.
+      if (valueButton.disabled) return;
       const index = options.indexOf(get(this.state));
       const nextIndex = index < 0 ? 0 : (index + 1) % options.length;
       set(options[nextIndex]);
@@ -1062,7 +1294,22 @@ export class SettingsPanel {
     row.appendChild(labelWrapper);
     row.appendChild(desc);
 
-    this.liveControls.push({ sync: (state) => paint(get(state)) });
+    this.liveControls.push({
+      sync: (state) => {
+        // A control that only applies in some modes is DIMMED and DISABLED,
+        // so a player can see that it does not apply here instead of
+        // pressing it and watching nothing happen.
+        const active = enabled ? enabled(state) : true;
+        valueButton.disabled = !active;
+        valueButton.style.opacity = active ? '1' : '0.45';
+        valueButton.style.cursor = active ? 'pointer' : 'not-allowed';
+        paint(get(state));
+      },
+    });
+    const initiallyActive = enabled ? enabled(this.state) : true;
+    valueButton.disabled = !initiallyActive;
+    valueButton.style.opacity = initiallyActive ? '1' : '0.45';
+    valueButton.style.cursor = initiallyActive ? 'pointer' : 'not-allowed';
     paint(get(this.state));
     return row;
   }
@@ -1152,12 +1399,18 @@ export class SettingsPanel {
     s.boxShadow = 'inset 0 0 0 1px rgba(255,255,255,0.03), 0 34px 78px rgba(0, 0, 0, 0.25)';
     s.overflowY = 'auto';
     s.maxHeight = '100%';
+    // The UI scale is applied to this panel by the OGUI stylesheet
+    // (`#ogui-settings-panel { zoom: var(--ogui-ui-scale) }`), so the player
+    // can see the effect of the slider on the screen they are using to drag
+    // it. A preference that only changes something in a different screen
+    // reads as a control that does nothing.
+    this.element.id = 'ogui-settings-panel';
   }
 
   private applyTabRowStyle(el: HTMLDivElement): void {
     const s = el.style;
     s.display = 'grid';
-    s.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+    s.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
     s.gap = '10px';
     s.marginBottom = '18px';
   }
@@ -1228,4 +1481,38 @@ export class SettingsPanel {
 function actionLabel(actionId: string): string {
   const action = KEYBINDING_ACTIONS.find((entry) => entry.id === actionId);
   return action ? action.label : actionId;
+}
+
+/**
+ * What the motion preference actually DOES, in one sentence.
+ *
+ * The words matter here: "Reduced" is a claim about the whole game, and the
+ * player needs to know that it removes the CAMERA's movement and leaves the
+ * colour feedback (the hit flash, the damage vignette) in place. A
+ * preference described as "reduced motion" that silently also removed the
+ * hit feedback would be a different feature wearing the same name.
+ */
+function describeMotionPreference(motion: MotionPreference): string {
+  switch (motion) {
+    case 'Reduced':
+      return 'Reduced — the camera does not shake, zoom or lurch on a hit. The hit is still shown in colour, and the interface stops animating.';
+    case 'Full':
+      return 'Full — the camera shakes, zooms and the interface animates, whatever your operating system asks for.';
+    default:
+      return 'System — follow whatever your operating system asks for. Choose Reduced or Full to override it either way.';
+  }
+}
+
+/** What the colour palette does, in one sentence. */
+function describeColorVisionMode(mode: ColorVisionMode): string {
+  switch (mode) {
+    case 'Deuteranopia':
+      return 'Deuteranopia — for green-blind colour vision. Moves the interface greens and reds apart, so a health bar still reads as full, hurt or empty.';
+    case 'Protanopia':
+      return 'Protanopia — for red-blind colour vision. The same separation, with the "good" end of every bar moved off green as well.';
+    case 'Tritanopia':
+      return 'Tritanopia — for blue-blind colour vision. Uses a warm palette that separates on brightness instead, because blue and green are the pair that collapse here.';
+    default:
+      return 'Default — the engine\'s own colours. The 3D world keeps its own colours either way; the mobs are told apart by shape, not by hue.';
+  }
 }

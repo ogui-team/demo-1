@@ -6,8 +6,9 @@ import type {
   RaycastConfig,
   RaycastHit,
 } from '@engine/2-systems/gameplay/systems/physics/PhysicsSystem';
+import { CollisionGroupRegistry } from '@engine/2-systems/gameplay/systems/physics/CollisionGroups';
 
-interface RapierRuntime {
+export interface RapierRuntime {
   World: new (gravity: { x: number; y: number; z: number }) => unknown;
   RigidBodyDesc: {
     fixed: () => unknown;
@@ -20,6 +21,25 @@ interface RapierRuntime {
   };
   init: (options?: unknown) => Promise<RapierRuntime> | Promise<void>;
 }
+
+/**
+ * The collision groups, derived from the ONE interaction matrix.
+ *
+ * The legacy narrow phase and the Rapier backend used to answer "do these two
+ * layers interact?" from two different places, and they disagreed: the legacy
+ * path honoured the matrix, the Rapier path set no groups at all and so
+ * collided everything with everything. Both read the matrix now.
+ */
+const collisionGroups = new CollisionGroupRegistry();
+
+/**
+ * The timestep used when a caller does not supply one.
+ *
+ * 1/60 s, the rate the server ticks at. A backend stepping at some other
+ * rate would drift away from the server's authority, which is the one thing
+ * the physics has to agree with.
+ */
+export const DEFAULT_RAPIER_TIMESTEP = 1 / 60;
 
 interface RapierBodyRecord {
   body: unknown;
@@ -46,9 +66,19 @@ function v3norm(v: Vector3): Vector3 {
 /**
  * Minimal Rapier scaffold that mirrors lifecycle calls from PhysicsSystem.
  *
- * NOTE: This kernel is intentionally non-authoritative in milestone 1.
- * Legacy PhysicsSystem remains the active simulation path while this backend
- * is initialized and fed with data for incremental migration.
+ * WHAT THIS KERNEL IS, AND IS NOT
+ * -------------------------------
+ * It is the SOLVER for the bodies `PhysicsSystem` owns — mobs, projectiles,
+ * world objects. It is NOT the authority for the player's movement: the
+ * hand-rolled capsule solver in `3-network` (`CollisionAuthoritySystem` +
+ * `NetworkMovementPrediction`) is, because it has server parity and this does
+ * not. Nothing here may be wired in front of the capsule solver.
+ *
+ * Within `PhysicsSystem` itself, the backend IS authoritative for the bodies
+ * it owns whenever the backend mode is `'rapier'` — which is the default. The
+ * legacy narrow phase still runs, but only to REPORT trigger/contact pairs;
+ * the solid resolution is Rapier's. (An earlier version of this file's header
+ * claimed the opposite, and the claim was read as evidence during review.)
  */
 export class RapierPhysicsKernel {
   private rapier: RapierRuntime | null = null;
@@ -59,8 +89,23 @@ export class RapierPhysicsKernel {
   private initialized = false;
   private readonly initPromise: Promise<void>;
 
-  constructor(private gravity: Vector3) {
-    this.initPromise = this.bootstrap();
+  /**
+   * @param gravity  The world's gravity.
+   * @param runtime  An already-initialised Rapier runtime. When omitted the
+   *                 kernel imports `@dimforge/rapier3d-compat` itself. The
+   *                 seam exists so a caller that already has a runtime (or a
+   *                 test with a stand-in world) does not have to pay for a
+   *                 second, asynchronous initialisation.
+   */
+  constructor(private gravity: Vector3, runtime?: RapierRuntime) {
+    if (runtime) {
+      this.rapier = runtime;
+      this.world = new runtime.World({ x: gravity.x, y: gravity.y, z: gravity.z });
+      this.initialized = true;
+      this.initPromise = Promise.resolve();
+    } else {
+      this.initPromise = this.bootstrap();
+    }
   }
 
   private async bootstrap(): Promise<void> {
@@ -140,10 +185,21 @@ export class RapierPhysicsKernel {
       }
     }
 
+    // THE INTERACTION GROUPS COME FROM THE MATRIX.
+    //
+    // Without this the collider has the default groups — everything
+    // interacts with everything — while the legacy narrow phase skips every
+    // pair the matrix does not list. Two owners of one mapping, disagreeing.
+    const layer = config.layer ?? bodySnapshot.layer;
+    const groups = collisionGroups.groupsFor(layer);
+    if (typeof colliderDesc.setCollisionGroups === 'function') {
+      colliderDesc = colliderDesc.setCollisionGroups(groups);
+    }
+
     const collider = this.world.createCollider(colliderDesc, rigidBody);
     this.bodies.set(entityId, { body: rigidBody, collider });
     this.bodyMeta.set(entityId, {
-      layer: config.layer ?? bodySnapshot.layer,
+      layer,
       isTrigger: (config.isTrigger || config.isSensor) ?? false,
     });
 
@@ -182,13 +238,45 @@ export class RapierPhysicsKernel {
     return { x: velocity.x, y: velocity.y, z: velocity.z };
   }
 
-  step(): void {
+  /**
+   * Advance the world by `dt` seconds.
+   *
+   * THE TIMESTEP IS SET, NOT ASSUMED. `world.timestep` is what Rapier
+   * integrates with, and it defaults to 1/60 — so a kernel that ignored the
+   * caller's delta would silently run at 60 Hz whatever the caller asked
+   * for, and the simulation would be frame-rate dependent in the one place
+   * that was supposed to be fixed. The delta is also what the legacy solver
+   * integrates with, so setting it keeps the two backends in step.
+   */
+  step(dt: number = DEFAULT_RAPIER_TIMESTEP): void {
     if (!this.initialized || !this.world) {
       return;
+    }
+    const timestep = Number.isFinite(dt) && dt > 0 ? dt : DEFAULT_RAPIER_TIMESTEP;
+    if ('timestep' in this.world) {
+      this.world.timestep = timestep;
     }
     if (typeof this.world.step === 'function') {
       this.world.step();
     }
+  }
+
+  /**
+   * Wake a body so Rapier re-evaluates its contacts on the next step.
+   *
+   * Returns false when the body is unknown to this kernel.
+   */
+  wakeUp(entityId: string): boolean {
+    const record = this.bodies.get(entityId);
+    if (!record) return false;
+    const body = record.body as any;
+    if (typeof body.wakeUp === 'function') {
+      body.wakeUp();
+      return true;
+    }
+    // A runtime without sleeping bodies needs no wake: every dynamic body is
+    // re-evaluated on every step.
+    return true;
   }
 
   removeBody(entityId: string): void {
@@ -325,6 +413,12 @@ export class RapierPhysicsKernel {
       initPending: !this.initialized,
       hasWorld: this.world !== null,
       hasRayQuery: this.world !== null && typeof this.world.intersectionsWithRay === 'function',
+      // The timestep the world is actually integrating with. A backend that
+      // ignored the caller's delta would report Rapier's default here while
+      // the caller believed it had asked for something else.
+      worldTimestep: typeof this.world?.timestep === 'number' ? this.world.timestep : null,
+      collisionGroupLayers: collisionGroups.knownLayers(),
+      unencodableCollisionLayers: collisionGroups.unencodableLayers(),
     };
   }
 
