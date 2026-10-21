@@ -216,6 +216,70 @@ part), `4-runtime`; the B-team in `server/src`, `scripts/`, `deploy/`, and
 `client/src/bootloader.ts`, and that conflict was resolved by keeping BOTH
 import blocks.
 
+---
+
+## 3c. The final receipt
+
+`main` is fast-forwarded to `1479753b`, the same commit as
+`integration/wave-1`. The tree is clean.
+
+| gate | command | result |
+|---|---|---|
+| types | `npm run type-check` | **exit 0** — server + client, no `error TS` |
+| types (test tree) | `npm run type-check:test` | **exit 0** — **581** errors, and the ratchet was LOWERED from 586 to 581 |
+| layers | `npm run validate:architecture` | **exit 0** — 0 errors, **21 pre-existing warnings** (unchanged) |
+| authority | `npm run validate:authority` | **exit 0** — no forbidden writes, no authority read drift |
+| doctrine | `npm run validate:doctrine` | **exit 0** — 0 errors, 21 warnings |
+| the CI gate | `npm run validate:hardening` | **exit 0** — 11 sub-gates, 188 s |
+| the suite | `npx vitest run --config test/vitest.config.ts` | **exit 0** — **735 files, 6,341 tests, 0 failures** (the pre-wave baseline was 670 files / 5,674 tests: **+65 files, +667 tests**) |
+
+### The ratchet went DOWN
+
+The wave spent 7 of the test tree's type-error budget in its own new test
+files, and the ratchet allows the count to FALL but not to rise. So the debt
+was paid rather than argued about, and the baseline was lowered to **581**.
+
+One of the seven was worth the look: `EntityRendererSharedTextures` passed
+`false` in the **third** constructor slot of `EntityRenderer` — the
+entity-root slot. That is the exact mistake the constructor's own docblock
+warns about ("a boolean in the third slot becomes the scene"), and the
+constructor *tolerates* it, so the mistake was invisible until the type
+checker looked.
+
+### A STANDING ITEM: the suite's exit code is load-dependent
+
+On one full run, all **6,341 tests passed** and vitest still reported
+`Errors 2 errors` — two `EnvironmentTeardownError: [vitest-worker]: Closing
+rpc while 'onUserConsoleLog' was pending` teardown races — and **exited 1**.
+The next run had neither error and exited 0.
+
+That is the wave's own trap, inverted: "a failure that is swallowed is a
+failure that is invisible" has a twin — **a suite that reports success while
+the process exits non-zero is reporting on the TESTS, not the RUN.** The
+number of test files grew by 65, which loads the pool harder, and the race
+shows up under that load.
+
+**The next session should treat this as a real defect, not a flake to ignore:**
+something logs after its test ends, and the worker is closed while the log is
+in flight. The fix is to find the late logger — not to re-run until it is
+green.
+
+### What the next session should not repeat
+
+- **A tree merge.** A5 and A8 each merged A7's branch into their own so they
+  could compile against the render-budget API. It converged (the lead merged
+  A7's tip afterwards), but it cost three merge passes instead of one, and it
+  is the exact thing the wave's rules forbid.
+- **A per-merge gate set that never runs the whole suite.** Two contract
+  adaptations (`MultiplayerClient.test.ts` and
+  `GltfModelCache.fallbackChain.test.ts`) passed every per-merge gate and
+  failed only when the whole tree ran at once. A gate that runs only the
+  suites a worker touched cannot see a contract that moved under two workers.
+- **A claim that is never CHECKED.** The wave said the tick rate had moved
+  into the handshake. It had not: the client still assumed 60 and the
+  transport's reader was never called. The claim was in the plan, in the
+  worker's report, and in the handover — and it was false.
+
 ### B1 — merged, and the merge found a REAL cross-worker conflict
 
 B1's own guard caught it, which is the guard doing its job:
