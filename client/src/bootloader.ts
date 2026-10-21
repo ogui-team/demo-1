@@ -10,6 +10,12 @@ import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRun
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { DisplayController } from '@engine/2-systems/render/DisplayController';
+import {
+  applyPersistedAnalyticsConsent,
+  getAnalyticsConsent,
+  setAnalyticsConsent,
+} from './4-runtime/analytics/AnalyticsConsent';
+import { startAnalyticsGateway } from './4-runtime/analytics/AnalyticsGateway';
 
 interface RuntimeBootstrapModule {
   bootstrapRuntime(): Promise<void>;
@@ -42,28 +48,26 @@ declare global {
 }
 
 const CRASH_DUMP_KEY = 'engine_emergency_crash_dump';
-const ANALYTICS_OPTIN_KEY = 'engine_analytics_optin';
 
 let activeRuntimeLoadPromise: Promise<RuntimeBootstrapModule> | null = null;
 let activeRuntimeBootstrapPromise: Promise<void> | null = null;
 
-function readAnalyticsOptIn(): boolean {
-  try {
-    return localStorage.getItem(ANALYTICS_OPTIN_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function setAnalyticsOptIn(value: boolean): void {
-  try {
-    localStorage.setItem(ANALYTICS_OPTIN_KEY, value ? 'true' : 'false');
-  } catch {
-    // Ignore storage failures on restricted browsers.
-  }
-}
-
-function createAnalyticsConsentControl(): HTMLElement {
+/**
+ * The consent control — the ONLY place the player gives or withdraws the
+ * telemetry consent.
+ *
+ * The control used to keep its own copy of the storage key and wrote it
+ * itself, and the analytics subsystem read a DIFFERENT copy of the same key
+ * somewhere else. Two readers of one key can disagree with the writer, and
+ * both of them looked like they worked: the checkbox was labelled and it
+ * persisted, and the telemetry never moved because nothing read the answer.
+ * `AnalyticsConsent` owns the key now, and this control is its UI.
+ *
+ * Exported so the wiring can be exercised without booting the engine: the
+ * gate is the thing worth proving, and booting the engine to prove it would
+ * prove everything except it.
+ */
+export function createAnalyticsConsentControl(): HTMLElement {
   const container = document.createElement('div');
   Object.assign(container.style, {
     marginTop: '18px',
@@ -76,7 +80,11 @@ function createAnalyticsConsentControl(): HTMLElement {
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.id = 'bootloader-analytics-optin';
-  checkbox.checked = readAnalyticsOptIn();
+  // Adopt the stored answer HERE, so the checkbox shows what the player
+  // actually chose last time — and so the service is already in the right
+  // state before the runtime boots.
+  applyPersistedAnalyticsConsent();
+  checkbox.checked = getAnalyticsConsent() === 'granted';
 
   const label = document.createElement('label');
   label.htmlFor = checkbox.id;
@@ -89,7 +97,10 @@ function createAnalyticsConsentControl(): HTMLElement {
   });
 
   checkbox.addEventListener('change', () => {
-    setAnalyticsOptIn(checkbox.checked);
+    // The switch. This is what turns the telemetry on, and it is the only
+    // thing that does: the gateway refuses to send without it, and the
+    // service refuses to record without it.
+    setAnalyticsConsent(checkbox.checked);
     flightRecorder.recordAction('telemetry_consent_changed', { optIn: checkbox.checked });
   });
 
@@ -588,6 +599,17 @@ export async function bootloader() {
     const runtimeLoadEndTime = performance.now();
     window.__boot_metrics.push({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
     console.log(`[Titan Boot] Runtime bootstrap completed: ${(runtimeLoadEndTime - runtimeLoadStartTime).toFixed(0)}ms`);
+
+    // The telemetry transport starts HERE and not with the consent: it needs
+    // the engine's clock for the session id, and the engine is up only now.
+    // Without the consent the gateway arms no timer at all, so nothing is
+    // ever sent — the switch, not this call, is what starts the traffic.
+    try {
+      startAnalyticsGateway();
+    } catch (error) {
+      // Telemetry must never be the reason a boot fails.
+      console.warn('[Bootloader] Telemetry transport did not start:', error);
+    }
 
     const fadeTitanUi = (el: HTMLElement): void => {
       el.style.transition = 'opacity 400ms ease';
