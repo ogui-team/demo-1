@@ -13,8 +13,8 @@ describe('Test Suite Coverage Summary', () => {
         'NetworkManager',
         'MapCollisionData',
         'NetworkTrafficDebugger',
-        'SnapshotVisibilityDebugger',
-        'DeterminismValidator',
+        'SnapshotHashValidator',
+        'InputRedundancy',
       ],
       gameplay: [
         'HUDSystem',

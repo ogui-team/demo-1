@@ -18,14 +18,22 @@
  *
  * HOW IT INTEGRATES
  * ------------------
- * This class wraps the existing `broadcastWorldDelta` function. It:
- * 1. Builds a spatial hash grid from the current entity set
- * 2. For each player, queries the grid for relevant entities
- * 3. Passes the filtered entity list to the existing broadcast function
+ * The session owns one of these, rebuilds its grid every tick, and passes
+ * it to `broadcastWorldDelta` as the `aoi` option. The broadcast then asks
+ * it, per player, for the CANDIDATE entities — the ids inside the
+ * relevance radius in the XZ plane — and iterates those instead of the
+ * world. The broadcast still does the delta encoding, the visibility
+ * checks and the per-player snapshot management; this class only replaces
+ * the O(N*M) relevance scan.
  *
- * The existing `broadcastWorldDelta` function is unchanged — it still
- * does delta encoding, visibility checks, and per-player snapshot
- * management. This class only replaces the O(N²) relevance scan.
+ * IT WAS BUILT AND THROWN AWAY
+ * ----------------------------
+ * Until 2026-10-21 the grid was rebuilt every tick and never queried:
+ * `getRelevantEntities` had zero call sites, so the full scan ran anyway
+ * and every per-system profile stayed green while it did. The query API
+ * is now `collectCandidateEntityIds` and it is the only one — the two
+ * methods that answered the same question by filtering the whole entity
+ * list (which is the scan the grid exists to avoid) are gone.
  *
  * ZERO-ALLOCATION
  * ---------------
@@ -34,7 +42,7 @@
  * - No object creation during the broadcast loop
  */
 
-import { SpatialHashGrid, QueryResultBuffer } from './SpatialHashGrid';
+import { SpatialHashGrid } from './SpatialHashGrid';
 import type { SnapshotEntity, SnapshotPlayer } from './SnapshotBroadcast';
 
 export interface AoiBroadcasterOptions {
@@ -46,35 +54,9 @@ export interface AoiBroadcasterOptions {
   relevanceRadius?: number;
 }
 
-/**
- * Reused query result buffer for zero-allocation queries.
- */
-class ReusedQueryBuffer {
-  ids: string[] = [];
-  x: Float32Array;
-  z: Float32Array;
-  count = 0;
-
-  constructor(capacity: number) {
-    this.x = new Float32Array(capacity);
-    this.z = new Float32Array(capacity);
-  }
-
-  reset(): void {
-    this.count = 0;
-  }
-}
-
 export class AoiBroadcaster {
   private readonly grid: SpatialHashGrid;
   private readonly relevanceRadius: number;
-  private readonly relevanceRadiusSq: number;
-
-  /**
-   * Reused buffers for query results.
-   */
-  private readonly queryBuffer: ReusedQueryBuffer;
-  private readonly entityIdSet: Set<string>;
 
   /**
    * Statistics for diagnostics.
@@ -91,11 +73,8 @@ export class AoiBroadcaster {
     const cellSize = options.cellSize ?? 100;
     const maxEntities = options.maxEntities ?? 1024;
     this.relevanceRadius = options.relevanceRadius ?? 72;
-    this.relevanceRadiusSq = this.relevanceRadius * this.relevanceRadius;
 
     this.grid = new SpatialHashGrid(cellSize, maxEntities);
-    this.queryBuffer = new ReusedQueryBuffer(maxEntities);
-    this.entityIdSet = new Set<string>();
   }
 
   /**
@@ -113,96 +92,49 @@ export class AoiBroadcaster {
   }
 
   /**
-   * Get entities relevant to a player using the spatial hash grid.
-   * Returns a reused array — copy if you need to retain results.
+   * THE LIVE QUERY: the ids of the entities that may be relevant to a player.
    *
-   * This replaces the O(N) linear scan with an O(1) grid query.
+   * This is the ONE way the grid is asked a question. The two methods it
+   * replaces (`getRelevantEntities` and `getRelevantEntitiesInto`) had zero
+   * call sites — the grid was rebuilt every tick and thrown away, and the
+   * broadcast went on scanning every entity for every player. They also
+   * answered the wrong question: they took the WHOLE entity list and
+   * filtered it, which is the O(N) scan the grid exists to avoid. This one
+   * returns the CANDIDATES and lets the caller decide what to do with them,
+   * so the caller can iterate the candidates instead of the world.
+   *
+   * WHAT IT PROMISES
+   * ----------------
+   * The result is a SUPERSET of the entities that pass the broadcast's
+   * three-dimensional distance test: everything inside `relevanceRadius` in
+   * the XZ plane. The Y axis is not tested, so an entity high above or below
+   * the player is in the candidate set even when the distance test would
+   * drop it — the candidate set is deliberately generous, because a
+   * candidate that is dropped later costs one distance test, and a candidate
+   * that is MISSING costs a player that vanishes.
+   *
+   * The ids are COPIED out of the grid's shared query buffer, so the caller
+   * may keep them for the rest of its tick.
    */
-  getRelevantEntities<TEntity extends SnapshotEntity>(
-    player: SnapshotPlayer,
-    allEntities: TEntity[],
-  ): TEntity[] {
+  collectCandidateEntityIds(player: SnapshotPlayer, radius: number, out: string[]): number {
     const result = this.grid.queryRadius(
       player.position.x,
       player.position.z,
-      this.relevanceRadius,
+      radius,
     );
 
-    // Build a set of relevant entity IDs for O(1) lookup
-    this.entityIdSet.clear();
-    for (let i = 0; i < result.count; i++) {
-      this.entityIdSet.add(result.ids[i]);
-    }
-
-    // Filter the original entity array
-    const relevant: TEntity[] = [];
-    for (const entity of allEntities) {
-      if (this.entityIdSet.has(entity.id)) {
-        relevant.push(entity);
-      }
-    }
-
-    // Update stats
-    this.stats.totalQueries++;
-    this.stats.totalEntitiesScanned += allEntities.length;
-    this.stats.totalEntitiesRelevant += relevant.length;
-
-    return relevant;
-  }
-
-  /**
-   * Get entities relevant to a player into a caller-provided array.
-   * Zero-allocation: writes into the provided array.
-   * Returns the number of relevant entities.
-   */
-  getRelevantEntitiesInto<TEntity extends SnapshotEntity>(
-    player: SnapshotPlayer,
-    allEntities: TEntity[],
-    out: TEntity[],
-  ): number {
     out.length = 0;
-    const result = this.grid.queryRadius(
-      player.position.x,
-      player.position.z,
-      this.relevanceRadius,
-    );
-
-    // Build a set of relevant entity IDs
-    this.entityIdSet.clear();
     for (let i = 0; i < result.count; i++) {
-      this.entityIdSet.add(result.ids[i]);
+      out.push(result.ids[i]);
     }
 
-    // Filter into output array
-    let count = 0;
-    for (const entity of allEntities) {
-      if (this.entityIdSet.has(entity.id)) {
-        out[count++] = entity;
-      }
-    }
-
-    // Update stats
     this.stats.totalQueries++;
-    this.stats.totalEntitiesScanned += allEntities.length;
-    this.stats.totalEntitiesRelevant += count;
+    this.stats.totalEntitiesScanned += result.count;
+    this.stats.totalEntitiesRelevant += result.count;
 
-    return count;
+    return out.length;
   }
 
-  /**
-   * Check if an entity is relevant to a player using the grid.
-   * Useful for single-entity checks without building a full list.
-   */
-  isEntityRelevant(
-    playerX: number,
-    playerZ: number,
-    entityX: number,
-    entityZ: number,
-  ): boolean {
-    const dx = entityX - playerX;
-    const dz = entityZ - playerZ;
-    return dx * dx + dz * dz <= this.relevanceRadiusSq;
-  }
 
   /**
    * Get diagnostics for monitoring.
@@ -244,22 +176,4 @@ export class AoiBroadcaster {
   }
 }
 
-/**
- * Helper function to check if a player should receive updates for an entity
- * based on the spatial hash grid.
- *
- * This is a drop-in replacement for `isEntityRelevantToPlayer` that uses
- * the grid for O(1) lookup instead of O(N) scan.
- */
-export function createAoiRelevanceChecker(
-  grid: SpatialHashGrid,
-  relevanceRadius: number,
-): (playerX: number, playerZ: number, entityX: number, entityZ: number) => boolean {
-  const radiusSq = relevanceRadius * relevanceRadius;
 
-  return (playerX: number, playerZ: number, entityX: number, entityZ: number): boolean => {
-    const dx = entityX - playerX;
-    const dz = entityZ - playerZ;
-    return dx * dx + dz * dz <= radiusSq;
-  };
-}
