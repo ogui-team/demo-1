@@ -28,6 +28,14 @@ import {
   type RuntimeMetricsSample,
 } from './system/RuntimeMetricsStore';
 import { installLogVolumeGovernor, logServerEvent, type LogGovernorHandle } from './session/DiagnosticsHelper';
+import {
+  ANALYTICS_INGEST_MAX_BODY_BYTES,
+  analyticsIngestStats,
+  ingestAnalyticsBatch,
+  logAnalyticsBatch,
+  noteAnalyticsBytes,
+  type AnalyticsIngestStats,
+} from './session/AnalyticsIngest';
 import { loadNewsFeed } from './news/NewsFeedStore';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
 import { sessionMiddleware } from './auth/session-middleware';
@@ -1875,6 +1883,55 @@ app.post('/api/diagnostics/crash', express.json({ limit: '1mb' }), (req, res) =>
 
   res.status(204).end();
 });
+
+/**
+ * Analytics ingest — `POST /api/diagnostics/analytics`.
+ *
+ * A8's client side is complete and green: the consent gate works, the
+ * outbound policy redacts identifier-shaped keys, and the gateway POSTs a
+ * batch here every 30 s. **This route did not exist**, so every flush was a
+ * 404 and the gateway's "sent" counter stayed at zero forever — a client
+ * feature that cannot reach the server is a client feature that does not
+ * work, however green its own tests are.
+ *
+ * PUBLIC on purpose, like the crash intake above: telemetry carries no
+ * player state, and a client that is allowed to send it must be allowed to
+ * send it BEFORE it has an authenticated session — that is the whole point
+ * of a boot-time telemetry batch.
+ *
+ * The route's job is to be HONEST about what it accepted. A batch that fails
+ * validation answers 400 with the reason, so a client can see a refusal
+ * rather than a silent drop; a batch that passes answers 204 and the counters
+ * move. The counters have a reader — the response body — so they are not a
+ * field nobody reads.
+ */
+app.post(
+  '/api/diagnostics/analytics',
+  express.json({ limit: ANALYTICS_INGEST_MAX_BODY_BYTES }),
+  (req, res) => {
+    const body = req.body as unknown;
+    noteAnalyticsBytes(
+      typeof req.headers['content-length'] === 'string'
+        ? Number(req.headers['content-length'])
+        : 0,
+    );
+
+    const result = ingestAnalyticsBatch(body);
+    if (!result.ok) {
+      logServerEvent('warn', 'analytics.batch.rejected', { reason: result.reason });
+      res.status(400).json({ ok: false, error: result.reason });
+      return;
+    }
+
+    logAnalyticsBatch(result.batch);
+    res.status(204).end();
+  },
+);
+
+/** The analytics counters, on the status route an operator already reads. */
+export function analyticsIngestSummary(): AnalyticsIngestStats {
+  return analyticsIngestStats();
+}
 /**
  * Main menu news feed — served from `server/data/news.json`.
  *
@@ -1909,6 +1966,10 @@ app.get('/status', (_req, res) => {
     diagnostics: {
       inventory: inventoryManager.getDiagnostics(),
     },
+    // The analytics ingest counters. They have a reader HERE: "the client says
+    // it sent batches and the server has received none" is the question this
+    // answers, and without it the only symptom is a silent 404 on the client.
+    analytics: analyticsIngestStats(),
     // THE INSTRUMENTATION'S OWN STATE, so "the tick histogram is empty" is
     // answerable without reading the log.
     instrumentation: {
