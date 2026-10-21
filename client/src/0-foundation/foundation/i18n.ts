@@ -291,6 +291,17 @@ const BASE_LOCALE_ID = 'en';
 /** The base table, exported for the guard that compares it with its readers. */
 export const BASE_STRINGS: Readonly<Record<StringKey, string>> = EN_STRINGS;
 
+/**
+ * The shipped translations, exported for the guard that compares them with
+ * the base table.
+ *
+ * A half-translated table is a table that answers in two languages, and the
+ * fallback report would fire on every string — so "is every key translated?"
+ * is a question with an answer, and this is where the answer lives.
+ */
+export const DE_TABLE: Readonly<Record<string, string>> = DE_STRINGS;
+export const AR_TABLE: Readonly<Record<string, string>> = AR_STRINGS;
+
 // ─── The locales ────────────────────────────────────────────────────────
 
 /**

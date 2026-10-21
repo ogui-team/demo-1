@@ -14,7 +14,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
 
 import {
+  AR_TABLE,
   BASE_STRINGS,
+  DE_TABLE,
   I18n,
   LOCALES,
   LOCALE_STORAGE_KEY,
@@ -193,14 +195,14 @@ describe('i18n — the locale', () => {
 
 describe('i18n — the shipped table', () => {
   it('covers every key in every shipped locale', () => {
-    // A half-translated table is a table that answers in two languages, and
-    // the fallback report would fire on every string.
-    for (const locale of LOCALES) {
-      if (locale.id === 'en') continue
-      const instance = isolated({ [locale.id]: (BASE_STRINGS as Record<string, string>) })
-      for (const key of Object.keys(BASE_STRINGS)) {
-        expect(instance.table.has(locale.id, key), `${locale.id} is missing "${key}"`).toBe(true)
-      }
+    // The REAL shipped tables, not a table rebuilt from the base — a check
+    // that builds its own copy of the thing it is checking asserts nothing.
+    for (const [localeId, table] of [
+      ['de', DE_TABLE],
+      ['ar', AR_TABLE],
+    ] as const) {
+      const missing = Object.keys(BASE_STRINGS).filter((key) => !(key in table))
+      expect(missing, `${localeId} does not translate every key`).toEqual([])
     }
   })
 
