@@ -33,6 +33,7 @@ import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
 import { InputRedundancyWindow, MAX_REDUNDANCY_MESSAGES_PER_SECOND } from './InputRedundancy';
 import { validateSnapshotPositionHash } from './SnapshotHashValidator';
+import { DEFAULT_SERVER_TICK_RATE_HZ, readSimulationProfile } from './NetworkManager';
 import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
 
 /**
@@ -366,6 +367,23 @@ type EventMap = {
     sessionId: string | null;
   };
   connected: { playerId: string; roomId: string; hosted?: boolean };
+  /**
+   * The server's handshake, validated and published.
+   *
+   * The `simulation` block inside it carries the server's tick rate, which is
+   * CONSTANT for the life of the session. The server used to broadcast that
+   * number 60 times a second in a `TICK_SYNC` message; it is now stated once,
+   * here, and read by everyone who needs it.
+   *
+   * `tickRateHz` is the rate this client actually adopted — the value from
+   * the handshake, or the documented fallback if the server did not advertise
+   * one. It is included so a consumer never has to re-derive it, and so a
+   * consumer can never disagree with another about which value is in force.
+   */
+  server_handshake: {
+    protocol: Record<string, unknown>;
+    tickRateHz: number;
+  };
   disconnected: { reason: string };
   connection_lost: { reason: string; code?: number; wasClean?: boolean };
   lobby_update: LobbyState;
@@ -569,6 +587,15 @@ export class MultiplayerClient {
   private _lastPingTs = 0;
 
   private _serverUrl = '';
+  /**
+   * The server's tick rate, as this client understands it.
+   *
+   * It is the value from the handshake's `simulation` block once one has
+   * arrived, and the documented fallback before that. It is NEVER assumed to
+   * be 60 because 60 is what the server used to do — the server states the
+   * rate once, in the handshake, and this is where the client reads it.
+   */
+  private _serverTickRateHz: number = DEFAULT_SERVER_TICK_RATE_HZ;
   private _playerName = '';
   private _pendingJoinRoomId: string | undefined;
   private _pendingAllowLateJoin = false;
@@ -1464,12 +1491,25 @@ sendItemPickupIntent(dropId: string): boolean {
    is no layout on this side that can be hashed, so the GEOMETRY check is deferred to
    the call that does have both rather than refused.
  */
-private _validateServerProtocol(
+  private _validateServerProtocol(
     protocol: Record<string, unknown> | undefined,
     mapId?: string,
     sessionId?: string,
   ): boolean {
     if (!protocol) return true;
+    // THE HANDSHAKE IS WHERE THE SERVER'S TICK RATE IS LEARNED.
+    //
+    // This runs on every validated handshake, and it is the ONLY place the
+    // client learns the rate: the server stopped broadcasting it 60 times a
+    // second, so a client that did not read it here would be ASSUMING 60
+    // forever — against a 20 Hz server, every interpolation window and every
+    // state-send cadence would be wrong by a factor of three.
+    //
+    // It runs BEFORE the version and checksum checks, so a handshake that is
+    // REJECTED still published what it said — and the rejection path below
+    // closes the session anyway, so a rate learned from a rejected handshake
+    // is never acted on for longer than the rejection takes.
+    this._applyServerHandshake(protocol);
     const snapshotSchemaVersion = typeof protocol.snapshotSchemaVersion === 'number'
       ? protocol.snapshotSchemaVersion
       : undefined;
@@ -1671,6 +1711,53 @@ private _validateServerProtocol(
       return true;
     }
   }
+
+  /**
+   * The server's tick rate, as this client understands it.
+   *
+   * It is the value from the handshake's `simulation` block once one has
+   * arrived, and the documented fallback before that. It is NEVER assumed to
+   * be 60 because 60 is what the server used to do.
+   */
+  getServerTickRateHz(): number {
+    return this._serverTickRateHz;
+  }
+
+  /**
+   * Read the server's simulation profile out of a validated handshake and
+   * publish it.
+   *
+   * THE RATE IS STATED ONCE. The server used to broadcast `TICK_SYNC` to every
+   * client on every tick, carrying a number that cannot change for the life
+   * of the session; the handshake states it once instead, and this is where
+   * the client picks it up.
+   *
+   * A FALLBACK IS A REPORTED DECISION. A server that advertises no rate
+   * leaves this client on the documented default, and that is logged — a
+   * client quietly assuming 60 against a 20 Hz server is indistinguishable
+   * from "the tick rate change did not work", which is exactly the failure
+   * this read exists to prevent.
+   */
+  private _applyServerHandshake(protocol: Record<string, unknown> | undefined): void {
+    const profile = readSimulationProfile(protocol);
+    if (profile.tickRateHz !== undefined) {
+      this._serverTickRateHz = profile.tickRateHz;
+    } else {
+      console.info(
+        '[MultiplayerClient] Handshake carried no simulation.tickRateHz; keeping the default server tick rate',
+        { tickRateHz: this._serverTickRateHz },
+      );
+    }
+
+    // Published, so that every consumer of the rate reads the SAME value
+    // from the SAME place. A consumer that re-derived it from the protocol
+    // would be a second owner of a number that the server states once.
+    this.emit('server_handshake', {
+      protocol: protocol ?? {},
+      tickRateHz: this._serverTickRateHz,
+    });
+  }
+
 
   /**
    * Ask the server for a fresh token, using the session cookie.
@@ -2542,17 +2629,20 @@ private _validateServerProtocol(
         this.emit('pong', { rtt });
         break;
       }
-      case 'TICK_SYNC': {
-        // Server broadcast: tells us current server tick and rate
-        // We use this to keep interpolation timing in sync
-        const serverTick = typeof msg.tick === 'number' ? msg.tick : null;
-        const serverTimestamp = typeof msg.timestamp === 'number' ? msg.timestamp : null;
-        const serverTickRate = typeof msg.targetTickRate === 'number' ? msg.targetTickRate : 60;
-        if (serverTick !== null && serverTimestamp !== null) {
-          this.emit('tick_sync', { tick: serverTick, timestamp: serverTimestamp, tickRate: serverTickRate });
+        case 'TICK_SYNC': {
+          // A legacy server may still broadcast this. The RATE does not come
+          // from the message any more: the handshake states it once, and this
+          // client reads it there. The literal 60 that used to be the fallback
+          // is gone — a client that assumes 60 against a 20 Hz server has
+          // every interpolation window wrong by a factor of three.
+          const serverTick = typeof msg.tick === 'number' ? msg.tick : null;
+          const serverTimestamp = typeof msg.timestamp === 'number' ? msg.timestamp : null;
+          const serverTickRate = this._serverTickRateHz;
+          if (serverTick !== null && serverTimestamp !== null) {
+            this.emit('tick_sync', { tick: serverTick, timestamp: serverTimestamp, tickRate: serverTickRate });
+          }
+          break;
         }
-        break;
-      }
       case 'ENVIRONMENT_SYNC': {
         this.emit('environment_sync', {
           timeOfDay: msg.timeOfDay,

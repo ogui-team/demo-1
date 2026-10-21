@@ -90,6 +90,23 @@ export interface SystemContextDependencies {
  */
 export function createSystemContext(deps: SystemContextDependencies): SystemContext {
   const resolveSystem = deps.resolveSystem ?? ((name: string) => null);
+
+  // THE SERVER'S TICK RATE HAS ONE SOURCE, AND IT IS THE HANDSHAKE.
+  //
+  // The server states its tick rate once, in the handshake's `simulation`
+  // block. The multiplayer client reads it there, and the transport asks the
+  // CLIENT for it — it does not read the protocol envelope a second time, and
+  // it does not keep a second copy of the number that could disagree with the
+  // client's.
+  //
+  // Before this, `NetworkManager.applyServerHandshake` had NO call site
+  // anywhere: the reader was complete, tested, and never invoked. That is the
+  // "constructed but not wired" shape, and it is why the send cadence stayed
+  // at a hardcoded 1/60 even after the tick rate became configurable.
+  deps.multiplayerClient?.on('server_handshake', (data) => {
+    deps.networkManager?.setServerTickRateHz(data.tickRateHz);
+  });
+
   return {
     eventBus: deps.eventBus,
     entityManager: deps.entityManager,
