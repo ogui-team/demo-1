@@ -83,6 +83,14 @@ counts, not the exit code. `validate:doctrine:strict` is NOT the gate for this
 wave — strict turns the 21 pre-existing warnings into errors and would block
 every merge on work that is not in scope.
 
+### The full CI gate, on the merged branch
+
+`npm run validate:hardening` — **exit 0** — is the gate CI uses, and it is
+the one definition of "the checks" (`npm test` runs it too). It carries the
+architecture, authority, deletions, test-types, replay, streaming, scale,
+tooling, release, drift-bomb and JIT sub-gates, and it took **188 s** on the
+merged tree.
+
 ---
 
 ## 3. The merge ledger
@@ -101,6 +109,112 @@ every merge on work that is not in scope.
 | A-5 | `feature/team-a-a4-localisation` | exit 0 (25.3s) | exit 0 (176.2s) | exit 0 (1.5s) | exit 0 (82s) | exit 0 (21.6s) | merge commit → new `0-foundation/foundation/i18n.ts` (the `StringTable` + `t()`), `HUDSystem.ts`, `MainMenuRenderer.ts`, the i18n literal rule, 2 new suites |
 | A-6 | `feature/team-a-a5-accessibility` | exit 0 (20s) | exit 0 (87.8s) | exit 0 (1.6s) | exit 0 (86.5s) | exit 0 (30.9s) | merge commit → `AccessibilityPreferences.ts`, `FeelLayer` reduced-motion gating, `SettingsPanel` (accessibility + the adaptive-resolution row), `NPCConversationUI` captions, 5 new suites. **Also carries a tree merge of A7's branch** (`44cb4401`). |
 | A-7 | `feature/team-a-a7-adaptive-quality` (tip) | exit 0 (22.1s) | exit 0 (94.6s) | exit 0 (1.3s) | exit 0 (84.8s) | exit 0 (11.3s) | merge commit → the render budgets + the adaptive-resolution loop, and the DELETION of `QualityTierController.applyAdaptive()` (a fully built mechanism with no call site) with a guard that fails if it comes back |
+| A-8 | `feature/team-a-a2-animation-2` | exit 0 (70.1s) | exit 0 (282.1s) | exit 0 (15.1s) | exit 0 (130.7s) | exit 0 (4.3s) | merge commit → the animation system: `AnimationSystem`, `AnimationComponent`, `AnimationStateMachine`, `AnimationClipEvents`, `AnimationClock`, `AnimationFeatureFlag`, the loader keeps `gltf.animations`, 4 new suites. **A2 ran on a branch the Agent Manager created as `feature/team-a-a2-animation-2` (a suffix), off the merged backbone — the pre-existing `feature/team-a-a2-animation` has no unique commits and was left alone.** |
+
+### A-2 found that the TASK ITSELF was wrong — and did not follow it
+
+A2's brief said *"clip time from `Engine.time`, never `performance.now()`"*.
+A2 verified what `Engine.time` actually is, and it is **not** a usable
+simulation clock:
+
+> `Engine.time.now()` is a wall clock TOO, and worse: the determinism shim
+> (`injectDeterminismShim`) installs `DeterministicTimeImpl` with no gameLoop
+> and no anchor, so `now()` reads `0` FOREVER in the live client. A clip
+> driven by it never animates at all — a stopped clock and an unwired feature
+> are indistinguishable from the outside.
+
+**VERIFIED by the lead, not taken on trust.** `bootstrapClientRuntime.ts:4265`
+is `new DeterministicTimeImpl(undefined)` — no gameLoop, no anchor — and
+`TickManager.ts:24-37` (A1's own docblock) says the same thing. A2 then made
+the wrong clock **INEXPRESSIBLE AT THE TYPE LEVEL**: the animation clock port
+has exactly two members and neither can be satisfied by a wall clock, so a
+system that took a `now: () => number` could not have been handed
+`performance.now()` by a well-meaning caller. And it found that the client has
+**more than one `TickManager` instance, only one of them alive** — the live
+one is private to `GameLoop.ts:118` — so it reads the simulation clock through
+`GameLoop.ts:196-225`.
+
+That is the wave's own shape one level down: **a task instruction that names
+an authoritative-looking source which is actually frozen.** A worker that
+followed the instruction literally would have shipped an animation system that
+never animated, and every one of its tests would have passed.
+
+### STANDING OPEN ITEM — `Engine.time.now()` is frozen at zero in the live client
+
+The same defect, at scale: **332 call sites** across `client/src` read
+`Engine.time.now()`. Any of them that measures ELAPSED time is silently
+broken — the delta is always zero. A timestamp written into a payload is
+merely wrong; an elapsed-time measurement is a feature that cannot fire.
+
+This is **not** a merge-pass fix. It is a whole wave: the fix is to give the
+determinism shim a real anchor (or to route elapsed-time measurement through
+A1's `TickManager.getSimulationTime()`), and then to go through 332 call sites
+deciding which of them mean "when did this happen" (a timestamp) and which
+mean "how long did this take" (a simulation clock). The two are not
+interchangeable and the fix is not a search-and-replace.
+
+**Nothing in the wave's own features uses it for elapsed time** — A2's
+animation reads the simulation clock, and A8's analytics gateway uses
+`Engine.time.now()` only as a *timestamp* (`sentAt`), which is the safe use.
+The next session should treat this as the first item of the next wave.
+
+---
+
+## 3b. The last three merges — and the one that mattered most
+
+| # | Branch / change | type-check | architecture | authority | doctrine | touched suites | merged as |
+|---|---|---|---|---|---|---|---|
+| A-9 | `feature/team-a-a8-observability` (follow-up) + the lead's consent REQUEST | exit 0 (19.8s) | exit 0 (86.8s) | exit 0 (1.1s) | exit 0 (81.8s) | exit 0 (42.2s) | merge commit → the consent gate is live: the bootloader's checkbox IS the switch, and the test drives the real boot path and asserts on the OUTBOUND, not on a flag. **ONE CONFLICT** in `client/src/bootloader.ts` (A3's error-boundary imports vs A8's consent imports) — both import blocks kept, one stray `<` left by the conflict marker, caught by the type-check and fixed. |
+| B-6 | the lead's own work on `team-b/integration` | exit 0 (11.4s) | exit 0 (95.6s) | exit 0 (1.1s) | exit 0 (85.2s) | exit 0 (44.1s) | `6b419aac` → the tick-rate transport (below) |
+| B-7 | the lead's own work on `team-a/integration` | exit 0 (19.8s) | exit 0 (86.8s) | exit 0 (1.1s) | exit 0 (81.8s) | exit 0 (42.2s) | `65fbc753` → the consent owner |
+
+### The wave's headline claim was FALSE in the merged tree — and the merge pass caught it
+
+B1's task was to put the server's tick rate in the handshake's `simulation`
+block and stop broadcasting it 60 times a second. The block was built, the
+guard passed, the tests were green — and when the merge pass CHECKED the
+claim rather than reading it, all three halves of it were false:
+
+- the client still fell back to a **literal 60** (`msg.targetTickRate ?? 60`);
+- `NetworkManager.applyServerHandshake` was complete, tested, and had **no
+  call site anywhere** — the "constructed but not wired" shape;
+- the server still broadcast `TICK_SYNC` on **every tick**.
+
+A client against a 20 Hz server would have had every interpolation window and
+every state-send cadence wrong by a factor of three, and nothing would have
+said so. A 20 Hz tick is 2–3× cheaper on a small box, so this was the
+wave's single biggest saving — and it was not actually wired.
+
+**The lead fixed it** (`6b419aac`): the client reads the rate through B5's
+`readSimulationProfile` (the reader that was already written and never
+called) and PUBLISHES it; the transport asks the client instead of reading
+the envelope a second time; the interpolation is calibrated from the
+handshake; the server stops broadcasting; and `server/src/index.ts` stops
+keeping its own `process.env` reads of the payload and body limits, passes
+`capacityConfig.tickRateHz` to `new GameSession(...)` instead of a hardcoded
+60, **enforces** the session cap, and publishes `capacitySummary()` on
+`/status`.
+
+**Two existing tests were REWRITTEN, not deleted.** `test/server/
+GameSession.test.ts` asserted that the tick-sync broadcast HAPPENED. The
+guard for a removed capability has to assert that it stays GONE, or it cannot
+fail when it comes back.
+
+`test/network/ServerTickRateTransport.test.ts` (7 tests) pins the whole
+transport and is **mutation-checked**: restoring the literal 60 fails case C,
+removing the composition wiring fails case E, and restoring the per-tick
+broadcast fails case F — three mutations, three failures, each in exactly the
+case that names it.
+
+### The cross-team sync
+
+`team-a/integration` and `team-b/integration` merged into
+`integration/wave-1` **with no conflicts**. The two teams had touched
+disjoint files — the A-team in `client/src/2-systems`, `3-network` (B5/B8's
+part), `4-runtime`; the B-team in `server/src`, `scripts/`, `deploy/`, and
+`packages/shared-contracts`. The one place they met was
+`client/src/bootloader.ts`, and that conflict was resolved by keeping BOTH
+import blocks.
 
 ### B1 — merged, and the merge found a REAL cross-worker conflict
 
