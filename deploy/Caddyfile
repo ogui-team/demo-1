@@ -1,0 +1,73 @@
+# File: deploy/Caddyfile
+#
+# THE PUBLIC SERVING PATH
+# =======================
+# The public domain is NOT the game server. It is Caddy, in front of it, and
+# that indirection is where a deploy can appear to succeed while serving the
+# wrong build.
+#
+# THE BUG THIS FILE EXISTS TO PREVENT
+# -----------------------------------
+# Caddy's `root` was `/opt/game-server/client` while every deploy writes the
+# client to `/opt/game-server/client/dist`. `file_server` therefore answered
+# from the October 4-7 tree and the fresh build was never requested. The
+# domain showed the old game for THREE DAYS. It looked healthy the whole
+# time: `http://<ip>:8080/` served the CURRENT build (the game server serves
+# `client/dist` itself), so every check that used the IP passed, and the only
+# thing that was wrong was the one thing nobody checked.
+#
+# So the root is `/opt/game-server/client/dist` — the directory the deploy
+# WRITES — and `deploy/deploy.sh` verifies the served bytes against the built
+# bytes after every deploy. The verification is the real guard; this file is
+# the configuration that makes it pass.
+#
+# Install as:  /etc/caddy/Caddyfile
+# Then:        systemctl reload caddy
+#
+# THE DOMAIN IS THE ONE CONFIGURATION VALUE HERE. Change it if the box's
+# domain changes; nothing else in this file depends on it.
+
+ogui.duckdns.org {
+	encode gzip
+
+	# THE CLIENT BUNDLE. This is the line the three-day outage was about.
+	# It MUST be the directory `deploy/deploy.sh` writes into, which is
+	# `<release-dir>/client/dist` with the default release dir of
+	# /opt/game-server.
+	root * /opt/game-server/client/dist
+
+	# WEBSOCKET UPGRADES GO TO THE GAME SERVER, NOT TO THE FILE SERVER.
+	# Without this matcher a websocket handshake is a GET for a path that does
+	# not exist on disk, and it falls through to the API handler below — which
+	# does proxy it, but only by accident of ordering, and only for the
+	# paths that reach it.
+	@websocket {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @websocket {
+		reverse_proxy localhost:8080
+	}
+
+	# A STATIC FILE THAT EXISTS IS SERVED FROM DISK.
+	#
+	# `Cache-Control: no-store` is deliberate and conservative. The client
+	# bundle's filenames carry a content hash, so a long immutable TTL would
+	# be safe for the chunks — but `index.html` does not, and the failure this
+	# file is about was a browser holding a stale shell. `no-store` on
+	# everything cannot serve a stale build. Revisit it with a per-path
+	# policy (no-cache for index.html, immutable for the hashed chunks) if
+	# the bandwidth ever matters; do not weaken it to a blanket max-age.
+	@static file
+	handle @static {
+		header Cache-Control no-store
+		file_server
+	}
+
+	# EVERYTHING ELSE IS THE API: /status, /news, /auth/*, /inventory/*,
+	# /servers, /movement/techniques, /runtime-metrics, and the websocket
+	# upgrade if it did not match the matcher above.
+	handle {
+		reverse_proxy localhost:8080
+	}
+}
