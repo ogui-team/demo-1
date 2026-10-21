@@ -388,6 +388,8 @@ describe('the pipeline drives the loop', () => {
 
     expect(setActiveAdaptiveQualityEnabled(false)).toBe(true);
     expect(getActiveAdaptiveQualityState()?.enabled).toBe(false);
+    expect(setActiveAdaptiveQualityEnabled(true)).toBe(true);
+    expect(getActiveAdaptiveQualityState()?.enabled).toBe(true);
     unregisterActivePipeline(pipeline);
   });
 });

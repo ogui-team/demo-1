@@ -407,8 +407,17 @@ export class AdaptiveResolutionController {
 
 const IS_DEV_BUILD = process.env.NODE_ENV !== 'production';
 
-/** How often the scene's shadow-caster and material counts are walked. */
-const SCENE_COST_SAMPLE_INTERVAL = 30;
+/**
+ * How often the scene's shadow-caster and material counts are walked.
+ *
+ * The walk visits every object in the world — ten thousand of them in the
+ * frontier — so it is a real cost, and it belongs on a LONG interval rather
+ * than every frame. It is also on the render path, where a cost is a frame
+ * the player sees, so the interval is generous: the numbers it produces are a
+ * CEILING on the shadow pass and the shader programs, and a ceiling that is
+ * two seconds stale is still a ceiling.
+ */
+const SCENE_COST_SAMPLE_INTERVAL = 120;
 
 /** A frame longer than this is a PAUSE, not a frame: the tab was hidden, a breakpoint was hit, or the process was suspended. */
 const MAX_PLAUSIBLE_FRAME_MS = 250;
@@ -431,7 +440,7 @@ const RESUME_DELAY_FRAMES = 180;
  * for: a control that shows a number nothing reads is a field that lies.
  */
 export interface AdaptiveQualityState {
-  /** Whether the feedback loop is the thing that owns the scale. */
+  /** Whether the feedback loop is switched on. A loop that is yielding to an override is still on. */
   readonly enabled: boolean;
   /** Who owns the scale right now. */
   readonly authority: 'auto' | 'suspended' | 'manual' | 'off';
@@ -781,7 +790,9 @@ export class PS1RenderingPipeline {
    * LOW, and a budget that is checked against a lower number misses less.
    */
   private sampleRenderCost(): void {
-    if (this.frameCounter % SCENE_COST_SAMPLE_INTERVAL === 0) {
+    // The first frame counts too: a budget that is blind for its first two
+    // seconds is a budget that is blind exactly when the world is loading.
+    if (this.frameCounter % SCENE_COST_SAMPLE_INTERVAL === 1) {
       const sceneCost = this.measureSceneCost();
       this.lastShadowCasters = sceneCost.shadowCasters;
       this.lastMaterialCount = sceneCost.materials;
@@ -1234,7 +1245,10 @@ export class PS1RenderingPipeline {
   getAdaptiveQualityState(): AdaptiveQualityState {
     const band = RENDER_RESOLUTION_SCALE_BANDS[qualityTierController.getTier()];
     return {
-      enabled: this.scaleAuthority === 'auto',
+      // The loop is ON unless the player turned it off. A loop that is
+      // yielding to an override is still on — it is the OVERRIDE that holds
+      // the scale for a moment, and the `authority` field says so.
+      enabled: this.scaleAuthority !== 'off',
       authority: this.scaleAuthority,
       scale: this.config.internalResolutionScale,
       minScale: this.adaptive.band.min,
