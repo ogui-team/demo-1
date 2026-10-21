@@ -399,8 +399,11 @@ export class AdaptiveResolutionController {
 // render call and log it, so the dev build keeps running and keeps saying so.
 //
 // `process.env.NODE_ENV` is replaced TEXTUALLY by webpack's `mode`, so this
-// folds to `false` in a production bundle and the whole check is eliminated
-// rather than merely skipped. The BARE form is deliberate: a
+// folds to `false` in a production bundle and the THROW is dead-code-eliminated
+// from the shipped client rather than merely skipped — verified by running
+// the production fold (esbuild define + terser) over this file: the throw
+// sites go to zero while the RECORDING of the failure stays, so a shipped
+// game notes the overrun and carries on. The BARE form is deliberate: a
 // `typeof process !== 'undefined' &&` guard is a RUNTIME check in the
 // browser, where it is false, so a dev-only gate written that way never runs
 // in the game at all.
@@ -1314,6 +1317,11 @@ export class PS1RenderingPipeline {
     return this.lastBudgetFailure;
   }
 
+  /** The budgets the last frame broke, or an empty list. */
+  getLastRenderBudgetViolations(): readonly RenderBudgetViolation[] {
+    return this.lastBudgetViolations;
+  }
+
   /** The last render-budget sample, for a diagnostic to read. */
   getLastRenderBudgetSample(): RenderBudgetSample | null {
     return this.lastBudgetSample;
@@ -1447,4 +1455,10 @@ export function getActiveAdaptiveQualityState(): AdaptiveQualityState | null {
 export function getActiveRenderBudgetFailure(): RenderBudgetExceededError | null {
   if (activePipeline === null) return null;
   return activePipeline.getLastRenderBudgetFailure();
+}
+
+/** The live pipeline's last render-budget violations, or an empty list. */
+export function getActiveRenderBudgetViolations(): readonly RenderBudgetViolation[] {
+  if (activePipeline === null) return [];
+  return activePipeline.getLastRenderBudgetViolations();
 }
