@@ -108,10 +108,28 @@ interface EntityAnimation {
   clipName: string;
   /** The clock reading at the last advance, so the delta is the SIMULATION delta. */
   lastClockTime: number;
+  /**
+   * Whether the clip has been advanced at least once.
+   *
+   * The FIRST advance is the one that places the clip at its phase, and a
+   * phase is not a crossing: an entity that appears mid-stride has not just
+   * taken a step, so the markers in the interval it skipped are not footsteps
+   * and must not be played.
+   */
+  started: boolean;
   /** The action's clip-local time at the last advance, for marker crossings. */
   lastActionTime: number;
   /** The footstep markers of the clip that is playing. */
   markers: readonly number[];
+  /**
+   * Every action this entity's mixer has played.
+   *
+   * Kept because a cross-fade leaves the OLD action running (fading out) and
+   * `AnimationMixer` does not expose its action list: the fading-out clip is
+   * still writing to the same bones, and a caller that wants to see the blend
+   * needs both ends of it.
+   */
+  actions: THREE.AnimationAction[];
   /** The per-entity state machine. */
   machine: AnimationStateMachine | null;
 }
@@ -239,6 +257,20 @@ export class AnimationSystem {
     return this.animations.get(entityId)?.clipName ?? null;
   }
 
+  /** The action an entity is playing right now, or null. */
+  getAction(entityId: string): THREE.AnimationAction | null {
+    return this.animations.get(entityId)?.action ?? null;
+  }
+
+  /**
+   * Every action an entity's mixer holds — the one playing and any that is
+   * still fading out.
+   */
+  getActions(entityId: string): THREE.AnimationAction[] {
+    const animation = this.animations.get(entityId);
+    return animation ? [...animation.actions] : [];
+  }
+
   private isEnabled(): boolean {
     return this.options.isEnabled ? this.options.isEnabled() : isAnimationEnabled();
   }
@@ -266,9 +298,20 @@ export class AnimationSystem {
         object,
         action: null,
         clipName: '',
-        lastClockTime: now,
+        // The clip's PHASE is a function of the simulation clock, measured
+        // from the clock's origin — so the first advance covers the whole
+        // elapsed simulation time and the clip lands on `now mod duration`.
+        //
+        // That is what makes two clients on the same simulation tick show the
+        // same frame: a phase relative to "when this client started
+        // animating the entity" would differ between them by however long
+        // each took to notice the entity, which is a frame or two on a good
+        // day and a respawn's worth on a bad one.
+        lastClockTime: 0,
+        started: false,
         lastActionTime: 0,
         markers: [],
+        actions: [],
         machine: this.createMachine(entity, data),
       };
       this.animations.set(entity.id, animation);
@@ -322,6 +365,7 @@ export class AnimationSystem {
       }
 
       animation.action = action;
+      animation.actions.push(action);
       animation.clipName = target.clip.name;
       animation.markers = prepared.footstepTimes;
       animation.lastActionTime = action.time;
@@ -332,13 +376,25 @@ export class AnimationSystem {
 
     if (delta < 0) {
       // The simulation clock went BACKWARDS, which happens when it is reset
-      // (a new match starts at simulation time zero). Re-baseline instead of
-      // running the mixer backwards: a clip that unwinds is not a clip.
-      animation.lastActionTime = animation.action?.time ?? 0;
+      // (a new match starts at simulation time zero). The clip's phase is a
+      // function of the clock, so the old mixer — whose time is measured from
+      // the OLD clock — is discarded and the next update starts a fresh one
+      // at the new clock's phase. Unwinding the mixer instead would run the
+      // clip backwards, which is not a thing a clip can do.
+      this.releaseAnimation(animation);
+      this.animations.delete(entity.id);
       return;
     }
 
     animation.mixer.update(delta);
+
+    if (!animation.started) {
+      // The first advance PLACES the clip. The markers it skipped are not
+      // footsteps: the entity appeared mid-stride, it did not take a step.
+      animation.started = true;
+      animation.lastActionTime = animation.action?.time ?? 0;
+      return;
+    }
 
     this.fireFootsteps(entity, animation);
   }

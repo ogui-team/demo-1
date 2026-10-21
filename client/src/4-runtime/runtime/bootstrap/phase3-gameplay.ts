@@ -41,7 +41,18 @@ import { FrontierPackSystem } from '../../../2-systems/gameplay/systems/frontier
 import { MountSystem } from '../../../2-systems/gameplay/systems/frontier/MountSystem';
 import { isInsideFrontierSafeZone } from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { FeelCoordinator } from '../../../2-systems/gameplay/systems/feel/FeelCoordinator';
-import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import {
+  AnimationSystem,
+  type AnimationEntitySource,
+  type FootstepSink,
+} from '../../../2-systems/gameplay/systems/animation/AnimationSystem';
+import { getAuthoredAnimationClips } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import type { GameAudioManager } from '../../../2-systems/gameplay/systems/audio/GameAudioManager';
+import {
+  getInterpolatedSimulationTime,
+  getRenderAlpha,
+  onUpdate,
+} from '@engine/4-runtime/runtime/foundation/GameLoop';
 
 export interface PhaseResult {
   systems: Record<string, any>
@@ -197,6 +208,48 @@ export function Phase3_GameplayRuntime(
 
   const foliageSystem = new FoliageSystem();
   const foliageEntityBridgeSystem = new FoliageEntityBridgeSystem(foliageSystem);
+
+  // ── Animation ──────────────────────────────────────────────────────────────
+  //
+  // ONE mixer per entity, cross-fading between clips, with the footstep
+  // markers in a clip driving the footstep sound.
+  //
+  // THE CLOCK. The clip time is the SIMULATION clock, read through the game
+  // loop's own accessors: `getInterpolatedSimulationTime()` is the loop's
+  // `TickManager` instance (`GameLoop.ts:118` — the only one in the client
+  // that anything advances) sampled with the accumulator's interpolation
+  // alpha, and `getRenderAlpha()` is that alpha. It is NOT `performance.now()`
+  // and NOT `Engine.time.now()`; the first diverges from the simulation the
+  // moment a frame is dropped, and the second is frozen at zero in the live
+  // client, so a clip driven by it would never move at all.
+  //
+  // THE FLAG. The feature flag is OFF by default, and it gates the WHOLE
+  // system: with it off the system creates no mixer, plays no clip and fires
+  // no footstep. Every model in this repository is procedural and carries no
+  // authored clip, so there is nothing for it to play yet; the system is
+  // REGISTERED and TICKED either way, so the wiring is proven before the
+  // feature is switched on.
+  //
+  // The footstep sink resolves the audio manager LAZILY, at call time: the
+  // audio manager is constructed later in the bootstrap than this phase, so a
+  // sink that captured it here would capture `null` forever.
+  const animationSystem = new AnimationSystem({
+    entities: Engine.getEntityManager()! as unknown as AnimationEntitySource,
+    objects: {
+      objectFor: (entityId: string) => Engine.getEntityRenderer()?.getMeshForEntity(entityId),
+    },
+    clock: {
+      now: () => getInterpolatedSimulationTime(),
+      alpha: () => getRenderAlpha(),
+    },
+    clips: {
+      clipsForObject: (object) => getAuthoredAnimationClips(object),
+    },
+    footstepSink: ((entityId: string, position: { x: number; y: number; z: number }) => {
+      const audio = Engine.getKernelRegisteredSystem<GameAudioManager>('gameAudioManager');
+      audio?.playFootstep(position, entityId);
+    }) satisfies FootstepSink,
+  });
 
   // ── Aurelia Frontier: job, vision, combat lock ───────────────────────────
   // These are registered here (phase 3) but constructed INERT: the collision
@@ -439,6 +492,9 @@ export function Phase3_GameplayRuntime(
     menuIdentity: menuIdentitySystem,
     foliageEntityBridge: foliageEntityBridgeSystem,
     foliage: foliageSystem,
+    // The animation system. Feature-flagged OFF, so it is registered and
+    // ticked but does nothing until the flag is on.
+    animation: animationSystem,
     // Aurelia Frontier milestone-2 systems. Keyed so the runtime director and
     // the admin panel can resolve them by name off the context.
     frontierJob: frontierJobSystem,
