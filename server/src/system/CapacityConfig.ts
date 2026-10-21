@@ -17,9 +17,9 @@
 // ---------------------------------------------------------
 //
 // 1. SERVER-OWNED, ENV-RESOLVED. The tick rate, the session ceiling, the seat
-//    ceilings, the payload ceilings and the idle-unload timeout are things the
-//    OPERATOR of one box decides. They are read from the environment exactly
-//    once, at startup, and every consumer reads the resolved value.
+//    ceilings and the payload ceilings are things the OPERATOR of one box
+//    decides. They are read from the environment exactly once, at startup, and
+//    every consumer reads the resolved value.
 //
 // 2. SHARED-OWNED, TRANSPORTED. `MAX_FRONTIER_PACK_ACTORS`,
 //    `SNAPSHOT_RELEVANCE_RADIUS` and `SNAPSHOT_SCHEMA_VERSION` live in
@@ -28,6 +28,27 @@
 //    read an env var for them either: a cap that both sides read from their
 //    own environment is two caps, and two caps will disagree. They travel in
 //    the handshake's `simulation` block, and the server is the only writer.
+//
+// WHAT IS DELIBERATELY NOT IN HERE
+// --------------------------------
+//
+// The idle-unload timeout for an empty persistent world is NOT here, and it
+// was here until the merge proved that it cannot be.
+//
+// The two policies are not merely different, they are INCOMPATIBLE on a
+// documented value. A ceiling that cannot be parsed is a configuration error
+// and this module refuses to start on one: the operator is watching the
+// console at that moment, and a server that came up with the wrong capacity
+// is worse than one that did not come up. The idle-unload timeout is a
+// LIFECYCLE POLICY, not a ceiling: `0` is a MEANINGFUL value there (it
+// disables the policy), a malformed value is worth a warning rather than a
+// dead server, and the module that owns the policy
+// (`server/src/session/sessionLifecycle.ts`) already resolves it.
+//
+// So the policy keeps the knob, and the DEFAULT it falls back to stays written
+// down in `RoomCapacity`, which is the one place that number is written down.
+// This module resolves CAPACITY ceilings; a policy knob that shares a file
+// with a ceiling is a policy knob with two readers.
 //
 // WHY A BAD ENV VALUE THROWS INSTEAD OF FALLING BACK
 // ---------------------------------------------------
@@ -53,21 +74,28 @@
 // place to look for "what does the client learn about the simulation" and one
 // place to change it.
 //
-// THE LOCAL `SimulationProfile` TYPE
-// ----------------------------------
+// THE `simulation` BLOCK'S TYPE
+// ----------------------------
 //
-// It is DERIVED from `buildSimulationProfile`'s inferred return type, and that
-// return type is derived from the shared-contracts constants themselves — so
-// the three shared-owned members cannot drift from the authority they carry.
-// `packages/shared-contracts/src/network/**` is LEAD-ONLY, so the authoritative
-// declaration of the wire shape is filed as a REQUEST; when it lands, this
-// alias becomes a one-line import and nothing else in this file changes.
+// The wire shape is `SimulationProfile`, and it lives in
+// `packages/shared-contracts/src/network/snapshot.ts` because the client and
+// the server have to agree about it and the client cannot import server code.
+// This module ALIASES that type rather than restating it: a second
+// declaration of a wire shape is a second owner, and the two would drift the
+// first time somebody added a field to one of them.
+//
+// The BUILDER is still what keeps the VALUES honest. It reads the three
+// shared-owned members from the shared-contracts constants, so the numbers it
+// transports cannot drift from the authority they carry, and the compiler
+// checks the object it returns against the shared type every time the block
+// is built.
 
 import {
   MAX_FRONTIER_PACK_ACTORS,
   SNAPSHOT_RELEVANCE_RADIUS,
   SNAPSHOT_SCHEMA_VERSION,
 } from '@shared/contracts';
+import type { SimulationProfile as SharedSimulationProfile } from '@shared/contracts';
 
 // ── Defaults ────────────────────────────────────────────────────────────────
 //
@@ -84,8 +112,6 @@ export const CAPACITY_DEFAULTS = {
   maxPlayersPerRoundRoom: 16,
   /** Seat ceiling for a persistent frontier room. */
   maxPlayersPerPersistentRoom: 256,
-  /** How long an empty persistent frontier may live before it is unloaded. */
-  persistentWorldIdleUnloadMs: 6 * 60 * 60 * 1000,
   /** Largest WebSocket frame the server will accept, in bytes. */
   wsMaxPayloadBytes: 64 * 1024,
   /** Largest JSON body express will parse. Express's own size syntax. */
@@ -104,7 +130,6 @@ export const CAPACITY_ENV_VARS = {
   maxSessionsPerProcess: 'MAX_SESSIONS_PER_PROCESS',
   maxPlayersPerRoundRoom: 'MAX_PLAYERS_PER_ROUND_ROOM',
   maxPlayersPerPersistentRoom: 'MAX_PLAYERS_PER_PERSISTENT_ROOM',
-  persistentWorldIdleUnloadMs: 'PERSISTENT_WORLD_IDLE_UNLOAD_MS',
   wsMaxPayloadBytes: 'WS_MAX_PAYLOAD_BYTES',
   httpJsonLimit: 'HTTP_JSON_LIMIT',
 } as const;
@@ -145,8 +170,6 @@ export interface CapacityConfig {
    * session ceiling with it instead of leaving a second number behind.
    */
   readonly maxPlayersPerSession: number;
-  /** How long an empty persistent frontier may live before it is unloaded. */
-  readonly persistentWorldIdleUnloadMs: number;
   /** Largest WebSocket frame the server will accept, in bytes. */
   readonly wsMaxPayloadBytes: number;
   /** Largest JSON body express will parse, in express's own size syntax. */
@@ -277,13 +300,6 @@ export function resolveCapacityConfig(env: EnvRecord = process.env): CapacityCon
     1,
     4096,
   );
-  const persistentWorldIdleUnloadMs = readInteger(
-    env,
-    CAPACITY_ENV_VARS.persistentWorldIdleUnloadMs,
-    CAPACITY_DEFAULTS.persistentWorldIdleUnloadMs,
-    1,
-    Number.MAX_SAFE_INTEGER,
-  );
   const wsMaxPayloadBytes = readInteger(
     env,
     CAPACITY_ENV_VARS.wsMaxPayloadBytes,
@@ -328,7 +344,6 @@ export function resolveCapacityConfig(env: EnvRecord = process.env): CapacityCon
     maxPlayersPerRoundRoom,
     maxPlayersPerPersistentRoom,
     maxPlayersPerSession: maxPlayersPerPersistentRoom,
-    persistentWorldIdleUnloadMs,
     wsMaxPayloadBytes,
     httpJsonLimit,
     httpJsonLimitBytes,
@@ -359,7 +374,7 @@ export const capacityConfig: CapacityConfig = resolveCapacityConfig(process.env)
  * simulation and not part of the wire format. The client reads it instead of
  * assuming 60.
  */
-export function buildSimulationProfile(config: CapacityConfig = capacityConfig) {
+export function buildSimulationProfile(config: CapacityConfig = capacityConfig): SimulationProfile {
   return {
     tickRateHz: config.tickRateHz,
     maxPackActors: MAX_FRONTIER_PACK_ACTORS,
@@ -371,14 +386,21 @@ export function buildSimulationProfile(config: CapacityConfig = capacityConfig) 
 /**
  * The shape of the `simulation` block on the wire.
  *
- * Derived from the builder rather than declared, so the three shared-owned
- * members are typed by the constants they carry and cannot drift from them.
- * When the lead lands `SimulationProfile` in
- * `packages/shared-contracts/src/network/snapshot.ts`, this alias becomes
- * `export type SimulationProfile = SharedSimulationProfile;` and nothing else
- * in this file changes.
+ * The AUTHORITATIVE declaration of this shape is
+ * `SimulationProfile` in `packages/shared-contracts/src/network/snapshot.ts`,
+ * because the client and the server have to agree about it and the client
+ * cannot import server code. This alias points at it rather than restating
+ * it: a second declaration of a wire shape is a second owner, and the two
+ * would drift the first time somebody added a field to one of them.
+ *
+ * The BUILDER is still checked against the shared shape, and the check is
+ * what keeps the three shared-owned members honest: `buildSimulationProfile`
+ * reads them from the shared-contracts constants, so the values it transports
+ * cannot drift from the authority they carry. The type of what it returns is
+ * inferred, so the compiler checks the returned object against this alias
+ * every time the block is built.
  */
-export type SimulationProfile = ReturnType<typeof buildSimulationProfile>;
+export type SimulationProfile = SharedSimulationProfile;
 
 /**
  * Attach the `simulation` block to a protocol envelope.
@@ -416,7 +438,6 @@ export function capacitySummary(config: CapacityConfig = capacityConfig): Record
     maxPlayersPerSession: config.maxPlayersPerSession,
     maxPlayersPerRoundRoom: config.maxPlayersPerRoundRoom,
     maxPlayersPerPersistentRoom: config.maxPlayersPerPersistentRoom,
-    persistentWorldIdleUnloadMs: config.persistentWorldIdleUnloadMs,
     wsMaxPayloadBytes: config.wsMaxPayloadBytes,
     httpJsonLimit: config.httpJsonLimit,
     httpJsonLimitBytes: config.httpJsonLimitBytes,
@@ -441,7 +462,6 @@ export function formatCapacityConfigLine(config: CapacityConfig = capacityConfig
     `maxPlayersPerSession=${config.maxPlayersPerSession}`,
     `maxPlayersPerRoundRoom=${config.maxPlayersPerRoundRoom}`,
     `maxPlayersPerPersistentRoom=${config.maxPlayersPerPersistentRoom}`,
-    `persistentWorldIdleUnloadMs=${config.persistentWorldIdleUnloadMs}`,
     `wsMaxPayloadBytes=${config.wsMaxPayloadBytes}`,
     `httpJsonLimit=${config.httpJsonLimit}`,
     `maxPackActors=${MAX_FRONTIER_PACK_ACTORS}`,
