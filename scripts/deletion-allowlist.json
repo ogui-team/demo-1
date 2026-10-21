@@ -15,6 +15,12 @@
   "allowed": {
     "client/src/2-systems/render/CrunchyModernPipeline.ts": "Deleted with the CrunchyModern pipeline; PS1RenderingPipeline.ts is the single render path now.",
     "client/src/2-systems/render/PS1Renderer.ts": "Deleted with the CrunchyModern pipeline; PS1RenderingPipeline.ts is the single render path now.",
-    "client/src/4-runtime/gameplay/modes/DriftBombBuyMenu.ts": "The same feature lives at client/src/2-systems/gameplay/modes/DriftBombBuyMenu.ts; this was the old path."
+    "client/src/4-runtime/gameplay/modes/DriftBombBuyMenu.ts": "The same feature lives at client/src/2-systems/gameplay/modes/DriftBombBuyMenu.ts; this was the old path.",
+    "client/src/3-network/network/DeterminismValidator.ts": "B8 (netcode backlog): the determinism validator had no call site and no consumer - the server's positionHash is now checked by the client through SnapshotHashValidator, which is the reader that actually runs.",
+    "client/src/3-network/network/NetworkSnapshotReconciler.ts": "B8 (netcode backlog): a dead reconciler. The client had no divergence to reconcile because it never disagreed with the server; the reconciliation that matters now lives in the input-redundancy and AOI work, and the validator that runs is SnapshotHashValidator.",
+    "client/src/3-network/network/SnapshotVisibilityDebugger.ts": "B8 (netcode backlog): a debug-only module with no call site. A debugger nothing calls is a debugger that has never debugged anything.",
+    "client/src/3-network/network/VisualDriftCompensation.ts": "B8 (netcode backlog): a dead compensation path. Visual drift compensation is a client-side correction of a problem the server never had, and keeping it was how the next one drifted.",
+    "test/network/DeterminismValidator.test.ts": "B8 (netcode backlog): the test for the deleted DeterminismValidator. The behaviour that survives is covered by test/client/SnapshotHashValidation.test.ts.",
+    "test/network/SnapshotVisibilityDebugger.test.ts": "B8 (netcode backlog): the test for the deleted SnapshotVisibilityDebugger."
   }
 }
