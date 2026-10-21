@@ -11,6 +11,9 @@ import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
 import { inventoryManager } from './system/InventoryManager';
 import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
+import { withSimulationProfile } from './system/CapacityConfig';
+import { resolveServerDataPath } from './system/DataPaths';
+import type { SimulationProfile } from '@shared/contracts';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
 import {
@@ -279,16 +282,21 @@ const lobbyManager = new LobbyManager(BACKEND_FINGERPRINT);
  * discouraged anyone from reading it, which is how "the client never checks the
  * frontier geometry" would have survived a refactor. Same wart as the one already
  * fixed on `GameSession.getProtocolHandshake`.
+ *
+ * The `simulation` block rides along on the same envelope (LEAD REQUEST from B1,
+ * applied during the merge pass): the client learns the server's tick rate here
+ * instead of assuming 60. `withSimulationProfile` is the ONLY way an envelope
+ * acquires the block, so both handshakes build it the same way.
  */
 function createRoomProtocol(roomId: string, mapId: string): {
   collisionAuthority: { version: number; checksum: string; colliderChecksum: string };
   snapshotSchemaVersion: number;
-} {
+} & { simulation: SimulationProfile } {
   const collisionAuthority = new CollisionAuthoritySystem(mapId, roomId);
-  return {
+  return withSimulationProfile({
     collisionAuthority: collisionAuthority.getHandshake(),
     snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
-  };
+  });
 }
 
 function rejectProtocolMismatch(ws: WebSocket, message: string): void {
@@ -1847,8 +1855,12 @@ app.post('/api/diagnostics/crash', express.json({ limit: '1mb' }), (req, res) =>
   console.warn(`[CrashDump] ${receivedAt} phase=${phase} :: ${message.slice(0, 300)}`);
 
   try {
-    const dir = path.join(path.resolve(process.cwd(), 'server/data'), 'crash-dumps');
-    fs.mkdirSync(dir, { recursive: true });
+    // Under the server data root, not `path.resolve(process.cwd(), 'server/data')`.
+    // The cwd-relative path lives INSIDE the release directory, so a deploy that
+    // rsyncs over it deletes every crash dump — and a crash dump is exactly the
+    // artefact you want after a bad deploy. The data root is the one place the
+    // backup already covers.
+    const dir = resolveServerDataPath('crash-dumps');
     const stamp = receivedAt.replace(/[:.]/g, '-');
     fs.writeFileSync(path.join(dir, `${stamp}.json`), JSON.stringify({ receivedAt, ...dump }, null, 2));
     // Bound the folder: newest N by name (the ISO timestamp sorts lexically).

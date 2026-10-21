@@ -29,8 +29,20 @@ export interface ChatHistorySyncPacket {
 /** Packet type sent on login/rejoin with the last N messages. */
 export const CHAT_HISTORY_SYNC = 'CHAT_HISTORY_SYNC';
 
-/** Server appends every chat line to this append-only JSONL file. */
-export const CHAT_HISTORY_FILE = '/data/chat_history.jsonl';
+/**
+ * Server appends every chat line to this append-only JSONL file.
+ *
+ * A FILE NAME, not a path. The absolute location is the server's data root
+ * (`GAME_DATA_DIR`), and the server resolves it through
+ * `resolveServerDataPath` — the same way `NewsFeedStore` does it.
+ *
+ * It used to be the absolute path `/data/chat_history.jsonl`, which put the
+ * file OUTSIDE the data root. That is not a cosmetic difference: a backup
+ * that covers the data root could not cover the chat history without being
+ * told about a second directory, and a backup that has to be told about a
+ * second directory is a backup that will eventually miss it.
+ */
+export const CHAT_HISTORY_FILE_NAME = 'chat_history.jsonl';
 
 /** Initial sync sends the last N messages on login/rejoin. */
 export const CHAT_INITIAL_SYNC_COUNT = 50;

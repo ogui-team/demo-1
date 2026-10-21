@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import type { TropicalHorrorArchetypeId, FrontierArchetypeId } from '@shared/contracts';
+import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile } from '@shared/contracts';
 import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
@@ -104,6 +104,7 @@ import { CollisionAuthoritySystem, CollisionHistoryFrame } from
 import { ChatSystem } from '../gameplay/ChatSystem';
 import { TimeOfDaySystem } from '../gameplay/TimeOfDaySystem';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../snapshot/SnapshotContract';
+import { withSimulationProfile } from '../system/CapacityConfig';
 import { type LobbyRoom, type RoundState } from '../sessionContracts';
 import {
   ABILITY_VALIDATION_PROFILES,
@@ -3424,20 +3425,27 @@ export class GameSession {
  * That is the worst kind of wrong — the annotation actively discouraged anyone from
  * reading the field, which is exactly how "the client never checks the geometry"
  * would have survived a refactor. The type now names the whole shape.
+ *
+ * The `simulation` block rides along on the same envelope (LEAD REQUEST from B1,
+ * applied during the merge pass). The client reads the server's tick rate from
+ * it instead of assuming 60, which is what lets a 20 Hz server tick be a
+ * configuration change rather than a client change. `withSimulationProfile` is
+ * the ONLY way an envelope acquires the block, so there is one place to look
+ * for "what does the client learn about the simulation".
  */
-getProtocolHandshake(): {
-  collisionAuthority: {
-    version: number;
-    checksum: string;
-    colliderChecksum: string;
-  };
-  snapshotSchemaVersion: number;
-} {
-  return {
-    collisionAuthority: this.collisionAuthority.getHandshake(),
-    snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
-  };
-}
+  getProtocolHandshake(): {
+    collisionAuthority: {
+      version: number;
+      checksum: string;
+      colliderChecksum: string;
+    };
+    snapshotSchemaVersion: number;
+  } & { simulation: SimulationProfile } {
+    return withSimulationProfile({
+      collisionAuthority: this.collisionAuthority.getHandshake(),
+      snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    });
+  }
 
   getNetworkDiagnostics(): Record<string, unknown> {
     // `heldWorldObjectCount` is the number to watch during multiplayer testing:

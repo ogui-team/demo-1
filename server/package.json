@@ -9,7 +9,7 @@
     "build:prod": "npm --prefix ../packages/shared-contracts run build && node scripts/build.ts",
     "build:prod:watch": "node scripts/build.ts --watch",
     "start": "node dist/server/src/index.js",
-    "start:prod": "node --max-old-space-size=512 --max-semi-space-size=64 --turbo-fast-api-calls --turbo-inlining --jitless=false --expose-gc --always-compact --no-lazy --no-flush-bytecode --initial-old-space-size=128 --initial-semi-space-size=16 dist-bundle/server.js",
+    "start:prod": "node --max-old-space-size=512 --max-semi-space-size=64 --turbo-fast-api-calls --turbo-inlining --no-jitless --expose-gc --no-lazy --no-flush-bytecode --initial-old-space-size=128 dist-bundle/server.js",
     "type-check": "node ../node_modules/typescript/bin/tsc --noEmit"
   },
   "dependencies": {

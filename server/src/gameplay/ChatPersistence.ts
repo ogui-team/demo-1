@@ -1,41 +1,62 @@
 /**
  * ChatPersistence — append-only JSONL chat history with ring-buffer cap.
  *
- * Every chat line is appended to `/data/chat_history.jsonl` as one JSON object
- * per line. On login/rejoin the server sends the last `CHAT_INITIAL_SYNC_COUNT`
- * messages as a `CHAT_HISTORY_SYNC` packet. The ring buffer keeps the file at
- * most `CHAT_HISTORY_MAX_LINES` lines so it never grows unbounded.
+ * Every chat line is appended to `<data root>/chat_history.jsonl` as one JSON
+ * object per line. On login/rejoin the server sends the last
+ * `CHAT_INITIAL_SYNC_COUNT` messages as a `CHAT_HISTORY_SYNC` packet. The ring
+ * buffer keeps the file at most `CHAT_HISTORY_MAX_LINES` lines so it never
+ * grows unbounded.
  *
  * All file I/O is synchronous and append-only — no read-modify-write races,
  * no corruption on crash mid-append.
+ *
+ * WHERE THE FILE LIVES
+ * --------------------
+ * Under the server data root, resolved through `resolveServerDataPath`. It
+ * used to be the absolute path `/data/chat_history.jsonl`, which sat OUTSIDE
+ * the data root — so the backup could not cover it without being told about a
+ * second directory, and a deploy that rsyncs over the release directory would
+ * not have destroyed it while every other save would have been lost.
  */
 
-import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'fs';
+import path from 'path';
 import type { ChatMessage } from '@shared/contracts';
-import { CHAT_HISTORY_FILE, CHAT_HISTORY_MAX_LINES, CHAT_INITIAL_SYNC_COUNT } from '@shared/contracts';
+import { CHAT_HISTORY_FILE_NAME, CHAT_HISTORY_MAX_LINES, CHAT_INITIAL_SYNC_COUNT } from '@shared/contracts';
 
-const HISTORY_DIR = '/data';
+import { resolveServerDataPath } from '../system/DataPaths';
+
+/**
+ * Absolute path of the history file, under the server data root.
+ *
+ * `resolveServerDataPath()` with no segments resolves (and creates) the data
+ * ROOT — the file sits beside `auth-sessions.json`, not in a directory of its
+ * own, and `path.join` supplies the file name. Same shape as
+ * `NewsFeedStore.newsFeedFilePath`.
+ */
+function chatHistoryFilePath(): string {
+  return path.join(resolveServerDataPath(), CHAT_HISTORY_FILE_NAME);
+}
 
 /** Ensure the data directory exists. */
 export function ensureChatHistoryDir(): void {
-  if (!existsSync(HISTORY_DIR)) {
-    mkdirSync(HISTORY_DIR, { recursive: true });
-  }
+  resolveServerDataPath();
 }
 
 /** Append one chat message to the history file, then enforce the ring-buffer cap. */
 export function appendChatMessage(message: ChatMessage): void {
   ensureChatHistoryDir();
   const line = JSON.stringify(message);
-  appendFileSync(CHAT_HISTORY_FILE, line + '\n', { encoding: 'utf8' });
+  appendFileSync(chatHistoryFilePath(), line + '\n', { encoding: 'utf8' });
   enforceRingBuffer();
 }
 
 /** Read the last N messages from the history file (for initial sync). */
 export function readLastNMessages(count: number): ChatMessage[] {
   ensureChatHistoryDir();
-  if (!existsSync(CHAT_HISTORY_FILE)) return [];
-  const raw = readFileSync(CHAT_HISTORY_FILE, { encoding: 'utf8' });
+  const file = chatHistoryFilePath();
+  if (!existsSync(file)) return [];
+  const raw = readFileSync(file, { encoding: 'utf8' });
   const lines = raw.split('\n').filter((line) => line.length > 0);
   const messages: ChatMessage[] = [];
   for (const line of lines) {
@@ -53,10 +74,11 @@ export function readLastNMessages(count: number): ChatMessage[] {
  * rewrite it keeping only the most recent MAX_LINES lines.
  */
 function enforceRingBuffer(): void {
-  if (!existsSync(CHAT_HISTORY_FILE)) return;
-  const raw = readFileSync(CHAT_HISTORY_FILE, { encoding: 'utf8' });
+  const file = chatHistoryFilePath();
+  if (!existsSync(file)) return;
+  const raw = readFileSync(file, { encoding: 'utf8' });
   const lines = raw.split('\n').filter((line) => line.length > 0);
   if (lines.length <= CHAT_HISTORY_MAX_LINES) return;
   const kept = lines.slice(-CHAT_HISTORY_MAX_LINES);
-  writeFileSync(CHAT_HISTORY_FILE, kept.join('\n') + '\n', { encoding: 'utf8' });
+  writeFileSync(file, kept.join('\n') + '\n', { encoding: 'utf8' });
 }

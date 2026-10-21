@@ -14,6 +14,7 @@ export type {
   SnapshotProtocolHandshake,
   SnapshotEnvelopeContract,
   HordeSnapshotDelta,
+  SimulationProfile,
 } from './snapshot';
 export type {
   ClientActionType,
