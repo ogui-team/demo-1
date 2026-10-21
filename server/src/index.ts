@@ -11,7 +11,12 @@ import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
 import { inventoryManager } from './system/InventoryManager';
 import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
-import { withSimulationProfile } from './system/CapacityConfig';
+import {
+  canHostAnotherSession,
+  capacityConfig,
+  capacitySummary,
+  withSimulationProfile,
+} from './system/CapacityConfig';
 import { resolveServerDataPath } from './system/DataPaths';
 import type { SimulationProfile } from '@shared/contracts';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
@@ -87,11 +92,16 @@ interface SocketGuardState {
 
 const app    = express();
 const server = createServer(app);
-const WS_MAX_PAYLOAD_BYTES = Number(process.env.WS_MAX_PAYLOAD_BYTES ?? 64 * 1024);
+// The payload ceiling comes from the ONE module that reads the environment
+// (B1's `CapacityConfig`). It used to be a second, local `process.env` read
+// right here, which meant two modules could disagree about the limit and the
+// guard that owns the knob could not see this one.
+const WS_MAX_PAYLOAD_BYTES = capacityConfig.wsMaxPayloadBytes;
 const wss    = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD_BYTES });
 const PORT   = Number(process.env.PORT ?? 8080);
 const HOST   = process.env.HOST ?? '0.0.0.0';
-const HTTP_JSON_LIMIT = process.env.HTTP_JSON_LIMIT ?? '128kb';
+// Same: the HTTP body limit is a capacity ceiling, so it is RESOLVED once.
+const HTTP_JSON_LIMIT = capacityConfig.httpJsonLimit;
 const CLIENT_DIST_CANDIDATES = [
   path.resolve(process.cwd(), 'client', 'dist'),
   path.resolve(process.cwd(), '..', 'client', 'dist'),
@@ -812,7 +822,27 @@ function relayLobbyWorldObject(room: { players: Map<string, { ws: WebSocket }> }
 
 lobbyManager.onGameStart((room) => {
   console.log(`[Server] Starting game session for lobby ${room.id}`);
-  const session = new GameSession(room, 60); // MILESTONE 1: Fixed to 60Hz to match client frame rate
+  // THE SESSION CAP IS ENFORCED, NOT DOCUMENTED.
+  //
+  // `canHostAnotherSession` is B1's one-owner check: this process runs at most
+  // `maxSessionsPerProcess` sessions. Without the check the cap was a number
+  // on a status route, which is the "a field that lies" shape — a cap that is
+  // reported and never applied is not a cap.
+  if (!canHostAnotherSession(sessions.size)) {
+    console.error(
+      `[Server] Refusing to start session ${room.id}: this process already hosts ` +
+        `${sessions.size} session(s), and the cap is ${capacityConfig.maxSessionsPerProcess}.`,
+    );
+    return;
+  }
+  // The tick rate is the RESOLVED one, not a literal.
+  //
+  // It used to be `new GameSession(room, 60)` — a hardcoded 60 that no
+  // configuration could change, which is why the 20 Hz saving was only ever a
+  // number in a docblock. The rate now travels to the client in the handshake's
+  // `simulation` block, so this literal was the last thing standing between an
+  // operator and a 3x cheaper server tick.
+  const session = new GameSession(room, capacityConfig.tickRateHz);
   // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
   //
   // `GameSession._gameTick` is private and `GameSession.ts` is lead-only in
@@ -1957,6 +1987,14 @@ app.get('/status', (_req, res) => {
     sessions:  sessions.size,
     sessionDiagnostics,
     runtimeMetrics: getLatestRuntimeMetrics(),
+    // THE CAPACITY THIS PROCESS ACTUALLY RUNS WITH.
+    //
+    // Resolved once, at boot, from the environment by the one module that
+    // owns those knobs, and now the SAME numbers the handshake transports to
+    // the client. An operator can answer "what is this box configured for?"
+    // from here, and the answer is the one the server is enforcing — not a
+    // second table that drifts.
+    capacity: capacitySummary(),
     // THE PUBLISHED COLLECTORS.
     //
     // `getNetworkDiagnostics()` already aggregates most of the server's

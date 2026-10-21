@@ -992,6 +992,18 @@ export class MultiplayerRuntimeCoordinator {
       this.sessionLifecycleCoordinator?.handleConnected(data);
     });
     // ── Server tick synchronization: calibrate interpolation timing for smooth remote player movement
+    //
+    // THE RATE ARRIVES IN THE HANDSHAKE, ONCE. The server used to broadcast
+    // `TICK_SYNC` on every tick so this could be calibrated from it; that
+    // broadcast is gone, because a number that cannot change for the life of
+    // the session does not need to be sent 60 times a second.
+    //
+    // The `tick_sync` subscription below is kept for a legacy server that
+    // still broadcasts it — and it now carries the HANDSHAKE's rate, so the
+    // two paths cannot disagree about what the server's rate is.
+    this.onMpClient('server_handshake', (data) => {
+      this.playerModelSystem?.onServerTickSync(data.tickRateHz);
+    });
     this.onMpClient('tick_sync', (data) => {
       this.playerModelSystem?.onServerTickSync(data.tickRate);
     });

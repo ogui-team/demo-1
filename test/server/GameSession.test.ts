@@ -417,12 +417,24 @@ describe('GameSession', () => {
     expect(player.activeMovementStatuses).toEqual([])
   })
 
-  it('executes a game tick without players and emits tick sync', () => {
+  it('executes a game tick without players and does NOT broadcast a tick sync', () => {
     ;(broadcastRuntime.broadcastAll as Mock).mockClear()
 
     ;(gameSession as any)._gameTick()
 
-    expect(broadcastRuntime.broadcastAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'TICK_SYNC' }), expect.anything())
+    // THE PER-TICK TICK_SYNC BROADCAST IS GONE, and this test now says so.
+    //
+    // It used to assert that the broadcast HAPPENED. The server's tick rate
+    // is a number that cannot change for the life of the session, and it is
+    // now stated ONCE, in the handshake's `simulation` block — so sending it
+    // 60 times a second to every client was pure cost. A test that still
+    // asserted the broadcast would be pinning a capability that was
+    // deliberately removed; the guard for a removed capability has to assert
+    // that it stays gone, or it cannot fail when it comes back.
+    expect(broadcastRuntime.broadcastAll).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TICK_SYNC' }),
+      expect.anything(),
+    )
   })
 
   it('sets and removes arbitrary entities', () => {
@@ -773,7 +785,10 @@ describe('GameSession', () => {
 
     ;(gameSession as any)._gameTick()
 
-    expect(broadcastRuntime.broadcastAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'TICK_SYNC' }), expect.anything())
+    expect(broadcastRuntime.broadcastAll).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TICK_SYNC' }),
+      expect.anything(),
+    )
     expect(mockWs.send).toHaveBeenCalled()
     expect((gameSession as any).roundState.status).toBe('ended')
   })

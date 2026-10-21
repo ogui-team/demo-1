@@ -1539,13 +1539,24 @@ export class GameSession {
     const now = Date.now();
     const step = 1 / this.tickRate;
 
-    // Broadcast tick sync every frame so clients can sync interpolation timing
-    this._broadcastAll({
-      type: 'TICK_SYNC',
-      tick: this.tick,
-      timestamp: now,
-      targetTickRate: this.tickRate,
-    });
+    // THE PER-TICK TICK_SYNC BROADCAST IS GONE.
+    //
+    // It used to go out EVERY TICK, to every client, carrying the server's
+    // tick rate — a number that is CONSTANT for the life of the session. The
+    // rate now travels ONCE, in the handshake's `simulation` block (see
+    // `getProtocolHandshake` and `withSimulationProfile`), and the client
+    // reads it from there.
+    //
+    // Why the whole message went rather than just the field: the only
+    // consumer of the `tick_sync` event on the client read ONE field of it —
+    // `data.tickRate` — and used it to calibrate interpolation. The tick and
+    // the timestamp had no consumer at all, and the snapshot already carries
+    // the server tick. So the broadcast was a per-tick cost for a constant,
+    // and the constant is now stated once.
+    //
+    // THIS IS THE 60 Hz SAVING. A tick rate of 20 Hz is 3x cheaper, and it is
+    // now a CONFIGURATION change (`SERVER_TICK_RATE_HZ`) rather than a code
+    // change, because nothing in the engine hard-codes 60 any more.
 
     if (this.roundState.status === 'active') {
       const activeRound = advanceActiveRoundClock(this.roundState, now);
