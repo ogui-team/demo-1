@@ -54,6 +54,7 @@ import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXC
 import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import { reportAssetIntegrity } from '../../2-systems/gameplay/systems/assets/AssetIntegrityValidator';
 import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import type { AnimationSystem } from '../../2-systems/gameplay/systems/animation/AnimationSystem';
 import { SpriteAtlasSystem } from '../../2-systems/gameplay/systems/2d/SpriteAtlasSystem';
 import { Camera2DSystem } from '../../2-systems/gameplay/systems/2d/Camera2DSystem';
 import { SpriteAnimationSystem } from '../../2-systems/gameplay/systems/2d/SpriteAnimationSystem';
@@ -832,6 +833,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   // Extract systems for use in rest of bootstrap (backwards compatibility)
   const playerModelSystem = phase3Result.systems.playerModel as PlayerModelSystem;
+  // The animation system, for the controller registration below. The
+  // registration is what makes it TICKED: the engine controller's auxiliary
+  // systems are updated by `EngineController.update`, and that is driven by the
+  // game loop's `onUpdate` subscriber (`EngineBootstrapCore.ts:499-503`).
+  const animationSystem = phase3Result.systems.animation as AnimationSystem | undefined;
   // DEV HOOK — the rendered half of the cross-client check.
   //
   // `PlayerModelSystem` is the only thing that can answer "is the REMOTE avatar
@@ -4036,6 +4042,17 @@ const report = {
       // the moment the player turns around to find it.
       culling: {
         update: (dt: number) => { Engine.getCullingSystem()?.update(dt); },
+      },
+      // The animation system. Registered with the controller, so the engine
+      // loop's `onUpdate` subscriber drives it every frame — a system that is
+      // only CONSTRUCTED is not a system that runs, and the shape of this
+      // repository's history is that a constructed system nobody ticks is
+      // indistinguishable from a system that does not exist.
+      //
+      // With the animation feature flag OFF (the default) the system does
+      // nothing at all: no mixer, no clip, no sound.
+      animation: {
+        update: (dt: number) => { animationSystem?.update(dt); },
       },
       // F1: ProjectileSystem — tick all active projectiles (trajectory, collisions, expiry).
       projectileSystem: {
