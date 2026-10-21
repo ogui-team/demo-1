@@ -220,31 +220,64 @@ import blocks.
 
 ## 3c. The final receipt
 
-`main` is fast-forwarded to `1479753b`, the same commit as
-`integration/wave-1`. The tree is clean.
+`main` is at `a2fdfd43`, the same tree as `integration/wave-1`, and it is
+**pushed** — `main` and `origin/main` are identical. The tree is clean.
 
 | gate | command | result |
 |---|---|---|
 | types | `npm run type-check` | **exit 0** — server + client, no `error TS` |
-| types (test tree) | `npm run type-check:test` | **exit 0** — **581** errors, and the ratchet was LOWERED from 586 to 581 |
+| types (test tree) | `npm run type-check:test` | **exit 0** — **577** errors, and the ratchet was LOWERED from 586 to **577** |
 | layers | `npm run validate:architecture` | **exit 0** — 0 errors, **21 pre-existing warnings** (unchanged) |
 | authority | `npm run validate:authority` | **exit 0** — no forbidden writes, no authority read drift |
 | doctrine | `npm run validate:doctrine` | **exit 0** — 0 errors, 21 warnings |
-| the CI gate | `npm run validate:hardening` | **exit 0** — 11 sub-gates, 188 s |
-| the suite | `npx vitest run --config test/vitest.config.ts` | **exit 0** — **735 files, 6,341 tests, 0 failures** (the pre-wave baseline was 670 files / 5,674 tests: **+65 files, +667 tests**) |
+| the CI gate | `npm run validate:hardening` | **exit 0** — 11 sub-gates |
+| the suite | `npx vitest run --config test/vitest.config.ts` | **exit 0** — **735 files, 6,345 tests, 0 failures** (the pre-wave baseline was 670 files / 5,674 tests: **+65 files, +671 tests**) |
 
-### The ratchet went DOWN
+### THE TRAP THE WAVE ALMOST SHIPPED: work committed AFTER the merge
+
+Three workers committed **after** the lead had merged their branch:
+
+- **A2** — three more commits (a hash-store failure must not cost the model,
+  the cache-bust must not defer the request, an animation refactor),
+- **B3** — one (make the collector provably TICKED, and stoppable),
+- **B4** — three (the machine's own load, the measurement evidence, the exit
+  code is set and never forced).
+
+Those commits were on the worker branches and **nowhere else**. A merge is a
+point in time; a worker that keeps working after it has been merged has work
+that is not in the integration branch, and a lead who merges on a schedule and
+never looks again will silently lose it.
+
+**The check is one command**, and it is the one the lead should run LAST:
+
+    git merge-base --is-ancestor <worker-branch> <integration-branch>
+
+It found all three, plus B7's marker commit. All seven were **cherry-picked**
+onto `integration/wave-1` (never a tree merge), re-gated, and the ratchet had
+to absorb the five new type errors they carried — which is how a ratchet works
+when it is doing its job.
+
+**A wave's merge is not done when the branches are merged. It is done when
+every branch is an ancestor of the integration branch, or its remaining commits
+have been accounted for.**
+
+### The ratchet went DOWN — twice
 
 The wave spent 7 of the test tree's type-error budget in its own new test
 files, and the ratchet allows the count to FALL but not to rise. So the debt
-was paid rather than argued about, and the baseline was lowered to **581**.
+was paid rather than argued about: **586 → 581 → 577.**
 
-One of the seven was worth the look: `EntityRendererSharedTextures` passed
-`false` in the **third** constructor slot of `EntityRenderer` — the
-entity-root slot. That is the exact mistake the constructor's own docblock
-warns about ("a boolean in the third slot becomes the scene"), and the
-constructor *tolerates* it, so the mistake was invisible until the type
-checker looked.
+One of them was worth the look: `EntityRendererSharedTextures` passed `false`
+in the **third** constructor slot of `EntityRenderer` — the entity-root slot.
+That is the exact mistake the constructor's own docblock warns about ("a
+boolean in the third slot becomes the scene"), and the constructor *tolerates*
+it, so the mistake was invisible until the type checker looked.
+
+And one was a shape worth keeping: B3's metrics suite assigned statics onto a
+`vi.fn()` (`express.json = …`), which is a type error, and the workaround
+everybody reaches for is an `any` — which is how a test file ends up asserting
+against types that are not there. `Object.assign` returns the intersection, so
+the mock keeps its call signature AND its statics with no `any` anywhere.
 
 ### A STANDING ITEM: the suite's exit code is load-dependent
 
@@ -279,6 +312,8 @@ green.
   into the handshake. It had not: the client still assumed 60 and the
   transport's reader was never called. The claim was in the plan, in the
   worker's report, and in the handover — and it was false.
+- **A merge treated as the end of a worker's work.** See above: three workers
+  committed after their merge, and the containment check is what caught it.
 
 ### B1 — merged, and the merge found a REAL cross-worker conflict
 
