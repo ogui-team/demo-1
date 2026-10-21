@@ -20,6 +20,10 @@
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getGameLoopStats, isGameLoopRunning } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import {
+  readRenderBudgetStatus,
+  type RenderBudgetViolationView,
+} from '@engine/4-runtime/diagnostics/render/RenderBudgetDiagnostics';
 
 export interface RuntimeDiagnosticSnapshot {
   readonly capturedAt: string;
@@ -77,6 +81,24 @@ export interface RuntimeDiagnosticSnapshot {
   };
   readonly resourceUsage: {
     readonly jsHeapMb: number | null;
+  };
+  /**
+   * The render budget's state.
+   *
+   * A dev build FAILS on a render budget — the pipeline throws — and both
+   * bootstraps catch and log that throw, so the only trace of it is a console
+   * line. A harness that reads the snapshot can see it here instead, and the
+   * `r1_render_budget` check can fail on it.
+   *
+   * `available` is separate from `failed` on purpose: "no pipeline" and
+   * "inside every budget" are different states, and a check that cannot tell
+   * them apart reports a budget it never measured.
+   */
+  readonly renderBudget: {
+    readonly available: boolean;
+    readonly failed: boolean;
+    readonly message: string | null;
+    readonly violations: readonly RenderBudgetViolationView[];
   };
 }
 
@@ -192,6 +214,15 @@ export function readRuntimeDiagnosticSnapshot(): RuntimeDiagnosticSnapshot {
     resourceUsage: {
       jsHeapMb: safeNumber(memory ? Math.round(memory.usedJSHeapSize / 1048576) : null),
     },
+    renderBudget: (() => {
+      const budget = readRenderBudgetStatus();
+      return {
+        available: budget.available,
+        failed: budget.failed,
+        message: budget.message,
+        violations: budget.violations.map((violation) => ({ ...violation })),
+      };
+    })(),
   };
 }
 

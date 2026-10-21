@@ -1,4 +1,8 @@
 ﻿import { gameBus } from '@engine/1-kernel/core/public-api';
+import {
+  formatRenderBudgetStatus,
+  readRenderBudgetStatus,
+} from '@engine/4-runtime/diagnostics/render/RenderBudgetDiagnostics';
 // TODO: Add performance budget constants
 
 export interface ServerTransportDiagnostics {
@@ -213,7 +217,26 @@ export class RuntimeDiagnosticsCoordinator {
     if (lastCullDurationMs > RuntimeDiagnosticsCoordinator.RENDER_PERFORMANCE_BUDGETS.cullPassWarnMs) {
       warnings.push(`Cull pass is expensive (${lastCullDurationMs.toFixed(2)} ms)`);
     }
+    // A render budget that broke is a rendering health problem, and this list
+    // is read by the "suspected problems" surface — which is where an operator
+    // looks. A dev build THROWS on a broken budget and the bootstrap catches
+    // and logs it, so without this line the only trace of the failure is a
+    // console message that scrolls away.
+    const budget = readRenderBudgetStatus();
+    if (budget.failed) {
+      warnings.push(`Render budget exceeded: ${budget.message ?? 'a render budget was broken'}`);
+    }
     return warnings;
+  }
+
+  /**
+   * The render budget's state, as one line.
+   *
+   * `ok`, `FAILED: …` or `no render pipeline` — the three states a human can
+   * act on, and never a bare null.
+   */
+  getRenderBudgetStatusSummary(): string {
+    return formatRenderBudgetStatus(readRenderBudgetStatus());
   }
 
   getStatusSummary(): string {

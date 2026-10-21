@@ -51,6 +51,7 @@ function snapshot(overrides: Partial<RuntimeDiagnosticSnapshot> = {}): RuntimeDi
     },
     entities: { count: 4 },
     resourceUsage: { jsHeapMb: 80 },
+    renderBudget: { available: true, failed: false, message: null, violations: [] },
     ...overrides,
   } as RuntimeDiagnosticSnapshot;
 }
@@ -68,6 +69,7 @@ describe('hubChecks — healthy snapshot', () => {
       'm2_session_state',
       'm6_snapshot_flow',
       'm7_entities',
+      'r1_render_budget',
     ];
     expect(results.map((r) => r.id)).toEqual(expectedIds);
     expect(failures).toEqual([]);
@@ -108,7 +110,7 @@ describe('hubChecks — regression guards', () => {
 
   it('unknown when the facade cannot provide a value (probe must not throw)', () => {
     const blind = snapshot({
-      loop: { running: null, frameIndex: null, fps: null, frameMs: null, lastUpdateMs: null, lastRenderMs: null, droppedFrameCount: null, deltaTime: null },
+      loop: { running: null, frameIndex: null, fps: null, lastFrameMs: null, lastUpdateMs: null, lastRenderMs: null, droppedFrameCount: null, deltaTime: null },
     });
     const results = runHubChecks(blind);
     const f1 = results.find((r) => r.id === 'f1_loop_running');
