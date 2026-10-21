@@ -10,6 +10,10 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
 import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import {
+  hasAnalyticsConsent,
+  setAnalyticsConsent,
+} from '@engine/4-runtime/analytics/AnalyticsConsent';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
@@ -54,6 +58,7 @@ import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXC
 import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import { reportAssetIntegrity } from '../../2-systems/gameplay/systems/assets/AssetIntegrityValidator';
 import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import type { AnimationSystem } from '../../2-systems/gameplay/systems/animation/AnimationSystem';
 import { SpriteAtlasSystem } from '../../2-systems/gameplay/systems/2d/SpriteAtlasSystem';
 import { Camera2DSystem } from '../../2-systems/gameplay/systems/2d/Camera2DSystem';
 import { SpriteAnimationSystem } from '../../2-systems/gameplay/systems/2d/SpriteAnimationSystem';
@@ -551,7 +556,17 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // ─ EXPOSE ENGINE: Make Engine available to debug menu and global scope
   (window as any).__Engine = Engine;
 
-  const telemetryOptIn = typeof window !== 'undefined' && window.localStorage?.getItem('engine_analytics_optin') === 'true';
+  // THE CONSENT IS READ FROM ITS OWNER, not from localStorage.
+  //
+  // It used to read the storage key raw:
+  //   `window.localStorage?.getItem('engine_analytics_optin') === 'true'`
+  // while the analytics subsystem read the SAME key through
+  // `AnalyticsConsent`. Two readers of one key, and both looked like they
+  // worked: the checkbox was labelled and it persisted, and the telemetry
+  // never moved because nothing read the answer. A second reader of a
+  // consent decision is a decision with two owners, and the owner is
+  // `AnalyticsConsent` now.
+  const telemetryOptIn = hasAnalyticsConsent();
   const telemetryService = telemetryOptIn ? initializeDiagnosticsFeature() : null;
   if (!telemetryService) {
     console.log('[DiagnosticsFeature] Telemetry disabled by user opt-in state');
@@ -832,6 +847,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   // Extract systems for use in rest of bootstrap (backwards compatibility)
   const playerModelSystem = phase3Result.systems.playerModel as PlayerModelSystem;
+  // The animation system, for the controller registration below. The
+  // registration is what makes it TICKED: the engine controller's auxiliary
+  // systems are updated by `EngineController.update`, and that is driven by the
+  // game loop's `onUpdate` subscriber (`EngineBootstrapCore.ts:499-503`).
+  const animationSystem = phase3Result.systems.animation as AnimationSystem | undefined;
   // DEV HOOK — the rendered half of the cross-client check.
   //
   // `PlayerModelSystem` is the only thing that can answer "is the REMOTE avatar
@@ -4037,6 +4057,17 @@ const report = {
       culling: {
         update: (dt: number) => { Engine.getCullingSystem()?.update(dt); },
       },
+      // The animation system. Registered with the controller, so the engine
+      // loop's `onUpdate` subscriber drives it every frame — a system that is
+      // only CONSTRUCTED is not a system that runs, and the shape of this
+      // repository's history is that a constructed system nobody ticks is
+      // indistinguishable from a system that does not exist.
+      //
+      // With the animation feature flag OFF (the default) the system does
+      // nothing at all: no mixer, no clip, no sound.
+      animation: {
+        update: (dt: number) => { animationSystem?.update(dt); },
+      },
       // F1: ProjectileSystem — tick all active projectiles (trajectory, collisions, expiry).
       projectileSystem: {
         update: (dt: number) => { projectileSystem.update(dt); },
@@ -4343,7 +4374,9 @@ const report = {
 
 export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {
   if (config.telemetryOptIn === true && typeof window !== 'undefined') {
-    window.localStorage?.setItem('engine_analytics_optin', 'true');
+    // THROUGH THE OWNER, not a raw write to the storage key. A second writer
+    // of the consent key is a second owner of the consent.
+    setAnalyticsConsent(true);
   }
 
   await bootstrapRuntime(config);

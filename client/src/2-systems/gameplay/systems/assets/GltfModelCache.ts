@@ -50,12 +50,11 @@
 
 import * as THREE from 'three';
 import { createInstance as createProceduralInstance } from './AssetRegistry';
+import { withContentHashBust } from './AssetCache';
+import * as AssetLoader from './AssetLoader';
 
 /** Where authored models live. Matches the webpack static/copy mapping. */
 const MODEL_URL_PREFIX = '/assets/models/';
-
-/** Cache-bust query so a re-authored file is picked up without a hard reload. */
-const CACHE_BUST = '?v=1';
 
 export interface GltfModelReport {
   readonly key: string;
@@ -75,7 +74,30 @@ interface CacheEntry {
   readonly meshCount: number;
   readonly armPivotsResolved: boolean;
   readonly originNormalized: boolean;
+  /**
+   * The authored animation clips that came with the file.
+   *
+   * EMPTY for a rig with no animation, and that is a normal answer: a model
+   * that is not animated keeps the procedural rendering it has always had.
+   * The clips are SHARED between instances — a `THREE.AnimationClip` is bound
+   * by NAME against whichever root the mixer is given, so one clip drives any
+   * number of instances, and the `AnimationAction` that reads it belongs to
+   * one mixer.
+   */
+  readonly clips: readonly THREE.AnimationClip[];
 }
+
+/**
+ * The authored clips of every instance this cache handed out.
+ *
+ * A `WeakMap`, so an instance that is dropped takes its clips with it and
+ * nothing has to be unregistered. The KEY is the instance rather than the
+ * asset key on purpose: an asset key can have an authored `.glb` on disk
+ * while the object in front of the player is still the procedural instance
+ * that was created before the file arrived. Asking by key would answer with
+ * clips that belong to a different hierarchy.
+ */
+const instanceClips = new WeakMap<THREE.Object3D, readonly THREE.AnimationClip[]>();
 
 /**
  * A bounded map whose insertion order is recency.
@@ -204,13 +226,23 @@ const reports = new BoundedCache<string, GltfModelReport>(MAX_MODEL_REPORTS);
  * only exists after a dynamic import and typing the loader as the base
  * `THREE.Loader` hides `parse`/`parseAsync` entirely — which is exactly the
  * error this shape exists to prevent.
+ *
+ * `animations` is part of the shape ON PURPOSE. `GLTFLoader` returns the
+ * authored clips alongside the scene, and the loader used to throw them away
+ * by keeping only `.scene` — so a rig with a walk cycle loaded, rendered and
+ * animated its arms procedurally, and had no clip to play. The clips are the
+ * whole of the authored animation, and a loader that drops them is a loader
+ * that silently disables the feature.
  */
 interface GlbParser {
-  parseAsync(data: ArrayBuffer, path: string): Promise<{ scene: THREE.Group }>;
+  parseAsync(
+    data: ArrayBuffer,
+    path: string,
+  ): Promise<{ scene: THREE.Group; animations?: THREE.AnimationClip[] }>;
   parse(
     data: ArrayBuffer,
     path: string,
-    onLoad: (gltf: { scene: THREE.Group }) => void,
+    onLoad: (gltf: { scene: THREE.Group; animations?: THREE.AnimationClip[] }) => void,
     onError: (error: unknown) => void,
   ): void;
 }
@@ -243,9 +275,24 @@ function getLoader(): Promise<GlbParser> {
  *
  * The content-type check is the whole point of this function. See the file
  * header for why `res.ok` is not sufficient under `historyApiFallback`.
+ *
+ * ── THE CACHE-BUST IS A CONTENT HASH, NOT A CONSTANT ──────────────────────────
+ *
+ * This used to append a literal `?v=1`, which is a cache-bust that NEVER
+ * invalidates anything: the query is the same on every request, so a
+ * re-authored `.glb` is served from the browser's cache exactly as before.
+ * The bust is now the CONTENT HASH of the bytes last fetched for this URL, so
+ * a re-authored file gets a different URL and a changed file is picked up
+ * without a hard reload.
+ *
+ * The hash is read and written under the BASE url (without the query). The
+ * manifest is keyed by URL, so storing the hash under the busted URL would
+ * write it to a key the next lookup never reads — which is the same
+ * never-invalidating bug wearing a different hat.
  */
 async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
-  const url = `${MODEL_URL_PREFIX}${key}.glb${CACHE_BUST}`;
+  const modelUrl = `${MODEL_URL_PREFIX}${key}.glb`;
+  const url = withContentHashBust(modelUrl, await AssetLoader.getLastKnownContentHash(modelUrl));
   let response: Response;
   try {
     response = await fetch(url, { cache: 'no-cache' });
@@ -268,7 +315,11 @@ async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
   }
 
   try {
-    return await response.arrayBuffer();
+    const bytes = await response.arrayBuffer();
+    // Remember what this URL now holds, so the NEXT request for it carries a
+    // bust that changes when the file changes.
+    await AssetLoader.setContentHash(modelUrl, bytes);
+    return bytes;
   } catch (error: unknown) {
     console.warn('[GltfModelCache] Could not read authored model body', {
       key,
@@ -392,6 +443,12 @@ function instantiate(entry: CacheEntry, key: string): THREE.Object3D | null {
   // off". Re-resolving against this instance is the fix.
   resolveArmPivots(instance);
 
+  // The clips belong to THIS instance. They are not in `userData`: `clone()`
+  // copies `userData` through a JSON clone, and an `AnimationClip` does not
+  // survive that — its keyframe values are typed arrays, and the track objects
+  // would arrive as plain objects.
+  instanceClips.set(instance, entry.clips);
+
   return instance;
 }
 
@@ -427,15 +484,30 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
   const parseAsync = (parser as Partial<GlbParser>).parseAsync;
 
   let scene: THREE.Object3D;
+  // The authored clips, KEPT. They used to be dropped on the floor here: the
+  // loader kept `.scene` and threw the rest away, so a rig with a walk cycle
+  // arrived with no clip to play and nothing said so.
+  let clips: THREE.AnimationClip[] = [];
   try {
     if (typeof parseAsync === 'function') {
-      scene = (await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`)).scene;
+      const parsed = await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`);
+      scene = parsed.scene;
+      clips = parsed.animations ?? [];
     } else {
       // `parseAsync` exists on GLTFLoader in every Three.js version this project
       // supports, but a loader without it must not silently produce nothing.
-      scene = await new Promise<THREE.Object3D>((resolve, reject) => {
-        parser.parse(bytes, `${MODEL_URL_PREFIX}${key}.glb`, (gltf) => resolve(gltf.scene), reject);
-      });
+      const parsed = await new Promise<{ scene: THREE.Object3D; animations?: THREE.AnimationClip[] }>(
+        (resolve, reject) => {
+          parser.parse(
+            bytes,
+            `${MODEL_URL_PREFIX}${key}.glb`,
+            (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
+            reject,
+          );
+        },
+      );
+      scene = parsed.scene;
+      clips = parsed.animations ?? [];
     }
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -498,7 +570,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
     });
   }
 
-  return { prototype: model, meshCount, armPivotsResolved, originNormalized: normalized };
+  return { prototype: model, meshCount, armPivotsResolved, originNormalized: normalized, clips };
 }
 
 /**
@@ -590,6 +662,34 @@ export function createBestAvailableInstance(key: string): THREE.Object3D | null 
 
 export function getGltfModelReport(key: string): GltfModelReport | null {
   return reports.get(key) ?? null;
+}
+
+/**
+ * THE AUTHORED CLIPS OF AN OBJECT — the one question, asked in one place.
+ *
+ * Two layers can hold an authored model, and the answer is looked for in both:
+ *
+ *   1. The `.glb` override layer — this cache. The instance is in
+ *      `instanceClips` because this cache created it, so the answer is exact:
+ *      these clips belong to THIS hierarchy.
+ *   2. The registered-GLTF layer — `AssetLoader`. An instance cloned from a
+ *      GLTF the loader holds. `AssetRegistry.cloneWithMarkers` stamps the
+ *      asset key on the instance, so the registry can be asked for it.
+ *
+ * A procedural model answers EMPTY, and that is the normal answer: every
+ * model in this repository is procedurally built and has no clips at all. The
+ * caller treats an empty answer as "leave this entity alone", which is what
+ * keeps the procedural rendering the default.
+ */
+export function getAuthoredAnimationClips(object: THREE.Object3D): readonly THREE.AnimationClip[] {
+  const owned = instanceClips.get(object);
+  if (owned) return owned;
+
+  const key = object.userData?.assetRegistryKey;
+  if (typeof key !== 'string' || key.length === 0) return [];
+
+  const registered = AssetLoader.get<{ animations?: THREE.AnimationClip[] }>(key);
+  return registered?.animations ?? [];
 }
 
 export function listGltfModelReports(): GltfModelReport[] {
