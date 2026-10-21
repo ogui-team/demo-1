@@ -5,7 +5,20 @@
  * A spinner alone would not help: a single synchronous block freezes the main
  * thread, so the overlay would never render. The progress bar here is driven by
  * real completed stages rather than a timer, so it never lies about progress.
+ *
+ * THE ASSET LINE
+ * --------------
+ * The bar answers "how far through the world build are we", and it answers it
+ * in a FRACTION because the world build has real stages. Assets are a
+ * different shape of quantity: there is no known total, so a percentage
+ * would be a lie. So the asset line reports BYTES — a real measured number —
+ * and, when content could not be loaded, says so in the same line. "Some
+ * content is missing" is a thing the PLAYER needs to know: a world that
+ * silently drops a model looks like a bug in the art, not like a failed
+ * download.
  */
+import { assetLoadReport, type AssetLoadProgress } from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
+
 export interface LoadingStage {
   label: string;
   /** 0..1 */
@@ -16,7 +29,60 @@ let overlay: HTMLDivElement | null = null;
 let barFill: HTMLDivElement | null = null;
 let labelElement: HTMLDivElement | null = null;
 let percentElement: HTMLDivElement | null = null;
+let assetElement: HTMLDivElement | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
+let reportUnsubscribers: Array<() => void> | null = null;
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Paint the asset line from a progress snapshot.
+ *
+ * Exported so a test can drive it without a DOM, and so the format is one
+ * function rather than a string built in two places.
+ *
+ * The missing count comes from the SNAPSHOT, not from a second read of the
+ * report. Two reads of one value are two owners of it, and they can disagree
+ * for exactly as long as it takes for a failure to land between them.
+ */
+export function formatAssetLine(progress: AssetLoadProgress): string {
+  const bytes = formatBytes(progress.loadedBytes);
+  if (progress.missing <= 0) {
+    return `Assets: ${bytes} loaded`;
+  }
+  const noun = progress.missing === 1 ? 'asset' : 'assets';
+  return `Assets: ${bytes} loaded — ${progress.missing} ${noun} could not be loaded`;
+}
+
+function renderAssetLine(progress: AssetLoadProgress): void {
+  if (!assetElement) return;
+  const text = formatAssetLine(progress);
+  assetElement.textContent = text;
+  // The missing-content state is the one the player must not miss, so it is
+  // coloured differently rather than being a slightly longer sentence.
+  assetElement.style.color = progress.missing > 0 ? '#d08a4a' : '#6f6a5c';
+}
+
+/**
+ * Subscribe the loading screen to the shared asset report.
+ *
+ * ONE subscription, made lazily when the overlay is first built. The
+ * progress snapshot carries the byte count AND the missing count, so one
+ * subscription is enough: a second one for "something went missing" would be
+ * a second path to the same number.
+ */
+function ensureAssetReportSubscription(): void {
+  if (reportUnsubscribers) return;
+  reportUnsubscribers = [
+    assetLoadReport.onProgress((progress) => {
+      renderAssetLine(progress);
+    }),
+  ];
+}
 
 function ensureOverlay(): HTMLDivElement | null {
   if (typeof document === 'undefined') return null;
@@ -96,8 +162,29 @@ function ensureOverlay(): HTMLDivElement | null {
   tip.textContent = 'The frontier is generated locally — no download required.';
   panel.appendChild(tip);
 
+  // The asset line. A SEPARATE element from the stage label, because the two
+  // answer different questions: the label is the current world-build stage
+  // ("Carving the coastline"), this is a running byte count of what has been
+  // fetched. Writing one over the other would make the bar's caption flicker
+  // between a stage name and a number.
+  assetElement = document.createElement('div');
+  // A STABLE id, so a test can find this line by what it IS rather than by
+  // where it happens to sit in the panel. A positional selector would break
+  // the moment someone adds a line above it — and would then quietly assert
+  // against the wrong element.
+  //
+  // DOMAIN-NEUTRAL. This file is already at its per-file allowance for the
+  // game's vocabulary, and a DOM hook is not vocabulary: it is a name for a
+  // node in a document. Spelling the world into it would have been a THIRD
+  // game-named token in a file that should not need a third.
+  assetElement.id = 'loading-screen-assets';
+  assetElement.style.cssText = 'font-size:11px;color:#6f6a5c;font-variant-numeric:tabular-nums;';
+  assetElement.textContent = formatAssetLine(assetLoadReport.progress);
+  panel.appendChild(assetElement);
+
   overlay.appendChild(panel);
   document.body.appendChild(overlay);
+  ensureAssetReportSubscription();
   return overlay;
 }
 
