@@ -312,7 +312,7 @@ export class AnimationSystem {
         lastActionTime: 0,
         markers: [],
         actions: [],
-        machine: this.createMachine(entity, data),
+        machine: this.createMachine(data),
       };
       this.animations.set(entity.id, animation);
     }
@@ -338,8 +338,8 @@ export class AnimationSystem {
     if (animation.action !== action) {
       const previous = animation.action;
 
-      // THE ORDER OF THESE FOUR CALLS IS LOAD-BEARING, and three.js's API
-      // punishes the other order:
+      // THE ORDER OF THESE CALLS IS LOAD-BEARING, and three.js's API punishes
+      // the other order:
       //
       //   - `reset()` calls `stopFading()`. Calling it AFTER the cross-fade
       //     would delete the fade that was just scheduled, and the new clip
@@ -462,7 +462,7 @@ export class AnimationSystem {
    * holds mutable state, and a shared one would let one mob's transition
    * change another mob's clip.
    */
-  private createMachine(entity: AnimationEntity, data: AnimationComponentData): AnimationStateMachine | null {
+  private createMachine(data: AnimationComponentData): AnimationStateMachine | null {
     const table = this.options.states;
     if (!table || Object.keys(table).length === 0) return null;
     return new AnimationStateMachine(table, data.state);
