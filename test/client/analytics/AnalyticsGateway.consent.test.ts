@@ -229,6 +229,66 @@ describe('AnalyticsGateway — the consent gates what leaves the client', () => 
     errorSpy.mockRestore();
   });
 
+  it('the batch matches the shape the server accepts', async () => {
+    const storage = installMemoryStorage();
+    storage.setItem(CONSENT_KEY, 'true');
+
+    const { gateway, service } = await loadAnalyticsModules();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+
+    const instance = new gateway.AnalyticsGateway();
+    instance.start({ fetchImpl: fetchMock as unknown as typeof fetch, flushIntervalMs: 60_000 });
+
+    service.AnalyticsService.track('enemy_spawned', { entityId: 'mob_42', type: 'stalker' });
+
+    await instance.flushNow();
+
+    // The server's ingest validates exactly these four things and answers
+    // 400 with a reason for anything else. A client-side rename would turn
+    // every flush into a refusal, so the shape is pinned here as well.
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)) as {
+      schemaVersion: unknown;
+      sessionId: unknown;
+      sentAt: unknown;
+      events: unknown;
+    };
+
+    expect(body.schemaVersion).toBe(1);
+    expect(typeof body.sessionId).toBe('string');
+    expect((body.sessionId as string).length).toBeGreaterThan(0);
+    expect(Number.isFinite(body.sentAt)).toBe(true);
+    expect(Array.isArray(body.events)).toBe(true);
+    for (const event of body.events as unknown[]) {
+      expect(typeof event).toBe('object');
+      expect(event).not.toBeNull();
+      expect(Array.isArray(event)).toBe(false);
+    }
+  });
+
+  it('a 204 with no body is a SUCCESS — that is what the server answers', async () => {
+    const storage = installMemoryStorage();
+    storage.setItem(CONSENT_KEY, 'true');
+
+    const { gateway, service } = await loadAnalyticsModules();
+    // The server's ingest answers a batch it accepted with 204 and no body:
+    // no content-type, nothing to parse. A client that demands JSON here
+    // would report every accepted batch as a failure.
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+
+    const instance = new gateway.AnalyticsGateway();
+    instance.start({ fetchImpl: fetchMock as unknown as typeof fetch, flushIntervalMs: 60_000 });
+
+    service.AnalyticsService.track('enemy_spawned', { entityId: 'mob_42', type: 'stalker' });
+
+    const result = await instance.flushNow();
+
+    expect(result.sent).toBe(true);
+    expect(result.status).toBe(204);
+    expect(instance.getHealth().sentBatches).toBe(1);
+    expect(instance.getHealth().failedBatches).toBe(0);
+    expect(instance.getHealth().lastError).toBeNull();
+  });
+
   it('keeps the batch when the send fails, and sends it on the next attempt', async () => {
     const storage = installMemoryStorage();
     storage.setItem(CONSENT_KEY, 'true');
