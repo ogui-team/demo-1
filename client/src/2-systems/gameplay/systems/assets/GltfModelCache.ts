@@ -292,7 +292,7 @@ function getLoader(): Promise<GlbParser> {
  */
 async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
   const modelUrl = `${MODEL_URL_PREFIX}${key}.glb`;
-  const url = withContentHashBust(modelUrl, await AssetLoader.getLastKnownContentHash(modelUrl));
+  const url = withContentHashBust(modelUrl, await readContentHash(modelUrl));
   let response: Response;
   try {
     response = await fetch(url, { cache: 'no-cache' });
@@ -318,7 +318,7 @@ async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
     const bytes = await response.arrayBuffer();
     // Remember what this URL now holds, so the NEXT request for it carries a
     // bust that changes when the file changes.
-    await AssetLoader.setContentHash(modelUrl, bytes);
+    await rememberContentHash(modelUrl, bytes);
     return bytes;
   } catch (error: unknown) {
     console.warn('[GltfModelCache] Could not read authored model body', {
@@ -326,6 +326,43 @@ async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
       error: error instanceof Error ? error.message : String(error),
     });
     return null;
+  }
+}
+
+/**
+ * The content hash last seen for a URL, or null if the store cannot answer.
+ *
+ * A hash store that throws must not cost us the MODEL: the bust is an
+ * optimisation, and a request without one is still a request. The failure is
+ * reported rather than swallowed, because a store that is always throwing is
+ * a store nobody is maintaining.
+ */
+async function readContentHash(url: string): Promise<string | null> {
+  try {
+    return await AssetLoader.getLastKnownContentHash(url);
+  } catch (error: unknown) {
+    console.warn('[GltfModelCache] Could not read the content hash', {
+      url,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+/**
+ * Records the content hash of the bytes just fetched.
+ *
+ * A failure here costs the NEXT request its cache-bust, not this one: the
+ * bytes are already in hand and the model is still loadable.
+ */
+async function rememberContentHash(url: string, bytes: ArrayBuffer): Promise<void> {
+  try {
+    await AssetLoader.setContentHash(url, bytes);
+  } catch (error: unknown) {
+    console.warn('[GltfModelCache] Could not record the content hash', {
+      url,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
