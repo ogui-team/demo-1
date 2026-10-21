@@ -276,23 +276,31 @@ function getLoader(): Promise<GlbParser> {
  * The content-type check is the whole point of this function. See the file
  * header for why `res.ok` is not sufficient under `historyApiFallback`.
  *
- * ── THE CACHE-BUST IS A CONTENT HASH, NOT A CONSTANT ──────────────────────────
+ * ── WHY THE HASH IS READ FROM A MAP AND NOT AWAITED INLINE ───────────────────
  *
- * This used to append a literal `?v=1`, which is a cache-bust that NEVER
- * invalidates anything: the query is the same on every request, so a
- * re-authored `.glb` is served from the browser's cache exactly as before.
- * The bust is now the CONTENT HASH of the bytes last fetched for this URL, so
- * a re-authored file gets a different URL and a changed file is picked up
- * without a hard reload.
+ * `createBestAvailableInstance` promises its callers that the load starts NOW:
+ * the request goes out in the same tick, so the NEXT instance of the key gets
+ * the authored model rather than the procedural one. A hash read is async, and
+ * awaiting it before the `fetch()` call defers the request by a microtask —
+ * which is enough to break that promise, and enough to break the test that
+ * pins it (`GltfModelCache.fallbackChain.test.ts`).
  *
- * The hash is read and written under the BASE url (without the query). The
- * manifest is keyed by URL, so storing the hash under the busted URL would
- * write it to a key the next lookup never reads — which is the same
- * never-invalidating bug wearing a different hat.
+ * So the hash is kept in a SYNCHRONOUS map, written from the bytes of the
+ * last successful fetch, and the request is issued with whatever the map
+ * holds. The persisted manifest is still read (asynchronously, it never
+ * blocks) so a hash from an earlier session is used once it has landed.
+ *
+ * The read and the write both go through the shared content-addressed cache,
+ * so there is one manifest and one hash per URL. The hash is written under
+ * the BASE url (without the query): the manifest is keyed by URL, and storing
+ * the hash under the busted URL would write it to a key the next lookup
+ * never reads — which is the same never-invalidating bug wearing a different
+ * hat.
  */
 async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
   const modelUrl = `${MODEL_URL_PREFIX}${key}.glb`;
-  const url = withContentHashBust(modelUrl, await readContentHash(modelUrl));
+  seedContentHash(modelUrl);
+  const url = withContentHashBust(modelUrl, lastKnownHashes.get(modelUrl) ?? null);
   let response: Response;
   try {
     response = await fetch(url, { cache: 'no-cache' });
@@ -330,34 +338,46 @@ async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
 }
 
 /**
- * The content hash last seen for a URL, or null if the store cannot answer.
+ * The content hash of the bytes last fetched for a URL, in this session.
  *
- * A hash store that throws must not cost us the MODEL: the bust is an
- * optimisation, and a request without one is still a request. The failure is
- * reported rather than swallowed, because a store that is always throwing is
- * a store nobody is maintaining.
+ * Synchronous on purpose — see the header of `fetchModelBytes`. It is a cache
+ * of the manifest, not a second source of truth: the manifest is written on
+ * every successful fetch, and this map is refreshed from it.
  */
-async function readContentHash(url: string): Promise<string | null> {
-  try {
-    return await AssetLoader.getLastKnownContentHash(url);
-  } catch (error: unknown) {
-    console.warn('[GltfModelCache] Could not read the content hash', {
-      url,
-      error: error instanceof Error ? error.message : String(error),
+const lastKnownHashes = new Map<string, string>();
+
+/**
+ * Refreshes the session's hash map from the persisted manifest.
+ *
+ * Fire-and-forget: the request must not wait for it. A hash that lands after
+ * the request went out is used by the NEXT one, and the request itself is
+ * already revalidated by the server (`cache: 'no-cache'`).
+ */
+function seedContentHash(url: string): void {
+  if (lastKnownHashes.has(url)) return;
+  void AssetLoader.getLastKnownContentHash(url)
+    .then((hash) => {
+      if (hash) lastKnownHashes.set(url, hash);
+    })
+    .catch((error: unknown) => {
+      console.warn('[GltfModelCache] Could not read the content hash', {
+        url,
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
-    return null;
-  }
 }
 
 /**
  * Records the content hash of the bytes just fetched.
  *
  * A failure here costs the NEXT request its cache-bust, not this one: the
- * bytes are already in hand and the model is still loadable.
+ * bytes are already in hand and the model is still loadable. The failure is
+ * warned about, because a store that is always throwing is a store nobody is
+ * maintaining.
  */
 async function rememberContentHash(url: string, bytes: ArrayBuffer): Promise<void> {
   try {
-    await AssetLoader.setContentHash(url, bytes);
+    lastKnownHashes.set(url, await AssetLoader.setContentHash(url, bytes));
   } catch (error: unknown) {
     console.warn('[GltfModelCache] Could not record the content hash', {
       url,

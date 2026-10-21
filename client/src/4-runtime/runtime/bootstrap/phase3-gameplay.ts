@@ -43,7 +43,6 @@ import { isInsideFrontierSafeZone } from '../../../2-systems/gameplay/systems/fr
 import { FeelCoordinator } from '../../../2-systems/gameplay/systems/feel/FeelCoordinator';
 import {
   AnimationSystem,
-  type AnimationEntitySource,
   type FootstepSink,
 } from '../../../2-systems/gameplay/systems/animation/AnimationSystem';
 import { getAuthoredAnimationClips } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
@@ -234,7 +233,13 @@ export function Phase3_GameplayRuntime(
   // audio manager is constructed later in the bootstrap than this phase, so a
   // sink that captured it here would capture `null` forever.
   const animationSystem = new AnimationSystem({
-    entities: Engine.getEntityManager()! as unknown as AnimationEntitySource,
+    // Both accessors are resolved LAZILY, at call time. The entity manager is
+    // replaced on a mode change, and a system holding the instance it was
+    // built with would keep driving a manager that is no longer the live one
+    // — the same "a second owner of one thing" shape the loader has.
+    entities: {
+      entitiesWithComponent: (name: string) => Engine.getEntityManager()?.getEntitiesWithComponent(name) ?? [],
+    },
     objects: {
       objectFor: (entityId: string) => Engine.getEntityRenderer()?.getMeshForEntity(entityId),
     },

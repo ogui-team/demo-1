@@ -63,7 +63,7 @@ function buildGlb(gltf: unknown, binary: Uint8Array): ArrayBuffer {
 }
 
 /** A rig with one bone and one rotation animation, as a real `.glb`. */
-function buildRigGlb(): ArrayBuffer {
+function buildRigGlb(animationName = 'Walk'): ArrayBuffer {
   // Two keyframes: t=0 and t=1, with a quarter turn about Y.
   const times = new Float32Array([0, 1]);
   const rotations = new Float32Array([0, 0, 0, 1, 0, 0.7071068, 0, 0.7071068]);
@@ -81,7 +81,7 @@ function buildRigGlb(): ArrayBuffer {
     ],
     animations: [
       {
-        name: 'Walk',
+        name: animationName,
         samplers: [{ input: 0, output: 1, interpolation: 'LINEAR' }],
         channels: [{ sampler: 0, target: { node: 1, path: 'rotation' } }],
       },
@@ -178,5 +178,33 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
   it('answers empty for a model that was never loaded — the procedural default', () => {
     const procedural = new THREE.Group();
     expect(getAuthoredAnimationClips(procedural)).toEqual([]);
+  });
+
+  it('busts the URL with the content hash, so a re-authored file is not served from the cache', async () => {
+    // The cache-bust used to be a literal `?v=1`, which is a bust that NEVER
+    // invalidates anything: the same query on every request means the browser
+    // may serve the file it already has. The bust is now the content hash of
+    // the bytes last fetched, so a re-authored file asks for a DIFFERENT url.
+    const urls: string[] = [];
+    let body = buildRigGlb('Walk');
+    globalThis.fetch = vi.fn(async (url: string) => {
+      urls.push(String(url));
+      return new Response(body, { headers: { 'content-type': 'model/gltf-binary' } });
+    }) as unknown as typeof fetch;
+
+    await loadGltfModel('rig_busted');
+    expect(urls.length).toBe(1);
+    // Nothing is known about this URL yet, so there is nothing to bust with.
+    expect(urls[0]).not.toContain('?v=');
+
+    // The model is re-authored and the cache is cleared, so it is fetched
+    // again. The second request carries the hash of the FIRST file's bytes.
+    clearGltfModelCache();
+    body = buildRigGlb('Run');
+    await loadGltfModel('rig_busted');
+
+    expect(urls.length).toBe(2);
+    expect(urls[1]).toContain('?v=');
+    expect(urls[1]).not.toBe(urls[0]);
   });
 });
