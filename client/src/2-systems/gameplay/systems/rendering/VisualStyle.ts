@@ -29,6 +29,15 @@ import * as THREE from 'three';
 
 export type FogType = 'exponential' | 'linear';
 
+/**
+ * Every fog kind this module can build.
+ *
+ * Enumerated so that the RESIDUAL is nameable: a fog kind that is not on this
+ * list is refused (see {@link buildFog}) rather than being given the semantics
+ * of whichever branch happened to be written last.
+ */
+export const FOG_TYPES: readonly FogType[] = ['exponential', 'linear'];
+
 export interface FogParams {
   /** Whether scene fog is active. */
   enabled: boolean;
@@ -137,6 +146,15 @@ export class VisualStyle {
   private _fogPulseTime: number = 0;
   private _fogBaseDensity: number = 0.08;
 
+  // Scene-global save/restore. `scene.fog` and `scene.background` are globals,
+  // exactly like the login vista treats them: save by reference on start, replace
+  // on apply, put back verbatim on stop. Without this, a style that sets the
+  // fog and is then torn down leaves its fog in the scene, and the next owner
+  // (the main menu, the play world) inherits an atmosphere it never asked for.
+  private _savedSceneFog: THREE.Scene['fog'] = null;
+  private _savedSceneBackground: THREE.Scene['background'] = null;
+  private _stateSaved = false;
+
   constructor(
     scene:    THREE.Scene,
     camera:   THREE.PerspectiveCamera,
@@ -147,6 +165,10 @@ export class VisualStyle {
     this.camera   = camera;
     this.renderer = renderer;
     this.canvas   = renderer.domElement;
+
+    // Save the scene globals BEFORE we replace them, so `stop()`/`dispose()`
+    // can put them back verbatim. The same shape as `LoginVista.saveState`.
+    this._saveState();
 
     // Deep-merge supplied config over the ps1Horror preset
     this.config = this._mergeConfig(PRESETS.ps1Horror, config);
@@ -319,9 +341,43 @@ export class VisualStyle {
     return this._pixelEnabled;
   }
 
+  // --- Scene-global save / restore -----------------------------------------
+
+  /** Save the scene globals we are about to replace, by reference. */
+  private _saveState(): void {
+    if (this._stateSaved) return;
+    this._savedSceneFog = this.scene.fog;
+    this._savedSceneBackground = this.scene.background;
+    this._stateSaved = true;
+  }
+
+  /**
+   * (Re)apply the current config. Saves state first if it has not been saved,
+   * so a fresh `start()` after a `stop()` does not clobber the original globals.
+   */
+  start(): void {
+    this._saveState();
+    this._apply(this.config);
+  }
+
+  /**
+   * Put the scene globals back verbatim. The style no longer owns them after this.
+   */
+  stop(): void {
+    if (!this._stateSaved) return;
+    this.scene.fog = this._savedSceneFog;
+    this.scene.background = this._savedSceneBackground;
+    this._savedSceneFog = null;
+    this._savedSceneBackground = null;
+    this._stateSaved = false;
+  }
+
   // --- Cleanup --------------------------------------------------------------
 
   dispose(): void {
+    // Put the scene globals back BEFORE tearing down the rest, so a disposed
+    // style does not leave its fog in the scene for the next owner to inherit.
+    this.stop();
     // Disconnect BEFORE dropping the pixelation state, so a queued callback
     // cannot re-enter `onResize` against a half-torn-down instance.
     this._canvasObserver?.disconnect();
@@ -346,32 +402,39 @@ export class VisualStyle {
   // --- Fog -----------------------------------------------------------------
 
    private _applyFog(params: FogParams | null | undefined): void {
-     if (!params || !params.enabled) {
-       this.scene.fog = null;
-       // Clear color black when fog is disabled.
-       this.scene.background = new THREE.Color(0x000000);
-       return;
-     }
+      if (!params || !params.enabled) {
+        this.scene.fog = null;
+        // Clear color black when fog is disabled.
+        this.scene.background = new THREE.Color(0x000000);
+        return;
+      }
 
-     const color = Number.isFinite(params.color as number) ? params.color : 0x000000;
-     if (params.type === 'linear') {
-       this.scene.fog = new THREE.Fog(
-         color,
-         Number.isFinite(params.near as number) ? (params.near as number) : 10,
-         Number.isFinite(params.far as number) ? (params.far as number) : this.config.drawDistance,
-       );
-     } else if (params.type === 'exponential') {
-       const density = Number.isFinite(params.density as number) ? (params.density as number) : 0.08;
-       this.scene.fog = new THREE.FogExp2(color, density);
-       this._fogBaseDensity = density;
-     } else {
-       console.warn(`[VisualStyle] Unknown fog type '${params.type}'.`);
-       return;
-     }
+      const color = Number.isFinite(params.color as number) ? params.color : 0x000000;
 
-     // Match scene background to fog color for seamless horizon
-     this.scene.background = new THREE.Color(color);
-   }
+      // Enumerate every kind this module can build. A kind outside the set is
+      // refused — not given the semantics of whichever branch was written last.
+      // The residual returns null-equivalent (we leave scene.fog alone) and logs,
+      // so an unrecognised value cannot silently become a DIFFERENT constructed
+      // fog (the `type-discriminating-catch-all-else` shape).
+      if (params.type === 'linear') {
+        this.scene.fog = new THREE.Fog(
+          color,
+          Number.isFinite(params.near as number) ? (params.near as number) : 10,
+          Number.isFinite(params.far as number) ? (params.far as number) : this.config.drawDistance,
+        );
+      } else if (params.type === 'exponential') {
+        const density = Number.isFinite(params.density as number) ? (params.density as number) : 0.08;
+        this.scene.fog = new THREE.FogExp2(color, density);
+        this._fogBaseDensity = density;
+      } else {
+        // Unknown kind: leave the fog alone and make it observable.
+        console.warn(`[VisualStyle] Unknown fog type '${params.type}'; fog left unchanged.`);
+        return;
+      }
+
+      // Match scene background to fog color for seamless horizon
+      this.scene.background = new THREE.Color(color);
+    }
 
   // --- Draw distance -------------------------------------------------------
 
