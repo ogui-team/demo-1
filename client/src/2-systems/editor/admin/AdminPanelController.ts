@@ -20,6 +20,8 @@ import {
   type DummyEnemyVariantId,
   type DummyEnemyVariantDefinition,
 } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemyVariants';
+import { formatTimeOfDay, getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
+import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
 import { ENEMY_MODELS as TROPICAL_ENEMY_MODELS } from '@engine/assets/models/tropical_dark_fantasy_bundle';
 
 /** Every enemy model key the engine can render — variants plus every procedural
@@ -352,6 +354,34 @@ export interface TeleportTarget {
   position: Vector3;
 }
 
+/**
+ * The atmosphere's single owner, as the panel sees it.
+ *
+ * The panel never keeps its OWN copy of the time of day: it writes through this
+ * and reads it back, because a second copy is a second owner of "what time is
+ * it", and the two would drift the moment anything else moved the sky.
+ */
+export interface AtmosphereControlLike {
+  getTimeOfDay(): number;
+  getWeather(): WeatherPresetId;
+  setTimeOfDay(timeOfDay: number): void;
+  setWeather(weather: WeatherPresetId): void;
+  /** True while something is actually reading the control. */
+  isActive(): boolean;
+}
+
+/** What the panel shows about the atmosphere. */
+export interface AtmosphereState {
+  /**
+   * False when nothing would read the control (the sky is not up). A slider
+   * that changes nothing is worse than no slider, so the panel says so.
+   */
+  active: boolean;
+  /** Fraction of a day: 0 midnight, 0.5 noon. */
+  timeOfDay: number;
+  weather: WeatherPresetId;
+}
+
 export interface AdminPanelDependencies {
   registry: Pick<SystemRegistry, 'getSystem'>;
   /** Engine time shim (never Date.now()). */
@@ -384,6 +414,15 @@ export interface AdminPanelDependencies {
    * when absent (flat test map) the global setters remain correct.
    */
   setWorldEnvironment?: (darkness: number, visibilityMeters: number) => void;
+  /**
+   * The atmosphere's single owner — the time of day and the weather preset.
+   *
+   * Defaults to the process-wide control, which is the SAME instance the sky
+   * runtime reads, so the panel cannot end up talking to a private copy. A
+   * caller may inject one explicitly (a test, or a future composition root
+   * that owns the instance); it must be the instance the sky reads.
+   */
+  atmosphere?: AtmosphereControlLike;
   teleport: (position: Vector3) => void;
   notify: (message: string) => void;
 }
@@ -458,6 +497,13 @@ export class AdminPanelController {
   // fails a test rather than a play session.
   private worldVisibilityMeters = 220;
 
+  /**
+   * The atmosphere's owner. NEVER a private copy of the time of day: this is
+   * the same object the sky runtime reads, so what the panel shows is what the
+   * sky is doing.
+   */
+  private readonly atmosphere: AtmosphereControlLike;
+
   player: PlayerCheatState = {
     noclip: false,
     freeCam: false,
@@ -518,6 +564,7 @@ export class AdminPanelController {
   constructor(deps: AdminPanelDependencies, visualizer?: AdminVisualizer | null) {
     this.deps = deps;
     this.visualizer = visualizer ?? null;
+    this.atmosphere = deps.atmosphere ?? getAtmosphericSkyControl();
     this.simulation.fogDensity = deps.getFogDensity() ?? this.simulation.fogDensity;
     this.attachConsoleBridge();
   }
@@ -1693,6 +1740,67 @@ export class AdminPanelController {
     this.simulation.ambientIntensity = clamp(intensity, 0, 5);
     this.deps.setAmbientIntensity(this.simulation.ambientIntensity);
     this.appendLog(`Ambient intensity → ${this.simulation.ambientIntensity.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── The developer box: time of day & weather ─────────────────────────────
+
+  /**
+   * What the panel shows about the atmosphere, read back from the OWNER.
+   *
+   * Read back rather than mirrored: a mirrored value is a second copy of the
+   * time of day, and the two drift the first time anything else moves the sky.
+   */
+  getAtmosphereState(): AtmosphereState {
+    return {
+      active: this.atmosphere.isActive(),
+      timeOfDay: this.atmosphere.getTimeOfDay(),
+      weather: this.atmosphere.getWeather(),
+    };
+  }
+
+  /**
+   * Move the time of day.
+   *
+   * Writes through the owner, so BOTH halves of the sky follow: the dome's
+   * sun/moon placement and the world's lights, fog and background. The owner
+   * is read LIVE by the world-lighting tandem on every frame, which is what
+   * makes this survive the next frame instead of being undone by it.
+   */
+  setAtmosphereTimeOfDay(timeOfDay: number): void {
+    if (this.disposed) return;
+    if (!Number.isFinite(timeOfDay)) return;
+    const active = this.atmosphere.isActive();
+    this.atmosphere.setTimeOfDay(clamp(timeOfDay, 0, 1));
+    if (!active) {
+      this.appendLog(
+        'Time of day set, but the atmospheric sky is not running, so nothing is reading it yet',
+        'warn',
+      );
+    } else {
+      this.appendLog(`Time of day → ${formatTimeOfDay(this.atmosphere.getTimeOfDay())}`, 'info');
+    }
+    this.emitStateChanged();
+  }
+
+  /**
+   * Apply a whole weather preset — every field of it, through the owner.
+   *
+   * The preset is applied by the sky's own weather model, so this cannot
+   * half-apply one: there is no per-field path into the sky.
+   */
+  setAtmosphereWeather(weather: WeatherPresetId): void {
+    if (this.disposed) return;
+    const active = this.atmosphere.isActive();
+    this.atmosphere.setWeather(weather);
+    if (!active) {
+      this.appendLog(
+        `Weather preset "${weather}" set, but the atmospheric sky is not running, so nothing is reading it yet`,
+        'warn',
+      );
+    } else {
+      this.appendLog(`Weather preset → ${weather}`, 'info');
+    }
     this.emitStateChanged();
   }
 
