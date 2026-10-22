@@ -72,7 +72,7 @@ const DISTANCE_SCALE = 0.035;
 const SCALE_MIN = 0.55;
 const SCALE_MAX = 2.6;
 
-const UP = new THREE.Vector3(0, 1, 0);
+const RING_NORMAL = new THREE.Vector3(0, 0, 1);
 
 let sharedGeometry: THREE.RingGeometry | null = null;
 let sharedMaterial: THREE.MeshBasicMaterial | null = null;
@@ -211,7 +211,7 @@ export class GroundCursorDecal {
       const lengthSq = this.normal.lengthSq();
       if (lengthSq > 1e-8) {
         this.normal.multiplyScalar(1 / Math.sqrt(lengthSq));
-        this.mesh.quaternion.setFromUnitVectors(UP, this.normal);
+        this.mesh.quaternion.setFromUnitVectors(RING_NORMAL, this.normal);
       }
     }
 
