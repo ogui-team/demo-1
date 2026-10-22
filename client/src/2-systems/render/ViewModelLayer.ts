@@ -36,6 +36,21 @@
  * would type-check and never draw a weapon. See `PS1RenderingPipeline.render()`
  * and `EngineBootstrapCore.ts`.
  *
+ * WHEN THE PASS RUNS — AND WHEN IT MUST NOT
+ * -----------------------------------------
+ * "Every frame the engine renders" is NOT "every frame the player is playing".
+ * The engine renders while the MAIN MENU is up, because the menu is a DOM
+ * overlay over a live 3D frame rather than a separate screen. So the pass ran
+ * for the menu too, and it drew the PLAYER'S HELD WEAPON over the menu's
+ * backdrop — the pistol in the bottom-left corner of the main menu.
+ *
+ * The weapon's own `visible` flag is not the decider: the weapon system
+ * re-asserts it every frame from the toolbar's active slot, and the toolbar
+ * keeps its slots when a session ends. So the layer asks the question the
+ * hotbar already answers — "is this the first-person view?" — with the same
+ * signal and the same rule (`context === 'game'`, enumerated positively). See
+ * `isFirstPersonViewActive` below.
+ *
  * WHICH SPACE THE PASS DRAWS IN
  * -----------------------------
  * All three entry points open the floating-origin window BEFORE calling this
@@ -75,6 +90,8 @@
  */
 
 import * as THREE from 'three';
+import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
+import type { InputContext } from '@engine/1-kernel/core/public-api';
 import { getScene } from './Scene';
 import type { RenderOriginShift } from './world/RenderOriginShift';
 
@@ -98,6 +115,88 @@ const FALLBACK_KEY_POSITION = new THREE.Vector3(5, 10, 7);
 export const viewModelScene = new THREE.Scene();
 
 let lightsReady = false;
+
+// ─── Is the first-person view the one on screen? ──────────────────────────────
+//
+// WHY THE LAYER ASKED
+// ===================
+// The layer is drawn as a SECOND PASS over EVERY frame the engine renders — and the
+// engine renders while the MAIN MENU is up, because the menu is a DOM overlay over
+// a live 3D frame rather than a separate screen. So the pass ran for the menu too.
+//
+// The weapon in that pass is the PLAYER'S held weapon: `WeaponPresentationSystem`
+// mounts it into `viewModelScene` and re-asserts `viewModelRoot.visible = true`
+// every frame from the toolbar's active slot. The toolbar keeps its slots when a
+// session ends, so a player who had a pistol in the hotbar came back to the main
+// menu and found the pistol in the bottom-left of the frame, drawn by the same
+// pass that draws the world.
+//
+// It was not the MENU that drew the gun. It was the menu INHERITING a gameplay
+// presentation it never asked for — the same shape as a scene global that one
+// owner replaces and never puts back.
+//
+// THE RULE, AND WHY IT IS THE SAME RULE THE HOTBAR USES
+// =====================================================
+// The hotbar already answers exactly this question, with exactly this signal:
+// `ToolbarSystem` shows itself only in the `game` input context
+// (`ToolbarSystem.ts:322` — `context === 'game'`, enumerated POSITIVELY so a
+// context added later defaults to NOT showing gameplay chrome).
+//
+// The weapon in your hand and the bar at the bottom of the screen are the same
+// class of thing: gameplay chrome that belongs to the first-person view. When the
+// view goes away — the menu, the editor, a modal — both go away with it. The
+// input context is the one signal that already means "a modal is up"
+// (`MainMenu.show()` sets `'ui'`; `MainMenu.hide()` restores the authoritative
+// one), and it lives in 1-kernel, below this layer.
+//
+// `gameModeStarted` closes the same hole the toolbar had to close: the launch path
+// hides the menu with `preserveInputContext`, so on a SAME-MODE relaunch
+// `ModeManager.applyMode` early-outs and never re-asserts `'game'` — the context
+// would stay `'ui'` and the weapon would stay hidden IN GAME. The event says a
+// match has started, which is a thing the layer may believe.
+//
+// The subscription lives as long as the page, like the layer itself: this module
+// is a singleton with no teardown, and the game bus is a singleton too.
+
+let firstPersonViewActive = false;
+let contextWatchInstalled = false;
+
+/**
+ * The ONE context in which a first-person weapon may be drawn.
+ *
+ * Enumerated positively, for the reason `ToolbarSystem` enumerates: a context
+ * added later should default to NOT showing the weapon, not inherit it silently.
+ */
+function isFirstPersonContext(context: InputContext): boolean {
+  return context === 'game';
+}
+
+function installContextWatch(): void {
+  if (contextWatchInstalled) return;
+  contextWatchInstalled = true;
+  onContextChange((next) => {
+    firstPersonViewActive = isFirstPersonContext(next);
+  });
+  gameBus.on('gameModeStarted', () => {
+    firstPersonViewActive = true;
+  });
+  // The transition that already happened: the menu is up at bootstrap, long
+  // before anything subscribed.
+  firstPersonViewActive = isFirstPersonContext(getContext());
+}
+
+/**
+ * Whether the first-person layer may draw right now.
+ *
+ * Exported for the diagnostics, and for the test that has to assert on the DRAW
+ * rather than on a flag: a layer that reports "the weapon is visible" while the
+ * menu is up is exactly the bug, so the answer that matters is the one about the
+ * pass, not the one about the mesh.
+ */
+export function isFirstPersonViewActive(): boolean {
+  installContextWatch();
+  return firstPersonViewActive;
+}
 
 /**
  * Reads the rig the world is lit by.
@@ -314,6 +413,19 @@ export function renderViewModelLayer(
   camera: THREE.Camera,
   origin: RenderOriginShift | null,
 ): void {
+  // THE FRONT END IS NOT A FIRST-PERSON VIEW.
+  //
+  // This pass runs on every frame the engine renders, and the engine renders
+  // while the main menu is up — so without this gate the player's held weapon
+  // was drawn over the menu's backdrop, in the corner, in a menu that has no
+  // business showing a gun. The weapon's own visibility is not the decider: it
+  // is re-asserted every frame by the weapon system, which has no way of
+  // knowing that the front end is on screen.
+  //
+  // The gate is checked BEFORE anything else, so a suppressed pass does no work
+  // at all — not even the light rig.
+  if (!isFirstPersonViewActive()) return;
+
   initViewModelLayer();
   if (!hasVisibleContent()) return;
 

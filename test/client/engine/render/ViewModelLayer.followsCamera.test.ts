@@ -13,6 +13,7 @@
 // directions.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setContext } from '@engine/1-kernel/core/public-api';
 import * as THREE from 'three';
 import {
   addToViewModelLayer,
@@ -86,6 +87,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
       if (!child.isLight) viewModelScene.remove(child);
     }
     vi.clearAllMocks();
+    setContext('game');
   });
 
   it('draws the layer with the main camera', () => {

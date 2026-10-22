@@ -55,6 +55,7 @@
  * previous frame's origin across a rebase and be wrong by up to the band width.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setContext } from '@engine/1-kernel/core/public-api';
 import * as THREE from 'three';
 import {
   addToViewModelLayer,
@@ -143,6 +144,7 @@ describe('ViewModelLayer render-space conversion (POS-001)', () => {
 
   beforeEach(() => {
     emptyLayer();
+    setContext('game');
     // The engine's default projection: 5000 m far (ProjectionPolicy.CLASSIC_FAR),
     // so a 2 km displacement is a frustum miss rather than a far-plane clip — the
     // drawn-distance assertion below is the invariant that survives either.
@@ -381,3 +383,4 @@ describe('ViewModelLayer render-space conversion (POS-001)', () => {
     expect(drawn.z).toBe(before.z);
   });
 });
+
