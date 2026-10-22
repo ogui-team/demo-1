@@ -286,6 +286,7 @@ describe('a client cannot present a character that is not its own', () => {
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia' })).character
     const second = store.createOrFetch('usr_abc', sheet({ name: 'Bastian' })).character
+    const third = store.createOrFetch('usr_abc', sheet({ name: 'Celia', archetypeId: 'arcanist' })).character
     // Touch the first so it becomes the fallback; the claim below must still resolve Bastian.
     store.createOrFetch('usr_abc', sheet({ characterId: first.characterId, name: 'Aurelia the Touched' }))
 
@@ -314,10 +315,11 @@ describe('a client cannot present a character that is not its own', () => {
     expect(resolved.claimedIdMatched).toBe(false)
   })
 
-  it('deletes only its own unplayed characters', () => {
+  it('deletes any of its own characters and clears a deleted current-character pointer', () => {
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia' })).character
     const second = store.createOrFetch('usr_abc', sheet({ name: 'Bastian' })).character
+    const third = store.createOrFetch('usr_abc', sheet({ name: 'Celia', archetypeId: 'arcanist' })).character
     const victim = store.createOrFetch('usr_victim', sheet({ name: 'Victim' })).character
 
     // A stranger's id is not deletable by this identity.
@@ -327,12 +329,16 @@ describe('a client cannot present a character that is not its own', () => {
     // Own unplayed character deletes.
     expect(store.deleteOwned('usr_abc', first.characterId)).toBe(true)
     expect(store.findById(first.characterId)).toBeNull()
-    expect(store.listByOwner('usr_abc').map((record) => record.name)).toEqual(['Bastian'])
+    expect(store.listByOwner('usr_abc').map((record) => record.name)).toContain('Celia')
+    expect(store.listByOwner('usr_abc').map((record) => record.name)).toContain('Bastian')
 
-    // A played character is history and cannot be deleted.
+    // Played characters remain deletable, and removing the active character
+    // clears the pointer used by progression/award lookups.
     store.markPlayed(second.characterId, 1_000)
-    expect(store.deleteOwned('usr_abc', second.characterId)).toBe(false)
-    expect(store.findById(second.characterId)?.name).toBe('Bastian')
+    expect(store.deleteOwned('usr_abc', second.characterId)).toBe(true)
+    expect(store.findById(second.characterId)).toBeNull()
+    expect(store.findSessionCharacter('usr_abc')).toBeNull()
+    expect(store.findById(third.characterId)?.name).toBe('Celia')
   })
 })
 

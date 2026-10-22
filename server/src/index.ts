@@ -55,6 +55,7 @@ import { mintSessionPlayerId } from './session/sessionIdentity';
 import { loadWorld, saveWorld, type LoadOutcome } from './world/FrontierWorldPersistence';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+  FRONTIER_ARCHETYPES,
   isEquipmentSlot,
   resolveTropicalHorrorArchetypeId,
   sanitizeFrontierArchetypeId,
@@ -62,6 +63,30 @@ import {
   type MovementTechnique,
   MOVEMENT_TECHNIQUES,
 } from '@shared/contracts';
+
+function migrateLegacyInventoryForJoin(ws: WebSocket, ownerUserId: string): boolean {
+  const lastPlayed = characterStore.findSessionCharacter(ownerUserId);
+  if (!lastPlayed) return true;
+
+  try {
+    inventoryManager.migrateLegacyInventory(ownerUserId, lastPlayed.characterId);
+    return true;
+  } catch (error) {
+    console.error('[Server] Could not migrate the legacy inventory; refusing the join to protect the saved items.', {
+      ownerUserId,
+      characterId: lastPlayed.characterId,
+      error,
+    });
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'ERROR',
+        code: 'INVENTORY_MIGRATION_FAILED',
+        message: 'Could not load the saved inventory. Please retry or contact support.',
+      }));
+    }
+    return false;
+  }
+}
 
 /* Audit bootstrap marker: new InventoryManager() */
 
@@ -261,7 +286,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', allowOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') {
     res.sendStatus(204);
@@ -918,13 +943,10 @@ lobbyManager.onGameStart((room) => {
     // appearance, `frontierArchetypeId` decides the stats. They are still two
     // separate systems until the UI consolidation merges the sheets.
     //
-    // `p.id` is the SESSION identity (the account id, or the account id plus a
-    // connection suffix when two sockets shared one account), and that is what
-    // the world keys on. `p.accountId` is the ACCOUNT id, and that is what
-    // inventory keys on — the file a guest or a signed-in player owns must not
-    // fork per tab. Collapsing the two here is how one account in two tabs
-    // would end up sharing an entity again, in the one path that used to
-    // look immune to it.
+    // `p.id` is the SESSION identity used by the world. Inventory uses the
+    // verified character id when available, falling back to account id for a
+    // player who has not created a character. This preserves separate saved
+    // bags when one account owns multiple characters.
     session.addPlayer(
       p.ws,
       p.id,
@@ -933,6 +955,7 @@ lobbyManager.onGameStart((room) => {
       p.archetypeId,
       p.frontierArchetypeId ?? null,
       p.allocation ?? null,
+      p.characterId ?? p.accountId ?? p.id,
     );
     const identityBinding = webSocketIdentityTunnel.get(p.ws);
     // Send game start signal individually
@@ -946,9 +969,13 @@ lobbyManager.onGameStart((room) => {
         identitySnapshot: identityBinding?.authContext.identitySnapshot ?? null,
         protocol:  session.getProtocolHandshake(),
       }));
-      // Send the player's inventory on session start — ACCOUNT-scoped, so a
-      // second tab of the same account reaches the same save.
-      const inv = inventoryManager.getOrCreate(p.accountId ?? p.id);
+      // Each selected character owns a separate saved inventory.
+      const frontierArchetypeId = sanitizeFrontierArchetypeId(p.frontierArchetypeId);
+      const classLoadout = frontierArchetypeId
+        ? FRONTIER_ARCHETYPES[frontierArchetypeId].startItems.map((item) => item.itemId)
+        : [];
+      const inventoryId = p.characterId ?? p.accountId ?? p.id;
+      const inv = inventoryManager.getOrCreate(inventoryId, classLoadout);
       p.ws.send(JSON.stringify({ type: 'INVENTORY_SYNC', inventory: inv }));
     }
   }
@@ -1129,8 +1156,11 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (!owned.claimedIdMatched) {
           console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
         }
+        if (!migrateLegacyInventoryForJoin(ws, playerId)) return;
         const frontierArchetypeId = owned.character?.archetypeId ?? null;
         const allocation = owned.character?.allocation ?? null;
+        const characterId = owned.character?.characterId ?? null;
+        inventorySessionGuard.bind(ws, playerId, characterId ?? playerId);
         // THE SHEET IS NOW FROZEN. This is the join, which is the earliest point at which
         // something outside the store depends on the character, and therefore the earliest
         // honest moment to lock it — a character that reached a room has been chosen. It is
@@ -1205,7 +1235,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           console.log(`[Server] Reusing room ${room.id}; stopped its previous world session first.`);
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId)) {
+        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId, characterId)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Failed to host room' }));
           break;
         }
@@ -1272,8 +1302,11 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (!owned.claimedIdMatched) {
           console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
         }
+        if (!migrateLegacyInventoryForJoin(ws, playerId)) return;
         const frontierArchetypeId = owned.character?.archetypeId ?? null;
         const allocation = owned.character?.allocation ?? null;
+        const characterId = owned.character?.characterId ?? null;
+        inventorySessionGuard.bind(ws, playerId, characterId ?? playerId);
         // Same freeze as `HOST_GAME`, and for the same reason. Both paths need it: a fix applied
         // only to the one that was easier to find is the ordinary outcome, and a join is exactly
         // as much a use of the sheet as a host is.
@@ -1337,7 +1370,14 @@ wss.on('connection', (ws: WebSocket, req) => {
               late:      true,
               protocol:  activeSession.getProtocolHandshake(),
             }));
-            activeSession.addPlayer(ws, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation);
+            activeSession.addPlayer(ws, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, characterId ?? playerId);
+            const classLoadout = frontierArchetypeId
+              ? FRONTIER_ARCHETYPES[frontierArchetypeId].startItems.map((item) => item.itemId)
+              : [];
+            ws.send(JSON.stringify({
+              type: 'INVENTORY_SYNC',
+              inventory: inventoryManager.getOrCreate(characterId ?? playerId, classLoadout),
+            }));
             console.log(`[Server] Player ${playerId} late-joined session ${candidate.id} as ${sessionPlayerId}`);
             break;
           }
@@ -1386,7 +1426,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           break;
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId)) {
+        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId, characterId)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Room is full or unavailable' }));
           break;
         }
@@ -1569,15 +1609,17 @@ wss.on('connection', (ws: WebSocket, req) => {
 
       case 'INVENTORY_REQUEST': {
         if (!playerId) break;
-        const inv = inventoryManager.getOrCreate(playerId);
+        const inventoryId = inventorySessionGuard.inventoryIdForSocket(ws) ?? playerId;
+        const inv = inventoryManager.getOrCreate(inventoryId);
         ws.send(JSON.stringify({ type: 'INVENTORY_SYNC', inventory: inv }));
         break;
       }
 
       case 'INVENTORY_MOVE': {
         if (!playerId) break;
+        const inventoryId = inventorySessionGuard.inventoryIdForSocket(ws) ?? playerId;
         const result = inventoryManager.moveItem(
-          playerId,
+          inventoryId,
           msg.instanceId as string,
           msg.toX as number,
           msg.toY as number,
@@ -1593,8 +1635,9 @@ wss.on('connection', (ws: WebSocket, req) => {
 
       case 'INVENTORY_EQUIP': {
         if (!playerId) break;
+        const inventoryId = inventorySessionGuard.inventoryIdForSocket(ws) ?? playerId;
         const result = inventoryManager.toggleEquip(
-          playerId,
+          inventoryId,
           msg.instanceId as string,
           // Validated rather than asserted. The cast this used to carry
           // (`as 'weapon' | 'armor'`) told the compiler nothing and stopped
@@ -2337,4 +2380,3 @@ if (shouldStartServer) {
     });
   });
 }
-

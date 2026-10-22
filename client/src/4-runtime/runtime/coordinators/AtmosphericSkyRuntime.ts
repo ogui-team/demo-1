@@ -158,9 +158,9 @@ export interface WorldAtmosphereOptions {
 /** Distance at which the tandem's night fog is fully opaque. Day stays authored. */
 const NIGHT_VISIBILITY_METRES = 150;
 
-/** Moonlight: cold, faint, and never a warm "second sun". */
+/** Moonlight: cold and readable on terrain, never a warm "second sun". */
 const MOON_COLOR_HEX = 0x8fa0c8;
-const MOON_INTENSITY = 0.55;
+const MOON_INTENSITY = 0.8;
 
 /**
  * Drives the world's lighting from the sky sample. Returns a teardown, or null

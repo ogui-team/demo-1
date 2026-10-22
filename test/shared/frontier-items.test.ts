@@ -105,6 +105,23 @@ describe('classifyFrontierItem', () => {
 });
 
 describe('the three families exist in BOTH catalogs', () => {
+  it('keeps the Wisp Torch definition aligned in both inventory catalogs', () => {
+    const clientTorch = FALLBACK_ITEM_CATALOG.find((item) => item.id === 'torch');
+    const serverTorch = ITEM_CATALOG.find((item) => item.id === 'torch');
+    expect(clientTorch).toEqual(expect.objectContaining({
+      type: 'misc',
+      gridW: 1,
+      gridH: 2,
+      maxStack: 1,
+    }));
+    expect(serverTorch).toEqual(expect.objectContaining({
+      type: clientTorch?.type,
+      gridW: clientTorch?.gridW,
+      gridH: clientTorch?.gridH,
+      maxStack: clientTorch?.maxStack,
+    }));
+  });
+
   // The fourteen-id failure, one family at a time. A definition
   // without a catalog entry is a drop that can be rolled but
   // never picked up; a catalog entry without a definition is an

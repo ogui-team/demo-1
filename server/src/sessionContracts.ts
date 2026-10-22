@@ -47,6 +47,8 @@ export interface LobbyPlayerState {
   team?: 'attacker' | 'defender' | 'vampire' | 'human';
   /** The account id (usr_... or guest_...). Used for inventory scoping. Distinct from session `id`. */
   accountId?: string;
+  /** The selected server character; inventory is persisted separately for each character. */
+  characterId?: string | null;
 }
 
 export interface LobbyWorldObjectState {

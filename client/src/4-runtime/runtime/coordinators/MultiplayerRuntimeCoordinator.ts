@@ -151,16 +151,6 @@ export class MultiplayerRuntimeCoordinator {
   private readonly engineController: MultiplayerEngineControllerAuthority;
   private readonly mpClient: MultiplayerClient;
 
-  /**
-   * The character id the server minted for this client, once it has told us.
-   *
-   * Cached so a second join is one socket open rather than a second round trip, and — more to
-   * the point — so the join path does not depend on a fetch succeeding twice. A cache that was
-   * dropped on failure would re-send `null`, and a player on a flaky connection would
-   * intermittently spawn as the default sheet and intermittently not, which is far worse than
-   * either consistent answer.
-   */
-  private ownedCharacterId: string | null = null;
   private readonly networkSyncSystem: NetworkSyncSystem;
   private readonly playerModelSystem: PlayerModelSystem;
   private readonly weaponSystem: WeaponSystem;
@@ -1266,9 +1256,9 @@ export class MultiplayerRuntimeCoordinator {
    * fifteen points they spent. This is the migration, and it runs on the join path rather than
    * at boot because the join is the moment the character has to exist.
    *
-   * `POST /characters` IS CREATE-OR-FETCH, so calling it on every join is correct rather than
-   * wasteful: after the first call the body is ignored and the server's copy comes straight
-   * back. `localStorage` is the SEED, not the record — which is the whole point.
+   * `POST /characters` is create-or-fetch. The selected id is checked by the server, and
+   * the authoritative sheet comes straight back. Repeating the request is intentional:
+   * relying on a cached id would make deleting a character leave a stale id staged for join.
    *
    * NEVER BLOCKS THE JOIN. If this fails — offline, a server without the endpoint, a rejected
    * sheet — the staged id stays null and the server falls back to the archetype's base sheet,
@@ -1276,12 +1266,6 @@ export class MultiplayerRuntimeCoordinator {
    * prevent somebody from joining would be a worse bug than the one it fixes.
    */
   private async stageOwnedCharacter(httpUrl: string): Promise<void> {
-    const known = this.ownedCharacterId;
-    if (known) {
-      this.mpClient.setPendingCharacterId(known);
-      return;
-    }
-
     const profile = loadFrontierCharacterProfile();
     if (!profile) {
       // No local sheet at all. The server has nothing to create one from, and inventing a
@@ -1330,7 +1314,6 @@ export class MultiplayerRuntimeCoordinator {
         } | null;
       };
       const characterId = typeof body.character?.characterId === 'string' ? body.character.characterId : null;
-      this.ownedCharacterId = characterId;
       this.mpClient.setPendingCharacterId(characterId);
       // The server minted (or confirmed) an id for this sheet — remember it as the selection
       // so the next POST targets the same character instead of minting a duplicate, and the

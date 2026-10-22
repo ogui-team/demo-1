@@ -647,10 +647,8 @@ router.delete('/characters/:id', (req: Request, res: Response) => {
     res.json({ ok: true, deleted: id });
     return;
   }
-  // 404 covers "never existed", "somebody else's", "malformed" and "already played" alike:
-  // distinguishing them would tell a caller which ids are real and whose they are, which is
-  // an oracle no delete endpoint needs to be.
-  res.status(404).json({ ok: false, error: 'No such deletable character.' });
+  // Do not reveal whether an id exists or belongs to another identity.
+  res.status(404).json({ ok: false, error: 'No such character.' });
 });
 
 router.post('/characters/:id/spend', (req: Request, res: Response) => {

@@ -98,6 +98,7 @@ import {
   type GoldBalancePorts,
 } from '../gameplay/GoldBalance';
 import { inventoryManager } from '../system/InventoryManager';
+import { CATALOG_MAP } from '../data/itemCatalog';
 import { accountIdOfSessionPlayerId } from '../session/sessionIdentity';
 import { CollisionAuthoritySystem, CollisionHistoryFrame } from 
 '../collision/CollisionAuthoritySystem';
@@ -291,6 +292,7 @@ export class GameSession {
   private players: Map<string, PlayerState> = new Map();
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
+  private inventoryIdByPlayer: Map<string, string> = new Map();
   private botSockets: Map<string, WebSocket> = new Map();
   private botNextShotAt: Map<string, number> = new Map();
   private snapshots: Map<string, Map<string, Record<string, unknown>>> = new Map();
@@ -307,6 +309,7 @@ export class GameSession {
    */
   private readonly worldObjects = new WorldObjectMapView(this.worldObjectStore);
   private weaponStates: Map<string, WeaponRuntimeState> = new Map();
+  private heldItemIds: Map<string, string> = new Map();
   private entityHistoryFrames: EntityHistoryFrame[] = [];
   private collisionHistoryFrames: CollisionHistoryFrame[] = [];
   private pendingGameplayEvents: GameplayEvent[] = [];
@@ -757,6 +760,7 @@ export class GameSession {
     archetypeId?: TropicalHorrorArchetypeId | null,
     frontierArchetypeId?: FrontierArchetypeId | string | null,
     allocation?: unknown,
+    inventoryId?: string | null,
   ): PlayerState {
     const existing = this.players.get(id);
     const spawn = this._resolvePlayerSpawnPoint(this.players.size, id);
@@ -791,6 +795,8 @@ export class GameSession {
       existing.lastProcessedInputTick = 0;
       applyPlayerArchetypeState(player, archetypeId, player.equipment, frontierArchetypeId, allocation);
     }
+    const selectedInventoryId = inventoryId || accountIdOfSessionPlayerId(id);
+    this.inventoryIdByPlayer.set(id, selectedInventoryId);
 
     player.ws = ws;
     player.name = name;
@@ -798,20 +804,20 @@ export class GameSession {
     const spawnResult = this.spawnSystem.spawnPlayer(player, 'player_v1', spawn);
     resetPlayerRuntimeState(spawnResult.player, spawn);
 
-    // Seed the GRID inventory with the class kit, for a player who has none on
-    // disk yet.
+    // Seed this character's GRID inventory with the class kit, for a character
+    // who has none on disk yet.
     //
     // This is the half of CLASS-001 the combat layer cannot reach: the toolbar
     // on the client is fed by INVENTORY_SYNC, which is the GRID, and until now
-    // a first-time frontier player's grid was the generic pistol + knife no
+    // a first-time frontier character's grid was the generic pistol + knife no
     // matter what class they had picked — the spawn loadout's weapons were
     // granted on the OFFLINE path only. `getOrCreate` only consults the kit for
-    // a fresh document (see its docblock), so a returning player's bag is
+    // a fresh document (see its docblock), so a returning character's bag is
     // theirs.
     //
-    // Called HERE, before the join handler sends INVENTORY_SYNC, so the first
-    // inventory the client ever sees already carries the class's weapon.
-    inventoryManager.getOrCreate(id, spawnResult.player.equipment);
+    // The verified character id, not the session id, keeps this kit separate
+    // from other characters owned by the same account.
+    inventoryManager.getOrCreate(selectedInventoryId, spawnResult.player.equipment);
 
     this.players.set(id, player);
     this.wsToId.set(ws, id);
@@ -931,6 +937,7 @@ export class GameSession {
 
     this.wsToId.delete(ws);
     this.players.delete(id);
+    this.inventoryIdByPlayer.delete(id);
     // Point 17: the departed player's occlusion memory dies with them. Left in
     // place it would keep granting a grace window against a target whose id the
     // next occupant of this slot may well reuse.
@@ -938,6 +945,7 @@ export class GameSession {
     this.entities.delete(id);
     this.snapshots.delete(id);
     this.weaponStates.delete(id);
+    this.heldItemIds.delete(id);
     this.abilityCooldowns.delete(id);
     this.activeSummons.delete(id);
     // A disconnected player cannot release what they were carrying, so the
@@ -1129,6 +1137,11 @@ export class GameSession {
   handleAction(ws: WebSocket, action: string, data: Record<string, unknown>): void {
     const actor = this.getPlayerByWs(ws);
     if (!actor) return;
+
+    if (action === 'HELD_ITEM_SELECT') {
+      this._handleHeldItemSelect(actor, data);
+      return;
+    }
 
     if (action === 'HORDE_START_REQUEST') {
       const roundMode = String(this.roundState.mode ?? '').toLowerCase();
@@ -2842,7 +2855,9 @@ export class GameSession {
       skills: { ...(sessionCharacter?.skills ?? {}) },
       ping: player.ping,
       equipment: [...player.equipment],
-      activeWeaponId: weaponState?.equippedWeaponId ?? player.equipment[0] ?? 'pistol',
+      activeWeaponId: this.heldItemIds.has(player.id)
+        ? this.heldItemIds.get(player.id)!
+        : weaponState?.equippedWeaponId ?? player.equipment[0] ?? 'pistol',
       currentAmmo: weaponState?.currentAmmo,
       reserveAmmo: weaponState?.reserveAmmo,
       isReloading: weaponState?.isReloading,
@@ -2860,6 +2875,34 @@ export class GameSession {
     const player = this.players.get(playerId);
     if (!player) return;
     this.entities.set(playerId, this._toEntityState(player));
+  }
+
+  private _handleHeldItemSelect(actor: PlayerState, data: Record<string, unknown>): void {
+    const itemId = data.itemId;
+    if (typeof itemId !== 'string') {
+      this._sendTo(actor.ws, { type: 'HELD_ITEM_SELECT_REJECTED', reason: 'Invalid item id' });
+      return;
+    }
+
+    if (itemId === '') {
+      this.heldItemIds.set(actor.id, '');
+      this._syncPlayerEntity(actor.id);
+      return;
+    }
+
+    const definition = CATALOG_MAP.get(itemId);
+    const inventory = inventoryManager.get(this.inventoryIdFor(actor.id));
+    const ownsItem = inventory?.items.some((item) => item.itemId === itemId) ?? false;
+    if (!definition || (definition.type !== 'weapon' && definition.type !== 'misc') || !ownsItem) {
+      this._sendTo(actor.ws, {
+        type: 'HELD_ITEM_SELECT_REJECTED',
+        reason: 'Item is not an owned toolbar item',
+      });
+      return;
+    }
+
+    this.heldItemIds.set(actor.id, itemId);
+    this._syncPlayerEntity(actor.id);
   }
 
   private _readFiniteNumber(value: unknown): number | undefined {
@@ -3054,11 +3097,12 @@ export class GameSession {
     // Read BEFORE consuming. `dropItem` returns `{ ok, reason, inventory }` and no
     // description of what it removed, so the itemId and quantity have to come from
     // the player's own inventory while the row is still there.
-    const before = inventoryManager.get(actor.id);
+    const inventoryId = this.inventoryIdFor(actor.id);
+    const before = inventoryManager.get(inventoryId);
     const item = before?.items.find((i) => i.instanceId === instanceId);
     if (!item) {
       this._sendTo(actor.ws, { type: 'INVENTORY_ERROR', reason: 'Item instance not found' });
-      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(inventoryId) });
       return;
     }
 
@@ -3072,7 +3116,7 @@ export class GameSession {
     // mob-kill path has always forwarded it; this is the hand-drop path catching up.
     const instanceMetadata = sanitizeCreditedItemMetadata(item.metadata);
 
-    const result = inventoryManager.dropItem(actor.id, instanceId);
+    const result = inventoryManager.dropItem(inventoryId, instanceId);
     if (!result.ok) {
       this._sendTo(actor.ws, { type: 'INVENTORY_ERROR', reason: result.reason });
       this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: result.inventory });
@@ -3134,15 +3178,15 @@ export class GameSession {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       // Not an error worth a dedicated message: the client always sends an object,
       // and a malformed one is replaced by the sync below either way.
-      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
       return;
     }
 
-    inventoryManager.setToolbarPins(actor.id, raw);
+    inventoryManager.setToolbarPins(this.inventoryIdFor(actor.id), raw);
     // The answer rides on the ordinary inventory sync rather than a new message
     // type: the pins ARE part of the inventory document now, so a second channel
     // carrying them would be a second source of truth for one fact.
-    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
   }
 
   private _handleItemPickupIntent(actor: PlayerState, data: Record<string, unknown>): void {
@@ -3207,7 +3251,7 @@ export class GameSession {
     // sync. The server had the item the whole time. Entity data and world state
     // disagreeing while the log looks clean is the failure this whole transport
     // work exists to end, one layer further in.
-    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
     this._sendTo(actor.ws, {
       type: 'ITEM_PICKUP_CONFIRMED',
       dropId,
@@ -3246,9 +3290,9 @@ export class GameSession {
     metadata: CreditedItemMetadata | undefined,
   ): boolean {
     return creditItem({ playerId, itemId, quantity, metadata }, {
-      givePlain: (id, item, qty) => inventoryManager.giveItem(id, item, qty),
+      givePlain: (id, item, qty) => inventoryManager.giveItem(this.inventoryIdFor(id), item, qty),
       giveInstance: (id, item, qty, bag) =>
-        inventoryManager.giveInstance(id, item, qty, bag as unknown as Record<string, unknown>),
+        inventoryManager.giveInstance(this.inventoryIdFor(id), item, qty, bag as unknown as Record<string, unknown>),
     });
   }
 
@@ -3267,9 +3311,9 @@ export class GameSession {
    * unreadable player is never treated as a rich one.
    */
   private readonly goldPorts: GoldBalancePorts = {
-    getInventory: (playerId) => inventoryManager.get(playerId),
+    getInventory: (playerId) => inventoryManager.get(this.inventoryIdFor(playerId)),
     removeItem: (playerId, itemId, quantity) =>
-      inventoryManager.removeItem(playerId, itemId, quantity).ok,
+      inventoryManager.removeItem(this.inventoryIdFor(playerId), itemId, quantity).ok,
   };
 
   /**
@@ -3303,7 +3347,7 @@ export class GameSession {
     // `get` and not `getOrCreate`, for the same reason the gold ports use `get`:
     // asking "what may this reward upgrade" must never CREATE an inventory for a
     // player who has none.
-    const inventory = inventoryManager.get(playerId);
+    const inventory = inventoryManager.get(this.inventoryIdFor(playerId));
     const plan = planPlusTierStepGrant(inventory, heldWeaponId ?? null, steps);
     if (!plan.ok || plan.instanceId === null || plan.metadata === null) {
       return false;
@@ -3381,6 +3425,10 @@ export class GameSession {
 
   private _broadcastAll(message: unknown): void {
     broadcastAll(message, { players: this.players });
+  }
+
+  private inventoryIdFor(playerId: string): string {
+    return this.inventoryIdByPlayer.get(playerId) ?? accountIdOfSessionPlayerId(playerId);
   }
 
   private _sendTo(ws: WebSocket, message: unknown): void {

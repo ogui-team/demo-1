@@ -395,7 +395,7 @@ export class InMemoryCharacterStore {
    * this the award path could only guess "most recently updated" — wrong whenever the player
    * touched another sheet after joining. Last-played IS the character in the world.
    */
-  private readonly lastPlayedByOwner = new Map<string, string>();
+  private readonly lastPlayedByOwner = new Map<string, string | null>();
 
   findById(characterId: string): CharacterRecord | null {
     return this.byCharacterId.get(assertCharacterIdShape(characterId)) ?? null;
@@ -445,18 +445,23 @@ export class InMemoryCharacterStore {
   }
 
   /**
-   * Delete a character an identity owns. Only UNPLAYED characters can go: a played
-   * character is world history (sessions reference it), and deleting history rewrites
-   * what happened. Returns true when something was actually removed.
+   * Delete any character an identity owns. The character sheet is a player-owned
+   * profile; its removal must also clear the identity's current-character pointer.
+   * Returns true when something was actually removed.
    */
   deleteOwned(ownerUserId: string, characterId: string): boolean {
     if (!CHARACTER_ID_SHAPE.test(characterId)) return false;
     const owned = this.byOwner.get(ownerUserId);
     if (!owned || !owned.has(characterId)) return false;
     const record = this.byCharacterId.get(characterId);
-    if (!record || record.playedAt !== null) return false;
+    if (!record) return false;
     owned.delete(characterId);
     this.byCharacterId.delete(characterId);
+    if (this.lastPlayedByOwner.get(ownerUserId) === characterId) {
+      // Keep an explicit "no current character" marker. Falling back to a different
+      // owned character here would award the deleted character's ongoing session to it.
+      this.lastPlayedByOwner.set(ownerUserId, null);
+    }
     if (owned.size === 0) this.byOwner.delete(ownerUserId);
     return true;
   }
@@ -643,10 +648,11 @@ export class InMemoryCharacterStore {
    * XP lands on the played character rather than on whatever sheet was touched last.
    */
   findSessionCharacter(ownerUserId: string): CharacterRecord | null {
-    const lastPlayed = this.lastPlayedByOwner.get(ownerUserId);
-    if (lastPlayed) {
+    if (this.lastPlayedByOwner.has(ownerUserId)) {
+      const lastPlayed = this.lastPlayedByOwner.get(ownerUserId);
+      if (!lastPlayed) return null;
       const record = this.byCharacterId.get(lastPlayed) ?? null;
-      if (record && record.ownerUserId === ownerUserId) return record;
+      return record?.ownerUserId === ownerUserId ? record : null;
     }
     return this.findByOwner(ownerUserId);
   }

@@ -3,6 +3,7 @@ vi.mock('fs', () => ({
   mkdirSync: vi.fn(),
   writeFileSync: vi.fn(),
   readFileSync: vi.fn(),
+  unlinkSync: vi.fn(),
 }))
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -74,6 +75,7 @@ describe('InventoryManager', () => {
   let mkdirSpy: ReturnType<typeof vi.fn>
   let writeSpy: ReturnType<typeof vi.fn>
   let readSpy: ReturnType<typeof vi.fn>
+  let unlinkSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     manager = new InventoryManager()
@@ -81,12 +83,14 @@ describe('InventoryManager', () => {
     mkdirSpy = fs.mkdirSync as unknown as ReturnType<typeof vi.fn>
     writeSpy = fs.writeFileSync as unknown as ReturnType<typeof vi.fn>
     readSpy = fs.readFileSync as unknown as ReturnType<typeof vi.fn>
+    unlinkSpy = fs.unlinkSync as unknown as ReturnType<typeof vi.fn>
 
     vi.clearAllMocks()
     existsSpy.mockReturnValue(false)
     mkdirSpy.mockImplementation(() => undefined)
     writeSpy.mockImplementation(() => undefined)
     readSpy.mockImplementation(() => '{}')
+    unlinkSpy.mockImplementation(() => undefined)
   })
 
   afterEach(() => {
@@ -102,6 +106,51 @@ describe('InventoryManager', () => {
 
     manager.savePlayer('player-1')
     expect(writeSpy).toHaveBeenCalled()
+  })
+
+  it('transfers an account-scoped legacy inventory to a character without replacing its id', () => {
+    const legacyInventory = {
+      playerId: 'account-1',
+      cols: 10,
+      rows: 6,
+      items: [{ instanceId: 'saved-item', itemId: 'torch', gridX: 0, gridY: 0, quantity: 1, equipped: false }],
+      equipment: {},
+      equippedWeapon: null,
+      equippedArmor: null,
+      toolbarPins: {},
+      version: 7,
+    }
+    existsSpy.mockImplementation((filePath: unknown) =>
+      String(filePath).endsWith('account-1_inventory.json'),
+    )
+    readSpy.mockReturnValue(JSON.stringify(legacyInventory))
+
+    expect(manager.migrateLegacyInventory('account-1', 'character-1')).toBe(true)
+
+    expect(manager.get('account-1')).toBeNull()
+    expect(manager.get('character-1')).toMatchObject({
+      playerId: 'character-1',
+      version: 7,
+      items: [{ instanceId: 'saved-item', itemId: 'torch' }],
+    })
+    expect(writeSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/character-1_inventory\.json$/),
+      expect.stringContaining('"playerId": "character-1"'),
+      'utf-8',
+    )
+    expect(unlinkSpy).toHaveBeenCalledWith(expect.stringMatching(/account-1_inventory\.json$/))
+  })
+
+  it('does not overwrite a character inventory with a legacy account save', () => {
+    existsSpy.mockImplementation((filePath: unknown) =>
+      String(filePath).endsWith('account-1_inventory.json')
+      || String(filePath).endsWith('character-1_inventory.json'),
+    )
+
+    expect(manager.migrateLegacyInventory('account-1', 'character-1')).toBe(false)
+    expect(readSpy).not.toHaveBeenCalled()
+    expect(writeSpy).not.toHaveBeenCalled()
+    expect(unlinkSpy).not.toHaveBeenCalled()
   })
 
   it('rejects unknown items and keeps the inventory intact', () => {

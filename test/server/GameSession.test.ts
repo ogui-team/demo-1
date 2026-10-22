@@ -69,6 +69,8 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 
 import * as broadcastRuntime from '../../server/src/session/broadcastRuntime'
 import { GameSession, sanitizePlayerAppearancePayload } from '../../server/src/core/GameSession'
+import { inventoryManager } from '../../server/src/system/InventoryManager'
+import { FRONTIER_ARCHETYPES } from '../../packages/shared-contracts/src/gameplay/frontier-archetypes'
 
 const createRoom = (): any => ({
   id: 'room-1',
@@ -112,12 +114,50 @@ describe('GameSession', () => {
   })
 
   afterEach(() => {
+    inventoryManager.evict('character_inventory_loadout_test')
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
   it('sanitizes player appearance payload correctly', () => {
     expect(sanitizePlayerAppearancePayload(null)).toBeNull()
+  })
+
+  it('replicates only an owned toolbar item as the held item', () => {
+    const inventory = { items: [{ itemId: 'torch' }] };
+    vi.spyOn(inventoryManager, 'getOrCreate').mockReturnValue(inventory as never);
+    vi.spyOn(inventoryManager, 'get').mockReturnValue(inventory as never);
+    gameSession.addPlayer(mockWs, 'player-1', 'Alice')
+
+    gameSession.handleAction(mockWs, 'HELD_ITEM_SELECT', { itemId: 'torch' })
+    expect(gameSession['entities'].get('player-1')?.activeWeaponId).toBe('torch')
+
+    vi.mocked(inventoryManager.get).mockReturnValue({ items: [] } as never)
+    gameSession.handleAction(mockWs, 'HELD_ITEM_SELECT', { itemId: 'tome_fireball' })
+    expect(gameSession['entities'].get('player-1')?.activeWeaponId).toBe('torch')
+    expect(mockWs.send).toHaveBeenCalledWith(expect.stringContaining('HELD_ITEM_SELECT_REJECTED'))
+
+    gameSession.handleAction(mockWs, 'HELD_ITEM_SELECT', { itemId: '' })
+    expect(gameSession['entities'].get('player-1')?.activeWeaponId).toBe('')
+  })
+
+  it('seeds the selected character inventory rather than the account/session inventory', () => {
+    const archetype = FRONTIER_ARCHETYPES.arcanist
+    gameSession.addPlayer(
+      mockWs,
+      'account_session_test',
+      'Aurelia',
+      null,
+      'tropicalhorror_ravager',
+      'arcanist',
+      archetype.baseAllocation,
+      'character_inventory_loadout_test',
+    )
+
+    const inventory = inventoryManager.get('character_inventory_loadout_test')
+    expect(inventory?.items.map((item) => item.itemId)).toContain('tome_frost_nova')
+    expect(inventory?.items.map((item) => item.itemId)).toContain('torch')
+    expect(inventoryManager.get('account_session_test')).toBeNull()
   })
 
   it('includes FFA bots in client snapshots and refuses bots in other modes', () => {

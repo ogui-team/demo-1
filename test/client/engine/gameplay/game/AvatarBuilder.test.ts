@@ -13,7 +13,8 @@
 // directions.
 
 import { describe, expect, it } from 'vitest'
-import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX } from '../../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
+import * as THREE from 'three'
+import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, setAvatarEquippedItem, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX, type AvatarRig } from '../../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
 
 describe('AvatarBuilder', () => {
   it('normalizes appearance defaults and clamps scale values', () => {
@@ -64,5 +65,23 @@ describe('AvatarBuilder', () => {
   it('disposes avatar group resources without throwing', () => {
     const group = createAvatarGroup({}, { includeHitbox: true })
     expect(() => disposeAvatarGroup(group)).not.toThrow()
+  })
+
+  it('shows a warm, non-shadow-casting light on a remote player holding the torch', () => {
+    const group = createAvatarGroup({}, { includeHitbox: false })
+    const rig = group.userData.avatarRig as AvatarRig
+
+    setAvatarEquippedItem(group, 'torch')
+
+    const anchor = rig.rightArm.userData.equipmentAnchor as THREE.Group
+    const lights: THREE.PointLight[] = []
+    anchor.traverse((object) => {
+      if (object instanceof THREE.PointLight) lights.push(object)
+    })
+    expect(lights).toHaveLength(1)
+    expect(lights[0].color.getHex()).toBe(0xffb45f)
+    expect(lights[0].castShadow).toBe(false)
+    expect(group.userData.equippedItemId).toBe('torch')
+    disposeAvatarGroup(group)
   })
 })

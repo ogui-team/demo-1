@@ -574,6 +574,17 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     symbol: 'PHY',
   },
   {
+    id: 'torch',
+    label: 'Wisp Torch',
+    type: 'misc',
+    gridW: 1,
+    gridH: 2,
+    maxStack: 1,
+    description: 'A warm hand-held flame that lights the surrounding darkness.',
+    color: '#6b3512',
+    symbol: 'TOR',
+  },
+  {
     id: 'drift_bomb_device',
     label: 'Drift Bomb',
     type: 'misc',
@@ -1738,6 +1749,8 @@ export class InventoryGridManager {
   private serverBase: string;
   private systemContext: SystemContext | null = null;
   private offlineMode = false;
+  private pendingInventorySync: (() => void) | null = null;
+  private inventoryRequestTimedOut = false;
   /**
    * The player's gold, in coins. A COUNTER, never a cell â€” see the module
    * header. Every denomination reads and writes this one number.
@@ -1999,8 +2012,12 @@ export class InventoryGridManager {
 
       // If inventory is still null after fetch attempt, server was unreachable
       if (!this.inventory) {
+        if (this.inventoryRequestTimedOut) {
+          console.error('[InventoryGridManager.init] Server inventory request timed out; refusing to replace it with an offline starter inventory.');
+          return;
+        }
         console.log(`[InventoryGridManager.init] Server inventory unavailable, initializing offline mode`);
-        await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'health_small', 'stim_pack', 'ammo_9mm']);
+        await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'torch', 'health_small', 'stim_pack', 'ammo_9mm']);
         return;
       }
 
@@ -2017,10 +2034,11 @@ export class InventoryGridManager {
       });
     } catch (err) {
       console.error(`[InventoryGridManager.init] Unexpected error during initialization:`, err);
+      if (this.inventoryRequestTimedOut) return;
       // Attempt offline fallback on any error
       if (!this.inventory) {
         console.log(`[InventoryGridManager.init] Initializing offline mode due to error`);
-        await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'health_small', 'stim_pack', 'ammo_9mm']);
+        await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'torch', 'health_small', 'stim_pack', 'ammo_9mm']);
       }
     } finally {
       this.initInProgressForPlayer = null;
@@ -2211,6 +2229,7 @@ export class InventoryGridManager {
       // and then succeeds does not keep seeing the stale reason.
       this.lastServerError = null;
       this._notify();
+      this.pendingInventorySync?.();
       return;
     }
 
@@ -3361,6 +3380,29 @@ export class InventoryGridManager {
 
   private async _fetchInventory(): Promise<void> {
     if (!this.playerId) return;
+    this.inventoryRequestTimedOut = false;
+    if (this.socket) {
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      const response = new Promise<void>((resolve) => {
+        this.pendingInventorySync = () => {
+          if (timeout !== null) clearTimeout(timeout);
+          this.pendingInventorySync = null;
+          resolve();
+        };
+        timeout = setTimeout(() => {
+          this.pendingInventorySync = null;
+          this.inventoryRequestTimedOut = true;
+          console.error('[InventoryGridManager] Timed out waiting for the server inventory sync.');
+          resolve();
+        }, 3000);
+      });
+      if (this.socket.sendRequest()) {
+        await response;
+        return;
+      }
+      if (timeout !== null) clearTimeout(timeout);
+      this.pendingInventorySync = null;
+    }
     try {
       const res = await fetch(
         `${this.serverBase}/inventory/${encodeURIComponent(this.playerId)}`,

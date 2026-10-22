@@ -89,6 +89,15 @@ describe('InventorySessionGuard', () => {
     expect(guard.isConnected('p_2')).toBe(true)
   })
 
+  it('routes a socket to its character inventory and guards that inventory over REST', () => {
+    const socket = ws('character-session')
+    guard.bind(socket, 'account-1', 'character-1')
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() }
+
+    expect(guard.inventoryIdForSocket(socket)).toBe('character-1')
+    expect(guard.guardMutation(res, 'character-1')).toBe(true)
+  })
+
   it('ignores an empty player id', () => {
     guard.bind(ws('a'), '')
     expect(guard.size).toBe(0)

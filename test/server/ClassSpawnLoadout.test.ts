@@ -174,6 +174,7 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
       expect(itemIds).toContain('weapon_spiritSwarmStaff');
       expect(itemIds).toContain('weapon_shotgun');
       expect(itemIds).toContain('tome_frost_nova');
+      expect(itemIds.filter((itemId) => itemId === 'torch')).toHaveLength(1);
       expect(itemIds).not.toContain('weapon_pistol');
 
       // The class's own weapon is WORN, not merely present: the toolbar equips
@@ -195,6 +196,20 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
 
       expect(itemIds).toContain('weapon_pistol');
       expect(itemIds).toContain('weapon_knife');
+      expect(itemIds.filter((itemId) => itemId === 'torch')).toHaveLength(1);
+    });
+
+    it('stores new characters separately and does not change another character inventory', () => {
+      const manager = new InventoryManager();
+      const returning = manager.getOrCreate('character-returning', ['spiritSwarmStaff']);
+      returning.items = [];
+
+      const created = manager.getOrCreate('character-new', ['tome_frost_nova']);
+
+      expect(created.items.map((item) => item.itemId)).toContain('tome_frost_nova');
+      expect(created.items.map((item) => item.itemId)).toContain('torch');
+      expect(returning.items).toEqual([]);
+      expect(manager.get('character-returning')?.items).toEqual([]);
     });
 
     it('does not re-seed a returning player\'s own bag', () => {
@@ -212,6 +227,7 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
 
       const rejoined = new InventoryManager().getOrCreate('arcanist-returning', ['spiritSwarmStaff']);
       expect(rejoined.items.some((item) => item.itemId === 'weapon_spiritSwarmStaff')).toBe(false);
+      expect(rejoined.items.some((item) => item.itemId === 'torch')).toBe(false);
     });
   });
 });

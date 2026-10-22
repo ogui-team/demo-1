@@ -106,6 +106,8 @@ export class WeaponPresentationSystem {
     depthWrite: true,
   });
   private readonly viewModelRoot = new THREE.Group();
+  private readonly torchWorldLight = new THREE.PointLight(0xffbd72, 4, 12, 2);
+  private readonly torchLightPosition = new THREE.Vector3();
   /**
    * Silhouette builder + cache.
    *
@@ -1485,6 +1487,7 @@ export class WeaponPresentationSystem {
 
     this.viewModelRoot.visible = false;
     this.viewModelRoot.renderOrder = VIEWMODEL_RENDER_ORDER;
+    this.torchWorldLight.userData.editorTransient = true;
     // Now that the viewmodel lives in the scene it is also a `scene.children`
     // entry, and `snapshotAuthoredSceneRoot()` clones the authored scene into
     // every world buffer. Without this flag the weapon would be saved with the
@@ -1648,8 +1651,27 @@ export class WeaponPresentationSystem {
     this.time += dt;
     if (this.clipTime < this.clipDuration) this.clipTime += dt;
     this.mountToScene();
+    this.updateTorchWorldLight();
     this.updateViewModel(dt);
     this.updateTracers(dt);
+  }
+
+  private updateTorchWorldLight(): void {
+    const camera = this.getCamera();
+    const torchSelected = this.getToolbarSystem()?.getActiveSlot()?.itemId === 'torch';
+    if (!camera || !torchSelected) {
+      this.torchWorldLight.visible = false;
+      this.torchWorldLight.removeFromParent();
+      return;
+    }
+
+    if (this.torchWorldLight.parent !== this.scene) {
+      this.scene.add(this.torchWorldLight);
+    }
+    camera.localToWorld(this.torchLightPosition.set(0.32, -0.02, -0.42));
+    this.scene.worldToLocal(this.torchLightPosition);
+    this.torchWorldLight.position.copy(this.torchLightPosition);
+    this.torchWorldLight.visible = true;
   }
 
   getDiagnostics(): Record<string, string | number | boolean> {
@@ -1688,6 +1710,7 @@ export class WeaponPresentationSystem {
   }
 
   dispose(): void {
+    this.torchWorldLight.removeFromParent();
     this.tracerPool.releaseAll();
     this.tracerGeometry.dispose();
     this.tracerMaterial.dispose();

@@ -89,9 +89,9 @@ const SUN_DAY_COLOR = 0xffe6b0;
  * ground entirely makes the game unplayable — but the floor is a sixth of what it
  * was, and the moonlight (see the sky tandem) is what actually lights the world.
  */
-const NIGHT_AMBIENT = 0.06;
-const NIGHT_HEMISPHERE = 0.05;
-const NIGHT_SUN = 0.06;
+const NIGHT_AMBIENT = 0.18;
+const NIGHT_HEMISPHERE = 0.2;
+const NIGHT_SUN = 0.1;
 const NIGHT_SKY = 0x04060c;
 const NIGHT_FOG = 0x04060c;
 

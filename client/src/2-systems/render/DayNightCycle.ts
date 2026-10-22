@@ -224,10 +224,9 @@ export function sampleDayNight(timeOfDay: number): DayNightSample {
   // (`0x2b3550` against a `0x151b30` horizon), so even under a dark sky the world
   // was filled with a blue-grey that no part of the atmosphere produced.
   const ambientColor = mixHex(skyHorizon, C_AMBIENT_DAY, dayFactor);
-  // Lowered at night (0.34 -> 0.10): a night filled by a third of a blue-grey
-  // reads as an overcast evening, not a night, and it was half of why the night
-  // never went dark.
-  const ambientIntensity = lerp(0.1, 0.95, dayFactor);
+  // Keep enough moonlit fill to read terrain and player silhouettes without a
+  // torch, while keeping night clearly darker than day.
+  const ambientIntensity = lerp(0.24, 0.95, dayFactor);
   const fogColor = skyHorizon;
   const fogDensity = lerp(FOG_DENSITY_NIGHT, FOG_DENSITY_DAY, dayFactor);
 
@@ -342,8 +341,8 @@ export interface CelestialHandover {
   secondaryDirections?: THREE.DirectionalLight[];
 }
 
-/** Fill intensity that keeps unlit faces readable at night. */
-export const NIGHT_HEMISPHERE_INTENSITY = 0.14;
+/** Fill intensity that keeps unlit faces readable at night without flattening silhouettes. */
+export const NIGHT_HEMISPHERE_INTENSITY = 0.28;
 
 /**
  * Elevation (degrees) at or below which the moon takes the world light over.

@@ -13,6 +13,15 @@ describe('ItemCatalog', () => {
     )
   })
 
+  it('defines the Wisp Torch as a non-stackable toolbar item', () => {
+    expect(CATALOG_MAP.get('torch')).toEqual(expect.objectContaining({
+      id: 'torch',
+      label: 'Wisp Torch',
+      type: 'misc',
+      maxStack: 1,
+    }))
+  })
+
   it('contains consumables and ammo entries with stats', () => {
     const healthPotion = CATALOG_MAP.get('health_potion_sm')
     expect(healthPotion).toBeDefined()

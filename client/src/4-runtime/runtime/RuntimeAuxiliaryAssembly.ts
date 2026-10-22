@@ -683,6 +683,9 @@ export class RuntimeAuxiliaryAssembly {
     toolbarSystem.onActiveSlotChange((slot) => {
       const runtimeId = this.worldRuntime.getActiveRuntimePlayerId();
       if (!runtimeId) return;
+      if (this.mpClient.connected) {
+        this.mpClient.sendLobbyAction('HELD_ITEM_SELECT', { itemId: slot.itemId ?? '' });
+      }
       const combatKey = this.resolveToolbarCombatKey(slot.itemId);
       if (!combatKey) return;
       // Prefer the EXACT grid instance. The slot carries one, and with two
@@ -1896,4 +1899,3 @@ export class RuntimeAuxiliaryAssembly {
     return crossY >= 0 ? 'right' : 'left';
   }
 }
-

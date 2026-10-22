@@ -178,6 +178,12 @@ export const ITEM_CATALOG: CatalogItem[] = [
     stats: { damage: 18, range: 18, rateOfFire: 1 },
     color: '#102016', symbol: 'PBG',
   },
+  {
+    id: 'torch', label: 'Wisp Torch', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A warm hand-held flame that lights the surrounding darkness.',
+    color: '#6b3512', symbol: 'TOR',
+  },
 
   // ── Skill Tomes ─────────────────────────────────────────────────────────────
   // Tomes are findable books that grant the right to cast a specific skill.

@@ -132,6 +132,10 @@ function saveToDisk(inv: GridInventory): void {
   }
 }
 
+function saveToDiskOrThrow(inv: GridInventory): void {
+  fs.writeFileSync(inventoryPath(inv.playerId), JSON.stringify(inv, null, 2), 'utf-8');
+}
+
 /**
  * Build the default starter inventory with the CLASS's own kit in it.
  *
@@ -175,6 +179,8 @@ function makeDefaultInventory(playerId: string, classLoadout: readonly string[] 
   const starterItems = classItems.length > 0
     ? classItems
     : ['weapon_pistol', 'weapon_knife', 'ammo_9mm'];
+
+  if (!starterItems.includes('torch')) starterItems.push('torch');
 
   // Start below the fixed potion/stim row so class items cannot overlap them.
   let cursorX = 0;
@@ -431,6 +437,45 @@ export class InventoryManager {
 
     this.cache.set(playerId, loaded);
     return loaded;
+  }
+
+  /**
+   * Transfer the old account-scoped save to its last-played character once.
+   * Never overwrite a character inventory: the legacy account file is shared
+   * history, not authority over a character that already has its own save.
+   */
+  migrateLegacyInventory(ownerUserId: string, characterId: string): boolean {
+    if (ownerUserId === characterId) return false;
+
+    const targetPath = inventoryPath(characterId);
+    if (this.cache.has(characterId) || fs.existsSync(targetPath)) return false;
+
+    const legacyPath = inventoryPath(ownerUserId);
+    const legacyFileExists = fs.existsSync(legacyPath);
+    const legacy = this.cache.get(ownerUserId) ?? loadFromDisk(ownerUserId);
+    if (!legacy) {
+      if (legacyFileExists) {
+        throw new Error(`Legacy inventory exists but could not be read for owner ${ownerUserId}`);
+      }
+      return false;
+    }
+
+    const migrated: GridInventory = { ...legacy, playerId: characterId };
+    saveToDiskOrThrow(migrated);
+
+    if (legacyFileExists) {
+      try {
+        fs.unlinkSync(legacyPath);
+      } catch (error) {
+        console.error('[InventoryManager] Migrated inventory but could not remove the legacy account file:', error);
+      }
+    }
+
+    this.cache.delete(ownerUserId);
+    this.cache.set(characterId, migrated);
+    this.diskWriteCount += 1;
+    this.events.emit('changed', { action: 'migrate', playerId: characterId });
+    return true;
   }
 
   /** Return cached inventory (null if player has not yet connected). */

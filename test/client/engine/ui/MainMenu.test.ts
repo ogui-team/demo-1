@@ -312,6 +312,78 @@ describe('camera ownership follows the screen', () => {
       expect(labels).toMatch(/CAMERA FLYTHROUGH/)
       expect(labels).not.toMatch(/TECH DEMO . CONTROLS/)
     })
+
+    it('separates Aurelia Hub character selection from character creation', () => {
+      window.localStorage.clear()
+      menu.show()
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'aurelia_hub'))
+
+      expect(menu['screen']).toBe('character')
+      expect(menu['items'].map(item => item.id)).toContain('character_create')
+      expect(menu['items'].map(item => item.id)).not.toContain('character_enter_hub')
+
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'character_create'))
+      const sheet = menu['characterSheet']!
+      expect(sheet.isEditing()).toBe(true)
+      expect(sheet.getElement().textContent).toContain('CREATE CHARACTER')
+
+      const nameInput = sheet.getElement().querySelector<HTMLInputElement>('input[type="text"]')
+      expect(nameInput).not.toBeNull()
+      nameInput!.value = 'Test Nomad'
+      nameInput!.dispatchEvent(new Event('input', { bubbles: true }))
+
+      const createButton = [...sheet.getElement().querySelectorAll('button')]
+        .find(button => button.textContent === 'CREATE CHARACTER')
+      expect(createButton).toBeDefined()
+      createButton!.click()
+
+      expect(sheet.isEditing()).toBe(false)
+      const savedProfile = window.localStorage.getItem('aurelia.frontier.characterProfile.v2')
+      expect(sheet.getProfile().name).toBe('Test Nomad')
+      expect(menu['items'].map(item => item.id)).toContain('character_enter_hub')
+      expect(menu['items'].map(item => item.id)).toContain('character_create')
+
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'character_create'))
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'character_editor_back'))
+      expect(window.localStorage.getItem('aurelia.frontier.characterProfile.v2')).toBe(savedProfile)
+      expect(sheet.getProfile().name).toBe('Test Nomad')
+
+      const join = vi.fn()
+      menu.onJoinCharacter(join)
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'character_enter_hub'))
+      expect(join).toHaveBeenCalledTimes(1)
+      expect(join.mock.calls[0]?.[0].name).toBe('Test Nomad')
+    })
+
+    it('lets a server character be selected before entering the hub', () => {
+      window.localStorage.clear()
+      menu.show()
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'aurelia_hub'))
+
+      const sheet = menu['characterSheet']!
+      const profile = sheet.getProfile()
+      sheet.setRoster([{
+        characterId: 'server-character-1',
+        profile,
+        locked: false,
+        level: 1,
+        exp: 0,
+        skillCredits: 0,
+        skills: {},
+      }])
+      expect(menu['items'].map(item => item.id)).not.toContain('character_enter_hub')
+
+      const characterButton = [...sheet.getElement().querySelectorAll('button')]
+        .find(button => button.textContent?.includes(profile.name))
+      expect(characterButton).toBeDefined()
+      characterButton!.click()
+
+      expect(menu['items'].map(item => item.id)).toContain('character_enter_hub')
+      const join = vi.fn()
+      menu.onJoinCharacter(join)
+      menu.clickIndex(menu['items'].findIndex(item => item.id === 'character_enter_hub'))
+      expect(join).toHaveBeenCalledTimes(1)
+    })
   })
 
   /**

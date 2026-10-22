@@ -53,12 +53,12 @@ interface GuardableResponse {
  * connected" would stay true after their last socket closed.
  */
 export class InventorySessionGuard {
-  private readonly bySocket = new Map<WebSocket, string>();
+  private readonly bySocket = new Map<WebSocket, { playerId: string; inventoryId: string }>();
 
-  /** Records that `ws` belongs to `playerId`. Re-binding overwrites. */
-  bind(ws: WebSocket, playerId: string): void {
+  /** Records the account and selected inventory for `ws`. Re-binding overwrites. */
+  bind(ws: WebSocket, playerId: string, inventoryId: string = playerId): void {
     if (playerId.length === 0) return;
-    this.bySocket.set(ws, playerId);
+    this.bySocket.set(ws, { playerId, inventoryId });
   }
 
   /**
@@ -76,10 +76,15 @@ export class InventorySessionGuard {
   /** Does this player currently hold at least one live socket? */
   isConnected(playerId: string): boolean {
     if (playerId.length === 0) return false;
-    for (const id of this.bySocket.values()) {
-      if (id === playerId) return true;
+    for (const binding of this.bySocket.values()) {
+      if (binding.playerId === playerId || binding.inventoryId === playerId) return true;
     }
     return false;
+  }
+
+  /** Inventory key for a socket, or null before its character has been resolved. */
+  inventoryIdForSocket(ws: WebSocket): string | null {
+    return this.bySocket.get(ws)?.inventoryId ?? null;
   }
 
   /**

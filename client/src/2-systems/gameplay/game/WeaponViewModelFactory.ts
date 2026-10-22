@@ -522,6 +522,9 @@ export class WeaponViewModelFactory {
       case 'quetzalBow':
         this.buildBow(build);
         return;
+      case 'torch':
+        this.buildTorch(build);
+        return;
       case PHYSGUN_KEY:
         this.buildPhysgun(build);
         return;
@@ -1292,6 +1295,24 @@ export class WeaponViewModelFactory {
       this.box(root, accent, 0, 0.010, 0.085 - i * 0.055, 0.056, 0.006, 0.010);
     }
     this.glow(build, 0, 0.040, 0.020, 0.030, 0.005, 0.220);
+  }
+
+  private buildTorch(build: WeaponViewModelBuild): void {
+    const { root, muzzleAnchor } = build;
+    const grip = this.materials.grip;
+    const accent = build.accentMaterial;
+
+    this.box(root, grip, 0.32, -0.16, -0.34, 0.055, 0.28, 0.055);
+    this.box(root, this.materials.body, 0.32, 0.005, -0.34, 0.085, 0.045, 0.075);
+    this.part(root, this.unitCone, accent, 0.32, 0.105, -0.34, 0.075, 0.16, 0.075);
+    this.glow(build, 0.32, 0.095, -0.34, 0.08, 0.08, 0.08);
+    muzzleAnchor.position.set(0.32, 0.16, -0.34);
+
+    accent.color.setHex(0xffa43a);
+    accent.emissive.setHex(0xff6b16);
+    accent.emissiveIntensity = 1.8;
+    build.accents.visible = true;
+    root.userData.structuralGlow = true;
   }
 
   /**

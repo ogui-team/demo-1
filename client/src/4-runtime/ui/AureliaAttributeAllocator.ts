@@ -381,6 +381,19 @@ export class AureliaAttributeAllocator {
     this.emit();
   }
 
+  /** Start a new sheet without persisting it over the currently saved character. */
+  resetToDefaults(): void {
+    this.archetypeId = 'ranger';
+    this.allocation = { ...FRONTIER_ARCHETYPES.ranger.baseAllocation };
+    this.hardcore = false;
+    this.name = FRONTIER_ARCHETYPES.ranger.label;
+    this.gender = 'neutral';
+    if (this.hardcoreInput) this.hardcoreInput.checked = false;
+    if (this.nameInput) this.nameInput.value = this.name;
+    this.render();
+    this.emit();
+  }
+
   /** Persists the sheet immediately. Called by the embedding screen on confirm. */
   commit(): ICharacterProfile {
     const profile = this.getProfile();

@@ -41,16 +41,15 @@ describe('DayNightCycle.sampleDayNight', () => {
     expect(s.fogColor).toBe(s.skyHorizon)
   })
 
-  it('goes DARKER at night, on every axis that used to keep it bright', () => {
+  it('keeps night readable while remaining distinctly darker than daytime', () => {
     const night = sampleDayNight(0)
     const day = sampleDayNight(0.5)
     // Fog is DENSER at night: far hills leave the frame instead of hanging in a
     // haze. It used to be 0.011 — thinner than the 0.006 day end, which is
     // backwards for a night that is supposed to close in.
     expect(night.fogDensity).toBeGreaterThan(day.fogDensity)
-    // Ambient is far lower. 0.34 of blue-grey fill reads as an overcast evening.
+    expect(night.ambientIntensity).toBeGreaterThanOrEqual(0.2)
     expect(night.ambientIntensity).toBeLessThan(day.ambientIntensity * 0.3)
-    expect(night.ambientIntensity).toBeLessThan(0.15)
   })
 
   it('derives the night ambient FROM the horizon, not from a third blue', () => {
@@ -342,7 +341,7 @@ describe('DayNightCycle.applyDayNightToScene (celestial handover)', () => {
     expect(hemi.intensity).toBeCloseTo(0.55, 5)
     const night = applyDayNightToScene(scene, sampleDayNight(0))
     expect(night.hemisphere).toBe(hemi)
-    expect(hemi.intensity).toBeLessThan(0.2)
+    expect(hemi.intensity).toBeGreaterThanOrEqual(0.28)
     // And it takes the sky colour, not a lamp colour of its own.
     expect(hemi.color.getHex()).toBe(sampleDayNight(0).skyTop)
   })

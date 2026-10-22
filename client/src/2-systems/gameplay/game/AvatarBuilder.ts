@@ -62,13 +62,14 @@ export interface AvatarRig {
  * invented a new id, and the failure would be a remote player silently holding
  * nothing. Unknown ids fall through to `generic`, which always draws.
  */
-export type EquipmentClass = 'blade' | 'ranged' | 'tome' | 'consumable' | 'generic';
+export type EquipmentClass = 'blade' | 'ranged' | 'tome' | 'consumable' | 'torch' | 'generic';
 
 const EQUIPMENT_CLASS_MARKERS: ReadonlyArray<readonly [EquipmentClass, readonly string[]]> = [
   ['blade', ['sword', 'blade', 'longsword', 'shortsword', 'saber', 'katana', 'dagger']],
   ['ranged', ['rifle', 'pistol', 'shotgun', 'smg', 'bow', 'crossbow', 'launcher', 'sniper', 'gun']],
   ['tome', ['tome', 'spellbook', 'book', 'scroll', 'arcane', 'necromancy', 'fire', 'ice', 'poison', 'holy', 'storm']],
   ['consumable', ['potion', 'flask', 'food', 'ration', 'medkit', 'heal', 'ammo']],
+  ['torch', ['torch']],
 ];
 
 /** Stable classification of an equipment id. Never throws; always returns a class. */
@@ -98,11 +99,14 @@ const EQUIPMENT_PROFILES: Record<EquipmentClass, EquipmentGeometryProfile> = {
   ranged:   { body: [0.09, 0.16, 0.62], offset: [0, 0.02, 0.22], tilt: [0, 0, 0],              color: 0x3b3f47 },
   tome:     { body: [0.26, 0.34, 0.09], offset: [0, 0.02, 0.14],  tilt: [0.35, 0, 0],          color: 0x6b4f9e },
   consumable:{ body: [0.12, 0.2, 0.12],  offset: [0, 0.04, 0.1],   tilt: [0, 0, 0],              color: 0x4f9e6b },
+  torch:    { body: [0.06, 0.42, 0.06], offset: [0, 0.08, 0.12],  tilt: [0, 0, 0],              color: 0x70421f },
   generic:  { body: [0.1, 0.34, 0.1],   offset: [0, 0.04, 0.12],  tilt: [0, 0, 0],              color: 0x8a8f99 },
 };
 
 const equipmentMaterialCache = new Map<EquipmentClass, THREE.MeshLambertMaterial>();
 const equipmentGeometryCache = new Map<EquipmentClass, THREE.BufferGeometry>();
+const torchFlameGeometry = new THREE.ConeGeometry(0.07, 0.16, 6);
+const torchFlameMaterial = new THREE.MeshBasicMaterial({ color: 0xff9b32 });
 
 function getEquipmentMaterial(equipmentClass: EquipmentClass): THREE.MeshLambertMaterial {
   const cached = equipmentMaterialCache.get(equipmentClass);
@@ -210,6 +214,27 @@ function resolveRemoteWeaponKey(itemId: string): string | null {
 function createEquipmentAnchor(equipmentClass: EquipmentClass, itemId: string): THREE.Group {
   const profile = EQUIPMENT_PROFILES[equipmentClass];
   const anchor = new THREE.Group();
+
+  if (itemId === 'torch') {
+    const stick = new THREE.Mesh(getEquipmentGeometry('torch'), getEquipmentMaterial('torch'));
+    stick.position.set(0, 0.08, 0.12);
+    stick.userData.isEquipmentMesh = true;
+    stick.userData.sharedEquipment = true;
+    anchor.add(stick);
+
+    const flame = new THREE.Mesh(torchFlameGeometry, torchFlameMaterial);
+    flame.position.set(0, 0.34, 0.12);
+    flame.userData.isEquipmentMesh = true;
+    flame.userData.sharedEquipment = true;
+    anchor.add(flame);
+
+    const light = new THREE.PointLight(0xffb45f, 3, 9, 2);
+    light.position.set(0, 0.34, 0.12);
+    light.castShadow = false;
+    anchor.add(light);
+    anchor.userData.equipmentAnchor = true;
+    return anchor;
+  }
 
   const weaponKey = resolveRemoteWeaponKey(itemId);
   if (weaponKey) {

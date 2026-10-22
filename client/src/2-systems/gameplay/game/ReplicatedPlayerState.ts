@@ -200,9 +200,13 @@ export class ReplicatedPlayerState {
   }
 
   private _activeWeaponId = '';
+  private _activeWeaponIdReceived = false;
   @Replicated()
   get activeWeaponId(): string { return this._activeWeaponId; }
-  set activeWeaponId(value: string) { this._activeWeaponId = coerceString(value, this._activeWeaponId); }
+  set activeWeaponId(value: string) {
+    this._activeWeaponId = coerceString(value, this._activeWeaponId);
+    this._activeWeaponIdReceived = true;
+  }
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
@@ -217,7 +221,7 @@ export class ReplicatedPlayerState {
    * server never said they had.
    */
   getVisibleItemId(): string {
-    if (this._activeWeaponId) return this._activeWeaponId;
+    if (this._activeWeaponIdReceived) return this._activeWeaponId;
     return this._equipment.length > 0 ? this._equipment[0] : '';
   }
 

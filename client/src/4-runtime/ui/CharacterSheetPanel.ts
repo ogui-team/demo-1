@@ -15,8 +15,8 @@
  * already owns name, class, gender, the fifteen points, hardcore, the derived-stat preview,
  * persistence and validation. A second sheet would mean two writers of one storage key and
  * two cancel paths, which is exactly the duplication `AureliaAttributeAllocator`'s own
- * header warns against. This class is a mount point and two buttons, and deliberately
- * nothing else.
+ * header warns against. This class provides a separate selection list and create/edit form,
+ * while reusing the shared allocator and its persistence rules.
  *
  * WHY THE BACKDROP IS THE CHARACTER, NOT THE MONOLITH
  * ---------------------------------------------------
@@ -39,17 +39,18 @@ import type { MenuIdentitySystem } from './MenuIdentitySystem';
 const STYLE = {
   root: 'display:flex;flex-direction:column;gap:12px;height:100%;',
   intro: 'font-size:12px;line-height:1.6;color:#9c8f74;',
-  roster: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;',
+  roster: 'display:flex;flex-direction:column;gap:8px;align-items:stretch;',
   rosterChip: [
-    'padding:6px 10px', 'background:transparent', 'color:#c9b98f',
+    'padding:10px 12px', 'background:rgba(255,255,255,0.03)', 'color:#c9b98f',
     'border:1px solid #4a3a20', 'border-radius:4px', 'cursor:pointer',
-    'font-family:Georgia,serif', 'font-size:11px', 'letter-spacing:1px',
+    'font-family:Georgia,serif', 'font-size:13px', 'letter-spacing:0.5px', 'text-align:left',
   ].join(';'),
   rosterChipActive: [
-    'padding:6px 10px', 'background:#7a5a25', 'color:#fff3d0',
+    'padding:10px 12px', 'background:#7a5a25', 'color:#fff3d0',
     'border:1px solid #f2d06b', 'border-radius:4px', 'cursor:pointer',
-    'font-family:Georgia,serif', 'font-size:11px', 'letter-spacing:1px',
+    'font-family:Georgia,serif', 'font-size:13px', 'letter-spacing:0.5px', 'text-align:left',
   ].join(';'),
+  selectionStatus: 'font-size:12px;line-height:1.5;color:#9c8f74;',
   rosterDelete: [
     'padding:2px 6px', 'background:transparent', 'color:#8a5a4a',
     'border:1px solid #4a2a20', 'border-radius:4px', 'cursor:pointer',
@@ -84,6 +85,10 @@ export interface CharacterSheetPanelOptions {
    * affect anything: the socket payload would carry the previous character.
    */
   readonly onCommit: (profile: ICharacterProfile) => void;
+  /** Called after an explicit create/save action, not when joining with the current sheet. */
+  readonly onSave: () => void;
+  /** Keeps the menu's ENTER / EDIT actions in sync with an explicit roster selection. */
+  readonly onSelectionChange: () => void;
   /**
    * A fresh name. Supplied by the caller so the RNG stays the engine's — this panel has
    * no business reaching for a random source of its own.
@@ -105,32 +110,43 @@ export interface CharacterSheetPanelOptions {
 export class CharacterSheetPanel {
   private readonly root: HTMLDivElement;
   private readonly rosterHost: HTMLDivElement;
+  private readonly selectionStatus: HTMLDivElement;
   private readonly sheetHost: HTMLDivElement;
   private readonly previewHost: HTMLDivElement;
   private readonly summaryName: HTMLDivElement;
   private readonly summaryClass: HTMLDivElement;
+  private readonly intro: HTMLDivElement;
+  private readonly summary: HTMLDivElement;
+  private readonly actions: HTMLDivElement;
+  private readonly confirm: HTMLButtonElement;
   private readonly allocator: AureliaAttributeAllocator;
   private readonly menuIdentity: MenuIdentitySystem | null;
   /** The server roster, most recently updated first. Empty when offline or never fetched. */
   private roster: ServerCharacterEntry[] = [];
+  private mode: 'selection' | 'editor' = 'selection';
+  private editorSnapshot: {
+    profile: ICharacterProfile | null;
+    selectedId: string | null;
+    locked: boolean;
+  } | null = null;
 
   constructor(private readonly options: CharacterSheetPanelOptions) {
     this.menuIdentity = options.menuIdentity ?? null;
     this.root = document.createElement('div');
     this.root.style.cssText = STYLE.root;
 
-    const intro = document.createElement('div');
-    intro.style.cssText = STYLE.intro;
-    intro.textContent =
-      'The character you bring to a hosted frontier. Saved to this browser, and sent with you '
-      + 'when you host or join.';
-    this.root.appendChild(intro);
+    this.intro = document.createElement('div');
+    this.intro.style.cssText = STYLE.intro;
+    this.root.appendChild(this.intro);
 
-    // The roster: every server-held character as a chip, plus "+ NEW". Hidden until the
-    // first fetch lands — a bar with one disabled chip is worse than no bar.
+    // Character selection is a separate state from the editor. The player chooses a sheet
+    // here, then uses the clearly-labelled menu action to enter the hub.
     this.rosterHost = document.createElement('div');
-    this.rosterHost.style.cssText = `${STYLE.roster};display:none;`;
+    this.rosterHost.style.cssText = STYLE.roster;
     this.root.appendChild(this.rosterHost);
+    this.selectionStatus = document.createElement('div');
+    this.selectionStatus.style.cssText = STYLE.selectionStatus;
+    this.root.appendChild(this.selectionStatus);
 
     // The live 3D avatar preview. The identity system owns the canvas (and its WebGL
     // renderer), so it is borrowed rather than rebuilt — one renderer, one preview.
@@ -149,34 +165,33 @@ export class CharacterSheetPanel {
     this.sheetHost.style.cssText = STYLE.sheet;
     this.root.appendChild(this.sheetHost);
 
-    const summary = document.createElement('div');
-    summary.style.cssText = STYLE.summary;
+    this.summary = document.createElement('div');
+    this.summary.style.cssText = STYLE.summary;
     this.summaryName = document.createElement('div');
     this.summaryName.style.cssText = STYLE.summaryLine;
     this.summaryClass = document.createElement('div');
     this.summaryClass.style.cssText = STYLE.summaryLine;
-    summary.appendChild(this.summaryName);
-    summary.appendChild(this.summaryClass);
-    this.root.appendChild(summary);
+    this.summary.appendChild(this.summaryName);
+    this.summary.appendChild(this.summaryClass);
+    this.root.appendChild(this.summary);
 
-    const actions = document.createElement('div');
-    actions.style.cssText = STYLE.actions;
+    this.actions = document.createElement('div');
+    this.actions.style.cssText = STYLE.actions;
 
     const reroll = document.createElement('button');
     reroll.type = 'button';
     reroll.textContent = 'RANDOMISE NAME';
     reroll.style.cssText = STYLE.ghost;
     reroll.addEventListener('click', () => this.rerollName());
-    actions.appendChild(reroll);
+    this.actions.appendChild(reroll);
 
-    const confirm = document.createElement('button');
-    confirm.type = 'button';
-    confirm.textContent = 'SAVE CHARACTER';
-    confirm.style.cssText = STYLE.confirm;
-    confirm.addEventListener('click', () => this.commit());
-    actions.appendChild(confirm);
+    this.confirm = document.createElement('button');
+    this.confirm.type = 'button';
+    this.confirm.style.cssText = STYLE.confirm;
+    this.confirm.addEventListener('click', () => this.saveCharacter());
+    this.actions.appendChild(this.confirm);
 
-    this.root.appendChild(actions);
+    this.root.appendChild(this.actions);
 
     // Constructed LAST, and only now that the host element exists. The allocator mounts
     // itself into `getElement()` during its constructor, so building it earlier would
@@ -187,6 +202,7 @@ export class CharacterSheetPanel {
     const element = this.allocator.getElement();
     if (element !== null) this.sheetHost.appendChild(element);
     this.refreshSummary(this.allocator.getProfile());
+    this.showSelection();
   }
 
   getElement(): HTMLElement {
@@ -251,6 +267,7 @@ export class CharacterSheetPanel {
     this.allocator.setLocked(entry.locked);
     this.refreshSummary(this.allocator.getProfile());
     this.renderRoster();
+    this.options.onSelectionChange();
   }
 
   /**
@@ -258,32 +275,85 @@ export class CharacterSheetPanel {
    * allocator to its default. The default is NOT saved — an unsaved "+ NEW" that the
    * player abandons must not overwrite their browser copy with a ranger.
    */
-  startNewCharacter(): void {
-    saveSelectedCharacterId(null);
-    this.allocator.setLocked(false);
+  beginEditor(creating: boolean): void {
+    this.editorSnapshot = {
+      profile: loadFrontierCharacterProfile(),
+      selectedId: loadSelectedCharacterId(),
+      locked: this.allocator.isLocked(),
+    };
+    if (creating) {
+      saveSelectedCharacterId(null);
+      this.allocator.setLocked(false);
+      this.allocator.resetToDefaults();
+    }
     this.refreshSummary(this.allocator.getProfile());
     this.renderRoster();
+    this.showEditor(creating);
+  }
+
+  cancelEditor(): void {
+    const snapshot = this.editorSnapshot;
+    if (!snapshot) return;
+    if (snapshot.profile) {
+      this.allocator.setProfile(snapshot.profile);
+    } else {
+      this.allocator.resetToDefaults();
+    }
+    saveSelectedCharacterId(snapshot.selectedId);
+    this.allocator.setLocked(snapshot.locked);
+    this.editorSnapshot = null;
+    this.refreshSummary(this.allocator.getProfile());
+    this.renderRoster();
+  }
+
+  showSelection(): void {
+    this.mode = 'selection';
+    this.intro.textContent = 'Choose a character to continue, or create a new one.';
+    this.rosterHost.style.display = '';
+    this.selectionStatus.style.display = '';
+    this.sheetHost.style.display = 'none';
+    this.summary.style.display = 'none';
+    this.actions.style.display = 'none';
+    this.renderRoster();
+  }
+
+  showEditor(creating: boolean): void {
+    this.mode = 'editor';
+    this.intro.textContent = creating
+      ? 'Create your character. This saves it on this device and returns you to character selection.'
+      : 'Edit your selected character. Save changes to return to character selection.';
+    this.rosterHost.style.display = 'none';
+    this.selectionStatus.style.display = 'none';
+    this.sheetHost.style.display = '';
+    this.summary.style.display = '';
+    this.actions.style.display = '';
+    this.confirm.textContent = creating ? 'CREATE CHARACTER' : 'SAVE CHANGES';
+  }
+
+  isEditing(): boolean {
+    return this.mode === 'editor';
+  }
+
+  isLocked(): boolean {
+    return this.allocator.isLocked();
   }
 
   private renderRoster(): void {
     const host = this.rosterHost;
     host.innerHTML = '';
-    if (this.roster.length === 0) {
-      host.style.display = 'none';
-      return;
-    }
-    host.style.display = '';
     const selectedId = loadSelectedCharacterId();
+    let hasSelectedServerEntry = false;
     for (const entry of this.roster) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
       const classLabel = FRONTIER_ARCHETYPES[entry.profile.archetypeId]?.label ?? entry.profile.archetypeId;
-      chip.textContent = `${entry.profile.name} · ${classLabel}${entry.locked ? ' 🔒' : ''}`;
-      chip.title = entry.locked ? 'Played — read-only' : 'Select this character';
-      chip.style.cssText = entry.characterId === selectedId ? STYLE.rosterChipActive : STYLE.rosterChip;
+      const chip = this.createRosterButton(
+        `${entry.profile.name} · ${classLabel}${entry.locked ? '  ·  PLAYED' : ''}`,
+        entry.characterId === selectedId,
+        entry.locked ? 'Played characters are read-only.' : 'Select this character.',
+      );
+      if (entry.characterId === selectedId) hasSelectedServerEntry = true;
       chip.addEventListener('click', () => this.selectRosterEntry(entry.characterId));
       host.appendChild(chip);
-      if (!entry.locked && this.options.deleteServerCharacter) {
+      if (this.options.deleteServerCharacter) {
         const del = document.createElement('button');
         del.type = 'button';
         del.textContent = '×';
@@ -296,21 +366,44 @@ export class CharacterSheetPanel {
         host.appendChild(del);
       }
     }
-    const fresh = document.createElement('button');
-    fresh.type = 'button';
-    fresh.textContent = '+ NEW';
-    fresh.title = 'Start a fresh character';
-    fresh.style.cssText = selectedId === null ? STYLE.rosterChipActive : STYLE.rosterChip;
-    fresh.addEventListener('click', () => this.startNewCharacter());
-    host.appendChild(fresh);
+
+    const localProfile = loadFrontierCharacterProfile();
+    if (localProfile && !hasSelectedServerEntry) {
+      const classLabel = FRONTIER_ARCHETYPES[localProfile.archetypeId]?.label ?? localProfile.archetypeId;
+      const local = this.createRosterButton(
+        `${localProfile.name} · ${classLabel}  ·  THIS DEVICE`,
+        selectedId === null,
+        'Use the character saved in this browser.',
+      );
+      host.appendChild(local);
+    }
+
+    const hasCharacter = this.hasLocalSave() || this.roster.some((entry) => entry.characterId === selectedId);
+    this.selectionStatus.textContent = hasCharacter
+      ? 'Selected character is ready. Choose the highlighted menu action to continue.'
+      : 'No character yet. Choose CREATE CHARACTER to make one before entering the hub.';
+  }
+
+  private createRosterButton(label: string, selected: boolean, title: string): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.title = title;
+    button.style.cssText = selected ? STYLE.rosterChipActive : STYLE.rosterChip;
+    return button;
   }
 
   private async deleteRosterEntry(characterId: string): Promise<void> {
     const deleter = this.options.deleteServerCharacter;
     if (!deleter) return;
     try {
-      if (!(await deleter(characterId))) return;
-    } catch {
+      if (!(await deleter(characterId))) {
+        this.selectionStatus.textContent = 'Character could not be deleted. It may have already been removed; refresh the character list and try again.';
+        return;
+      }
+    } catch (error) {
+      console.error('[CharacterSheetPanel] Failed to delete character.', error);
+      this.selectionStatus.textContent = 'Character could not be deleted because the server request failed.';
       return;
     }
     this.roster = this.roster.filter((entry) => entry.characterId !== characterId);
@@ -355,9 +448,15 @@ export class CharacterSheetPanel {
    */
   commit(): ICharacterProfile {
     const profile = this.allocator.commit();
+    this.editorSnapshot = null;
     this.refreshSummary(profile);
     this.options.onCommit(profile);
     return profile;
+  }
+
+  private saveCharacter(): void {
+    this.commit();
+    this.options.onSave();
   }
 
   private rerollName(): void {

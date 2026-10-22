@@ -289,6 +289,7 @@ joinRoom(
     frontierArchetypeId?: FrontierArchetypeId | string | null,
     allocation?: unknown,
     accountId?: string,
+    characterId?: string | null,
   ): boolean {
     const room = this.rooms.get(roomId);
     if (!room || room.status === 'in_game' || room.players.size + room.botCount >= room.maxPlayers) return false;
@@ -307,6 +308,7 @@ joinRoom(
       archetypeId: resolvedArchetypeId,
       frontierArchetypeId,
       allocation,
+      characterId: characterId ?? null,
     });
     if (isHost) room.hostId = playerId;
 

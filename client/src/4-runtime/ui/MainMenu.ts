@@ -126,7 +126,7 @@ export type MenuScreen =
   | 'options'
   | 'presets'
   | 'login'
-  /** The character sheet. Reached from `login`'s CONTINUE, not from the root menu. */
+  /** Dedicated character selection and its separate create/edit form. */
   | 'character'
   | 'settings';
 
@@ -221,7 +221,6 @@ export class MainMenu {
   private _onStartLevel: ((levelId: string) => void) | null = null;
   private _onOpenEditor: (() => void) | null = null;
   private _onOpenMultiplayer: (() => void) | null = null;
-  private _onOpenAureliaHub: (() => void) | null = null;
   private _onHostCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onJoinCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onLaunchMode: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
@@ -273,7 +272,7 @@ export class MainMenu {
   private authPanel: AuthHudPanel | null = null;
 
   /**
-   * The character sheet, built on first visit and cached.
+   * The character selector/editor, built on first visit and cached.
    *
    * Cached for the same reason as `settingsPanel` and `authPanel`, and the
    * reason is a correctness one rather than a tidiness one:
@@ -282,6 +281,7 @@ export class MainMenu {
    * field the player has been typing into.
    */
   private characterSheet: CharacterSheetPanel | null = null;
+  private characterSelectionFlow = false;
   /**
    * The menu's identity system, injected by the bootstrap. Supplies the live 3D avatar
    * preview canvas for the character screen. Null until `setMenuIdentitySystem` runs —
@@ -356,7 +356,6 @@ export class MainMenu {
   onStartLevel(cb: (levelId: string) => void): void { this._onStartLevel = cb; }
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
-  onOpenAureliaHub(cb: () => void): void { this._onOpenAureliaHub = cb; }
   onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
   onJoinCharacter(cb: (profile: ICharacterProfile) => void): void { this._onJoinCharacter = cb; }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
@@ -481,6 +480,7 @@ export class MainMenu {
   hide(options?: { preserveInputContext?: boolean }): void {
     const wasVisible = this._visible;
     this._visible = false;
+    if (this.screen === 'character') this.leaveCharacterScreen();
     this.renderer.hide();
     this.setCustomizeActive(false);
     getModeManager()?.setMenuPreviewActive(false);
@@ -537,8 +537,8 @@ export class MainMenu {
       {
         id: 'aurelia_hub',
         label: 'AURELIA HUB',
-        description: 'Join the persistent shared frontier world directly — no lobby, no hosting.',
-        action: () => this._onOpenAureliaHub?.(),
+        description: 'Create or choose your character before joining the persistent shared frontier.',
+        action: () => this.openHubCharacterScreen(),
       },
       {
         id: 'play',
@@ -1028,7 +1028,7 @@ export class MainMenu {
       ...(modeId === 'aurelia_frontier' ? [{
         id: 'launch_open_editor',
         label: 'OPEN IN EDITOR',
-        description: 'Generate Aurelia Frontier, capture it into the editor buffer, and open editor tools.',
+        description: 'Generate the frontier, capture it into the editor buffer, and open editor tools.',
         action: () => {
           this.hide({ preserveInputContext: true });
           this._onOpenModeInEditor?.(modeId, this.pendingLaunchOptions);
@@ -1132,28 +1132,18 @@ export class MainMenu {
    * carries a name field the player has typed.
    */
   private openCharacterScreen(): void {
+    this.characterSelectionFlow = false;
     this.screen = 'character';
-    this.characterSheet ??= new CharacterSheetPanel({
-      onCommit: (profile) => this.applyCharacterProfile(profile),
-      suggestName: () => this.suggestCharacterName(),
-      menuIdentity: this.menuIdentitySystem,
-      deleteServerCharacter: this.deleteServerCharacter ?? undefined,
-    });
-    // Re-borrow the preview canvas on every visit: leaving the screen returns it to the
-    // identity panel, so a cached sheet without this call would show an empty host.
-    this.characterSheet.mountPreview();
-
-    // The server is the record, the browser copy is the cache. When the server holds a
-    // sheet for this identity it wins — this is how a character created on another browser
-    // (or before a cache clear) shows up here instead of a blank form.
+    const sheet = this.getCharacterSheet();
+    sheet.mountPreview();
+    sheet.showEditor(false);
     void this.refreshSheetFromServer();
-
-    const profile = this.characterSheet.getProfile();
+    const profile = sheet.getProfile();
     this.items = [
       {
         id: 'character_header',
         label: `${profile.name} — ${FRONTIER_ARCHETYPES[profile.archetypeId].label}`,
-        description: 'Name, class and build. Saved with SAVE CHARACTER, and sent with you when you host.',
+        description: 'Name, class and build. Save changes before you host or join.',
         header: true,
         action: () => {},
       },
@@ -1188,6 +1178,113 @@ export class MainMenu {
     this.renderCurrent();
   }
 
+  private openHubCharacterScreen(): void {
+    this.characterSelectionFlow = true;
+    this.screen = 'character';
+    const sheet = this.getCharacterSheet();
+    sheet.mountPreview();
+    sheet.showSelection();
+    void this.refreshSheetFromServer();
+    this.renderCharacterSelectionActions();
+  }
+
+  private getCharacterSheet(): CharacterSheetPanel {
+    this.characterSheet ??= new CharacterSheetPanel({
+      onCommit: (profile) => this.applyCharacterProfile(profile),
+      onSave: () => {
+        if (this.characterSelectionFlow) this.returnToCharacterSelection();
+      },
+      onSelectionChange: () => this.renderCharacterSelectionActions(),
+      suggestName: () => this.suggestCharacterName(),
+      menuIdentity: this.menuIdentitySystem,
+      deleteServerCharacter: this.deleteServerCharacter ?? undefined,
+    });
+    return this.characterSheet;
+  }
+
+  private renderCharacterSelectionActions(): void {
+    const sheet = this.characterSheet;
+    if (!this.characterSelectionFlow || this.screen !== 'character' || !sheet || sheet.isEditing()) return;
+    const profile = sheet.getProfile();
+    const archetype = FRONTIER_ARCHETYPES[profile.archetypeId]?.label ?? profile.archetypeId;
+    this.items = [
+      {
+        id: 'character_select_header',
+        label: 'CHARACTER SELECTION',
+        description: sheet.hasLocalSave()
+          ? `Selected: ${profile.name} · ${archetype}. Choose the highlighted action to play.`
+          : 'No character selected yet. Create one before entering the hub.',
+        header: true,
+        action: () => {},
+      },
+    ];
+    if (sheet.hasLocalSave()) {
+      this.items.push({
+        id: 'character_enter_hub',
+        label: 'ENTER AURELIA HUB',
+        description: 'Join the persistent shared world with the selected character.',
+        action: () => this.joinCharacterFrontier(),
+      });
+      if (!sheet.isLocked()) {
+        this.items.push({
+          id: 'character_edit',
+          label: 'EDIT SELECTED CHARACTER',
+          description: 'Change this character’s name, class, appearance, and attributes.',
+          action: () => this.openCharacterEditor(false),
+        });
+      }
+    }
+    this.items.push(
+      {
+        id: 'character_create',
+        label: 'CREATE NEW CHARACTER',
+        description: 'Open the character creator and make a new character.',
+        action: () => this.openCharacterEditor(true),
+      },
+      {
+        id: 'character_back',
+        label: '← BACK TO MAIN MENU',
+        action: () => {
+          this.leaveCharacterScreen();
+          this.goRoot();
+        },
+      },
+    );
+    this.selectedIndex = 1;
+    this.renderCurrent();
+  }
+
+  private openCharacterEditor(creating: boolean): void {
+    const sheet = this.characterSheet;
+    if (!sheet) return;
+    sheet.beginEditor(creating);
+    this.items = [
+      {
+        id: 'character_editor_header',
+        label: creating ? 'CREATE CHARACTER' : 'EDIT CHARACTER',
+        description: creating
+          ? 'Complete the form, then choose CREATE CHARACTER below the form to save and return.'
+          : 'Save your changes below to return to character selection.',
+        header: true,
+        action: () => {},
+      },
+      {
+        id: 'character_editor_back',
+        label: '← BACK TO CHARACTER SELECTION',
+        description: 'Return without saving these edits.',
+        action: () => this.returnToCharacterSelection(),
+      },
+    ];
+    this.selectedIndex = 1;
+    this.renderCurrent();
+  }
+
+  private returnToCharacterSelection(): void {
+    this.characterSheet?.cancelEditor();
+    this.characterSheet?.showSelection();
+    this.renderCharacterSelectionActions();
+  }
+
   /**
    * Pull the server-held sheets into the character screen's roster, when there are any AND
    * the browser holds nothing.
@@ -1218,6 +1315,7 @@ export class MainMenu {
         const entries = await this.fetchServerCharacters();
         if (this.characterSheet === sheet && this.screen === 'character') {
           sheet.setRoster(entries);
+          this.renderCharacterSelectionActions();
         }
       } catch {
         // Offline. The roster stays local-only.
@@ -1229,8 +1327,10 @@ export class MainMenu {
       if (this.characterSheet === sheet && this.screen === 'character') {
         sheet.setRoster(entries);
         const first = entries[0];
-        if (first) {
+        if (first && !sheet.isEditing() && !sheet.hasLocalSave()) {
           sheet.selectRosterEntry(first.characterId);
+        } else {
+          this.renderCharacterSelectionActions();
         }
       }
     } catch {
@@ -1303,6 +1403,7 @@ export class MainMenu {
    * would permanently lose its preview after one visit here.
    */
   private leaveCharacterScreen(): void {
+    this.characterSheet?.cancelEditor();
     this.characterSheet?.restorePreview();
   }
 
@@ -1378,6 +1479,7 @@ export class MainMenu {
   }
 
   private goRoot(): void {
+    if (this.screen === 'character') this.leaveCharacterScreen();
     this.buildRootMenu();
     this.renderCurrent();
   }
@@ -1738,4 +1840,3 @@ export class MainMenu {
     this.renderer.destroy();
   }
 }
-

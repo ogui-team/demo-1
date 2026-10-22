@@ -809,18 +809,6 @@ export class UICompositionCoordinator {
     menu.onOpenMultiplayer(() => {
       this.openMultiplayer();
     });
-    menu.onOpenAureliaHub(() => {
-      const { wsUrl, httpUrl } = this.config.serverBrowser;
-      void (async () => {
-        await this.ensureServerBrowser();
-        this.config.serverBrowser.onPlayOnline({
-          playerName: 'Guest',
-          wsUrl,
-          httpUrl,
-          backendFingerprint: `${httpUrl}|${wsUrl}`,
-        });
-      })();
-    });
     // The character screen's HOST action. Deliberately NOT routed through
     // `showServerBrowser()`: the browser is a room list, and a player who has just made a
     // character wants a frontier, not a list of frontiers somebody else chose. This calls
