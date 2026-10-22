@@ -18,6 +18,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   type AtmosphericSkyRuntimeOptions,
   readAtmosphericSkyOptions,
@@ -29,7 +31,7 @@ import {
   sampleNightHorizonColors,
 } from '@engine/2-systems/render/DayNightCycle';
 
-/** The night the sky's default timeOfDay (0.75 = dusk/night) lands in. */
+/** Dusk sample used to exercise the day/night transition. */
 const SKY_DEFAULT_TIME = 0.75;
 
 describe('readAtmosphericSkyOptions', () => {
@@ -48,11 +50,28 @@ describe('readAtmosphericSkyOptions', () => {
     });
   });
 
-  it('defaults to the clear_night preset and leaves time to the caller', () => {
+  it('defaults to the clear_night preset at midnight unless time is explicitly supplied', () => {
     const options = readAtmosphericSkyOptions('?sky=1');
     expect(options.weather).toBe('clear_night');
-    expect(options.timeOfDay).toBeUndefined();
+    expect(options.timeOfDay).toBe(0);
     expect(options.moonPhase).toBeUndefined();
+  });
+
+  it('passes one resolved time-of-day to both halves of the sky tandem', () => {
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'client/src/4-runtime/runtime/coordinators/AtmosphericSkyRuntime.ts'),
+      'utf8',
+    );
+    const start = source.indexOf('export function startAtmosphericSky(');
+    const end = source.indexOf('\n/**\n * The WORLD half of the sky tandem.', start);
+    const runtime = source.slice(start, end);
+
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(runtime.length).toBeGreaterThan(0);
+    expect(runtime).toMatch(/const timeOfDay = options\.timeOfDay \?\? 0;/);
+    expect(runtime).toMatch(/coordinator\.setTimeOfDay\(timeOfDay\)/);
+    expect(runtime).toMatch(/startWorldAtmosphere\(\{\s*timeOfDay,/);
   });
 });
 

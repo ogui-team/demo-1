@@ -72,7 +72,8 @@ export function startAtmosphericSky(
   if (onCoordinator) onCoordinator(coordinator);
 
   if (options.weather) coordinator.setWeather(options.weather);
-  coordinator.setTimeOfDay(options.timeOfDay ?? 0.5); // default: midday
+  const timeOfDay = options.timeOfDay ?? 0;
+  coordinator.setTimeOfDay(timeOfDay);
   if (options.moonPhase !== undefined) coordinator.setMoonPhase(options.moonPhase);
 
   // Register the per-frame update + anchor via the real game loop.
@@ -85,7 +86,7 @@ export function startAtmosphericSky(
   // on a lit scene, which is exactly the failure mode the dome was added to fix.
   // `startWorldAtmosphere` returns a restore-able teardown of its own.
   const stopWorldAtmosphere = startWorldAtmosphere({
-    timeOfDay: options.timeOfDay ?? 0.5,
+    timeOfDay,
     coordinator,
     // The frontier's environment controller, when it exists, is told the darkness
     // being driven (not written) so the admin slider keeps reading the truth.
@@ -269,15 +270,11 @@ export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntime
   const moon = moonRaw === null ? NaN : Number(moonRaw);
   return {
     enabled: true,
-    // `clear_night`, not `clear_day`: the sky is DEFAULT ON now (the reader
-    // no longer decides, the overlay does), so this is the preset a player
-    // sees with no query parameter at all. The overlay applies the same
-    // `?? 'clear_night'` fallback for the no-parameter case, and if the two
-    // disagreed then `?sky=1` would give a day sky and no-parameter would
-    // give a night sky — the same feature answering two different questions
-    // depending on how it was asked.
+    // `clear_night` and midnight are one default. The sky is DEFAULT ON now
+    // (the reader no longer decides, the overlay does), so `?sky=1` and the
+    // no-parameter path must not pair a night preset with noon sun placement.
     weather: weather ? (weather as WeatherPresetId) : 'clear_night',
-    timeOfDay: Number.isFinite(time) ? time : undefined,
+    timeOfDay: Number.isFinite(time) ? time : 0,
     moonPhase: Number.isFinite(moon) ? moon : undefined,
   };
 }
