@@ -8,6 +8,11 @@ import {
 } from './NetworkRuntimeContracts';
 import { resolveAuthoritativeMovementSpeed } from './LocalPlayerMovementSpeed';
 import { applyInput, applyRotation, resolveStatusMovementModifier } from './NetworkMovementPrediction';
+import {
+  reportHeldInput,
+  reportInputOverflow,
+  resolveInputDeliveryPath,
+} from './InputDelivery';
 import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
 import type { NetworkSyncRemoteBindOptions } from './NetworkSyncSystemTypes';
 import { DEFAULT_MOVEMENT_TUNING_CONFIG } from './MovementTuningConfig';
@@ -111,6 +116,14 @@ export function bindLocalPlayer(context: any, playerId: string, entity: any, opt
       context.derivedStatusMovementModifiers.delete(previousPlayerId);
       context.debugStatusMovementModifiers.delete(previousPlayerId);
     }
+  }
+
+  // A HELD command belongs to the player it was queued for. If the local
+  // player is being rebound as somebody else, the held command belongs to the
+  // session that is ending — carrying it forward would send one player's
+  // input to another.
+  if (context.heldInput && context.heldInput.playerId !== playerId) {
+    context.heldInput = null;
   }
 
   // The single choke point every local bind passes through, so this is also the
@@ -266,6 +279,34 @@ export function unbindRemotePlayer(context: any, playerId: string): void {
   context.networkEntityIdsByPlayer.delete(playerId);
 }
 
+/**
+ * Queue one local input command, deliver it, and decide whether it belongs in
+ * the replay buffer.
+ *
+ * THE THREE THINGS THIS DOES, AND WHY THEY ARE ONE DECISION
+ * --------------------------------------------------------
+ *
+ * Where the command goes, and whether it enters `pendingInputs`, are the same
+ * question asked twice. The answer is `resolveInputDeliveryPath` — see
+ * `InputDelivery.ts` for why the "fallback" this used to take is a road that
+ * goes nowhere in remote authority, and why the replay buffer must hold only
+ * what an authority will acknowledge.
+ *
+ * The old shape of this function was:
+ *
+ *   · push EVERY command into `pendingInputs`, and
+ *   · send it through the command sink only if the authority was remote AND
+ *     the sink existed AND `playerInitReady` was true, and
+ *   · otherwise hand it to `networkManager.sendInputCommand`, which in remote
+ *     authority is a loopback whose handler discards it, and
+ *   · report the whole thing with a `console.warn` at twenty lines a second.
+ *
+ * The consequence was that a session whose `playerInitReady` never opened
+ * queued inputs that nothing would ever acknowledge, filled the buffer, and
+ * dropped the oldest entries — the rising edge of a jump — while the
+ * commands themselves went nowhere. Both halves of that are now counted
+ * instead of shouted about, and neither half loses an input.
+ */
 export function queueLocalInput(context: any, input: Record<string, unknown>): NetworkInputCommand | null {
   const localPlayerId = context.ensureLocalPlayerBinding();
   if (!localPlayerId) return null;
@@ -279,68 +320,142 @@ export function queueLocalInput(context: any, input: Record<string, unknown>): N
     timestamp: Engine.time.now(),
     input,
   };
-  const queue = context.pendingInputs.get(localPlayerId) ?? [];
-  queue.push(command);
 
-  const maxBufferedInputs = Math.max(4, Math.ceil(context.tickRate * context.historySeconds * 2));
-  while (queue.length > maxBufferedInputs) {
-    const dropped = queue.shift();
-    console.warn('[NetworkSyncSystem] Input queue overflow, dropped old input', {
-      playerId: localPlayerId,
-      droppedSeq: dropped?.seq,
-      droppedTick: dropped?.tick,
-      queueLen: queue.length,
-      maxBuffered: maxBufferedInputs,
-      lastServerTick: context.lastServerTick,
-      lastAppliedSnapshotTick: context.lastAppliedSnapshotTick,
-      ackInputSeq: context.lastProcessedInputSeq.get(localPlayerId),
-    });
+  const delivery = resolveInputDeliveryPath(context);
+
+  if (delivery === 'authority') {
+    // A HELD command goes first: it is older than this one, and the server
+    // applies inputs in sequence order.
+    flushHeldInput(context);
+
+    // THE REPLAY BUFFER TAKES DELIVERED COMMANDS ONLY.
+    //
+    // `pruneAcknowledgedInputs` is the only thing that ever removes an entry
+    // from this queue, and it is reached only when the server acknowledges the
+    // input in a snapshot. A command that was not delivered will never be
+    // acknowledged, so putting it here turns the buffer into a leak that ends
+    // in the overflow dropping the oldest — and the oldest entry of a
+    // movement stream is the rising edge of a jump.
+    const queue = context.pendingInputs.get(localPlayerId) ?? [];
+    queue.push(command);
+
+    const maxBufferedInputs = Math.max(4, Math.ceil(context.tickRate * context.historySeconds * 2));
+    let droppedThisCall = 0;
+    while (queue.length > maxBufferedInputs) {
+      const dropped = queue.shift();
+      if (!dropped) break;
+      droppedThisCall += 1;
+    }
+    if (droppedThisCall > 0) {
+      context.inputDeliveryCounters.dropped += droppedThisCall;
+      context.inputDeliveryCounters.overflowEvents += 1;
+      reportInputOverflow(
+        context.inputDeliveryCounters,
+        localPlayerId,
+        droppedThisCall,
+        maxBufferedInputs,
+        queue.length,
+      );
+    }
+    context.pendingInputs.set(localPlayerId, queue);
+    context.movementDebugState.pendingInputCount = queue.length;
+  } else if (delivery === 'held') {
+    // NOTHING CAN CARRY IT YET. The newest command wins — an input command is
+    // a movement STATE, so the newest one supersedes the older ones, and it
+    // is delivered the moment a path exists. It is not queued for replay,
+    // because it was never sent and the server has nothing to acknowledge.
+    context.heldInput = command;
+    context.inputDeliveryCounters.held += 1;
+    reportHeldInput(context.inputDeliveryCounters, localPlayerId, command.seq);
+    context.movementDebugState.pendingInputCount = context.pendingInputs.get(localPlayerId)?.length ?? 0;
+  } else {
+    // LOCAL AUTHORITY: the loopback IS the delivery — the local simulation
+    // consumes it through `authoritativeInputQueue`, and nothing will ever
+    // acknowledge it. The replay buffer has no consumer in this mode, so it
+    // must not hold anything.
+    context.inputDeliveryCounters.localAuthority += 1;
+    context.movementDebugState.pendingInputCount = context.pendingInputs.get(localPlayerId)?.length ?? 0;
   }
-  context.pendingInputs.set(localPlayerId, queue);
+
   context.movementDebugState.lastQueuedInputCommand = command;
-  context.movementDebugState.pendingInputCount = queue.length;
   context.movementDebugState.lastInputSource = 'queueLocalInput';
   context.movementDebugState.lastMovementIntentSource = null;
   context.movementDebugState.timestamp = Engine.time.now();
 
   gameBus.emit('playerInput', { ...command, input: { ...input } });
-  gameBus.emit('INPUT_BUFFERED', {
-    playerId: localPlayerId,
-    seq: command.seq,
-    tick: command.tick,
-    timestamp: command.timestamp,
-    input: { ...input },
-  });
 
-  const sendPath = (context.authorityMode === 'remote' && context.commandSink && context.playerInitReady)
-    ? 'commandSink'
-    : 'networkManager';
-
-  if (sendPath === 'commandSink') {
-    context.commandSink!(command);
-  } else {
-    context.networkManager.sendInputCommand(command);
-  }
-
-  if (context.authorityMode === 'remote' && context.commandSink && !context.playerInitReady) {
-    console.warn('[NetworkSyncSystem] Remote command sink not ready, sending via networkManager instead', {
+  if (delivery === 'authority') {
+    gameBus.emit('INPUT_BUFFERED', {
       playerId: localPlayerId,
       seq: command.seq,
       tick: command.tick,
-      pendingQueued: queue.length,
-      authorityMode: context.authorityMode,
-      playerInitReady: context.playerInitReady,
+      timestamp: command.timestamp,
+      input: { ...input },
+    });
+    context.commandSink!(command);
+    context.inputDeliveryCounters.delivered += 1;
+  } else if (delivery === 'local-authority') {
+    context.networkManager.sendInputCommand(command);
+  }
+  // 'held': NOTHING WAS SENT, so `COMMAND_SENT` is not emitted. It would be a
+  // lie, and `ControlTower` renders it as "the player's last input".
+
+  if (delivery !== 'held') {
+    gameBus.emit('COMMAND_SENT', {
+      playerId: localPlayerId,
+      seq: command.seq,
+      tick: command.tick,
+      timestamp: command.timestamp,
+      input: { ...input },
     });
   }
-
-  gameBus.emit('COMMAND_SENT', {
-    playerId: localPlayerId,
-    seq: command.seq,
-    tick: command.tick,
-    timestamp: command.timestamp,
-    input: { ...input },
-  });
   return command;
+}
+
+/**
+ * Deliver a held command, if there is one and if a path exists now.
+ *
+ * Called before every delivery to the authority, and from `setCommandSink` —
+ * a sink can be installed at any moment (the authority bind installs it), and
+ * the command that was waiting for it should not wait for the NEXT input.
+ *
+ * The held command enters the replay buffer BEFORE the command that follows
+ * it, because the server applies inputs in sequence order and a later
+ * sequence must not overtake an earlier one.
+ */
+export function flushHeldInput(context: any): void {
+  const held = context.heldInput as NetworkInputCommand | null;
+  if (!held) return;
+  const sink = context.commandSink as ((command: NetworkInputCommand) => void) | null;
+  if (typeof sink !== 'function') return;
+
+  context.heldInput = null;
+
+  const localPlayerId = context.ensureLocalPlayerBinding();
+  if (!localPlayerId || held.playerId !== localPlayerId) return;
+
+  const queue = context.pendingInputs.get(localPlayerId) ?? [];
+  queue.push(held);
+  context.pendingInputs.set(localPlayerId, queue);
+  context.movementDebugState.pendingInputCount = queue.length;
+
+  sink(held);
+  context.inputDeliveryCounters.delivered += 1;
+
+  gameBus.emit('INPUT_BUFFERED', {
+    playerId: held.playerId,
+    seq: held.seq,
+    tick: held.tick,
+    timestamp: held.timestamp,
+    input: { ...held.input },
+  });
+  gameBus.emit('COMMAND_SENT', {
+    playerId: held.playerId,
+    seq: held.seq,
+    tick: held.tick,
+    timestamp: held.timestamp,
+    input: { ...held.input },
+  });
 }
 
 export function stepLocalInput(context: any, input: Record<string, unknown>, dt: number): void {
@@ -521,6 +636,12 @@ export function clearPendingInputs(context: any, playerId?: string): void {
   context.pendingInputs.set(targetId, []);
   context.pendingMovementIntent.delete(targetId);
   context.lastProcessedInputSeq.delete(targetId);
+  // A held command for this player goes with it: the replay buffer was
+  // cleared because the session is being torn down, and a command still
+  // waiting for a delivery path belongs to that same session.
+  if (context.heldInput && context.heldInput.playerId === targetId) {
+    context.heldInput = null;
+  }
 }
 
 function cloneVector(vector: Vector3 | undefined): Vector3 {
