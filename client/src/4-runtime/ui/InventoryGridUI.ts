@@ -58,6 +58,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { InventoryCharacterView } from './InventoryCharacterView';
+import type { WeaponInventoryState } from '../../2-systems/gameplay/systems/combat/WeaponSystemTypes';
 import {
   CELL,
   CELL_GAP,
@@ -191,6 +192,15 @@ function resolveAbilitySystem(): {
     getAbilitySourceItem: getAbilitySourceItem as (c: string, a: string) => string | null,
     getCooldownFraction: getCooldownFraction as (c: string, a: string) => number,
   };
+}
+
+type WeaponInventoryReader = {
+  getInventoryEntry(playerId: string, instanceId: string): WeaponInventoryState | undefined;
+};
+
+function isWeaponInventoryReader(value: unknown): value is WeaponInventoryReader {
+  if (typeof value !== 'object' || value === null || !('getInventoryEntry' in value)) return false;
+  return typeof value.getInventoryEntry === 'function';
 }
 
 /**
@@ -1509,14 +1519,12 @@ export class InventoryGridUI {
     label.textContent = 'EQUIPPED';
     this._equip.appendChild(label);
 
-    // Every slot in the contract, in its declared order. This used to be a
-    // hardcoded `['weapon', 'armor']` pair read out of the two legacy fields,
-    // which meant adding gloves meant editing a render loop as well as a
-    // catalog, a server route and a type. The list now comes from one place
-    // that both sides already import, so a new slot is one line and this loop
-    // picks it up. DOM order no longer carries meaning — the paper doll places
-    // each slot explicitly — so the order here is only the tab order.
+    // The view omits the weapon slot because the toolbar is its player-facing
+    // home. The item remains equipped in inventory state and on the paper doll.
+    // Other slots still come from the shared contract, so new slots are not
+    // silently dropped here.
     for (const slot of EQUIPMENT_SLOTS) {
+      if (slot === 'weapon') continue;
       const equippedId = inv?.equipment?.[slot] ?? null;
       const equippedItem: GridItem | undefined = inv?.items.find(
         (i) => i.instanceId === equippedId,
@@ -1873,6 +1881,11 @@ export class InventoryGridUI {
     if (name)  name.style.color = OGUI.textWhite;
 
     const rawMeta = (item.metadata ?? {}) as Record<string, unknown>;
+    const playerId = Engine.getRuntimePlayerId();
+    const weaponSystem = Engine.getSystemContext()?.systems?.['weaponSystem'];
+    const weaponState = playerId && isWeaponInventoryReader(weaponSystem)
+      ? weaponSystem.getInventoryEntry(playerId, item.instanceId)
+      : undefined;
     const frontierMeta = readFrontierItemMetadata(rawMeta);
     const enhancementLevel = frontierMeta?.enhancementLevel
       ?? (typeof rawMeta.enhancementLevel === 'number' ? rawMeta.enhancementLevel : 0);
@@ -1924,8 +1937,8 @@ export class InventoryGridUI {
         }
       }
       // Durability
-      const durCur = rawMeta.currentDurability ?? rawMeta.durability ?? rawMeta.current_durability;
-      const durMax = rawMeta.maxDurability ?? rawMeta.baseDurability ?? rawMeta.max_durability;
+      const durCur = rawMeta.currentDurability ?? rawMeta.durability ?? rawMeta.current_durability ?? weaponState?.currentDurability;
+      const durMax = rawMeta.maxDurability ?? rawMeta.baseDurability ?? rawMeta.max_durability ?? weaponState?.baseDurability ?? weaponState?.stats.maxDurability;
       if (durCur !== undefined || durMax !== undefined) {
         parts.push(`DURABILITY ${durCur ?? '?'}${durMax !== undefined ? '/' + durMax : ''}`);
       }
