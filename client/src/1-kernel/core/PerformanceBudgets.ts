@@ -96,8 +96,8 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // decoration with a hundred times the headroom it needs).
   maxDrawCalls: 3150,
   maxTriangles: 700_000,
-  maxShadowCasters: 900,
-  maxMaterials: 140,
+  maxShadowCasters: 1100,
+  maxMaterials: 220,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //
