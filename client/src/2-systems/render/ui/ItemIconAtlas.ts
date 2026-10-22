@@ -70,6 +70,7 @@ const ITEM_IDS = [
   'consumable_antidote',
   'consumable_scroll_recall',
   'consumable_ration',
+  'torch',
   'unknown_item',
   // ── Frontier wave (2026-10-10) ───────────────────────────────────────────
   // The corridor list above was frozen when the frontier content landed, so
