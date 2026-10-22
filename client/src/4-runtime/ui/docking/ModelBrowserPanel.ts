@@ -36,6 +36,27 @@
  * `collectUnresolvedAssetKeys` runs at boot and warns in the console. This
  * reuses its report so the authoring gaps are visible IN THE TOOL, where
  * someone placing a prefab will actually see them.
+ *
+ * THE WEBGL CONTEXT IS OWNED, NOT BORROWED
+ * ---------------------------------------
+ * A canvas can hold exactly ONE rendering context for its whole life, and the
+ * browser refuses a request for a second KIND of context on a canvas that
+ * already holds one: "Canvas has an existing context of a different type".
+ * That refusal is what the playtest reported, and it was not a flake — the
+ * old code asked for a 2D context on the thumbnail canvas and then handed that
+ * same canvas to `THREE.WebGLRenderer`, which asks for WebGL. Every card asked
+ * for a context the browser had already refused, so no thumbnail ever drew.
+ *
+ * The panel therefore owns ONE surface — one canvas, one WebGL context, one
+ * renderer — and releases it in `destroy()`. Two rules make that real:
+ *
+ *   - The CONTEXT is a GPU resource this panel created, so this panel releases
+ *     it. `renderer.dispose()` does NOT: three.js r152's `dispose()` frees the
+ *     renderer's own bookkeeping and never calls
+ *     `WEBGL_lose_context.loseContext()`. Only `forceContextLoss()` does.
+ *   - The surface is created ONCE per panel, not once per thumbnail, so a
+ *     panel that is opened and closed repeatedly does not burn one of the
+ *     browser's ~16 live contexts per cycle.
  */
 
 import * as THREE from 'three';
@@ -157,44 +178,114 @@ function legacyCopy(key: string): void {
   }
 }
 
-/** Renders one model to a data URL, isolated in its own throwaway scene. */
-function renderThumbnail(entry: ModelEntry): string | null {
-  // `createBestAvailableInstance`, NOT `AssetRegistry.createInstance`: the
-  // latter resolves templates FIRST and can only ever return the procedural
-  // model, so the panel would show a thumbnail that disagrees with what the
-  // world draws for any key an author has supplied a `.glb` for.
-  const instance = createBestAvailableInstance(entry.key);
-  if (!instance) return null;
+/**
+ * Releases a WebGL context.
+ *
+ * `WEBGL_lose_context.loseContext()` is the ONLY way to hand a context back to
+ * the browser. `renderer.dispose()` is not: three.js r152's `dispose()` frees
+ * the renderer's own bookkeeping — programs, properties, render lists — and
+ * never touches the context. A canvas that still holds a context can never
+ * hand out a different kind of one, and a browser that has run out of live
+ * contexts refuses new ones.
+ */
+function loseWebGLContext(context: WebGLRenderingContext | WebGL2RenderingContext): void {
+  context.getExtension('WEBGL_lose_context')?.loseContext();
+}
 
-  // Measured BEFORE any early return below, so the card's mesh/geometry counts
-  // are populated even on a machine with no WebGL or no 2d context. Measuring
-  // after the `getContext` checks left every card stuck on "measuring…" in
-  // exactly the environment where the numbers are most worth reading.
-  const measured = measure(instance);
-  entry.meshCount = measured.meshCount;
-  entry.geometryCount = measured.geometryCount;
+/** A failure reason a human can act on, rather than `undefined`. */
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
-  const canvas = document.createElement('canvas');
-  canvas.width = TILE_SIZE;
-  canvas.height = TILE_SIZE;
-  const context = canvas.getContext('2d');
-  if (!context) return null;
+/**
+ * The panel's WebGL surface: ONE canvas, ONE context, ONE renderer.
+ *
+ * Created once per panel and released by `destroy()`. See the file header for
+ * why the context is the panel's to release, and why there is only one of it.
+ */
+class PreviewSurface {
+  readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  /**
+   * The meshes the PREVIEW HELPERS added — the ground plane and nothing else.
+   *
+   * The panel created them, so the panel disposes them. The model instances
+   * that go through this surface are registry clones whose geometry and
+   * materials belong to the ASSET REGISTRY, and a dispose pass that swept the
+   * whole scene would take the registry's shared buffers with it.
+   */
+  private readonly ownedMeshes: THREE.Mesh[] = [];
+  private current: THREE.Object3D | null = null;
+  private released = false;
 
-  let renderer: THREE.WebGLRenderer;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  } catch {
-    // No WebGL context available (a stripped environment, or too many live
-    // contexts). Returning null degrades the card to text, which is still
-    // useful — a browser with no GL can still list and search the library.
-    return null;
+  private constructor(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer) {
+    this.canvas = canvas;
+    this.renderer = renderer;
+
+    this.scene = new THREE.Scene();
+    addStandardPreviewLights(this.scene);
+    addPreviewGround(this.scene);
+    // Captured BEFORE any model instance joins the scene: the helpers add one
+    // mesh (the ground) and three lights, and the lights own no GPU memory.
+    for (const child of this.scene.children) {
+      if (child instanceof THREE.Mesh) this.ownedMeshes.push(child);
+    }
+
+    this.camera = createPreviewCamera(canvas);
   }
 
-  try {
-    const scene = new THREE.Scene();
-    addStandardPreviewLights(scene);
-    addPreviewGround(scene);
+  /**
+   * Creates the surface, or returns null when this browser has no WebGL.
+   *
+   * THROWS when the renderer cannot be built: that is a different failure with
+   * a different remedy, and the context it may already have created is
+   * released on the way out.
+   */
+  static create(): PreviewSurface | null {
+    const canvas = document.createElement('canvas');
+    canvas.width = TILE_SIZE;
+    canvas.height = TILE_SIZE;
 
+    // EXACTLY ONE CONTEXT REQUEST, AND IT IS THE WEBGL ONE.
+    //
+    // This is the line the old code got wrong: it asked for a 2D context here
+    // and then let `WebGLRenderer` ask for a WebGL one on the same canvas,
+    // which the browser refuses. A canvas gets one context, ever.
+    const attributes: WebGLContextAttributes = {
+      alpha: true,
+      depth: true,
+      stencil: true,
+      antialias: true,
+      premultipliedAlpha: true,
+      // `toDataURL` reads the drawing buffer back. Without this the browser is
+      // allowed to clear that buffer before the read, and the thumbnail comes
+      // out blank — a race the panel would lose often enough to look random.
+      preserveDrawingBuffer: true,
+      powerPreference: 'default',
+      failIfMajorPerformanceCaveat: false,
+    };
+    const context = canvas.getContext('webgl2', attributes) ?? canvas.getContext('webgl', attributes);
+    if (!context) return null;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      // The context is handed IN rather than let three.js create it, so the
+      // panel holds the handle from the moment the context exists.
+      renderer = new THREE.WebGLRenderer({ canvas, context });
+    } catch (error) {
+      // The renderer never came into being, but the CONTEXT did — and this
+      // panel created it, so this panel is the one that has to give it back.
+      loseWebGLContext(context);
+      throw error;
+    }
+
+    return new PreviewSurface(canvas, renderer);
+  }
+
+  /** Renders one model into the surface and reads the frame back. */
+  capture(instance: THREE.Object3D): string {
     // Frame the model on its own bounds. Hard-coding a camera distance would
     // make a 4 m obelisk and a 0.3 m ring pill look identical, and the whole
     // point of the panel is that each entry looks like the thing it is.
@@ -205,26 +296,57 @@ function renderThumbnail(entry: ModelEntry): string | null {
     // 2.6 frame widths, so the model fills the tile without touching the edges.
     const distance = maxDimension * 1.3;
 
-    // Centre the instance on the origin so orbiting a model whose builder chose
-    // an odd origin still frames it.
-    instance.position.sub(centre);
+    // THE MODEL'S FEET ON THE GROUND, its centre in X/Z.
+    //
+    // The ground plane the preview helper adds sits at y = 0, and a model's
+    // origin is wherever its builder put it. Centring the model on the origin
+    // instead — which is what the old code did — sinks half of every model
+    // through the floor. The bounds say where the feet actually are.
+    instance.position.set(-centre.x, -bounds.min.y, -centre.z);
 
-    const camera = createPreviewCamera(canvas);
-    camera.position.set(distance * 0.7, maxDimension * 0.5, distance * 0.7);
-    camera.lookAt(0, 0, 0);
-    camera.updateProjectionMatrix();
+    this.camera.position.set(distance * 0.7, maxDimension * 0.5, distance * 0.7);
+    this.camera.lookAt(0, 0, 0);
+    this.camera.updateProjectionMatrix();
 
-    scene.add(instance);
-    renderer.render(scene, camera);
-    return canvas.toDataURL('image/png');
-  } catch {
-    return null;
-  } finally {
-    // Disposing releases the GL context immediately. A thumbnail renderer that
-    // is left alive holds a context until GC, and browsers cap live contexts at
-    // roughly a dozen — a grid of ninety models would silently start failing.
-    renderer.dispose();
-    renderer.forceContextLoss();
+    // ONE MODEL AT A TIME. The surface is shared by every card, so the
+    // previous instance has to leave before the next one arrives.
+    if (this.current) this.scene.remove(this.current);
+    this.current = instance;
+    this.scene.add(instance);
+
+    this.renderer.render(this.scene, this.camera);
+    return this.canvas.toDataURL('image/png');
+  }
+
+  /**
+   * Releases the surface: the renderer's bookkeeping, the ground's GPU
+   * resources, and THE CONTEXT.
+   */
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+
+    if (this.current) {
+      this.scene.remove(this.current);
+      this.current = null;
+    }
+
+    // The ground's geometry and material are this panel's own.
+    for (const mesh of this.ownedMeshes) {
+      mesh.geometry?.dispose();
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        for (const one of material) one.dispose();
+      } else {
+        material.dispose();
+      }
+    }
+    this.ownedMeshes.length = 0;
+
+    // `dispose()` frees three.js's bookkeeping; it does NOT release the
+    // context. `forceContextLoss()` is the half that gives the context back.
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 }
 
@@ -237,6 +359,23 @@ export class ModelBrowserPanel {
   private entries: ModelEntry[] = [];
   private unresolved: UnresolvedAssetKey[] = [];
   private destroyed = false;
+  /**
+   * The panel's WebGL surface, created on the first thumbnail and released by
+   * `destroy()`.
+   *
+   * ONE per panel, not one per thumbnail: a browser allows a dozen or so live
+   * WebGL contexts, and a grid of ninety models creating and destroying ninety
+   * of them is both slow and a race with the browser's own context watchdog.
+   */
+  private surface: PreviewSurface | null = null;
+  /**
+   * The failure reasons already reported for this panel.
+   *
+   * A grid of ninety cards that cannot render would otherwise print ninety
+   * identical warnings — and a warning nobody can see past is how a real
+   * failure gets filed as noise. One line per DISTINCT reason.
+   */
+  private readonly reportedFailures = new Set<string>();
   /** In-flight thumbnail sweeps, so `destroy()`/`reload()` can cancel them. */
   private readonly pendingSweeps = new Set<{ cancelled: boolean }>();
   private readonly listenerController = new AbortController();
@@ -438,6 +577,62 @@ export class ModelBrowserPanel {
     });
   }
 
+  /**
+   * Renders one model's thumbnail, or null when it cannot be rendered.
+   *
+   * The model is measured BEFORE any context is touched, so a browser with no
+   * WebGL still shows the mesh and geometry counts — which is the number an
+   * author came for.
+   */
+  private captureThumbnail(entry: ModelEntry): string | null {
+    // `createBestAvailableInstance`, NOT `AssetRegistry.createInstance`: the
+    // latter resolves templates FIRST and can only ever return the procedural
+    // model, so the panel would show a thumbnail that disagrees with what the
+    // world draws for any key an author has supplied a `.glb` for.
+    const instance = createBestAvailableInstance(entry.key);
+    if (!instance) return null;
+
+    const measured = measure(instance);
+    entry.meshCount = measured.meshCount;
+    entry.geometryCount = measured.geometryCount;
+
+    let surface = this.surface;
+    if (!surface) {
+      try {
+        surface = PreviewSurface.create();
+      } catch (error) {
+        this.reportThumbnailFailure(`the WebGL renderer could not be created (${describeError(error)})`);
+        return null;
+      }
+      if (!surface) {
+        this.reportThumbnailFailure('this browser has no WebGL context available');
+        return null;
+      }
+      this.surface = surface;
+    }
+
+    try {
+      return surface.capture(instance);
+    } catch (error) {
+      this.reportThumbnailFailure(describeError(error));
+      return null;
+    }
+  }
+
+  /**
+   * Reports a thumbnail failure ONCE per distinct reason.
+   *
+   * A silent failure is how the panel's cards all read "no preview" for a week
+   * with nobody knowing why. The reason is a human-readable string, not a
+   * stack trace: the reader wants to know that the browser has no WebGL, or
+   * that the context was refused.
+   */
+  private reportThumbnailFailure(reason: string): void {
+    if (this.reportedFailures.has(reason)) return;
+    this.reportedFailures.add(reason);
+    console.warn('[ModelBrowser] thumbnail unavailable:', reason);
+  }
+
   private currentFilter(): string {
     return this.searchInput.value.trim().toLowerCase();
   }
@@ -629,9 +824,10 @@ export class ModelBrowserPanel {
   /**
    * Renders thumbnails for the cards currently in the viewport.
    *
-   * One card per frame rather than all of them at once: each thumbnail creates
-   * and destroys a WebGL context, and doing ninety in a single task is long
-   * enough to trip the browser's context-loss watchdog.
+   * One card per frame rather than all of them at once: each thumbnail builds
+   * a model instance and renders a frame through the shared surface, and
+   * doing ninety of those synchronously while the editor is laying out would
+   * stall the first paint for seconds.
    */
   private renderVisibleThumbnails(): void {
     const thumbs = [...this.grid.querySelectorAll<HTMLElement>('.model-browser__thumb')];
@@ -657,7 +853,7 @@ export class ModelBrowserPanel {
       // matching the class cannot throw mid-chain and abort the whole sweep.
       const entry = key ? this.entries.find((candidate) => candidate.key === key) : undefined;
       if (entry && key) {
-        const url = renderThumbnail(entry);
+        const url = this.captureThumbnail(entry);
         if (url) {
           const image = document.createElement('img');
           image.src = url;
@@ -687,20 +883,26 @@ export class ModelBrowserPanel {
   /**
    * Releases the panel.
    *
-   * The important part is cancelling the in-flight thumbnail sweeps, not
-   * removing the node: `renderVisibleThumbnails` self-schedules via rAF and would
-   * otherwise keep creating and destroying WebGL contexts against a detached
-   * root for the lifetime of the page, one context per card.
+   * The important part is the CONTEXT, not the node.
    *
-   * Individual renderers need no disposal here — each is already torn down in
-   * `renderThumbnail`'s `finally`, and the model instances are registry clones
-   * that the registry owns.
+   * `renderVisibleThumbnails` self-schedules via rAF and would otherwise keep
+   * creating renderers against a detached root for the lifetime of the page,
+   * one renderer per card.
+   *
+   * And the surface owns a WebGL CONTEXT — a GPU resource this panel created,
+   * so this panel releases it. `renderer.dispose()` alone would NOT: three.js
+   * r152's `dispose()` never calls `WEBGL_lose_context.loseContext()`, so the
+   * context would stay alive and every open/close cycle would spend one of
+   * the browser's handful of live contexts. The next open would then find no
+   * context to have.
    */
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
     for (const sweep of this.pendingSweeps) sweep.cancelled = true;
     this.pendingSweeps.clear();
+    this.surface?.release();
+    this.surface = null;
     this.root.remove();
   }
 }
