@@ -22,7 +22,7 @@ import { AureliaCharacterSelect } from '../../ui/AureliaCharacterSelect';
 import { type MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import {
   FRONTIER_ARCHETYPES,
-  frontierArchetypeForTropical,
+  sanitizeFrontierArchetypeId,
   type FrontierArchetypeId,
 } from '@shared/contracts';
 
@@ -129,10 +129,14 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       );
       const selection = await select.open(settings);
       if (selection) {
-        // A class the game cannot map must NOT become some other class. An
-        // unknown id leaves the previous choice in place — a player keeps the
+        // THE CLASS IS THE FRONTIER ARCHETYPE. The gate's selection carries the class
+        // id itself, so there is nothing left to convert - the bridge that used to sit
+        // here turned a PRESENTED id into a class, and it is the wrong way round now.
+        //
+        // A class the game cannot map must NOT become some other class. An id the
+        // validator rejects leaves the previous choice in place - a player keeps the
         // class they had rather than silently becoming a different one.
-        selectedArchetypeId = frontierArchetypeForTropical(selection.archetypeId) ?? selectedArchetypeId;
+        selectedArchetypeId = sanitizeFrontierArchetypeId(selection.archetypeId) ?? selectedArchetypeId;
       }
       return selection ? { archetypeId: selection.archetypeId } : null;
     },
