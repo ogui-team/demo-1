@@ -71,6 +71,7 @@ import {
   unbindRemotePlayer as unbindRemotePlayerImpl,
   setAbilityValidator as setAbilityValidatorImpl,
   queueLocalInput as queueLocalInputImpl,
+  flushHeldInput,
   stepLocalInput as stepLocalInputImpl,
   setLiveLocalInput as setLiveLocalInputImpl,
   clearLiveLocalInput as clearLiveLocalInputImpl,
@@ -79,6 +80,10 @@ import {
   forceLocalState as forceLocalStateImpl,
   clearPendingInputs as clearPendingInputsImpl,
 } from './NetworkSyncSystemBindings';
+import {
+  createInputDeliveryCounters,
+  type InputDeliveryCounters,
+} from './InputDelivery';
 import {
   isSnapshotDataComplete as isSnapshotDataCompleteImpl,
   queuePendingAuthorityBinding as queuePendingAuthorityBindingImpl,
@@ -238,8 +243,38 @@ export class NetworkSyncSystem {
   private tick = 0;
   private abilityValidator: ((request: NetworkAbilityRequest) => boolean | string) | null = null;
   private commandSink: ((command: NetworkInputCommand) => void) | null = null;
-  /** Set to true only when all four PlayerInitPhase entries are marked ready. */
+  /**
+   * A CLIENT-LOCAL fact: all four `PlayerInitPhase` entries (entity,
+   * inventory, abilities, avatar) are marked ready.
+   *
+   * It used to gate the outbound input command, which was a category error
+   * and the direct cause of the persistent hub losing every movement input: the
+   * four phases describe the LOCAL player model, and in a session where the
+   * server owns the inventory the 'inventory' phase is never marked at all,
+   * so the gate never opened and every command was diverted into the
+   * loopback — which discards it in remote authority.
+   *
+   * The gate that actually matters belongs to the layers that can see the
+   * connection: the server adds the player before it sends GAME_START, and
+   * `MultiplayerClient.sendMovementCommand` refuses to send until the socket
+   * is open and the game has started. See `InputDelivery.ts`.
+   *
+   * The flag is still recorded, and it is still reported by `getDiagnostics`,
+   * because it is a fact about the local player and other code reads it.
+   */
   private playerInitReady = false;
+  /**
+   * An input command that nothing could carry yet, waiting for a delivery
+   * path. The newest one wins; it is delivered as soon as the authority is
+   * reachable. `null` when there is nothing waiting.
+   */
+  private heldInput: NetworkInputCommand | null = null;
+  /**
+   * What happened to every outbound input command. The observable half of
+   * the input-queue fix — a counter is still true an hour later, and a
+   * twenty-hertz `console.warn` is not.
+   */
+  private readonly inputDeliveryCounters = createInputDeliveryCounters();
   private collisionResolver: ((context: MovementCollisionContext) => Vector3) | null = null;
   private systemContext: SystemContext | null = null;
   private readonly resolvedMovementTuningScratch = createResolvedMovementTuningConfig();
@@ -324,15 +359,34 @@ export class NetworkSyncSystem {
     }
   }
 
+  /**
+   * Install (or remove) the path that carries an input command to a remote
+   * authority.
+   *
+   * Installing a sink releases a HELD command immediately: a command that was
+   * waiting for a path should not wait for the next input to arrive. Removing
+   * the sink drops the held command — the session it belonged to is ending,
+   * and a command for a session that no longer exists is not worth sending
+   * to the next one.
+   */
   setCommandSink(sink: ((command: NetworkInputCommand) => void) | null): void {
     this.commandSink = sink;
+    if (sink) {
+      flushHeldInput(this);
+    } else {
+      this.heldInput = null;
+    }
   }
 
   /**
-   * Flip the init-ready gate.  Call with `true` from the PLAYER_INIT_COMPLETE
-   * handler so the first outbound input command is not sent before the server
-   * has a fully-initialized player entity on the other side.
-   * Movement prediction (stepLocalInput) is intentionally NOT gated here.
+   * Record that all four `PlayerInitPhase` entries are marked ready.
+   *
+   * It no longer decides where an input command goes — see the field's
+   * docblock, and `InputDelivery.ts` for the whole argument. It is a fact
+   * about the local player model, and it is reported by `getDiagnostics`.
+   *
+   * Movement prediction (`stepLocalInput`) was never gated by it and still is
+   * not.
    */
   setPlayerInitReady(ready: boolean): void {
     this.playerInitReady = ready;
@@ -340,6 +394,19 @@ export class NetworkSyncSystem {
 
   isPlayerInitReady(): boolean {
     return this.playerInitReady;
+  }
+
+  /**
+   * The input-delivery counters.
+   *
+   * `delivered`      commands that reached a remote authority through the sink
+   * `localAuthority` commands consumed by the local authority simulation
+   * `held`           commands waiting for a delivery path
+   * `dropped`        commands dropped from the replay buffer by an overflow
+   * `overflowEvents` how many times the replay buffer was over its limit
+   */
+  getInputDeliveryCounters(): InputDeliveryCounters {
+    return { ...this.inputDeliveryCounters };
   }
 
   /** Wire the DOD kernel so it receives networkEntityId → handle mappings on every player registration. */

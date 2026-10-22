@@ -9,59 +9,12 @@ import {
 import { applyInput, applyRotation } from './NetworkMovementPrediction';
 import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
 
-export function queueLocalInput(context: any, input: Record<string, unknown>): NetworkInputCommand | null {
-  const localPlayerId = context.ensureLocalPlayerBinding();
-  if (!localPlayerId) return null;
-
-  context.liveInputs.set(localPlayerId, { ...input });
-
-  const command: NetworkInputCommand = {
-    playerId: localPlayerId,
-    seq: context.networkManager.nextInputSequence(),
-    tick: context.lastServerTick,
-    timestamp: Engine.time.now(),
-    input,
-  };
-  const queue = context.pendingInputs.get(localPlayerId) ?? [];
-  queue.push(command);
-
-  const maxBufferedInputs = Math.max(4, Math.ceil(context.tickRate * context.historySeconds * 2));
-  while (queue.length > maxBufferedInputs) {
-    const dropped = queue.shift();
-    console.warn('[NetworkSyncSystem] Input queue overflow, dropped old input', {
-      playerId: localPlayerId,
-      droppedSeq: dropped?.seq,
-      droppedTick: dropped?.tick,
-      queueLen: queue.length,
-      maxBuffered: maxBufferedInputs,
-    });
-  }
-  context.pendingInputs.set(localPlayerId, queue);
-
-  gameBus.emit('playerInput', { ...command, input: { ...input } });
-  gameBus.emit('INPUT_BUFFERED', {
-    playerId: localPlayerId,
-    seq: command.seq,
-    tick: command.tick,
-    timestamp: command.timestamp,
-    input: { ...input },
-  });
-
-  if (context.authorityMode === 'remote' && context.commandSink && context.playerInitReady) {
-    context.commandSink(command);
-  } else {
-    context.networkManager.sendInputCommand(command);
-  }
-
-  gameBus.emit('COMMAND_SENT', {
-    playerId: localPlayerId,
-    seq: command.seq,
-    tick: command.tick,
-    timestamp: command.timestamp,
-    input: { ...input },
-  });
-  return command;
-}
+// THE CANONICAL `queueLocalInput` lives in `NetworkSyncSystemBindings.ts` and
+// is the only owner of the outbound-input delivery decision. This file used to
+// carry its own copy with the same overflow and the same "send via
+// networkManager" fallback — two copies of one mapping, each able to drift.
+// It now delegates, so there is exactly one owner.
+export { queueLocalInput } from './NetworkSyncSystemBindings';
 
 export function stepLocalInput(context: any, input: Record<string, unknown>, dt: number): void {
   const localPlayerId = context.ensureLocalPlayerBinding();
@@ -191,11 +144,6 @@ export function forceLocalState(
     lastCorrectionTick: context.tick,
   };
   runtime.velocity = velocity ? cloneVector(velocity) : { x: 0, y: 0, z: 0 };
-  // Initialize groundHeight below the spawn position so the player is treated
-  // as airborne immediately.  The collision resolver (Y floor detection) will
-  // discover the actual floor on the first few frames and set groundHeight
-  // correctly.  Using position.y here would make the player hover forever when
-  // spawned above the ground (e.g. from an elevated player-spawn prefab).
   runtime.groundHeight = position.y - 1000;
   runtime.isAirborne = true;
   context.movementState.set(localPlayerId, runtime);

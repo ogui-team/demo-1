@@ -1,4 +1,5 @@
 import { DEFAULT_MOVEMENT_FEEL_DEBUG_CONFIG, hasMovementFeelDebugOverride, sanitizeMovementFeelDebugConfig } from './MovementTuningConfig';
+import { resetInputDeliveryCounters } from './InputDelivery';
 import {
   buildBaseMovementTuning,
   resolveMovementTuning,
@@ -41,6 +42,10 @@ export function resetRuntimeState(context: any): void {
   context.localStepAccumulator = 0;
   context.playerInitReady = false;
   context.hasEmittedFullSyncData = false;
+  // A HELD command belongs to the session that is being reset. Carrying it
+  // into the next one would send a stale input to a different player.
+  context.heldInput = null;
+  resetInputDeliveryCounters(context.inputDeliveryCounters);
 }
 
 export function setStatusMovementModifier(context: any, playerId: string, modifier: StatusMovementModifier | null): void {
