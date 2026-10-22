@@ -211,12 +211,31 @@ export class GridSpawnLibrary {
     this.options = options;
     this.entries = options.entries ?? [];
 
-    // Root container — now a horizontal flex: sidebar column + main column.
+    // Root container.
+    //
+    // THE ROOT DOES NOT OWN THE PANEL'S LAYOUT. It is a full-size box, and the
+    // two-column arrangement lives in `columns` below - an element this file
+    // owns end to end.
+    //
+    // It used to be `flex-direction:row` HERE, with the tree and the main
+    // column as its two children. That was correct against this file. But the
+    // panel is hosted by `TabbedBottomPanel`, whose `selectTab` stamps
+    // `flexDirection = 'column'` onto whatever it hosts so that every tab
+    // stacks its own content, and the stamp silently undid the row.
+    //
+    // What that looked like on screen: the tree (hundreds of pixels of rows in
+    // a 220px bottom dock) took the whole height of the column, and the asset
+    // grid - the panel's RIGHT-HAND FIELD - was pushed to a height of ZERO and
+    // clipped away by the root's `overflow:hidden`. The playtest reported it
+    // verbatim: *"the spawn library doesnt show anything in the right hand
+    // field, only the left is propagated with primitives structures etc."*
+    //
+    // Every card was in the DOM the whole time. The panel's own layout must
+    // not depend on a host not touching it, so the row moved one level down.
     this.root = document.createElement('div');
     this.root.style.cssText = [
       'height:100%',
       'display:flex',
-      'flex-direction:row',
       'gap:0',
       'box-sizing:border-box',
       'overflow:hidden',
@@ -224,9 +243,35 @@ export class GridSpawnLibrary {
       'color:var(--suite-fg-0)',
     ].join(';');
 
+    // The two columns: the category tree on the left, the asset inventory on
+    // the right.
+    //
+    // `min-height:0` says what has to be true: this element may shrink to the
+    // dock's height instead of to its content's. The tree is hundreds of
+    // pixels of rows and the bottom dock is 220px, so "this box is as tall as
+    // its content" is exactly the defect. `overflow:hidden` zeroes the
+    // automatic minimum size too; `min-height:0` states the intent rather than
+    // leaving it to a side-effect of the overflow rule.
+    const columns = document.createElement('div');
+    columns.dataset.spawnLibraryColumns = 'true';
+    columns.style.cssText = [
+      'flex:1 1 auto',
+      'min-width:0',
+      'min-height:0',
+      'display:flex',
+      'flex-direction:row',
+      'gap:0',
+      'box-sizing:border-box',
+      'overflow:hidden',
+    ].join(';');
+
     // ── Left sidebar: the file-system-like navigation column ──────────────
     this.sidebar = document.createElement('div');
     this.sidebar.dataset.uiInteractive = 'true';
+    // The tree region of the panel. Named so a test (and a human reading the
+    // DOM) can point at it without guessing which of the panel's two columns
+    // is which.
+    this.sidebar.dataset.spawnLibraryTree = 'true';
     this.sidebar.style.cssText = [
       'width:180px',
       'min-width:180px',
@@ -289,6 +334,11 @@ export class GridSpawnLibrary {
 
     // Grid container
     this.grid = document.createElement('div');
+    // The right-hand field: the filtered inventory of the selected category's
+    // assets. Named for the same reason as the tree - it is the region the
+    // playtest reported as "shows nothing", and a test has to be able to
+    // point at it directly.
+    this.grid.dataset.spawnLibraryGrid = 'true';
     this.grid.style.cssText = [
       'display:grid',
       'grid-template-columns:repeat(auto-fill, minmax(100px, 1fr))',
@@ -307,7 +357,8 @@ export class GridSpawnLibrary {
     this.categoryBar.dataset.uiInteractive = 'true';
 
     mainColumn.append(this.searchInput, this.categoryBar, this.grid);
-    this.root.append(this.sidebar, mainColumn);
+    columns.append(this.sidebar, mainColumn);
+    this.root.append(columns);
     this.rebuildCategories();
     this.filterAndRender();
   }
