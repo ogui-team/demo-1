@@ -197,6 +197,20 @@ describe('WorldObjectAuthorityService — prefab-less server actors', () => {
     )
   })
 
+  it('recovers a server mob when its first received packet is an UPDATE', () => {
+    const { service, entities, synced, colliders } = makeHarness()
+    const update = serverMob({
+      position: { x: 25, y: 2.9, z: -9 },
+    })
+
+    expect(service.applyRemoteUpdate(update as never)).toBe(true)
+    const localId = service.getLocalEntityId('frontier_mob_lobby_1_1')
+    expect(localId).not.toBeNull()
+    expect(entities.get(localId!)?.getPosition()).toEqual(update.position)
+    expect(synced).toHaveLength(1)
+    expect(colliders).toContain('frontier_mob_lobby_1_1')
+  })
+
   it('keeps the movement collider a server-driven mob needs', () => {
     const { service, colliders } = makeHarness()
 

@@ -135,19 +135,17 @@ function saveToDisk(inv: GridInventory): void {
 /**
  * Build the default starter inventory with the CLASS's own kit in it.
  *
- * `classLoadout` is the player's spawn equipment — the archetype's
- * auto-equip start items, which `resolvePlayerArchetypeRuntimeState` derived
- * from the character sheet and `SpawnSystem` no longer overwrites. They are
- * `weapon_`-prefixed by this function, because the grid speaks catalog ids and
- * the archetype's sheet speaks bare weapon ids.
+ * `classLoadout` is the archetype's starting kit from the character sheet.
+ * Weapon ids are bare in that sheet and get the `weapon_` catalog prefix here;
+ * tome ids already use their inventory catalog ids and are kept as-is.
  *
  * WHAT THIS REPLACES: a pistol + knife for EVERYBODY. The kit was authored once
  * for a game with no classes; with three archetypes it is what made "class
  * selection does not affect my starting loadout" true in the live game, because
  * the first inventory a player ever received was the generic one and the class
  * kit never arrived. The archetype's own weapon is EQUIPPED, not merely present,
- * because `buildOfflineInventory`/the toolbar equip the first weapon row and the
- * player should spawn holding their class's weapon.
+ * because the toolbar equips the first weapon row. Other class items stay in
+ * the grid without replacing that weapon.
  *
  * Ids the catalog cannot resolve are SKIPPED, not defaulted. A starter kit that
  * silently substitutes a pistol for the staff is the same defect with better
@@ -155,9 +153,13 @@ function saveToDisk(inv: GridInventory): void {
  * the one they did choose was refused.
  */
 function makeDefaultInventory(playerId: string, classLoadout: readonly string[] = []): GridInventory {
-  const classWeapons = classLoadout
-    .map((weaponId) => (weaponId.startsWith('weapon_') ? weaponId : `weapon_${weaponId}`))
-    .filter((itemId) => CATALOG_MAP.has(itemId));
+  const classItems = [...new Set(classLoadout
+    .map((itemId) => {
+      if (CATALOG_MAP.has(itemId)) return itemId;
+      const weaponItemId = itemId.startsWith('weapon_') ? itemId : `weapon_${itemId}`;
+      return CATALOG_MAP.has(weaponItemId) ? weaponItemId : null;
+    })
+    .filter((itemId): itemId is string => itemId !== null))];
 
   const items: GridItem[] = [
     // Two small health potions at (0,0) — 1×2 each
@@ -167,21 +169,18 @@ function makeDefaultInventory(playerId: string, classLoadout: readonly string[] 
     { instanceId: makeDeterministicInstanceId(playerId, 4, 'stim_pack'), itemId: 'stim_pack', gridX: 6, gridY: 0, quantity: 3, equipped: false },
   ];
 
-  // The class weapons, or the generic pistol-and-knife pair when there is no
+  // The class items, including non-weapon spell tomes, or the generic kit when there is no
   // class kit (a player who never opened the creation screen spawns on the
   // default archetype, whose kit the caller passes down anyway).
-  const starterWeapons = classWeapons.length > 0
-    ? classWeapons
+  const starterItems = classItems.length > 0
+    ? classItems
     : ['weapon_pistol', 'weapon_knife', 'ammo_9mm'];
 
-  // Left-to-right on each row, wrapping when the next weapon is wider than what
-  // is left. Simple rather than `canPlace`-driven on purpose: these are five
-  // authored rows in a 10-wide grid, and a general placement search over a
-  // starter kit is machinery the layout does not need.
+  // Start below the fixed potion/stim row so class items cannot overlap them.
   let cursorX = 0;
-  let cursorY = 0;
+  let cursorY = 2;
   let rowHeight = 1;
-  for (const itemId of starterWeapons) {
+  for (const itemId of starterItems) {
     const def = CATALOG_MAP.get(itemId);
     if (!def) continue;
     if (cursorX + def.gridW > GRID_COLS) {
@@ -201,7 +200,7 @@ function makeDefaultInventory(playerId: string, classLoadout: readonly string[] 
     rowHeight = Math.max(rowHeight, def.gridH);
   }
 
-  const equippedWeapon = starterWeapons[0] ?? 'weapon_pistol';
+  const equippedWeapon = starterItems.find((itemId) => itemId.startsWith('weapon_')) ?? 'weapon_pistol';
   const equippedInstance =
     items.find((it) => it.itemId === equippedWeapon)?.instanceId ?? null;
   for (const it of items) it.equipped = it.instanceId === equippedInstance;

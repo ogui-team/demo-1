@@ -62,6 +62,17 @@ export type FrontierEquipSlot = 'Primary' | 'Secondary' | 'Spellbook' | 'None';
 /** The three archetypes from the brief. */
 export type FrontierArchetypeId = 'vanguard' | 'ranger' | 'arcanist';
 
+/**
+ * TYPE-ONLY import, deliberately.
+ *
+ * The presented (tropical-horror) class ids are needed here for the bridge
+ * between the two class systems — see `FRONTIER_ARCHETYPE_FOR_TROPICAL`
+ * below. It is a TYPE import so there is no runtime edge between the two
+ * modules: `archetypes.ts` does not import this file, so a value import would
+ * be a cycle waiting for somebody to add the other side.
+ */
+import type { TropicalHorrorArchetypeId } from './archetypes';
+
 /** D2-style primary attribute allocation. All values are point totals. */
 export interface FrontierAttributeAllocation {
   strength: number;
@@ -112,6 +123,65 @@ export interface FrontierArchetypeVitals {
   readonly moveSpeed: number;
   readonly armor: number;
   readonly damageMultiplier: number;
+}
+
+/**
+ * THE BRIDGE between the two class systems, and the missing piece that let a
+ * player's class choice reach the spawn loadout as the WRONG CLASS.
+ *
+ * WHY IT IS NEEDED
+ * ----------------
+ * This file's own header records the history: there were two class systems
+ * that disagreed, and **B (this one) survives**. But the game's PRESENTED
+ * classes are still the tropical-horror ones — the character sheet offers
+ * Obsidian Ravager / Tattered Shaman / Jungle Stalker, each with an appearance,
+ * a HUD theme, a damage flash and a spawn loadout — while the STATS AND THE
+ * STARTING KIT live here, under Vanguard / Ranger / Arcanist.
+ *
+ * The same three classes, under two names. The character sheet speaks the
+ * first name; the kit table speaks the second.
+ *
+ * Without this bridge, a player picks "Tattered Shaman" and the launch looks
+ * `FRONTIER_ARCHETYPES['tattered-shaman']` up — which is `undefined`, so
+ * `.startItems` throws and the player spawns with NO CLASS KIT AT ALL. That
+ * is not a cosmetic bug: the kit is the spirit-swarm staff, the shotgun and
+ * the tome of frost nova.
+ *
+ * The mapping is by ROLE, and the roles are written down in both tables:
+ * the Ravager is "Ritual vanguard of basalt and blood" and the Stalker is
+ * "A hunter moving between roots and rot", so the correspondence is not a
+ * guess — it is the same three classes under two names.
+ *
+ * WHY IT LIVES HERE, and not in the client
+ * ----------------------------------------
+ * Because the class a player is given decides what they can do, and the
+ * server has to be able to answer the same question. This is the package both
+ * sides already import, for exactly the reason the header gives.
+ */
+export const FRONTIER_ARCHETYPE_FOR_TROPICAL: Readonly<
+  Record<TropicalHorrorArchetypeId, FrontierArchetypeId>
+> = {
+  // "Ritual vanguard of basalt and blood" - a close-range breaker.
+  'obsidian-ravager': 'vanguard',
+  // "A hex-bearer draped in reeds and ash" - the caster, with the tome.
+  'tattered-shaman': 'arcanist',
+  // "A hunter moving between roots and rot" - the scout.
+  'jungle-stalker': 'ranger',
+};
+
+/**
+ * The frontier archetype that corresponds to a presented (tropical-horror)
+ * class.
+ *
+ * Returns `null` for an id it does not know, rather than a default: a class
+ * the game cannot name must not silently become some OTHER class, which is
+ * the shape of the bug this function exists to close. A caller that wants a
+ * fallback says so itself, at the point where it has one.
+ */
+export function frontierArchetypeForTropical(
+  id: TropicalHorrorArchetypeId,
+): FrontierArchetypeId | null {
+  return FRONTIER_ARCHETYPE_FOR_TROPICAL[id] ?? null;
 }
 
 export interface FrontierArchetypeDefinition {

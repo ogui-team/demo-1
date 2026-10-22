@@ -118,6 +118,28 @@ describe('GameSession', () => {
 
   it('sanitizes player appearance payload correctly', () => {
     expect(sanitizePlayerAppearancePayload(null)).toBeNull()
+  })
+
+  it('includes FFA bots in client snapshots and refuses bots in other modes', () => {
+    gameSession.addPlayer(mockWs, 'player-1', 'Alice')
+    gameSession.addBots(1)
+    expect(gameSession.getPlayerCount()).toBe(2)
+
+    gameSession.handleFullSyncRequest(mockWs)
+    const snapshot = mockWs.send.mock.calls
+      .map(([payload]: [string]) => JSON.parse(payload))
+      .find((message: { type?: string }) => message.type === 'FULL_SYNC_DATA');
+    expect(snapshot.entities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'bot_room-1_1', type: 'player', isBot: true }),
+    ]));
+
+    const hordeSession = new GameSession({ ...createRoom(), selectedMode: 'horde' }, 60)
+    hordeSession.addBots(1)
+    expect(hordeSession.getPlayerCount()).toBe(0)
+
+    const frontierSession = new GameSession({ ...createRoom(), selectedMap: 'aurelia_frontier' }, 60)
+    frontierSession.addBots(1)
+    expect(frontierSession.getPlayerCount()).toBe(0)
     expect(sanitizePlayerAppearancePayload(true)).toBeNull()
     expect(sanitizePlayerAppearancePayload({})).toBeNull()
     expect(sanitizePlayerAppearancePayload({

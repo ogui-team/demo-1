@@ -285,19 +285,31 @@ it('still bounds a persistent room, and still refuses nonsense', () => {
     expect(lobby.createRoom({ persistent: true, maxPlayers: 0 }).maxPlayers).toBe(2)
   })
 
-it('sizes the bot budget from the room it actually built', () => {
-    // `botCount` used to re-derive the 16-player ceiling inline, so a persistent room's
-    // bot budget came from a ceiling the room does not use. Two copies of one number,
-    // drifting.
-    const room = lobby.createRoom({ persistent: true, maxPlayers: 64, botCount: 15 })
-    expect(room.botCount).toBe(15)
-
-    expect(lobby.createRoom({ persistent: true, maxPlayers: 4, botCount: 15 }).botCount).toBe(3)
-    // A round room still defaults to eight seats, so seven bots is the cap and not
-    // fifteen. Asserted because "the budget ignores the room's real size" is exactly the
-    // bug being guarded.
+it('allows bots only in non-persistent free-for-all rooms and respects the human seat', () => {
     expect(lobby.createRoom({ botCount: 15 }).botCount).toBe(7)
-  })
+    expect(lobby.createRoom({ maxPlayers: 4, botCount: 15 }).botCount).toBe(3)
+    expect(lobby.createRoom({ mode: 'horde', botCount: 4 }).botCount).toBe(0)
+    expect(lobby.createRoom({ mode: 'drift_bomb', botCount: 4 }).botCount).toBe(0)
+      expect(lobby.createRoom({ map: 'aurelia_frontier', mode: 'ffa', botCount: 4 }).botCount).toBe(0)
+      expect(lobby.createRoom({ persistent: true, maxPlayers: 64, botCount: 15 }).botCount).toBe(0)
+    })
+
+    it('removes configured bots when the host changes away from an FFA map or mode', () => {
+      const room = lobby.createRoom({ botCount: 3 })
+      const hostSocket = { readyState: WebSocket.OPEN, send: vi.fn() } as unknown as WebSocket
+      lobby.joinRoom(hostSocket, room.id, 'p1', 'Alice')
+
+      lobby.handleLobbyAction(hostSocket, 'LOBBY_MODE', { mode: 'horde' })
+
+      expect(room.selectedMode).toBe('horde')
+      expect(room.botCount).toBe(0)
+
+      const ffaRoom = lobby.createRoom({ botCount: 3 })
+      const ffaHostSocket = { readyState: WebSocket.OPEN, send: vi.fn() } as unknown as WebSocket
+      lobby.joinRoom(ffaHostSocket, ffaRoom.id, 'p2', 'Bob')
+      lobby.handleLobbyAction(ffaHostSocket, 'LOBBY_MAP', { mapId: 'aurelia_frontier' })
+      expect(ffaRoom.botCount).toBe(0)
+    })
 
   it('rejects a non-numeric seat count instead of producing an unjoinable room', () => {
     // `Math.min(16, NaN)` is `NaN`, and `players.size < NaN` is false for every size —

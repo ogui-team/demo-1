@@ -165,6 +165,29 @@ describe('ServerBrowser', () => {
     browser.destroy()
   })
 
+  it('offers bot seats only for the Free For All host mode', async () => {
+    const fakeClient = new FakeServerBrowserClient()
+    const browser = new ServerBrowser(
+      {
+        httpUrl: 'http://localhost:8080',
+        wsUrl: 'ws://localhost:8080',
+      },
+      fakeClient as any,
+    )
+
+    await browser.showHostDialogPreset({ mode: 'horde', botCount: 4 })
+    const botCount = document.querySelector<HTMLInputElement>('[data-host-field="botCount"]')
+    expect(botCount?.disabled).toBe(true)
+    expect(botCount?.value).toBe('0')
+
+    await browser.showHostDialogPreset({ mode: 'ffa', botCount: 3 })
+    const ffaBotCount = document.querySelector<HTMLInputElement>('[data-host-field="botCount"]')
+    expect(ffaBotCount?.disabled).toBe(false)
+    expect(ffaBotCount?.value).toBe('3')
+
+    browser.destroy()
+  })
+
   it('does not let a refresh in flight paint the server list over a joined lobby', async () => {
     // THE RACE THIS LOCKS.
     //

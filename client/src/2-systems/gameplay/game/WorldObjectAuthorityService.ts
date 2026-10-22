@@ -946,11 +946,16 @@ export class WorldObjectAuthorityService {
     return { localEntityId: entity.id, spawned: true };
   }
 
-  applyRemoteUpdate(obj: Pick<WorldObjectData, 'id' | 'position' | 'rotation' | 'components' | 'holderPlayerId' | 'velocity'>): boolean {
+  applyRemoteUpdate(obj: WorldObjectData): boolean {
     this.trackHolder(obj.id, obj.holderPlayerId ?? null);
 
     const localEntityId = this.getLocalEntityId(obj.id);
     if (!localEntityId) {
+      // A client can join after the actor's initial PLACE broadcast, and an
+      // UPDATE still carries its render data. Recover the actor from that full
+      // authoritative state rather than dropping every subsequent movement.
+      const recovered = this.spawnServerActorFallback(obj);
+      if (recovered) return true;
       console.warn('[WorldObjectAuthorityService] Remote update dropped; no mapping for authorityId', obj.id);
       return false;
     }

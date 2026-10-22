@@ -130,6 +130,7 @@ export class AureliaCharacterSelect {
   private readonly weaponsEl: HTMLDivElement;
   private readonly listEl: HTMLDivElement;
   private selected: TropicalHorrorArchetypeId;
+  private confirmationOnly = false;
   private resolved = false;
   private resolve: ((selection: AureliaCharacterSelection | null) => void) | null = null;
   /**
@@ -205,15 +206,16 @@ export class AureliaCharacterSelect {
    * mounting the UI. The player still gets the class they chose, with no second form to
    * dismiss, and the server's copy is the one they get.
    */
-  open(): Promise<AureliaCharacterSelection | null> {
+  open(options: { confirmExistingCharacter?: boolean } = {}): Promise<AureliaCharacterSelection | null> {
     if (this.resolved) return Promise.resolve(null);
     if (typeof document === 'undefined') return Promise.resolve(null);
 
     const adopted = this.adoptCommittedCharacter();
-    if (adopted !== null) {
+    if (adopted !== null && !options.confirmExistingCharacter) {
       this.resolved = true;
       return Promise.resolve(adopted);
     }
+    this.confirmationOnly = adopted !== null;
 
     this.render();
     this.root!.style.display = 'flex';
@@ -456,15 +458,22 @@ export class AureliaCharacterSelect {
       entry.type = 'button';
       entry.dataset.archetypeId = archetype.id;
       entry.textContent = archetype.displayName;
+      const unavailable = this.confirmationOnly && archetype.id !== this.selected;
+      entry.disabled = unavailable;
       entry.style.cssText = [
         'display:block', 'width:100%', 'text-align:left',
         'padding:10px 12px', 'margin-bottom:6px',
         'background:rgba(255,255,255,0.03)', 'border:1px solid #4a3a20',
-        'border-radius:4px', 'color:#b3a68c', 'cursor:pointer',
+        'border-radius:4px', 'color:#b3a68c', unavailable ? 'cursor:not-allowed' : 'cursor:pointer',
+        unavailable ? 'opacity:0.45' : '',
         'font-family:Georgia,serif', 'font-size:14px',
       ].join(';');
-      entry.addEventListener('click', () => this.applySelection(archetype.id));
-      entry.addEventListener('mouseenter', () => this.applySelection(archetype.id));
+      entry.addEventListener('click', () => {
+        if (!this.confirmationOnly) this.applySelection(archetype.id);
+      });
+      entry.addEventListener('mouseenter', () => {
+        if (!this.confirmationOnly) this.applySelection(archetype.id);
+      });
       this.listEl.appendChild(entry);
     }
   }
@@ -481,7 +490,7 @@ export class AureliaCharacterSelect {
     const left = document.createElement('div');
     left.style.cssText = STYLE.left;
     const heading = document.createElement('div');
-    heading.textContent = 'CHOOSE YOUR PATH';
+    heading.textContent = this.confirmationOnly ? 'YOUR CHARACTER' : 'CHOOSE YOUR PATH';
     heading.style.cssText = STYLE.title;
     const sub = document.createElement('div');
     sub.textContent = 'AURELIA FRONTIER';
@@ -539,7 +548,7 @@ export class AureliaCharacterSelect {
     actions.style.cssText = STYLE.actions;
     const enter = document.createElement('button');
     enter.type = 'button';
-    enter.textContent = 'ENTER THE FRONTIER';
+    enter.textContent = this.confirmationOnly ? 'ENTER WITH THIS CHARACTER' : 'ENTER THE FRONTIER';
     enter.style.cssText = `${STYLE.button};flex:1;background:#6b4f26;`;
     enter.addEventListener('click', () => this.confirm());
     const cancel = document.createElement('button');
@@ -568,7 +577,7 @@ export class AureliaCharacterSelect {
     // Persist the D2 sheet only on confirm. The TropicalHorror archetype is
     // written to the state paths by applySelection() as the player browses,
     // but the character sheet is a commitment, so it is written once here.
-    this.allocator.commit();
+    if (!this.confirmationOnly) this.allocator.commit();
     this.finish({
       archetypeId: archetype.id,
       displayName: archetype.displayName,

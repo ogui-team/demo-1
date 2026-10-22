@@ -165,11 +165,15 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
     it('seeds the class weapon for a first-time player', () => {
       // THE REGRESSION for writer #2. A first-time Arcanist's GRID — what
       // INVENTORY_SYNC sends to the toolbar — used to be pistol + knife.
-      const inventory = new InventoryManager().getOrCreate('arcanist-1', ['spiritSwarmStaff', 'shotgun']);
+      const inventory = new InventoryManager().getOrCreate(
+        'arcanist-1',
+        ['spiritSwarmStaff', 'shotgun', 'tome_frost_nova'],
+      );
 
       const itemIds = inventory.items.map((item) => item.itemId);
       expect(itemIds).toContain('weapon_spiritSwarmStaff');
       expect(itemIds).toContain('weapon_shotgun');
+      expect(itemIds).toContain('tome_frost_nova');
       expect(itemIds).not.toContain('weapon_pistol');
 
       // The class's own weapon is WORN, not merely present: the toolbar equips
@@ -177,6 +181,10 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
       const staff = inventory.items.find((item) => item.itemId === 'weapon_spiritSwarmStaff');
       expect(staff?.equipped).toBe(true);
       expect(inventory.equippedWeapon).toBe(staff?.instanceId);
+      const tome = inventory.items.find((item) => item.itemId === 'tome_frost_nova');
+      expect(tome?.equipped).toBe(false);
+      expect(tome?.gridY).toBeGreaterThanOrEqual(2);
+      expect(tome?.gridX).not.toBe(staff?.gridX);
     });
 
     it('leaves the generic kit alone when there is no class loadout', () => {

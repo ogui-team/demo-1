@@ -17,7 +17,7 @@ import { AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
 // Phase 3: lets the multiplayer launch recognise the frontier by MAP rather than
 // by string-matching the map id inline, and keeps that recognition in one place
 // shared with the server.
-import { isAureliaFrontierMap } from '@shared/contracts';
+import { hostGameModeForMap, isAureliaFrontierMap } from '@shared/contracts';
 // Phase 3: the frontier's own MODE id. It differs from the map id only in name,
 // but the mode is what switches the frontier HUDs and death rules on, and
 // activating `'round'` for a frontier map left the world right and the rules
@@ -158,7 +158,7 @@ export interface GameLaunchCoordinatorConfig {
    * absent the launch proceeds directly, so the gate is an optional gate rather
    * than a hard dependency.
    */
-  openCharacterSelect?: () => Promise<{ archetypeId: string } | null>;
+  openCharacterSelect?: (options?: { confirmExistingCharacter?: boolean }) => Promise<{ archetypeId: string } | null>;
   setActiveLevelGroup: (group: Group | null) => void;
   registerStaticLevelGeometryForCulling: (group: Group) => void;
   registerScriptedSpawnPoints: (levelId: string) => Vector3Like;
@@ -204,9 +204,14 @@ export interface GameLaunchCoordinatorConfig {
    */
   getRenderOriginShift?: () => Vector3Like | null;
   getSpawnLoadoutWeapons: (playerId: string) => string[];
+  /**
+   * All inventory ids for a new offline spawn, including non-weapon class
+   * items such as spell tomes. Kept separate from the equipped weapon list.
+   */
+  getSpawnLoadoutItems?: (playerId: string) => string[];
   getCurrentGameMode?: () => string | null;
   showNotification: (text: string, durationSeconds: number) => void;
-  initOfflineInventoryGrid: (playerId: string, weaponIds: string[]) => Promise<void> | void;
+  initOfflineInventoryGrid: (playerId: string, itemIds: string[]) => Promise<void> | void;
   setRuntimePlayerId: (playerId: string | null) => void;
   ensurePlayerRuntimeState: (playerId: string) => void;
   bindNetworkSyncLocalPlayer: (playerId: string, authorityMode: 'local' | 'remote') => void;
@@ -494,8 +499,13 @@ export class GameLaunchCoordinator {
       return;
     }
 
-    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
     this.config.markLaunchStep?.(`${mode}:inventory:gridSeeded`);
+  }
+
+  private getSpawnLoadoutItems(playerId: string): string[] {
+    return this.config.getSpawnLoadoutItems?.(playerId)
+      ?? this.config.getSpawnLoadoutWeapons(playerId);
   }
 
   private syncOrPossessLocalPlayer(spawnPosition: Vector3Like, explicitRotation?: Vector3Like | null): void {
@@ -865,7 +875,7 @@ export class GameLaunchCoordinator {
     this.activateLocalGameplayInput('scripted');
     this.config.requestGameplayPointerCapture?.();
     this.config.activateGameMode('freeplay');
-    void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    void this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
     this.syncOrPossessLocalPlayer(spawnPosition);
     this.config.onSceneLoadComplete?.(`scripted:${levelId}`);
   }
@@ -1183,6 +1193,7 @@ export class GameLaunchCoordinator {
     if (character) {
       console.log(`[GameLaunch] Character chosen: ${character.archetypeId}`);
     }
+    this.config.stopMusic();
 
     // The gate is gone now; the world build is what the bar is for. Re-show it
     // so the staged progress reports have an overlay to paint into. Without
@@ -1270,6 +1281,20 @@ export class GameLaunchCoordinator {
   async startAureliaHub(launchOptions?: GameModeLaunchOptions): Promise<void> {
     showLoadingScreen();
     try {
+      // This is an interactive step, not part of the world build. Hide the
+      // loading overlay while the character sheet is open, and do not enter
+      // the persistent hub if the player backs out.
+      hideLoadingScreen();
+      const character = await this.config.openCharacterSelect?.({ confirmExistingCharacter: true }) ?? null;
+      if (character === null && this.config.openCharacterSelect) {
+        console.log('[GameLaunch] Hub character select cancelled');
+        return;
+      }
+      if (character) {
+        console.log(`[GameLaunch] Character chosen: ${character.archetypeId}`);
+      }
+      this.config.stopMusic();
+      showLoadingScreen();
       setLoadingProgress({ label: 'Building the hub', progress: 0.5 });
       let levelGroup: Group | null = null;
       if (this.config.buildPersistentHub) {
@@ -1294,7 +1319,7 @@ export class GameLaunchCoordinator {
       this.config.showGameplayUi();
       this.activateLocalGameplayInput('aurelia_hub');
       this.config.requestGameplayPointerCapture?.();
-      this.config.activateGameMode('aurelia_hub');
+      this.config.activateGameMode(hostGameModeForMap('aurelia_frontier'));
       await this.initializeInventoryForLaunch(playerId, 'aurelia_hub');
       this.config.setHudMode('play');
       this.config.disablePhysGun();
@@ -1519,7 +1544,7 @@ export class GameLaunchCoordinator {
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     const selectedGameMode = isEditorToggle ? this.config.getCurrentGameMode?.() ?? 'freeplay' : 'freeplay';
     this.config.activateGameMode(selectedGameMode);
-    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
     this.config.showGameplayUi();
     this.activateLocalGameplayInput(selectedGameMode);
     const toolbar = Engine.getToolbarSystem();
@@ -1627,7 +1652,7 @@ export class GameLaunchCoordinator {
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
     this.activateLocalGameplayInput('horde');
-    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
     this.config.setHudMode('play');
     const toolbar = Engine.getToolbarSystem();
     toolbar?.enable();
@@ -1713,7 +1738,7 @@ export class GameLaunchCoordinator {
     this.syncOrPossessLocalPlayer(spawnPosition);
 
     // Initialize offline inventory with role-appropriate loadout
-    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
 
     this.config.showNotification(`Drift Bomb ready. ${launchLabel}`, 30);
     this.config.onSceneLoadComplete?.('drift_bomb');

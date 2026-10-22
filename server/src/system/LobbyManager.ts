@@ -9,6 +9,7 @@ import {
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   cloneTropicalHorrorArchetypeAppearance,
+  isAureliaFrontierMap,
   resolveTropicalHorrorArchetypeId,
   sanitizeFrontierArchetypeId,
   type TropicalHorrorArchetypeId,
@@ -92,6 +93,23 @@ export class LobbyManager {
     return Math.max(min, Math.min(max, Math.floor(value)));
   }
 
+  private static resolveBotCount(
+    room: Pick<LobbyRoom, 'selectedMode' | 'selectedMap' | 'persistent' | 'maxPlayers' | 'players'>,
+    requestedCount: number | undefined,
+  ): number {
+    if (room.persistent || room.selectedMode !== 'ffa' || isAureliaFrontierMap(room.selectedMap)) return 0;
+    const reservedHumanSeat = room.players.size === 0 ? 1 : 0;
+    const availableBotSeats = Math.max(0, room.maxPlayers - room.players.size - reservedHumanSeat);
+    return Math.max(
+      0,
+      Math.min(
+        15,
+        LobbyManager.clampSeatCount(requestedCount, 0, 0, Number.MAX_SAFE_INTEGER),
+        availableBotSeats,
+      ),
+    );
+  }
+
   createRoom(options: RoomCreateOptions = {}): LobbyRoom {
     const id = `lobby_${++this.roomCounter}`;
     const persistent = options.persistent === true;
@@ -127,16 +145,9 @@ export class LobbyManager {
         ? options.spawnPoints.map((point) => ({ ...point }))
         : getDefaultSpawnPointsForMap(options.map ?? 'map_default'),
       stagedWorldObjects: new Map(),
-       // Uses the SAME `maxPlayers` the room was built with, rather than re-clamping
-      // `options.maxPlayers` against the round ceiling. It used to re-derive the clamp
-      // inline, so a persistent room's bot budget would have been computed from a
-      // 16-player ceiling the room does not use — a second copy of the same ceiling
-      // drifting from the first.
-      botCount: Math.max(0, Math.min(15, Math.min(
-        LobbyManager.clampSeatCount(options.botCount, 0, 0, Number.MAX_SAFE_INTEGER),
-        Math.max(0, maxPlayers - 1),
-      ))),
+      botCount: 0,
     };
+    room.botCount = LobbyManager.resolveBotCount(room, options.botCount);
 
     this.rooms.set(id, room);
     this.votes.set(id, new Map());
@@ -249,14 +260,7 @@ export class LobbyManager {
     if (typeof options.roundDurationSec === 'number') {
       room.roundDurationSec = Math.max(30, Math.min(1800, options.roundDurationSec));
     }
-    // Same expression `createRoom` uses, with `players.size` in the seat the literal had
-    // to hardcode as `maxPlayers - 1` because a new room is always empty. A revived room
-    // is empty too — the reuse test required it — so the two agree, and they agree by
-    // being the same formula rather than by two formulas that happen to match.
-    room.botCount = Math.max(0, Math.min(15, Math.min(
-      LobbyManager.clampSeatCount(options.botCount, 0, 0, Number.MAX_SAFE_INTEGER),
-      Math.max(0, room.maxPlayers - room.players.size),
-    )));
+    room.botCount = LobbyManager.resolveBotCount(room, options.botCount);
   }
 
   getOrCreateRoom(defaultMap: string, defaultMode: GameModeId): LobbyRoom {
@@ -390,11 +394,13 @@ joinRoom(
           room.selectedMap = data.mapId;
           room.spawnPoints = getDefaultSpawnPointsForMap(room.selectedMap);
           room.stagedWorldObjects.clear();
+          room.botCount = LobbyManager.resolveBotCount(room, room.botCount);
         }
         break;
       case 'LOBBY_MODE':
         if (actor?.isHost && (data.mode === 'ffa' || data.mode === 'horde' || data.mode === 'drift_bomb' || data.mode === 'rts' || data.mode === 'aurelia_frontier')) {
           room.selectedMode = data.mode;
+          room.botCount = LobbyManager.resolveBotCount(room, room.botCount);
         }
         break;
       case 'LOBBY_TEAM':

@@ -1148,7 +1148,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const audioEventUnsub = gameBus.on('AUDIO_EVENT', (event) => {
     switch (event.type) {
       case 'ambient_start':
-        if (event.soundKey) audioManager.playMusic(event.soundKey);
+        if (event.soundKey) {
+          audioManager.registerSynthesizedTrack(event.soundKey, event.volume);
+          audioManager.playMusic(event.soundKey, event.volume);
+        }
         break;
       case 'ambient_stop':
         audioManager.stopMusic();
@@ -1163,7 +1166,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
         if (event.position) audioManager.playFootstep(event.position, event.entityId);
         break;
       case 'music_swap':
-        if (event.trackId) audioManager.playMusic(event.trackId);
+        if (event.trackId) {
+          audioManager.registerSynthesizedTrack(event.trackId, event.volume);
+          audioManager.playMusic(event.trackId, event.volume);
+        }
         break;
       case 'music_stop':
         audioManager.stopMusic();
@@ -4381,4 +4387,3 @@ export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Pro
 
   await bootstrapRuntime(config);
 }
-

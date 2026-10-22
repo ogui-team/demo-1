@@ -20,6 +20,11 @@ import { type LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { type WorldBuildService } from '../WorldBuildService';
 import { AureliaCharacterSelect } from '../../ui/AureliaCharacterSelect';
 import { type MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
+import {
+  FRONTIER_ARCHETYPES,
+  frontierArchetypeForTropical,
+  type FrontierArchetypeId,
+} from '@shared/contracts';
 
 interface CreateGameLaunchCoordinatorOptions {
   engineController: NonNullable<ReturnType<typeof Engine.getEngineController>>;
@@ -55,6 +60,13 @@ interface CreateGameLaunchCoordinatorOptions {
 }
 
 export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinatorOptions): GameLaunchCoordinator {
+  // The class the player picked in the character sheet, as the FRONTIER class
+  // it corresponds to. The sheet speaks the presented (tropical-horror) class
+  // names — Obsidian Ravager, Tattered Shaman, Jungle Stalker — and the kit
+  // table speaks the frontier ones — Vanguard, Ranger, Arcanist. They are the
+  // same three classes under two names; the bridge lives in shared-contracts
+  // so the server can ask the same question.
+  let selectedArchetypeId: FrontierArchetypeId = 'vanguard';
   return new GameLaunchCoordinator({
     getAvailableScriptedLevels: () => options.scriptedLevelSystem?.listLevels() ?? [],
     getCurrentPlayerId: () => options.mpClient.playerId || null,
@@ -105,7 +117,7 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       sessionId: string,
       reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
     ) => options.worldRuntime.buildPersistentHub(sessionId, reportBuildProgress),
-    openCharacterSelect: async () => {
+    openCharacterSelect: async (settings) => {
       // A fresh instance per open: the gate is a one-shot promise, so reusing a
       // settled instance would resolve immediately with no screen shown.
       const select = new AureliaCharacterSelect(
@@ -115,7 +127,13 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
         },
         options.menuIdentitySystem,
       );
-      const selection = await select.open();
+      const selection = await select.open(settings);
+      if (selection) {
+        // A class the game cannot map must NOT become some other class. An
+        // unknown id leaves the previous choice in place — a player keeps the
+        // class they had rather than silently becoming a different one.
+        selectedArchetypeId = frontierArchetypeForTropical(selection.archetypeId) ?? selectedArchetypeId;
+      }
       return selection ? { archetypeId: selection.archetypeId } : null;
     },
     setActiveLevelGroup: (group) => {
@@ -148,12 +166,20 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       z: origin.z,
     }),
     getSpawnLoadoutWeapons: (playerId) => options.engineGameModes.getSpawnLoadout(playerId).weapons,
+    getSpawnLoadoutItems: (playerId) => {
+      const weapons = options.engineGameModes.getSpawnLoadout(playerId).weapons;
+      const classItems = FRONTIER_ARCHETYPES[selectedArchetypeId].startItems.map((item) => item.itemId);
+      return [...new Set([...weapons, ...classItems])];
+    },
     getCurrentGameMode: () => options.engineController.getGameMode(),
-    initOfflineInventoryGrid: (playerId, weaponIds) => {
-      const offlineItemIds = weaponIds.map((weaponId) =>
-        weaponId.startsWith('weapon_') || weaponId.startsWith('debug_') || weaponId === 'physgun_tool'
-          ? weaponId
-          : `weapon_${weaponId}`,
+    initOfflineInventoryGrid: (playerId, itemIds) => {
+      const offlineItemIds = itemIds.map((itemId) =>
+        itemId.startsWith('weapon_')
+          || itemId.startsWith('debug_')
+          || itemId.startsWith('tome_')
+          || itemId === 'physgun_tool'
+          ? itemId
+          : `weapon_${itemId}`,
       );
       return Engine.getInventoryGridManager()?.initOffline(playerId, offlineItemIds);
     },

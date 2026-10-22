@@ -296,6 +296,7 @@ export class ServerBrowser {
     if (preset.map && isAureliaFrontierMap(preset.map)) {
       setValue('mode', 'aurelia_frontier');
     }
+    read('mode')?.dispatchEvent(new Event('change'));
 
     this.statusEl.textContent = 'Review the room settings, then press START SERVER';
   }
@@ -1137,6 +1138,15 @@ export class ServerBrowser {
     hiddenMapInput.value = maps[selectedMapIndex] ?? 'map_default';
     dlg.appendChild(hiddenMapInput);
     const mapField = hiddenMapInput;
+    const botCountInput = dlg.querySelector<HTMLInputElement>('[data-host-field="botCount"]');
+    const syncBotAvailability = () => {
+      if (!botCountInput) return;
+      const allowed = modeSelect?.value === 'ffa' && !isAureliaFrontierMap(mapField.value);
+      botCountInput.disabled = !allowed;
+      if (!allowed) botCountInput.value = '0';
+    };
+    modeSelect?.addEventListener('change', syncBotAvailability);
+    syncBotAvailability();
 
     const selectMap = (index: number) => {
       selectedMapIndex = Math.max(0, Math.min(maps.length - 1, index));
@@ -1164,6 +1174,7 @@ export class ServerBrowser {
           map: maps[selectedMapIndex],
         });
       }
+      syncBotAvailability();
       // Persist the player's last map choice across reloads.
       try {
         window.localStorage?.setItem('nexus-serverbrowser-lastmap', maps[selectedMapIndex]);
@@ -1214,7 +1225,9 @@ export class ServerBrowser {
         killLimit: Math.max(1, Math.min(100, Number(read('killLimit')) || defaultConfig.killLimit)),
         roundDurationSec: Math.max(30, Math.min(1800, Number(read('roundDurationSec')) || defaultConfig.roundDurationSec)),
         maxPlayers: Math.max(2, Math.min(16, Number(read('maxPlayers')) || defaultConfig.maxPlayers)),
-        botCount: Math.max(0, Math.min(15, Number(read('botCount')) || 0)),
+        botCount: resolvedMode === 'ffa' && !isAureliaFrontierMap(selectedMap)
+          ? Math.max(0, Math.min(15, Number(read('botCount')) || 0))
+          : 0,
       };
       console.log('[ServerBrowser] create hostConfig', {
         selectedMap,

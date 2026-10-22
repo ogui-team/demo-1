@@ -899,6 +899,7 @@ export class GameSession {
   }
 
   addBots(count: number): void {
+    if (this.room.persistent || this.room.selectedMode !== 'ffa' || this.isAureliaFrontierSession()) return;
     const botCount = Math.max(0, Math.min(15, Math.floor(count)));
     for (let index = 0; index < botCount; index += 1) {
       const id = `bot_${this.sessionId}_${index + 1}`;

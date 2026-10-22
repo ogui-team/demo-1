@@ -518,3 +518,73 @@ describe('startMultiplayerMatch — inventory seeding', () => {
     expect(steps).toContain('aurelia_frontier:inventory:serverOwned')
   })
 })
+
+describe('startAureliaHub', () => {
+  it('activates the registered frontier mode and completes inventory and spawn setup', async () => {
+    const result = makeConfig({
+      showGameplayUi: () => {},
+      setHudMode: (...args: unknown[]) => result.calls.push({ name: 'setHudMode', args }),
+      disablePhysGun: () => {},
+      markLaunchStep: (...args: unknown[]) => result.calls.push({ name: 'markLaunchStep', args }),
+      onSceneLoadComplete: (...args: unknown[]) => result.calls.push({ name: 'onSceneLoadComplete', args }),
+    })
+    const coordinator = makeCoordinator(result.config)
+
+    await expect(coordinator.startAureliaHub()).resolves.toBeUndefined()
+
+    const activateIndex = result.calls.findIndex(
+      (call) => call.name === 'activateGameMode' && call.args[0] === 'aurelia_frontier',
+    )
+    const inventoryIndex = result.calls.findIndex(
+      (call) => call.name === 'markLaunchStep' && call.args[0] === 'aurelia_hub:inventory:start',
+    )
+    const spawnIndex = result.calls.findIndex(
+      (call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn',
+    )
+    expect(activateIndex).toBeGreaterThanOrEqual(0)
+    expect(inventoryIndex).toBeGreaterThan(activateIndex)
+    expect(spawnIndex).toBeGreaterThan(inventoryIndex)
+    expect(result.calls.find((call) => call.name === 'activateGameMode' && call.args[0] === 'aurelia_hub')).toBeUndefined()
+  })
+
+  it('opens character selection before building the hub and stops menu music after confirmation', async () => {
+    const result = makeConfig({
+      showGameplayUi: () => {},
+      setHudMode: () => {},
+      disablePhysGun: () => {},
+      buildPersistentHub: (...args: unknown[]) => {
+        result.calls.push({ name: 'buildPersistentHub', args })
+        return Promise.resolve(null)
+      },
+      stopMusic: () => result.calls.push({ name: 'stopMusic', args: [] }),
+    })
+    const coordinator = makeCoordinator(result.config)
+
+    await coordinator.startAureliaHub()
+
+    const gateIndex = result.calls.findIndex((call) => call.name === 'openCharacterSelect')
+    const stopMusicIndex = result.calls.findIndex((call) => call.name === 'stopMusic')
+    const buildIndex = result.calls.findIndex((call) => call.name === 'buildPersistentHub')
+    expect(gateIndex).toBeGreaterThanOrEqual(0)
+    expect(result.calls[gateIndex].args[0]).toEqual({ confirmExistingCharacter: true })
+    expect(stopMusicIndex).toBeGreaterThan(gateIndex)
+    expect(buildIndex).toBeGreaterThan(stopMusicIndex)
+  })
+
+  it('does not build or enter the hub when character selection is cancelled', async () => {
+    const result = makeConfig({
+      openCharacterSelect: () => Promise.resolve(null),
+      buildPersistentHub: (...args: unknown[]) => {
+        result.calls.push({ name: 'buildPersistentHub', args })
+        return Promise.resolve(null)
+      },
+    })
+    const coordinator = makeCoordinator(result.config)
+
+    await coordinator.startAureliaHub()
+
+    expect(result.calls.find((call) => call.name === 'buildPersistentHub')).toBeUndefined()
+    expect(result.calls.find((call) => call.name === 'activateGameMode')).toBeUndefined()
+    expect(result.calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')).toBeUndefined()
+  })
+})
