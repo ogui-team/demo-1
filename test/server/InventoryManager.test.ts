@@ -8,6 +8,65 @@ vi.mock('fs', () => ({
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'fs'
 import { InventoryManager, makeDeterministicInstanceId } from '../../server/src/system/InventoryManager'
+import { CATALOG_MAP } from '../../server/src/data/itemCatalog'
+
+/**
+ * A cell in the inventory grid that NOTHING occupies, and that the item being
+ * moved FITS in.
+ *
+ * WHY A HELPER AND NOT A COORDINATE
+ * ---------------------------------
+ * These cases used to name a cell outright, and they broke the moment the
+ * starter kit's LAYOUT changed - which it did, when the class kit started
+ * being laid out BELOW the potion row instead of on top of it. (That was a real
+ * fix: the old layout put a weapon inside a health potion.) But a test that
+ * names a cell has stopped testing the RULE and started testing the LAYOUT:
+ * it fails on a correct change, and passes on a wrong one that happens to keep
+ * the same numbers.
+ *
+ * So the destination is derived from the inventory the manager ACTUALLY built,
+ * using the catalog's real footprints - a health potion is 1x2, and a free
+ * cell for it has to be free for two rows.
+ */
+function findFreeCell(
+  inventory: {
+    cols: number
+    rows: number
+    items: Array<{ instanceId: string; itemId: string; gridX: number; gridY: number }>
+  },
+  moving?: { instanceId: string; itemId: string },
+): { x: number; y: number } | null {
+  const movingDef = moving ? CATALOG_MAP.get(moving.itemId) : undefined
+  const width = movingDef?.gridW ?? 1
+  const height = movingDef?.gridH ?? 1
+
+  const isOccupied = (x: number, y: number): boolean =>
+    inventory.items.some((item) => {
+      if (moving && item.instanceId === moving.instanceId) return false
+      const def = CATALOG_MAP.get(item.itemId)
+      const itemWidth = def?.gridW ?? 1
+      const itemHeight = def?.gridH ?? 1
+      return (
+        x >= item.gridX && x < item.gridX + itemWidth && y >= item.gridY && y < item.gridY + itemHeight
+      )
+    })
+
+  for (let y = 0; y < inventory.rows; y += 1) {
+    for (let x = 0; x < inventory.cols; x += 1) {
+      let fits = true
+      for (let dy = 0; dy < height && fits; dy += 1) {
+        for (let dx = 0; dx < width; dx += 1) {
+          if (isOccupied(x + dx, y + dy)) {
+            fits = false
+            break
+          }
+        }
+      }
+      if (fits) return { x, y }
+    }
+  }
+  return null
+}
 
 describe('InventoryManager', () => {
   let manager: InventoryManager
@@ -69,10 +128,26 @@ describe('InventoryManager', () => {
     const inventory = manager.getOrCreate('player-4')
     const item = inventory.items.find((entry) => entry.itemId === 'health_potion_sm')!
 
-    const validMove = manager.moveItem('player-4', item.instanceId, 1, 1)
+    // THE DESTINATION IS COMPUTED, NOT HARD-CODED.
+    //
+    // These two cases used to name a cell - (1,1) for the valid move and
+    // (3,0) for the overlapping one - and they broke the moment the starter
+    // kit's LAYOUT changed. Which is what happened: the class kit used to be
+    // laid out on row 0, ON TOP OF the health potions, and it now starts below
+    // them. That was a real fix (the old layout put a weapon inside a
+    // potion), and it moved two cells out from under a hard-coded coordinate.
+    //
+    // A test that names a cell has stopped testing the RULE and started
+    // testing the LAYOUT: it will fail on a correct change and pass on an
+    // incorrect one that happens to keep the same coordinates. So the
+    // destination is derived from the inventory the manager actually built.
+    const free = findFreeCell(inventory, item)
+    expect(free).not.toBeNull()
+
+    const validMove = manager.moveItem('player-4', item.instanceId, free.x, free.y)
     expect(validMove.ok).toBe(true)
-    expect(item.gridX).toBe(1)
-    expect(item.gridY).toBe(1)
+    expect(item.gridX).toBe(free.x)
+    expect(item.gridY).toBe(free.y)
 
     const invalidMove = manager.moveItem('player-4', item.instanceId, 100, 100)
     expect(invalidMove.ok).toBe(false)
@@ -208,8 +283,12 @@ describe('InventoryManager', () => {
   it('rejects move requests that overlap another item', () => {
     const inventory = manager.getOrCreate('player-17')
     const pistol = inventory.items.find((item) => item.itemId === 'weapon_pistol')!
+    // The OTHER item's own cell, read from the inventory - not a coordinate
+    // that a layout change can move out from under the test. See the note in
+    // 'moves an item to a valid destination' above.
+    const other = inventory.items.find((item) => item.instanceId !== pistol.instanceId)!
 
-    const result = manager.moveItem('player-17', pistol.instanceId, 3, 0)
+    const result = manager.moveItem('player-17', pistol.instanceId, other.gridX, other.gridY)
 
     expect(result.ok).toBe(false)
     expect(result.reason).toContain('Invalid placement')

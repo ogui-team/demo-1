@@ -99,6 +99,24 @@ import { WorldBuildService } from '../../../../../client/src/4-runtime/runtime/W
 import { FeatureManager } from '@engine/core/public-api'
 
 describe('createGameLaunchCoordinator', () => {
+  /**
+   * The spawn loadout is the MODE's weapons MERGED WITH THE CLASS KIT.
+   *
+   * That merge is the game's own rule - the character-profile resolver
+   * documents it as "merged, not replaced" - and it is the fix for the
+   * playtest report *"I don't spawn in with my proper loadout of spiritswarm
+   * staff, shotgun and frost nova tome"*. Before it, the grid was seeded with
+   * the MODE's weapons alone, so the player's own class kit never arrived.
+   *
+   * The default archetype is the Vanguard, so its kit is the one in here.
+   */
+  const EXPECTED_SPAWN_LOADOUT = [
+    'weapon_1',
+    'weapon_shortsword',
+    'weapon_pistol',
+    'tome_fireball',
+  ]
+
   const options = {
     engineController: {
       is: vi.fn(() => false),
@@ -261,7 +279,7 @@ describe('createGameLaunchCoordinator', () => {
 
     await coordinator.startLocalFreeplay()
 
-    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', ['weapon_1'])
+    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', EXPECTED_SPAWN_LOADOUT)
     expect(options.worldObjectAuthorityService.syncRemoteWorldState).toHaveBeenCalledWith([
       expect.objectContaining({
         id: 'box1',
@@ -328,7 +346,7 @@ describe('createGameLaunchCoordinator', () => {
 
     expect(playController.enable).toHaveBeenCalled()
     expect(inputRouter.forceMode).toHaveBeenCalledWith('play')
-    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', ['weapon_1'])
+    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', EXPECTED_SPAWN_LOADOUT)
     expect(options.engineController.setHudMode).toHaveBeenCalledWith('play', 'game-launch')
     // Visibility is a second, independent state and the HUD needs BOTH: it starts
     // `visible = false` and hides its entire root on `(playerMode !== 'hidden') &&
