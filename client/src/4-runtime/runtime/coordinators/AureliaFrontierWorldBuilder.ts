@@ -3197,7 +3197,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // If Aurelia ever gets real cascades, this line is where that changes.
   sun.castShadow = false;
   root.add(sun);
-   scene.background = new THREE.Color(0x9fd0e8);
+  root.add(sun.target);
+  scene.background = new THREE.Color(0x9fd0e8);
 
   // Same colour as the sky, and a density that agrees with the environment
   // controller's visibility target rather than contradicting it.

@@ -42,6 +42,7 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { RENDER_PERFORMANCE_BUDGETS } from '@engine/1-kernel/core/PerformanceBudgets';
 import { CullingSystem } from '@engine/2-systems/gameplay/systems/rendering/CullingSystem';
+import { isVisibleThroughAncestors } from '@engine/render/PS1RenderingPipeline';
 
 vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@engine/2-systems/render/textures/SurfaceTextureLibrary')>();
@@ -157,7 +158,7 @@ describe('the render budgets are armed at the real frontier world', () => {
         const mesh = object as THREE.Mesh;
         if (!mesh.geometry) return;
         totalObjects += 1;
-        if (mesh.visible === false) return;
+        if (!isVisibleThroughAncestors(mesh)) return;
         mainPassDrawCalls += 1;
         const perInstance = trianglesOf(mesh.geometry);
         const instances = (mesh as unknown as THREE.InstancedMesh).isInstancedMesh

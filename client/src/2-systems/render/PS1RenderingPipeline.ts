@@ -83,6 +83,13 @@ export interface PS1PipelineConfig {
  */
 const compositeSizeScratch = new THREE.Vector2(1, 1);
 
+export function isVisibleThroughAncestors(object: THREE.Object3D): boolean {
+  for (let current: THREE.Object3D | null = object; current !== null; current = current.parent) {
+    if (!current.visible) return false;
+  }
+  return true;
+}
+
 function stripUndefined(source: PS1PipelineConfig): Partial<PS1PipelineConfig> {
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(source)) {
@@ -821,9 +828,8 @@ export class PS1RenderingPipeline {
    * Walk the scene for the two numbers the renderer does not report: the
    * shadow casters and the distinct materials.
    *
-   * The rule is the same one the budget measurement uses
-   * (`test/client/render/RenderBudgetMeasurement.test.ts`): an object that is
-   * not visible is not counted, because it is not drawn.
+   * Child meshes remain individually visible when a mob's root is hidden, so
+   * the visibility check has to include every ancestor the renderer traverses.
    */
   private measureSceneCost(): { shadowCasters: number; materials: number } {
     let shadowCasters = 0;
@@ -831,7 +837,7 @@ export class PS1RenderingPipeline {
     this.scene.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (!mesh.geometry) return;
-      if (mesh.visible === false) return;
+      if (!isVisibleThroughAncestors(mesh)) return;
       if (mesh.castShadow) shadowCasters += 1;
       const material = mesh.material;
       if (Array.isArray(material)) {

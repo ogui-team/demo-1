@@ -512,6 +512,61 @@ function collectInPlaceVectorMutationFindings(relativePath, masked) {
 }
 
 /**
+ * Shape — a local-space bake applied to shared instanced geometry.
+ * `applyVertexAOToGroup` used to bake ground proximity onto the unit geometry
+ * shared by every tree instance. The result was a wrong gradient that was later
+ * multiplied by each instance's authored material colour. Keep the guard in this
+ * helper before it reads `mesh.geometry`; this check is deliberately scoped to
+ * the one helper whose semantics are known.
+ */
+function collectInstancedGeometryBakeFindings(relativePath, lines) {
+  if (!/\/VertexAO\.ts$/.test(relativePath)) return []
+
+  const start = lines.findIndex((line) => /function\s+applyVertexAOToGroup\s*\(/.test(line))
+  if (start === -1) return []
+
+  let depth = 0
+  let opened = false
+  let end = lines.length
+  for (let lineIndex = start; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex]
+    const firstBrace = lineIndex === start ? line.lastIndexOf('{') : 0
+    for (let column = firstBrace; column < line.length; column += 1) {
+      if (line[column] === '{') {
+        depth += 1
+        opened = true
+      } else if (line[column] === '}') {
+        depth -= 1
+        if (opened && depth === 0) {
+          end = lineIndex + 1
+          break
+        }
+      }
+    }
+    if (end !== lines.length) break
+  }
+
+  const body = lines.slice(start, end)
+  const applyLine = body.findIndex((line) => /applyVertexAO\s*\(\s*geo\b/.test(line))
+  if (applyLine === -1 || !body.some((line) => /\.traverse\s*\(/.test(line))) return []
+  const excludesInstancedMeshes = body
+    .slice(0, applyLine)
+    .some((line) => /instanceof\s+(?:THREE\.)?InstancedMesh|isInstancedMesh/.test(line))
+  if (excludesInstancedMeshes || hasSuppression(body[applyLine])) return []
+
+  return [
+    createFinding(
+      'instanced-geometry-world-bake',
+      'error',
+      relativePath,
+      start + applyLine + 1,
+      'applyVertexAOToGroup bakes local geometry before accounting for InstancedMesh transforms. '
+      + 'Shared unit geometry cannot represent per-instance scale or ground height; skip instanced meshes before applying the bake.',
+    ),
+  ]
+}
+
+/**
  * A sub-path import from the shared-contracts package: `from
  * '@shared/contracts/gameplay/frontier-mounts'` instead of `from
  * '@shared/contracts'`.
@@ -599,6 +654,7 @@ export function collectDoctrineFindings(relativePath, content) {
     ...collectDuplicateMappingFindings(relativePath, lines),
     ...collectBlackHoleClassifierFindings(relativePath, lines),
     ...collectInPlaceVectorMutationFindings(relativePath, masked),
+    ...collectInstancedGeometryBakeFindings(relativePath, lines),
     ...collectAtomicsWaitMainThreadFindings(relativePath, masked),
     ...collectTypeDiscriminatingElseFindings(relativePath, lines),
     ...collectSharedContractsSubpathFindings(relativePath, masked),

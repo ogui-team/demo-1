@@ -44,6 +44,22 @@ provably **correct** while the scene graph was uniformly **wrong**. If you are
 staring at correct data and a wrong result, stop auditing the data. Go find the
 later pass that collapses it.
 
+### A local-space bake cannot represent an instance
+
+In the 2026-10-21 Aurelia playtest, tree instances shared unit primitive
+geometry and carried their authored scale only in `instanceMatrix`.
+`applyVertexAOToGroup` baked ground proximity onto that shared local geometry,
+so a tall tree received the unit primitive's ground gradient and was darkened
+before its material reached the renderer. The cards looked bright by comparison
+because their material did not consume vertex colours.
+
+**A per-geometry bake must skip `InstancedMesh` unless it explicitly evaluates
+each instance transform.** `VertexAO.ts` now returns before baking that shared
+geometry. The regression is guarded by
+`test/client/engine/render/VertexAO.test.ts`; the narrow
+`instanced-geometry-world-bake` doctrine rule and its reduced failure/fix cases
+are in `validate-agent-doctrine.mjs` and `AgentDoctrineValidator.test.ts`.
+
 ### Two corollaries
 
 - **A catch-all `return` is a black hole, not a fallback.**
@@ -896,6 +912,7 @@ npm run validate:doctrine:strict   # warnings block too
 | Rule | Severity | The regression it exists to stop |
 |---|---|---|
 | `child-appearance-collapse` | error | a top-level colour/tint scalar stamped onto per-child appearance inside a traversal, with no composite guard |
+| `instanced-geometry-world-bake` | error | `applyVertexAOToGroup` applies a local-space bake to shared geometry without first excluding `InstancedMesh` |
 | `cumulative-delta-compound` | error / warn | `quaternion.premultiply(delta)` (error) and `position.add(cumulativeDelta)` (warn) |
 | `silent-noop-helper-refresh` | error | `BoxHelper.update()` — the API that succeeds and does nothing here |
 | `in-place-vector-mutation` | warn | an in-place three.js operator (`cross`, `applyQuaternion`, …) applied to a `const` binding |
@@ -1282,4 +1299,3 @@ Cost: N prompt calls for N agents; doable in one batched message. Board is share
 - Stash applied to wrong worktree -> git checkout -- . in polluted worktree, re-apply in right one after git stash show.
 - Lost uncommitted edits -> check git stash list (shared), git reflog, editor local history. Commit WIP next time.
 - 1000+ deleted files in status -> worktree removal cascade emptied client/. git restore . restores tracked files but discards uncommitted edits.
-

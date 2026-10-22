@@ -15,7 +15,9 @@
  * This helper is deliberately dependency-free: it only reads/writes the
  * geometry's position and color attributes. Callers pass in the geometry and
  * an optional set of "ground planes" (y heights) that vertices should darken
- * toward; when omitted, y = 0 is assumed.
+ * toward; when omitted, y = 0 is assumed. Instanced meshes are intentionally
+ * excluded from the group helper: their shared unit geometry does not contain
+ * the per-instance scale or world-space ground height needed for this bake.
  */
 
 import * as THREE from 'three';
@@ -117,6 +119,7 @@ export function applyVertexAOToGroup(root: THREE.Object3D, options: VertexAOOpti
   let count = 0;
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
+    if (obj instanceof THREE.InstancedMesh) return;
     const geo = mesh.isMesh && mesh.geometry ? (mesh.geometry as THREE.BufferGeometry) : null;
     if (!geo || done.has(geo)) return;
     done.add(geo);

@@ -14,7 +14,10 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { PS1RenderingPipeline } from '@engine/render/PS1RenderingPipeline'
+import {
+  isVisibleThroughAncestors,
+  PS1RenderingPipeline,
+} from '@engine/render/PS1RenderingPipeline'
 
 const fakeRenderer = () => {
   const renderer = {
@@ -43,6 +46,19 @@ describe('PS1RenderingPipeline', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true })
     Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+  })
+
+  it('does not count visible meshes below a hidden scene-graph ancestor', () => {
+    const hiddenMobRoot = new THREE.Group()
+    hiddenMobRoot.visible = false
+    const visibleMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+    hiddenMobRoot.add(visibleMesh)
+
+    expect(visibleMesh.visible).toBe(true)
+    expect(isVisibleThroughAncestors(visibleMesh)).toBe(false)
+
+    hiddenMobRoot.visible = true
+    expect(isVisibleThroughAncestors(visibleMesh)).toBe(true)
   })
 
   it('ships the ps1 look by default and swaps the composite material without rebuilding', () => {

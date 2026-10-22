@@ -269,6 +269,59 @@ describe('validate-agent-doctrine', () => {
     })
   })
 
+  describe('instanced-geometry-world-bake', () => {
+    const vertexAoPath = 'client/src/2-systems/render/VertexAO.ts'
+
+    it('flags the bake when the group traversal does not skip InstancedMesh', () => {
+      const source = [
+        'export function applyVertexAOToGroup(root: THREE.Object3D, options: VertexAOOptions = {}): number {',
+        '  root.traverse((obj) => {',
+        '    const mesh = obj as THREE.Mesh;',
+        '    const geo = mesh.isMesh && mesh.geometry ? mesh.geometry : null;',
+        '    if (!geo) return;',
+        '    applyVertexAO(geo, options);',
+        '  });',
+        '  return 0;',
+        '}',
+      ].join('\n')
+
+      const findings = findingsFor(source, vertexAoPath)
+      expect(findings).toHaveLength(1)
+      expect(findings[0]).toMatchObject({
+        rule: 'instanced-geometry-world-bake',
+        severity: 'error',
+        line: 6,
+      })
+    })
+
+    it('accepts the same helper when instanced geometry is skipped before the bake', () => {
+      const source = [
+        'export function applyVertexAOToGroup(root: THREE.Object3D, options: VertexAOOptions = {}): number {',
+        '  root.traverse((obj) => {',
+        '    if (obj instanceof THREE.InstancedMesh) return;',
+        '    const mesh = obj as THREE.Mesh;',
+        '    const geo = mesh.isMesh && mesh.geometry ? mesh.geometry : null;',
+        '    if (!geo) return;',
+        '    applyVertexAO(geo, options);',
+        '  });',
+        '  return 0;',
+        '}',
+      ].join('\n')
+
+      expect(findingsFor(source, vertexAoPath)).toHaveLength(0)
+    })
+
+    it('does not inspect unrelated files or helpers', () => {
+      const source = [
+        'export function bakeMeshes(root: THREE.Object3D): void {',
+        '  root.traverse((obj) => applyVertexAO((obj as THREE.Mesh).geometry));',
+        '}',
+      ].join('\n')
+
+      expect(findingsFor(source, 'client/src/2-systems/render/OtherBake.ts')).toHaveLength(0)
+    })
+  })
+
   describe('duplicate-mapping-ownership', () => {
     it('warns when a prefab composite mapping is rebuilt outside PrefabSystem', () => {
       const source = [

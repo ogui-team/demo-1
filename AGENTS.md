@@ -68,6 +68,7 @@ Three real instances, all in the editor/render path:
 | Composite prefab colours | `createCompositeObject` authored 6 part colours | `applyMaterialSettings` stamped the top-level swatch on every mesh → 6 colours became 1 |
 | Selection outline frozen | selection tracked the object | `BoxHelper.update()` is a no-op in this three build (`helper.box` is undefined) → outline silently stopped following |
 | Rotate gizmo drifting off-object | drag produced a cumulative angle | the cumulative delta was `premultiply`-ed onto the live quaternion every frame → compounded rotation, handle slipped |
+| Instanced Aurelia trees came out dark | each prop used a shared unit primitive scaled by `instanceMatrix` | `applyVertexAOToGroup` baked ground proximity into the shared geometry before accounting for instance scale |
 
 And the fourth, found 2026-10-04 by following the tell from the third:
 
@@ -83,6 +84,12 @@ Three.js-specific corollary: **the vector API is half in-place.** `cross()`,
 `add()`, `normalize()` and friends overwrite their receiver; `crossVectors()`,
 `addVectors()` and `clone()` do not. A `const` vector can therefore be silently
 rewritten through an operator while reading as immutable at every call site.
+
+**A local-space bake cannot stand in for instance transforms.** An
+`InstancedMesh` shares one geometry across every instance; its scale and world
+height live in `instanceMatrix`, not in the geometry's local vertices. Skip
+instanced meshes before applying per-geometry ground AO, or every instance
+inherits the unit primitive's gradient.
 
 Two corollaries that also cost real time:
 
@@ -545,6 +552,7 @@ npm run validate:doctrine:strict   # warnings block too
 `scripts/validate-agent-doctrine.mjs` encodes the shapes above as rules
 (`child-appearance-collapse`, `cumulative-delta-compound`,
 `silent-noop-helper-refresh`, `in-place-vector-mutation`,
+`instanced-geometry-world-bake`,
 `duplicate-mapping-ownership`, `black-hole-classifier-default`). Its own
 self-test, `test/runtime/AgentDoctrineValidator.test.ts`, feeds each rule a
 reduced version of the real bug — if a rule is ever refactored into uselessness,

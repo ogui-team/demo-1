@@ -178,6 +178,32 @@ describe('levels own their shadows', () => {
     expect(sunBlock).not.toMatch(/createLevelSun\s*\(\s*\{/);
   });
 
+  it('parents Aurelia sun and target together so floating-origin shifts preserve direction', () => {
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts'),
+      'utf8',
+    );
+    const start = source.indexOf("name = 'aurelia_sun'");
+    const end = source.indexOf('scene.background', start);
+    const sunBlock = source.slice(start, end);
+
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(sunBlock).toMatch(/root\.add\(sun\);\s*root\.add\(sun\.target\);/);
+
+    const levelRoot = new THREE.Group();
+    const sun = new THREE.DirectionalLight(0xffffff, 1);
+    sun.position.set(-260, 420, 210);
+    levelRoot.add(sun, sun.target);
+    levelRoot.updateMatrixWorld(true);
+    const beforeShift = sun.getWorldDirection(new THREE.Vector3());
+
+    levelRoot.position.set(-256, 0, 0);
+    levelRoot.updateMatrixWorld(true);
+    const afterShift = sun.getWorldDirection(new THREE.Vector3());
+    expect(afterShift.dot(beforeShift)).toBeCloseTo(1, 6);
+  });
+
   it('the editor baseline Skylight does not stack a third shadow map', () => {
     // `ensureEditorEnvironment()` runs from `LevelPersistenceService` on every level
     // load, so a Skylight with `castShadow: true` put a third caster on every loaded
