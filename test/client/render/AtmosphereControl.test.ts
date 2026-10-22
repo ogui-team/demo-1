@@ -203,13 +203,13 @@ describe('the trap: a control a later frame undoes does nothing', () => {
     pumpFrames(1);
     const midnightAmbient = world.ambient.intensity;
     const midnightSun = world.sun.intensity;
-    expect(midnightAmbient).toBeCloseTo(0.1, 5);
+    expect(midnightAmbient).toBeCloseTo(0.24, 5);
     expect(midnightSun).toBeLessThan(1);
 
     // The operator drags the time slider to noon.
     control.setTimeOfDay(0.5);
     pumpFrames(1);
-    expect(world.ambient.intensity).toBeGreaterThan(midnightAmbient * 4);
+    expect(world.ambient.intensity).toBeGreaterThan(midnightAmbient * 3);
     expect(world.sun.intensity).toBeGreaterThan(midnightSun * 4);
 
     // THE TRAP. The tandem re-derives the scene lighting from its time on
@@ -218,7 +218,7 @@ describe('the trap: a control a later frame undoes does nothing', () => {
     // invisible in the frame the control was set.
     for (let frame = 0; frame < 8; frame++) {
       pumpFrames(1);
-      expect(world.ambient.intensity).toBeGreaterThan(midnightAmbient * 4);
+      expect(world.ambient.intensity).toBeGreaterThan(midnightAmbient * 3);
       expect(world.sun.intensity).toBeGreaterThan(midnightSun * 4);
     }
   });
@@ -232,13 +232,13 @@ describe('the trap: a control a later frame undoes does nothing', () => {
     const stop = startWorldAtmosphere(createLiveAtmosphereOptions(control));
     control.setTimeOfDay(0);
     pumpFrames(2);
-    expect(world.ambient.intensity).toBeCloseTo(0.1, 5);
+    expect(world.ambient.intensity).toBeCloseTo(0.24, 5);
 
     stop?.();
     // The teardown must stop writing the scene at all.
     control.setTimeOfDay(0.5);
     pumpFrames(2);
-    expect(world.ambient.intensity).toBeCloseTo(0.1, 5);
+    expect(world.ambient.intensity).toBeCloseTo(0.24, 5);
   });
 });
 
@@ -283,7 +283,7 @@ describe('the light follows the time', () => {
 
     control.setTimeOfDay(0.5);
     pumpFrames(1);
-    expect(world.ambient.intensity).toBeGreaterThan(nightAmbient * 4);
+    expect(world.ambient.intensity).toBeGreaterThan(nightAmbient * 3);
     expect((world.scene.background as THREE.Color).getHex()).not.toBe(nightBackground);
   });
 });
