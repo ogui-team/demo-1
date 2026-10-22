@@ -170,6 +170,33 @@ export const FRONTIER_ARCHETYPE_FOR_TROPICAL: Readonly<
 };
 
 /**
+ * The presented class that corresponds to a frontier class - the OTHER
+ * direction, and the one the presentation layer needs.
+ *
+ * WHY BOTH DIRECTIONS EXIST
+ * -------------------------
+ * The two families answer two different questions and neither is wrong:
+ *
+ *   - the FRONTIER id is the CLASS. It is what the character profile stores,
+ *     what the attribute allocation belongs to, what the starting kit is
+ *     looked up by, and what the server validates. It is the answer to "who
+ *     is this character".
+ *   - the TROPICAL id is the PRESENTATION. It carries the appearance, the HUD
+ *     theme, the damage flash, the class title. It is the answer to "what does
+ *     this character look like".
+ *
+ * So a screen that shows both needs both directions, and a conversion that
+ * exists in one place cannot be a conversion that only one place has.
+ */
+export const TROPICAL_ARCHETYPE_FOR_FRONTIER: Readonly<
+  Record<FrontierArchetypeId, TropicalHorrorArchetypeId>
+> = {
+  vanguard: 'obsidian-ravager',
+  arcanist: 'tattered-shaman',
+  ranger: 'jungle-stalker',
+};
+
+/**
  * The frontier archetype that corresponds to a presented (tropical-horror)
  * class.
  *
@@ -182,6 +209,18 @@ export function frontierArchetypeForTropical(
   id: TropicalHorrorArchetypeId,
 ): FrontierArchetypeId | null {
   return FRONTIER_ARCHETYPE_FOR_TROPICAL[id] ?? null;
+}
+
+/**
+ * The presented (tropical-horror) class that corresponds to a frontier class.
+ *
+ * Returns `null` for an id it does not know, for the same reason as its
+ * inverse: unknown input must stay observable.
+ */
+export function tropicalArchetypeForFrontier(
+  id: FrontierArchetypeId,
+): TropicalHorrorArchetypeId | null {
+  return TROPICAL_ARCHETYPE_FOR_FRONTIER[id] ?? null;
 }
 
 export interface FrontierArchetypeDefinition {
