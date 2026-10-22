@@ -858,6 +858,28 @@ export class AdminPanelUI {
       (v) => this.controller.setAmbientIntensity(v));
     this.createSlider(environment, 'fog', 'Fog density (engine)', 0, 1, 0.005, this.controller.simulation.fogDensity,
       (v) => this.controller.setFogDensity(v));
+
+    // ─── The developer box: time of day & weather ────────────────────────────
+    // Writes through the single atmosphere owner, so the dome and the world
+    // lighting follow the same number — and the change survives the next frame,
+    // because the world-lighting tandem reads that owner LIVE.
+    const atmosphere = this.createSection(host, 'ATMOSPHERE (developer box)');
+    const timeRow = this.createRow(atmosphere, 'Time of day');
+    this.createSlider(atmosphere, 'atmosphereTime', 'Time of day', 0, 1, 0.01, this.controller.getAtmosphereState().timeOfDay,
+      (v) => this.controller.setAtmosphereTimeOfDay(v));
+    const weatherPresetRow = this.createRow(atmosphere, 'Weather preset');
+    for (const preset of ['clear_day', 'clear_night', 'overcast_mist', 'storm_front', 'lunar_eclipse'] as const) {
+      this.createActionButton(weatherPresetRow, preset.toUpperCase().replace('_', ' '), () => {
+        this.controller.setAtmosphereWeather(preset);
+        this.refresh();
+      }, 'default');
+    }
+    const atmosphereHint = document.createElement('div');
+    atmosphereHint.textContent =
+      'Time 0 = midnight, 0.5 = noon. The slider drives the sun, ambient, hemisphere, moon and stars together. '
+      + 'Weather presets replace the whole sky in one click.';
+    Object.assign(atmosphereHint.style, { fontSize: '9px', color: OGUI.textDim, lineHeight: '1.4', padding: '2px 0' });
+    atmosphere.appendChild(atmosphereHint);
   }
 
   // ─── Tab B ────────────────────────────────────────────────────────────────
