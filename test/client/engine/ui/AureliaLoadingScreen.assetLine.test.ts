@@ -23,10 +23,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   formatAssetLine,
+  hideLoadingScreen,
   showLoadingScreen,
   setLoadingProgress,
 } from '@engine/4-runtime/ui/AureliaLoadingScreen';
 import { assetLoadReport } from '@engine/gameplay/systems/assets/AssetLoadReport';
+import { gameBus } from '@engine/core/public-api';
 
 const PROGRESS = { loadedBytes: 0, completed: 0, missing: 0, requested: 0 };
 
@@ -99,5 +101,17 @@ describe('the asset line on the screen', () => {
     const overlay = document.getElementById('aurelia-loading-overlay');
     expect(overlay!.textContent).toContain('Carving the coastline');
     expect(overlay!.textContent).toContain('Assets:');
+  });
+
+  it('publishes loading lifecycle so audio can remain silent until the overlay hides', () => {
+    const states: boolean[] = [];
+    const unsubscribe = gameBus.on('AUDIO_LOADING_STATE', ({ loading }) => states.push(loading));
+
+    showLoadingScreen();
+    expect(states).toEqual([true]);
+
+    hideLoadingScreen();
+    expect(states).toEqual([true, false]);
+    unsubscribe();
   });
 });

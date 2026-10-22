@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioEngine, SoundCategory } from '@engine/2-systems/gameplay/systems/audio/AudioEngine';
+import { ChiptuneSequencer } from './ChiptuneSequencer';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -21,6 +22,7 @@ export interface MusicTrackDefinition {
   soundUrl?: string;
   loop?: boolean;
   volume?: number;
+  chiptune?: boolean;
   toneSequence?: {
     bpm?: number;
     loopEnd?: string;
@@ -83,6 +85,7 @@ export const EXAMPLE_AUDIO_TRACKS: MusicTrackDefinition[] = [
     description: 'Slow floating ambient pads — relaxing and atmospheric.',
     loop: true,
     volume: 0.28,
+    chiptune: true,
     toneSequence: {
       bpm: 48,
       loopEnd: '8m',
@@ -117,6 +120,7 @@ export const EXAMPLE_AUDIO_TRACKS: MusicTrackDefinition[] = [
     description: 'Slow textural loop for in-game ambience.',
     loop: true,
     volume: 0.25,
+    chiptune: true,
     toneSequence: {
       bpm: 56,
       loopEnd: '4m',
@@ -164,10 +168,17 @@ export class GameAudioManager {
   private activeMusicId: string | null = null;
   private activeTonePart: any = null;
   private activeToneNodes: any[] = [];
+  private activeChiptune: ChiptuneSequencer | null = null;
   private systemContext: SystemContext | null = null;
+  private loadingScreenActive = false;
+  private readonly loadingStateUnsub: () => void;
 
   constructor() {
     this.audioEngine = new AudioEngine();
+    this.loadingStateUnsub = gameBus.on('AUDIO_LOADING_STATE', ({ loading }) => {
+      this.loadingScreenActive = loading;
+      if (loading) this.stopMusic();
+    });
     this.tone = ((globalThis as any).Tone ?? null) as ToneRuntime | null;
     this.mixer.toneAvailable = !!this.tone;
     // Persisted mute state: a returning player's mute choice survives a reload.
@@ -229,6 +240,18 @@ export class GameAudioManager {
     }
   }
 
+  registerSynthesizedTrack(trackId: string, volume = 0.25): void {
+    if (this.tracks.has(trackId)) return;
+    this.registerTrack({
+      id: trackId,
+      label: 'Server Music',
+      description: 'Procedural synthesized music loop.',
+      loop: true,
+      volume: clamp01(volume),
+      chiptune: true,
+    });
+  }
+
   registerTrigger(trigger: AudioTriggerDefinition): void {
     this.triggers.set(trigger.id, trigger);
     if (trigger.soundKey && trigger.soundUrl) {
@@ -260,7 +283,8 @@ export class GameAudioManager {
   // Synthesized ambient drone handles (used when Tone.js is unavailable)
   private ambientDroneNodes: { id: string; stop: () => void }[] = [];
 
-  playMusic(trackId: string): void {
+  playMusic(trackId: string, requestedVolume?: number): void {
+    if (this.loadingScreenActive) return;
     const track = this.tracks.get(trackId);
     if (!track) return;
 
@@ -272,6 +296,21 @@ export class GameAudioManager {
       changedCount: 1,
     });
 
+    if (track.chiptune) {
+      const voice = this.audioEngine.startMusicSynth(
+        clamp01(requestedVolume ?? track.volume ?? 0.25),
+      );
+      if (!voice) {
+        this.activeMusicId = null;
+        console.warn(`[GameAudioManager] Music voice budget refused chiptune track "${trackId}"`);
+        return;
+      }
+      this.activeHandles.set(voice.handle.id, voice.handle);
+      this.activeChiptune = new ChiptuneSequencer(voice);
+      this.activeChiptune.update();
+      return;
+    }
+
     if (this.tone && track.toneSequence) {
       void this._playToneTrack(track);
       return;
@@ -281,7 +320,7 @@ export class GameAudioManager {
       const handle = this.audioEngine.play(track.soundKey, {
         category: 'music',
         loop: track.loop ?? true,
-        volume: track.volume ?? 0.4,
+        volume: clamp01(requestedVolume ?? track.volume ?? 0.4),
       });
       if (handle) {
         this.activeHandles.set(handle.id, handle);
@@ -292,6 +331,8 @@ export class GameAudioManager {
   }
 
   stopMusic(): void {
+    this.activeChiptune?.stop();
+    this.activeChiptune = null;
     for (const [id, handle] of [...this.activeHandles.entries()]) {
       handle.stop();
       this.activeHandles.delete(id);
@@ -474,6 +515,7 @@ export class GameAudioManager {
   }
 
   update(_dt: number, entityPositions?: Map<string, { x: number; y: number; z: number }>): void {
+    this.activeChiptune?.update();
     if (this.listenerCamera instanceof THREE.PerspectiveCamera) {
       this.audioEngine.setListenerPosition(this.listenerCamera.position, this.listenerCamera.rotation);
     }
@@ -501,6 +543,7 @@ export class GameAudioManager {
   }
 
   dispose(): void {
+    this.loadingStateUnsub();
     this.stopMusic();
     this.audioEngine.destroy();
   }
@@ -509,6 +552,7 @@ export class GameAudioManager {
     if (!this.tone || !track.toneSequence) return;
 
     await this.tone.start?.();
+    if (this.loadingScreenActive || this.activeMusicId !== track.id) return;
     this.tone.Transport?.cancel?.();
     if (this.tone.Transport?.bpm) {
       this.tone.Transport.bpm.value = track.toneSequence.bpm ?? 48;

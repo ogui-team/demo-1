@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AudioEngine, VOICE_POLICY } from '@engine/gameplay/systems/audio/AudioEngine'
+import { GameAudioManager } from '@engine/2-systems/gameplay/systems/audio/GameAudioManager'
+import { gameBus } from '@engine/1-kernel/core/public-api'
 
 /**
  * Punkt 18 — voice limit with priority.
@@ -23,7 +25,22 @@ interface FakeNode {
   onended: (() => void) | null;
 }
 
-let created: { buffers: number; panners: number; sources: number } = { buffers: 0, panners: 0, sources: 0 }
+let created: { buffers: number; panners: number; sources: number; scheduled: number[] } = {
+  buffers: 0,
+  panners: 0,
+  sources: 0,
+  scheduled: [],
+}
+
+function fakeParam(): { value: number; cancelScheduledValues: () => void; setValueAtTime: (value: number, time: number) => void; linearRampToValueAtTime: (value: number, time: number) => void; exponentialRampToValueAtTime: (value: number, time: number) => void } {
+  return {
+    value: 0,
+    cancelScheduledValues: () => {},
+    setValueAtTime: (_value, time) => { created.scheduled.push(time) },
+    linearRampToValueAtTime: (_value, time) => { created.scheduled.push(time) },
+    exponentialRampToValueAtTime: (_value, time) => { created.scheduled.push(time) },
+  }
+}
 
 function fakeNode(): FakeNode {
   const node: FakeNode = {
@@ -52,7 +69,7 @@ class FakeAudioContext {
 
   createGain(): FakeNode & { gain: { value: number } } {
     const node = fakeNode() as FakeNode & { gain: { value: number } }
-    node.gain = { value: 1 }
+    node.gain = fakeParam()
     return node
   }
 
@@ -71,7 +88,7 @@ class FakeAudioContext {
   createOscillator(): FakeNode {
     created.sources += 1
     const node = fakeNode() as FakeNode & { frequency: { value: number }; detune: { value: number } }
-    node.frequency = { value: 0 }
+    node.frequency = fakeParam()
     node.detune = { value: 0 }
     return node
   }
@@ -95,7 +112,7 @@ class FakeAudioContext {
 const originalAudioContext = (globalThis as Record<string, unknown>).AudioContext
 
 beforeEach(() => {
-  created = { buffers: 0, panners: 0, sources: 0 }
+  created = { buffers: 0, panners: 0, sources: 0, scheduled: [] }
   ;(globalThis as Record<string, unknown>).AudioContext = FakeAudioContext as unknown
 })
 
@@ -237,6 +254,47 @@ describe('AudioEngine voice budget (Punkt 18)', () => {
     expect(engine.getVoiceStats().active).toBeLessThan(budget + 1)
   })
 
+  it('registers server Aurelia music ids and schedules the chiptune on one protected voice', () => {
+    const manager = new GameAudioManager()
+    manager.registerDefaults()
+    manager.registerSynthesizedTrack('ambient_aurelia_bed')
+    manager.registerSynthesizedTrack('ambient_aurelia_drone')
+    expect(manager.getTrack('ambient_aurelia_bed')?.chiptune).toBe(true)
+    expect(manager.getTrack('ambient_aurelia_drone')?.chiptune).toBe(true)
+
+    manager.playMusic('ambient_aurelia_bed', 0.2)
+    expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
+    manager.update(0.016)
+    expect(created.scheduled.length).toBeGreaterThan(0)
+    expect(manager.getDebugState().metrics).toMatchObject({ activeHandleCount: 1 })
+
+    manager.stopMusic()
+    expect(manager.getActiveMusicId()).toBeNull()
+    expect(manager.getDebugState().metrics).toMatchObject({ activeHandleCount: 0 })
+    manager.dispose()
+  })
+
+  it('keeps music silent throughout loading and allows it after loading completes', () => {
+    const manager = new GameAudioManager()
+    manager.registerDefaults()
+    manager.registerSynthesizedTrack('ambient_aurelia_bed')
+
+    manager.playMusic('ambient_aurelia_bed')
+    expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: true })
+    expect(manager.getActiveMusicId()).toBeNull()
+
+    manager.playMusic('ambient_aurelia_bed')
+    expect(manager.getActiveMusicId()).toBeNull()
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: false })
+    manager.playMusic('ambient_aurelia_bed')
+    expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
+
+    manager.dispose()
+  })
+
   it('releases voice bookkeeping on stop, onended and destroy — no leak', () => {
     const engine = buildEngine()
     engine.setListenerPosition({ x: 0, y: 0, z: 0 })
@@ -250,7 +308,7 @@ describe('AudioEngine voice budget (Punkt 18)', () => {
     // A voice that ends naturally frees its slot for the next one.
     const natural = engine.play('hit', { category: 'enemy' })!
     expect(engine.getVoiceStats().active).toBe(1)
-    natural.source.onended?.()
+    natural.source.onended?.(new Event('ended'))
     expect(engine.getVoiceStats().active).toBe(0)
 
     engine.play('hit', { category: 'enemy' })

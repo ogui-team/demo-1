@@ -18,6 +18,7 @@
  * download.
  */
 import { assetLoadReport, type AssetLoadProgress } from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 
 export interface LoadingStage {
   label: string;
@@ -202,6 +203,7 @@ export function showLoadingScreen(): void {
   // reads as the progress running backwards.
   setLoadingProgress({ label: 'Preparing…', progress: 0 });
   element.style.display = 'flex';
+  gameBus.emit('AUDIO_LOADING_STATE', { loading: true });
 }
 
 /** Updates the bar and caption from a real completed-stage value. */
@@ -221,6 +223,7 @@ export function hideLoadingScreen(): void {
     hideTimer = null;
   }
   if (overlay) overlay.style.display = 'none';
+  gameBus.emit('AUDIO_LOADING_STATE', { loading: false });
 }
 
 /**

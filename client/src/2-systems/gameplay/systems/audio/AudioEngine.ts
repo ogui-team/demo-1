@@ -77,6 +77,13 @@ export interface SoundHandle {
   setPosition(pos: { x: number; y: number; z: number }): void;
 }
 
+export interface MusicSynthVoice {
+  readonly context: AudioContext;
+  readonly output: GainNode;
+  readonly handle: SoundHandle;
+  registerSource(source: AudioScheduledSourceNode): void;
+}
+
 interface CategoryConfig {
   gain:    number;   // 0..1
   maxDist: number;   // world units
@@ -834,6 +841,68 @@ export class AudioEngine {
     this._registerVoice(id, handle, this._voiceImportance(cat, position, volume), loop);
     source.onended = () => { this._releaseVoice(id); };
     return handle;
+  }
+
+  /**
+   * Reserve one protected music voice and provide a bounded output bus for a
+   * synthesized score. The score may use several fixed channels internally,
+   * but they share one loop voice in VOICE_POLICY and are all stopped with it.
+   */
+  startMusicSynth(volume = 1): MusicSynthVoice | null {
+    if (this.ctx.state === 'suspended') requestAudioUnlock();
+    const initialVolume = Math.max(0, Math.min(1, volume));
+    if (!this._reserveVoice('music', null, initialVolume, true)) return null;
+
+    const output = this.ctx.createGain();
+    output.gain.value = initialVolume;
+    output.connect(this.categoryGains.get('music') ?? this.masterGain);
+
+    const panner = this.ctx.createPanner();
+    panner.panningModel = 'equalpower';
+    panner.setPosition(0, 0, 0);
+
+    const carrier = this.ctx.createOscillator();
+    const carrierGain = this.ctx.createGain();
+    carrier.type = 'sine';
+    carrier.frequency.value = 1;
+    carrierGain.gain.value = 0;
+    carrier.connect(carrierGain);
+    carrierGain.connect(output);
+    carrier.start(0);
+
+    const id = `snd_${++this.handleCounter}`;
+    const sources = new Set<AudioScheduledSourceNode>([carrier]);
+    let stopped = false;
+    const handle: SoundHandle = {
+      id,
+      source: carrier,
+      panner,
+      gainNode: output,
+      category: 'music',
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        for (const source of sources) {
+          try { source.stop(); } catch (_) {}
+          source.disconnect();
+        }
+        output.disconnect();
+        panner.disconnect();
+        this._releaseVoice(id);
+      },
+      setVolume: (value) => { output.gain.value = Math.max(0, Math.min(1, value)); },
+      setPosition: () => {},
+    };
+
+    this._registerVoice(id, handle, this._voiceImportance('music', null, initialVolume), true);
+    carrier.onended = () => this._releaseVoice(id);
+
+    return {
+      context: this.ctx,
+      output,
+      handle,
+      registerSource: (source) => { sources.add(source); },
+    };
   }
 
   private _buildCategoryGains(): void {

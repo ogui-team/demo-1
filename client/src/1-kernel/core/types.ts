@@ -533,6 +533,11 @@ export interface GameEvents {
     timestamp?: number;
   };
 
+  /** Keeps music silent while a loading overlay is active. */
+  AUDIO_LOADING_STATE: {
+    loading: boolean;
+  };
+
   /** Gather credit event (castle repair, plant gather). */
   gather_credit: {
     playerId: string;
