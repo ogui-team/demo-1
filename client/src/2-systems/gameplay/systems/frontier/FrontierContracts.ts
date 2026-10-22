@@ -1188,11 +1188,28 @@ export {
   FRONTIER_ARCHETYPES,
   FRONTIER_ARCHETYPE_IDS,
   FRONTIER_ATTRIBUTE_POINTS,
+  // THE BRIDGE BETWEEN THE TWO CLASS SYSTEMS, re-exported here so every client
+  // reader of the character contract reads it from ONE module.
+  //
+  // There are two class id families: `FrontierArchetypeId` is the CLASS (the
+  // sheet, the derived stats, the starting kit, what the server validates) and
+  // `TropicalHorrorArchetypeId` is the PRESENTATION (the appearance, the HUD
+  // theme, the damage flash). The conversion lives in shared-contracts, once,
+  // in both directions, and it returns null for an id it does not know - a class
+  // the game cannot name must not silently become a DIFFERENT class.
+  //
+  // It is re-exported rather than imported from `@shared/contracts` at each call
+  // site so that "which module owns the class mapping" has one answer, the same
+  // way `FRONTIER_PROFILE_STORAGE_KEY` has one.
+  FRONTIER_ARCHETYPE_FOR_TROPICAL,
+  TROPICAL_ARCHETYPE_FOR_FRONTIER,
   deriveFrontierStats,
+  frontierArchetypeForTropical,
   getRemainingAttributePoints,
   sanitizeFrontierAllocation,
   sanitizeFrontierArchetypeId,
   resolveAuthoritativeCharacter,
+  tropicalArchetypeForFrontier,
   type FrontierArchetypeDefinition,
   type FrontierArchetypeDerivation,
   type FrontierArchetypeId,
