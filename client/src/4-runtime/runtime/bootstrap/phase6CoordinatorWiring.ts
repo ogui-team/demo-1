@@ -7,7 +7,7 @@ import type { InventorySystem } from '../../../2-systems/gameplay/systems/invent
 import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
-import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
+import type { RegistryPort } from '@engine/1-kernel/core/public-api';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
 import type { EditorAuthorityCoordinator } from '../EditorAuthorityCoordinator';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
@@ -32,7 +32,7 @@ interface Phase6CoordinatorWiringOptions {
   inventorySystem: InventorySystem;
   phaseResults: Map<string, PhaseResult>;
   phaseCtx: BootstrapPhaseContext;
-  systemRegistry: SystemRegistry | null;
+  systemRegistry: RegistryPort | null;
   healthSystem: HealthSystem;
   weaponSystem: WeaponSystem;
   mpClient: MultiplayerClient;
