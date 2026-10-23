@@ -30,6 +30,7 @@ import { SkillPanel } from '../../ui/SkillPanel';
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { onUpdate, onRender } from '../../../4-runtime/runtime/foundation/GameLoop';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 
 /**
  * Reused THREE.Vector3 for the camera-forward query. Kept module-scoped so the
@@ -75,20 +76,25 @@ export function Phase5_UIRuntime(
   // Satchel fill bar: reports backpack fill level to the HUD. Resolved through
   // the Engine facade so 4-runtime stays below the HUD's layer boundary.
   const gasItems = Engine.getGasItemSystem();
-  const playerId = Engine.getRuntimePlayerId();
-  if (gasItems && playerId) {
+  if (gasItems) {
     gameHUD.setSatchel({
       getFillFraction: () => {
-        const inv = gasItems.getInventory(playerId);
+        const pid = Engine.getRuntimePlayerId();
+        if (!pid) return 0;
+        const inv = gasItems.getInventory(pid);
         if (!inv) return 0;
         return inv.maxBackpackSize > 0 ? inv.backpack.length / inv.maxBackpackSize : 0;
       },
       getItemCount: () => {
-        const inv = gasItems.getInventory(playerId);
+        const pid = Engine.getRuntimePlayerId();
+        if (!pid) return 0;
+        const inv = gasItems.getInventory(pid);
         return inv ? inv.backpack.length : 0;
       },
       getCapacity: () => {
-        const inv = gasItems.getInventory(playerId);
+        const pid = Engine.getRuntimePlayerId();
+        if (!pid) return 0;
+        const inv = gasItems.getInventory(pid);
         return inv ? inv.maxBackpackSize : 0;
       },
     });
@@ -385,6 +391,15 @@ export function Phase5_UIRuntime(
       },
     });
     systems['skillPanel'] = skillPanel;
+
+    // Right-clicking a tome in the inventory grid emits INVENTORY_OPEN_SKILL_TREE;
+    // open that tome's per-tome tree in the SkillPanel.
+    listeners.push(
+      gameBus.on('INVENTORY_OPEN_SKILL_TREE', ({ skillId }) => {
+        skillPanel?.openTome(skillId);
+      }),
+    );
+
   }
 
   return {

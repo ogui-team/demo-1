@@ -932,6 +932,15 @@ export interface AbilityTemplate {
   cost:     number;
   costType: CostType;
 
+  /**
+   * When costType is 'Mana', the cost is read as this fraction of the caster's
+   * MaxMana instead of a flat value. A high-INT caster therefore pays more total
+   * mana but draws from a larger pool — the cost "reacts with the mana the
+   * character totally has" rather than pinning every caster to a 100-mana floor.
+   * Undefined keeps the legacy flat cost.
+   */
+  costPctOfMaxMana?: number;
+
   /** Seconds before this ability can fire again (base value, reduced by CooldownReduction). */
   cooldown: number;
 
@@ -1114,6 +1123,15 @@ export interface ItemTemplate {
    * the wiring layer decides what it means.
    */
   grantedAbilities?: string[];
+
+  /**
+   * `ConditionTag` ids this item GRANTS while equipped (e.g. `'HasFireball'` so
+   * the fireball tome's `requiredTags` gate lets the projectile fire).
+   *
+   * Granted by `GASBridge.onPickup` on equip; read by
+   * `AbilitySystem._passesCastGate` at fire time alongside effect tags.
+   */
+  grantedConditionTags?: string[];
 
   /**
    * Which abstract input this item answers to.

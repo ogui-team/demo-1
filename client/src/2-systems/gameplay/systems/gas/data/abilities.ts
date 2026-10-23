@@ -1344,6 +1344,9 @@ onHitEffectIds: ['status_electrocuted'],
     damageType: 'Poison',
     cost:       25,
     costType:   'Mana',
+    // Scales with MaxMana (INT-derived pool) so a high-INT caster draws from a
+    // larger reservoir instead of being pinned to a flat 100-mana floor.
+    costPctOfMaxMana: 0.25,
     cooldown:   7,
     aoe: { radius: 7, duration: 4, tickInterval: 1, falloff: 'none' },
     onHitEffectIds: ['status_poisoned'],
@@ -1623,6 +1626,9 @@ onHitEffectIds: ['status_electrocuted'],
     damageType: 'Fire',
     cost:       0,
     costType:   'Mana',
+    // Scales with MaxMana (the character's INT-derived pool) so the fireball's
+    // mana cost matches the caster's total mana rather than being pinned flat.
+    costPctOfMaxMana: 0.12,
     cooldown:   0.9,
     requiredTags: ['HasFireball'],
     projectile: {

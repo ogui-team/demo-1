@@ -117,6 +117,11 @@ export class PlayController {
   private rotationSpeed: number;
   private enableMouseLock: boolean;
   private enabled: boolean = false;
+  /** While true, `getMovementInput()` returns zeros — used to stand the player
+   *  still during a skill cast (e.g. a 3 s fireball channel). */
+  private movementInputLocked = false;
+  /** Cast bar shown during a timed skill channel. */
+  private castBarEl: HTMLDivElement | null = null;
   private isPlayActive: boolean = true;
   private scene: THREE.Scene | null = null;
 
@@ -453,23 +458,28 @@ export class PlayController {
     // ── Skill cast trigger ──
     // Left-click with an active skill tome in the toolbar fires the tome's
     // skill through AbilitySystem (validated server-side in multiplayer).
-    const toolbar = Engine.getToolbarSystem?.();
-    const abilitySystem = Engine.getGasAbilitySystem?.();
+    // Resolved lazily: the toolbar/ability system may not exist yet at
+    // construction time (they are registered during later bootstrap phases),
+    // so capturing them here would freeze a null forever.
     this._skillCastTrigger = new SkillCastInputTrigger({
       getCasterId: () => this.boundEntityId ?? '',
       getSkillProgress: (skillId) => getSkillProgression().get(skillId),
       getSkillDefinition: (skillId) => resolveSkillDefinition(skillId),
       getEvolutionGraph: (skillId) => resolveEvolutionGraph(skillId),
       activateResolvedSkill: (casterId, resolved, origin, direction, layerMask) =>
-        abilitySystem?.activateResolvedSkill(casterId, resolved, origin, direction, layerMask) ?? false,
+        Engine.getGasAbilitySystem?.()?.activateResolvedSkill(casterId, resolved, origin, direction, layerMask) ?? false,
       sendIntent: undefined, // Server send wired via gameBus 'use_ability' in GameplayCommands
-      getActiveToolbarSlot: () => toolbar?.getActiveSlot() ?? null,
+      grantSkillXp: (skillId, xp) => getSkillProgression().addExperience(skillId, xp),
+      getActiveToolbarSlot: () => Engine.getToolbarSystem?.()?.getActiveSlot() ?? null,
       getOrigin: () => this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z } : { x: 0, y: 0, z: 0 },
       getDirection: () => {
         const dir = new THREE.Vector3();
         this.camera?.getWorldDirection(dir);
         return { x: dir.x, y: dir.y, z: dir.z };
       },
+      setMovementInputLock: (locked) => this.setMovementInputLock(locked),
+      onCastChannelStart: (castTimeMs) => this.showCastBar(castTimeMs),
+      onCastChannelEnd: () => this.hideCastBar(),
     });
     this.lifecycleDisposers.push(
       gameBus.on('ENGINE_RESET', () => {
@@ -648,6 +658,47 @@ export class PlayController {
     }
   }
 
+  /** Lock (channel) or unlock (release) WASD movement — used during casts. */
+  setMovementInputLock(locked: boolean): void {
+    this.movementInputLocked = locked;
+  }
+
+  /** Whether WASD movement is currently locked by an in-progress cast channel. */
+  isMovementInputLocked(): boolean {
+    return this.movementInputLocked;
+  }
+
+  /** Zeigt den Cast-Bar für einen Kanal von `castTimeMs` Millisekunden. */
+  showCastBar(castTimeMs: number): void {
+    this.hideCastBar();
+    const bar = document.createElement('div');
+    bar.style.cssText = [
+      'position:fixed','left:50%','bottom:14%','transform:translateX(-50%)',
+      'width:260px','height:10px','background:rgba(20,16,12,0.75)',
+      'border:1px solid #f2d06b','border-radius:6px','overflow:hidden','z-index:9500',
+    ].join(';');
+    const fill = document.createElement('div');
+    fill.style.cssText = [
+      'width:100%','height:100%','background:#ffb347','box-shadow:0 0 10px #ffb347',
+      `transition:width ${castTimeMs}ms linear`,
+    ].join(';');
+    bar.appendChild(fill);
+    document.body.appendChild(bar);
+    this.castBarEl = bar;
+    requestAnimationFrame(() => {
+      if (!this.castBarEl) return;
+      fill.style.width = '0%';
+    });
+  }
+
+  /** Blendet den Cast-Bar aus. */
+  hideCastBar(): void {
+    if (this.castBarEl) {
+      this.castBarEl.remove();
+      this.castBarEl = null;
+    }
+  }
+
   private getBoundEntityPosition(): { x: number; y: number; z: number } | null {
     if (!this.boundEntityId) return null;
     try {
@@ -802,7 +853,14 @@ export class PlayController {
     //              visibly behind the arrow and the split is doing its job.
     if (this.scene) {
       const decal = getGroundCursorDecal(this.scene, this.camera);
-      if (this.mouseLocked || !this.lastPointerPosition) {
+      // The ground cursor is a skill-targeting aid: it only makes sense while a
+      // skill tome is the active toolbar slot. Hide it otherwise so it does not
+      // sit on the ground during ordinary play.
+      const activeSlot = Engine.getToolbarSystem?.()?.getActiveSlot?.() ?? null;
+      const activeSkillId = activeSlot?.itemId ? (TOME_TAG_TO_SKILL_ID as any)[activeSlot.itemId] : null;
+      if (!activeSkillId) {
+        decal.hide();
+      } else if (this.mouseLocked || !this.lastPointerPosition) {
         decal.update(0, 0);
       } else {
         const rect = this.getCursorTarget()?.getBoundingClientRect?.();
@@ -1021,7 +1079,9 @@ export class PlayController {
     }
 
     // ─ ADS: Right-click aims down sights (FOV tightens, view model centers) ─
-    if (e.button === 2 && this.mouseLocked) {
+    // Works whether or not the pointer is locked: holding the right button keeps
+    // ADS active and releasing it cancels.
+    if (e.button === 2) {
       const wp = Engine.getWeaponPresentationSystem?.();
       wp?.setAds(true);
       return false; // Don't consume - let other systems see the press too
@@ -1358,6 +1418,17 @@ export class PlayController {
     yaw: number;
     pitch: number;
   } {
+    // While a skill is being channeled the player stands still: return a
+    // zeroed input so neither prediction nor the server sees movement.
+    if (this.movementInputLocked) {
+      return {
+        forward: false, backward: false, left: false, right: false,
+        jump: false, sprint: false, crouch: false,
+        moveMagnitude: 0,
+        movementIntent: { jump: false, crouch: false },
+        yaw: 0, pitch: 0,
+      };
+    }
     const jump = this.isActionActive('jump') || this.virtualJumpPressed;
     const crouch = this.isActionActive('crouch');
     const keyboardForward = this.isActionActive('move_forward');

@@ -106,7 +106,7 @@ export class WeaponPresentationSystem {
     depthWrite: true,
   });
   private readonly viewModelRoot = new THREE.Group();
-  private readonly torchWorldLight = new THREE.PointLight(0xffbd72, 4, 12, 2);
+  private readonly torchWorldLight = new THREE.PointLight(0xffbd72, 20, 24, 2);
   private readonly torchLightPosition = new THREE.Vector3();
   /**
    * Silhouette builder + cache.
@@ -995,6 +995,28 @@ export class WeaponPresentationSystem {
       offset: [0.32, -0.23, -0.46],
       rotation: [0.05, -0.14, 0.10],
     },
+    club: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerStyle: 'none',
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
+      muzzleFlash: false,
+      // The blunt impact: heaviest push, slowest recovery, biggest forward drive.
+      recoilKick: 1.10,
+      recoilPitch: -0.18,
+      recoilYaw: 0.04,
+      recoilRoll: 0.06,
+      recoilPush: 0.12,
+      recoilRecovery: 8,
+      swayIntensity: 0.12,
+      bobIntensity: 1.35,
+      bodyColor: 0x6e6253,
+      gripColor: 0x34281f,
+      accentColor: 0xa8a8a8,
+      scale: [1.04, 1.04, 1.0],
+      offset: [0.33, -0.24, -0.48],
+      rotation: [0.08, -0.16, 0.06],
+    },
 
     // â”€â”€ Casters â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -1154,6 +1176,28 @@ export class WeaponPresentationSystem {
       bodyColor: 5217912,
       gripColor: 1845794,
       accentColor: 15267032,
+    },
+    dagger: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 2.2,
+      tracerColor: 0xc0c0c0,
+      tracerLifetime: 0.03,
+      // Fastest blade: smallest lunge, fastest settle, almost no push.
+      recoilKick: 0.30,
+      recoilPitch: -0.05,
+      recoilYaw: 0.04,
+      recoilRoll: 0.10,
+      recoilPush: 0.01,
+      recoilRecovery: 28,
+      muzzleFlash: false,
+      swayIntensity: 0.02,
+      bobIntensity: 0.55,
+      bodyColor: 0x4a4a4a,
+      gripColor: 0x222222,
+      accentColor: 0xe0e0e0,
+      scale: [0.92, 0.92, 0.84],
+      offset: [0.30, -0.22, -0.38],
+      rotation: [0.04, -0.20, 0.22],
     },
     cenoteScythe: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1422,6 +1466,27 @@ export class WeaponPresentationSystem {
       offset: [0.22, -0.18, -0.38],
       rotation: [0.09, -0.13, 0.17],
     },
+    torch: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 0,
+      tracerLifetime: 0,
+      tracerStyle: 'none',
+      muzzleFlash: false,
+      recoilKick: 0.15,
+      recoilPitch: 0.02,
+      recoilYaw: 0.01,
+      recoilRoll: 0.02,
+      recoilPush: 0.01,
+      recoilRecovery: 18,
+      swayIntensity: 0.03,
+      bobIntensity: 0.7,
+      bodyColor: 0x5a3a20,
+      gripColor: 0x2a1a10,
+      accentColor: 0xffa43a,
+      scale: [0.85, 0.85, 0.85],
+      offset: [0.30, -0.20, -0.42],
+      rotation: [-0.05, -0.05, 0],
+    },
   };
 
   private time = 0;
@@ -1658,12 +1723,19 @@ export class WeaponPresentationSystem {
 
   private updateTorchWorldLight(): void {
     const camera = this.getCamera();
-    const torchSelected = this.getToolbarSystem()?.getActiveSlot()?.itemId === 'torch';
-    if (!camera || !torchSelected) {
+    if (!camera) {
       this.torchWorldLight.visible = false;
       this.torchWorldLight.removeFromParent();
       return;
     }
+
+    const torchSelected = this.getToolbarSystem()?.getActiveSlot()?.itemId === 'torch';
+    // A small permanent body light is always on; it grows into the torch's large
+    // light when the torch is held.
+    const distance = torchSelected ? 24 : 6;
+    const intensity = torchSelected ? 20 : 4;
+    this.torchWorldLight.distance = distance;
+    this.torchWorldLight.intensity = intensity;
 
     if (this.torchWorldLight.parent !== this.scene) {
       this.scene.add(this.torchWorldLight);
@@ -2024,6 +2096,7 @@ export class WeaponPresentationSystem {
     // representative. `getWeaponVisualProfile` is total.
     if (!camera || !heldModelKey) {
       this.viewModelRoot.visible = false;
+      this.viewModelRoot.visible = false;
       // Sway is derived from camera deltas and the bob from camera speed, so
       // both must be reset when the gun goes away. Otherwise the next swap
       // starts with the previous weapon's leftover lag and lurches.
@@ -2291,6 +2364,52 @@ export class WeaponPresentationSystem {
     // on the same vocabulary â€” so the recoil felt identical for a rifle, a
     // shotgun and a blade.
     const key = normalizeSilhouetteKey(weaponId);
+    if (key === 'gold_bag') {
+      return {
+        ...DEFAULT_WEAPON_VISUAL,
+        tracerLength: 0,
+        tracerLifetime: 0,
+        tracerStyle: 'none',
+        muzzleFlash: false,
+        recoilKick: 0.1,
+        recoilPitch: 0.02,
+        recoilYaw: 0.01,
+        recoilRoll: 0.02,
+        recoilPush: 0.01,
+        recoilRecovery: 18,
+        swayIntensity: 0.03,
+        bobIntensity: 0.6,
+        bodyColor: 0x8a6a2a,
+        gripColor: 0x5a4018,
+        accentColor: 0xf7d15c,
+        scale: [0.85, 0.85, 0.85],
+        offset: [0.28, -0.18, -0.40],
+        rotation: [-0.05, -0.05, 0.02],
+      };
+    }
+    if (key.startsWith('tome_')) {
+      return {
+        ...DEFAULT_WEAPON_VISUAL,
+        tracerLength: 0,
+        tracerLifetime: 0,
+        tracerStyle: 'none',
+        muzzleFlash: false,
+        recoilKick: 0.2,
+        recoilPitch: 0.05,
+        recoilYaw: 0.02,
+        recoilRoll: 0.03,
+        recoilPush: 0.02,
+        recoilRecovery: 12,
+        swayIntensity: 0.04,
+        bobIntensity: 0.7,
+        bodyColor: 0x3a2a5a,
+        gripColor: 0x1a1030,
+        accentColor: 0x7cb3ff,
+        scale: [0.9, 0.9, 0.9],
+        offset: [0.28, -0.18, -0.40],
+        rotation: [-0.05, -0.08, 0.02],
+      };
+    }
     const own = this.weaponVisuals[key];
     if (own) return own;
     const representative = resolveSilhouetteRepresentative(key);

@@ -25,17 +25,22 @@
 import { random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import {
   FRONTIER_ELITE_CONSUMABLE_CHANCE,
+  FRONTIER_CONSUMABLE_DROP_TABLE,
   FRONTIER_CONSUMABLE_DROP_TABLE_IDS,
   FRONTIER_ELITE_DROP_TABLE,
   FRONTIER_ELITE_DROP_TABLE_IDS,
   FRONTIER_ELITE_GOLD_MAX,
   FRONTIER_ELITE_GOLD_MIN,
+  FRONTIER_HUSK_DROP_CHANCE,
+  FRONTIER_HUSK_DROP_TABLE,
+  FRONTIER_HUSK_DROP_TABLE_IDS,
   FRONTIER_LOOT_AFFIXES,
   FRONTIER_TRASH_DROP_CHANCE,
   getLootDamageBonus,
   rollConsumableId,
   rollEliteDropItemId,
   rollLootAffixes,
+  rollWeightedLootEntry,
   type FrontierLootAffixId,
 } from './FrontierLootContract';
 
@@ -279,7 +284,7 @@ export class FrontierLootService {
 
   /**
    * Rolls an ordinary mob's drop: gold is already handled elsewhere, so this
-   * is a single low-chance consumable and nothing else.
+   * is a single low-chance consumable, weapon, or tome and nothing else.
    *
    * Takes no mob view on purpose. Every field an ordinary kill could branch on
    * today — variant, position, affix — is either already used elsewhere or would
@@ -293,31 +298,22 @@ export class FrontierLootService {
     const nothing: FrontierLootResult = {
       gold: 0, itemId: null, affixIds: [], label: '', consumableId: null, pending: null,
     };
-    if (engineRandom.next() >= FRONTIER_TRASH_DROP_CHANCE) return nothing;
-    const consumableId = rollConsumableId(() => engineRandom.next());
-    if (!consumableId) return nothing;
+    if (engineRandom.next() >= FRONTIER_HUSK_DROP_CHANCE) return nothing;
+
+    // One in four drops is a weapon or tome from the husk table; the rest are
+    // consumables. This keeps husk kills mostly about gold and ammo, with a real
+    // but rare shot at a first skill tome or a melee weapon.
+    const rollTable = engineRandom.next() < 0.25
+      ? FRONTIER_HUSK_DROP_TABLE
+      : FRONTIER_CONSUMABLE_DROP_TABLE;
+    const entry = rollWeightedLootEntry(rollTable, () => engineRandom.next());
+    if (!entry) return nothing;
 
     this.trashDrops += 1;
-    // The label is humanised because it reaches the player in a notification and
-    // in a ground-drop prompt. The service has no catalog to read a proper label
-    // from — the ids live in the grid catalog, and reaching across into it from a
-    // loot roll would couple this system to the inventory's storage. `ammo_12ga`
-    // un-humanised reads as a filename; as "ammo 12ga" it at least reads as an
-    // object.
-    const label = humaniseItemId(consumableId);
-    // `consumableId` is null HERE, and that is the whole point.
-    //
-    // `itemId` and `consumableId` are two different ROLES — "the drop" and "a
-    // consumable paid alongside the drop" — and `settle` pays out both. An earlier
-    // version of this method put the same id in both fields, because the result
-    // type wanted a `consumableId` and the id was already to hand. The effect was
-    // a silent double: every husk kill granted TWO of whatever it dropped, and
-    // nothing reported it, because `addItem` returning a larger stack count is
-    // indistinguishable from success.
-    //
-    // A husk's whole drop is one consumable. There is no second one.
+    const label = humaniseItemId(entry.itemId);
+    // Same role split as before: `itemId` is the drop, `consumableId` is null.
     return this.settle(
-      { gold: 0, itemId: consumableId, affixIds: [], isElixir: false, consumableId: null },
+      { gold: 0, itemId: entry.itemId, affixIds: [], isElixir: false, consumableId: null },
       label,
       `Found ${label}.`,
     );

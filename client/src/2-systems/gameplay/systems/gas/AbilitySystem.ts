@@ -1112,8 +1112,12 @@ export class AbilitySystem {
     }
 
     if (ability.costType === 'Mana') {
-      if (attrs.Mana < ability.cost) return false;
-      this.attributes.ensure(casterId).applyManaDelta(-ability.cost);
+      // Mana cost is the scaled value (flat or % of MaxMana), read through the
+      // same `_manaCost` the input gate and the charge path use — one formula,
+      // never two that can drift apart.
+      const manaCost = this._manaCost(casterId, ability);
+      if (manaCost > 0 && attrs.Mana < manaCost) return false;
+      if (manaCost > 0) this.attributes.ensure(casterId).applyManaDelta(-manaCost);
     } else if (ability.costType === 'Ammo') {
       // Ammo is managed by ItemInstanceSystem; determine slot from context
       // We search all equip slots for the item that owns this abilityId
@@ -2212,22 +2216,43 @@ export class AbilitySystem {
    * @param multiplier scales the cost, used by an escalating-cost mechanic so
    *   it does not need its own cost branch.
    */
+  /**
+   * The effective mana cost of one cast of `ability` for `casterId`.
+   *
+   * ONE DEFINITION, read by both `canActivate` (the input gate) and
+   * `_spendCost` (the cast). If these two ever diverge, the UI promises a cast
+   * the ability then refuses — the worst of both worlds. Flat cost is the
+   * legacy default; `costPctOfMaxMana` reads as a fraction of MaxMana so a
+   * high-INT caster pays from a larger pool.
+   */
+  private _manaCost(casterId: string, ability: { cost: number; costPctOfMaxMana?: number }): number {
+    const flat = Math.round(ability.cost);
+    if (ability.costPctOfMaxMana === undefined) return flat;
+    const maxMana = this.attributes.ensure(casterId).snapshot().MaxMana;
+    return Math.round(maxMana * ability.costPctOfMaxMana);
+  }
+
   private _spendCost(
     casterId: string,
     ability: {
       cost: number;
       costType: string;
+      costPctOfMaxMana?: number;
     },
     multiplier: number,
   ): boolean {
-    const cost = Math.round(ability.cost * multiplier);
-    if (cost <= 0) return true;
     const attrs = this.attributes.ensure(casterId).snapshot();
     if (ability.costType === 'Mana') {
-      if (attrs.Mana < cost) return false;
-      this.attributes.ensure(casterId).applyManaDelta(-cost);
+      // Mana cost is the scaled value (flat or % of MaxMana); the flat `cost`
+      // field is not authoritative here, so do not short-circuit on it.
+      const effectiveCost = this._manaCost(casterId, ability);
+      if (effectiveCost <= 0) return true;
+      if (attrs.Mana < effectiveCost) return false;
+      this.attributes.ensure(casterId).applyManaDelta(-effectiveCost);
       return true;
     }
+    const cost = Math.round(ability.cost * multiplier);
+    if (cost <= 0) return true;
     if (ability.costType === 'Health') {
       // `<=` and not `<`: a health cost that leaves you at exactly zero is a
       // sacrifice, and refusing it would make the ability unreachable at low
@@ -2406,7 +2431,7 @@ export class AbilitySystem {
       if (!inEffects && !inConditional) return false;
     }
     if (ability.costType === 'Mana') {
-      if (this.attributes.ensure(casterId).snapshot().Mana < ability.cost) return false;
+      if (this.attributes.ensure(casterId).snapshot().Mana < this._manaCost(casterId, ability)) return false;
     } else if (ability.costType === 'Health') {
       // `<=` and not `<`: a health cost the player cannot pay at all is a refusal,
       // and one they can exactly pay is a sacrifice. Same rule as the cost path.
@@ -3382,6 +3407,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         };
       }
       default:
+        console.warn(`buildMovementIntent: unknown abilityId "${abilityId}", no movement intent`);
         return null;
     }
   }
@@ -4010,6 +4036,14 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         sourceItemId: ability.sourceItemId ?? null,
       };
       this._applyAoEDamage(pseudoZone);
+      // THE VISIBLE HALF. Instant AoE used to deal damage and apply status with
+      // nothing at the impact point — frost nova dealt 38 damage and chilled
+      // everyone around the caster but showed no burst at all, which read as
+      // "the skill didn't fire". Mirror the charge path: spawn the impact burst
+      // at the centre so the AoE has a silhouette the player can see.
+      this._spawnImpactVFX(pseudoZone.center, ability as unknown as {
+        damageType: DamageType; visual?: AbilityVisual;
+      }, cfg.radius, damage);
       return;
     }
 

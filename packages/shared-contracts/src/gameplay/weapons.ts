@@ -41,6 +41,8 @@ export interface WeaponDefinition {
   damageType?: WeaponDamageType;
   fireRate: number;
   recoil?: number;
+  /** Stagger inflicted on hit � how hard the target's aim/flinch is interrupted. Melee weights differ here. */
+  stagger?: number;
   range?: number;
   pellets?: number;
   spread?: number;
@@ -293,6 +295,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     damageType: 'melee',
     fireRate: 1.3,
     recoil: 0.22,
+    stagger: 1.2,
     range: 3.4,
     spread: 0.03,
     pellets: 1,
@@ -311,6 +314,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     damageType: 'melee',
     fireRate: 1.8,
     recoil: 0.14,
+    stagger: 0.8,
     range: 3.0,
     spread: 0.02,
     pellets: 1,
@@ -329,6 +333,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     damageType: 'melee',
     fireRate: 1.1,
     recoil: 0.26,
+    stagger: 1.0,
     range: 3.6,
     spread: 0.03,
     pellets: 1,
@@ -338,6 +343,44 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     autoReload: false,
     inventorySlot: 0,
     animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  dagger: {
+    name: 'Mercenary Dagger',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 22,
+    damageType: 'melee',
+    fireRate: 2.4,
+    recoil: 0.06,
+    stagger: 0.4,
+    range: 2.6,
+    spread: 0.01,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'dagger_equip', fireClip: 'dagger_stab' },
+  },
+  club: {
+    name: 'War Club',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 42,
+    damageType: 'melee',
+    fireRate: 1.0,
+    recoil: 0.30,
+    stagger: 1.4,
+    range: 3.2,
+    spread: 0.04,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'club_equip', fireClip: 'club_swing' },
   },
   spiritSwarmStaff: {
     name: 'Spirit-Swarm Staff',
@@ -375,7 +418,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'blowgun_equip', fireClip: 'blowgun_fire', reloadClip: 'blowgun_reload' },
   },
 
-  // ═══════════════════════════════════════════════════════════════════════════
+  // ╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝╝
   // LOOT EXPANSION — the second weapon generation.
   //
   // Added so an elite kill has something to say. The original thirteen are the

@@ -158,6 +158,70 @@ export const ITEMS: ItemTemplate[] = [
     description:      'Summons a powerful ice golem to fight for you.',
   },
 
+  // ── Frost Nova Tome (Arcanist signature) ──────────────────────────────────
+  // Granted by the Arcanist archetype's startItems and bound to the signature
+  // ability `ability_frost_nova`. The archetype names it but the template was
+  // missing, so the item existed in the loadout yet resolved to nothing and the
+  // tome sat in the backpack as a dead entry. Adding it here closes that seam:
+  // the item now grants the same signature ability the class already arms.
+  {
+    id:               'tome_frost_nova',
+    label:            'Tome of Frost Nova',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  'ability_frost_nova',
+    grantedAbilities: ['ability_frost_nova'],
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_swift', 'affix_chilling'],
+    dropWeight:       2,
+    minLevel:         1,
+    iconKey:          'icon_ice',
+    meshKey:          'model_tome_dark',
+    description:      'Burst of frost that chills everyone around you.',
+  },
+
+  // ── Fireball Tome (Frontier skill tome) ─────────────────────────────
+  // Grants `ability_fireball` (Projectile, Fire). The archetype does not start
+  // with it; it enters play through drops / loot / the skill-totem flow. Cost is
+  // 0 because the fireball is gated by the `HasFireball` requiredTag rather than
+  // by mana — see `ability_fireball` in abilities.ts.
+  {
+    id:               'tome_fireball',
+    label:            'Tome of Fireball',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  'ability_fireball',
+    grantedAbilities: ['ability_fireball'],
+    grantedConditionTags: ['HasFireball'],
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_swift', 'affix_volatile'],
+    dropWeight:       2,
+    minLevel:         3,
+    iconKey:          'icon_fire',
+    meshKey:          'model_tome_dark',
+    description:      'Launches a fireball that explodes on impact.',
+  },
+
+  // ── Poison Seed Tome (Frontier skill tome) ──────────────────────────
+  // Grants `ability_poison_nova` (AoE Poison DoT). Its mana cost scales as a
+  // fraction of MaxMana (costPctOfMaxMana), so a high-INT caster pays more total
+  // mana but draws from a larger pool.
+  {
+    id:               'tome_poison_seed',
+    label:            'Tome of Poison Seed',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  'ability_poison_nova',
+    grantedAbilities: ['ability_poison_nova'],
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_chilling', 'affix_reinforced'],
+    dropWeight:       2,
+    minLevel:         3,
+    iconKey:          'icon_nature',
+    meshKey:          'model_tome_dark',
+    description:      'A seed pressed between parchment. Sprouts a lingering poison cloud.',
+  },
+
   // ── Fireball Tome (GAS pickup template) ───────────────────────────────────
   {
     id:               'debug_fireball',
@@ -281,6 +345,97 @@ export const ITEMS: ItemTemplate[] = [
     meshKey:          'model_shotgun',
     description:      'Eight pellets of close-range argument. One shot per trigger pull.',
   },
+
+  // ── Melee weapons (no magazine, no reload) ──────────────────────────────────
+  // Melee attacks are handled by WeaponSystem.fireHitscan with magazineSize -1,
+  // so they carry no activeAbilityId — the toolbar equips them directly and the
+  // swing lands through the weapon definition's range/damage/stagger.
+  {
+    id:               'weapon_macuahuitl',
+    label:            'Macuahuitl',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: [],
+    affixPool:        ['affix_savage', 'affix_staggering'],
+    magazineSize:     -1,
+    reserveAmmoCap:   -1,
+    reloadTime:       0,
+    dropWeight:       6,
+    minLevel:         1,
+    iconKey:          'icon_macuahuitl',
+    meshKey:          'model_macuahuitl',
+    description:      'Obsidian-edged blade. Heavy swing, heavy stagger.',
+  },
+  {
+    id:               'weapon_shortsword',
+    label:            'Frontier Shortsword',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: [],
+    affixPool:        ['affix_savage', 'affix_swift'],
+    magazineSize:     -1,
+    reserveAmmoCap:   -1,
+    reloadTime:       0,
+    dropWeight:       6,
+    minLevel:         1,
+    iconKey:          'icon_shortsword',
+    meshKey:          'model_shortsword',
+    description:      'Quick blade. Fast swings, light stagger.',
+  },
+  {
+    id:               'weapon_longsword',
+    label:            'Crown Longsword',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: [],
+    affixPool:        ['affix_savage', 'affix_staggering', 'affix_reinforced'],
+    magazineSize:     -1,
+    reserveAmmoCap:   -1,
+    reloadTime:       0,
+    dropWeight:       4,
+    minLevel:         3,
+    iconKey:          'icon_longsword',
+    meshKey:          'model_longsword',
+    description:      'Long reach, heavy cleave. The slowest swing of the blades.',
+  },
+  {
+    id:               'weapon_dagger',
+    label:            'Mercenary Dagger',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: [],
+    affixPool:        ['affix_swift', 'affix_piercing'],
+    magazineSize:     -1,
+    reserveAmmoCap:   -1,
+    reloadTime:       0,
+    dropWeight:       6,
+    minLevel:         1,
+    iconKey:          'icon_dagger',
+    meshKey:          'model_dagger',
+    description:      'Fastest melee in the game. Low damage, low stagger.',
+  },
+  {
+    id:               'weapon_club',
+    label:            'War Club',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: [],
+    affixPool:        ['affix_staggering', 'affix_reinforced'],
+    magazineSize:     -1,
+    reserveAmmoCap:   -1,
+    reloadTime:       0,
+    dropWeight:       5,
+    minLevel:         2,
+    iconKey:          'icon_club',
+    meshKey:          'model_club',
+    description:      'Blunt impact. Highest stagger of the melee line.',
+  },
+
   {
     id:               'weapon_rifle',
     label:            'Field Rifle',

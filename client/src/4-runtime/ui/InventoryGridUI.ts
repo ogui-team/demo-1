@@ -52,7 +52,7 @@ import {
   describeLootAffixes,
   FRONTIER_LOOT_AFFIXES,
 } from '@engine/2-systems/gameplay/systems/frontier/FrontierLootContract';import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
-import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type EquipmentSlot } from '@shared/contracts';
+import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type EquipmentSlot, TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
@@ -2067,6 +2067,28 @@ export class InventoryGridUI {
         use();
       });
       this._ctxMenu.appendChild(useBtn);
+    }
+
+    // Open Skill Tree — tomes only. Right-clicking a tome opens its internal
+    // per-tome skill tree (level-by-use progression) in the SkillPanel.
+    const skillId = TOME_TAG_TO_SKILL_ID[item.itemId as keyof typeof TOME_TAG_TO_SKILL_ID];
+    if (skillId) {
+      const openTreeBtn = document.createElement('div');
+      openTreeBtn.className = 'inv-ctx-item';
+      openTreeBtn.tabIndex = 0;
+      openTreeBtn.setAttribute('role', 'menuitem');
+      openTreeBtn.textContent = 'Open Skill Tree';
+      const openTree = () => {
+         gameBus.emit('INVENTORY_OPEN_SKILL_TREE' as any, { skillId });
+        this._hideCtxMenu();
+      };
+      this._listenerRegistry.addEventListener(openTreeBtn, 'click', openTree);
+      this._listenerRegistry.addEventListener(openTreeBtn, 'keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        openTree();
+      });
+      this._ctxMenu.appendChild(openTreeBtn);
     }
 
     // Drop [Tier 0A: Track listener]

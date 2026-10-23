@@ -507,8 +507,14 @@ export class PhysGunSystem implements RoutedInputHandler {
     }
 
     if (e.button === 2) {
-      this._drop();
-      return true;
+      // Right-click drops a held object, but only if something is held.
+      // Returning false when empty lets the event fall through to PlayController
+      // so right-click ADS still works when the physgun isn't holding anything.
+      if (this._heldId) {
+        this._drop();
+        return true;
+      }
+      return false;
     }
 
     return false;

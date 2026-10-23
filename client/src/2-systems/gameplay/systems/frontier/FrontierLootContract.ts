@@ -241,6 +241,34 @@ export const FRONTIER_CONSUMABLE_DROP_TABLE_IDS: readonly string[] =
 export const FRONTIER_TRASH_DROP_CHANCE = 0.28;
 
 /**
+ * What a level-1 hub mob (husk) can drop when it yields a drop: consumables,
+ * basic weapons, and low-level tomes. Every id verified against `FALLBACK_ITEM_CATALOG`
+ * in `InventoryGridManager` — an id the catalog doesn't know grants nothing.
+ *
+ * Kept separate from `FRONTIER_CONSUMABLE_DROP_TABLE` because this tier includes
+ * weapons and tomes, which the consumables table deliberately excludes. A husk
+ * that drops a `tome_frost_nova` is the player's first skill; a club or dagger
+ * is their first melee weapon. Both are rare enough that most husk kills still
+ * pay only gold.
+ */
+export const FRONTIER_HUSK_DROP_TABLE: readonly FrontierLootEntry[] = [
+  { itemId: 'health_small',      weight: 10 },
+  { itemId: 'ammo_9mm',          weight:  8 },
+  { itemId: 'weapon_club',       weight:  5 },
+  { itemId: 'weapon_dagger',     weight:  4 },
+  { itemId: 'weapon_shortsword', weight:  3 },
+  { itemId: 'weapon_macuahuitl', weight:  2 },
+  { itemId: 'tome_frost_nova',   weight:  1 },
+];
+
+/** Chance that an ordinary kill yields a consumable, weapon, or tome at all. */
+export const FRONTIER_HUSK_DROP_CHANCE = 0.28;
+
+/** Just the ids, derived like the other tables. */
+export const FRONTIER_HUSK_DROP_TABLE_IDS: readonly string[] =
+  FRONTIER_HUSK_DROP_TABLE.map((entry) => entry.itemId);
+
+/**
  * Chance that an ELITE adds a consumable on top of its rolled item.
  *
  * Independent of the item roll, so an elite can pay out two things at once. A

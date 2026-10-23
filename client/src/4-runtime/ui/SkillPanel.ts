@@ -21,7 +21,10 @@ import {
   canSpendSkillPoint,
   modifiersForSpentSkills,
   xpThresholdForLevel,
+  resolveEvolutionGraph,
   type SkillNodeDef,
+  type EvolutionGraph,
+  type EvolutionNode,
 } from '@shared/contracts';
 import type { AttributeModifier } from '../../2-systems/gameplay/systems/gas/CombatTypes';
 import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
@@ -77,8 +80,11 @@ export class SkillPanel {
   private entries: ServerCharacterEntry[] = [];
   private loading = false;
   private movementTechniques: MovementTechnique[] = [];
+  /** When set, the panel shows this skill's per-tome tree instead of the character tree. */
+  private openTomeSkillId: string | null = null;
   private readonly keyHandler: (event: KeyboardEvent) => void;
   private unsubscribeLevelUp: (() => void) | null = null;
+  private unsubscribeClickOutside: (() => void) | null = null;
   private readonly closeBtn: HTMLButtonElement;
 
   constructor(private readonly deps: SkillPanelDeps) {
@@ -88,7 +94,7 @@ export class SkillPanel {
       'position:fixed', 'top:50%', 'left:50%', 'transform:translate(-50%,-50%)',
       'width:min(560px,92vw)', 'max-height:84vh', 'display:none',
       'flex-direction:column', 'background:rgba(10,8,6,0.96)',
-      'border:1px solid #f2d06b', 'border-radius:6px', 'z-index:9000',
+      'border:1px solid #f2d06b', 'border-radius:6px', 'z-index:9200',
       'font-family:Georgia,serif', 'color:#c9b98f',
     ].join(';');
 
@@ -148,6 +154,18 @@ export class SkillPanel {
     };
     document.addEventListener('keydown', this.keyHandler);
     this.unsubscribeLevelUp = this.deps.onLevelUp((event) => this.handleLevelUp(event));
+
+    // Click-outside-to-close so the panel can always be dismissed even when the
+    // close button is occluded by another UI layer.
+    this.unsubscribeClickOutside = (() => {
+      const onMousedown = (event: MouseEvent) => {
+        if (!this.open) return;
+        if (this.root.contains(event.target as Node)) return;
+        this.close();
+      };
+      document.addEventListener('mousedown', onMousedown);
+      return () => document.removeEventListener('mousedown', onMousedown);
+    })();
   }
 
   get isOpen(): boolean {
@@ -167,12 +185,29 @@ export class SkillPanel {
     }
   }
 
+  /** Open the panel showing this skill's per-tome tree (level-by-use progression). */
+  openTome(skillId: string): void {
+    this.openTomeSkillId = skillId;
+    void this.openPanel();
+  }
+
+  /** Clear the tome-tree override so the next open shows the character tree. */
+  clearTomeTree(): void {
+    this.openTomeSkillId = null;
+  }
+
+  /** True when the panel is currently showing a per-tome tree. */
+  get isTomeTree(): boolean {
+    return this.openTomeSkillId !== null;
+  }
+
   openPanel(): Promise<void> {
     return this.refresh();
   }
 
   close(): void {
     this.open = false;
+    this.openTomeSkillId = null;
     this.root.style.display = 'none';
   }
 
@@ -180,6 +215,8 @@ export class SkillPanel {
     document.removeEventListener('keydown', this.keyHandler);
     this.unsubscribeLevelUp?.();
     this.unsubscribeLevelUp = null;
+    this.unsubscribeClickOutside?.();
+    this.unsubscribeClickOutside = null;
     this.root.remove();
   }
 
@@ -188,6 +225,14 @@ export class SkillPanel {
     this.open = true;
     this.root.style.display = 'flex';
     this.loading = true;
+
+    // Tome-tree mode: show local per-skill progression, no server fetch needed.
+    if (this.openTomeSkillId !== null) {
+      this.loading = false;
+      this.renderTomeTree(this.openTomeSkillId);
+      return;
+    }
+
     this.renderLoading();
     const httpUrl = this.deps.getHttpUrl();
     if (!httpUrl) {
@@ -504,6 +549,119 @@ export class SkillPanel {
     }
 
     this.body.appendChild(section);
+  }
+
+  /** Render the per-tome tree for `skillId`: level/XP from local progression,
+   * evolution nodes from the shared graph, and per-level milestones. */
+  private renderTomeTree(skillId: string): void {
+    const progression = getProgression();
+    const progress = progression.get(skillId as any);
+    const graph = resolveEvolutionGraph(skillId as any);
+
+    this.body.innerHTML = '';
+    this.header.textContent = `TOME SKILL — ${skillId.toUpperCase()}`;
+
+    // Progress bar.
+    const prog = document.createElement('div');
+    prog.style.cssText = 'padding:8px 16px;border-bottom:1px solid #4a3a20;display:flex;flex-direction:column;gap:6px;';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-size:13px;color:#f2d06b;font-weight:bold;letter-spacing:1px;';
+    title.textContent = skillId;
+    prog.appendChild(title);
+    const stats = document.createElement('div');
+    stats.style.cssText = 'font-size:11px;color:#c9b98f;display:flex;gap:24px;';
+    stats.textContent = `Level ${progress?.level ?? 1}  ·  XP ${progress?.experience ?? 0}  ·  Mastery ${progress?.mastery ?? 0}  ·  Points ${progress?.allocatedPoints ?? 0}`;
+    prog.appendChild(stats);
+    this.body.appendChild(prog);
+
+    // Milestones (passive per-level bonuses).
+    if (graph?.milestones.length) {
+      const msSection = document.createElement('div');
+      msSection.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px solid #4a3a20;';
+      const msTitle = document.createElement('div');
+      msTitle.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:6px;';
+      msTitle.textContent = 'MILESTONES — passive per-level bonuses';
+      msSection.appendChild(msTitle);
+      for (const m of graph.milestones) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid #4a3a20;border-radius:4px;background:rgba(255,255,255,0.02);';
+        const lvl = document.createElement('div');
+        lvl.style.cssText = 'font-size:10px;color:#9c8f74;min-width:40px;';
+        lvl.textContent = `Lv ${m.level}`;
+        const mods = document.createElement('div');
+        mods.style.cssText = 'font-size:10px;color:#c9b98f;flex:1;';
+        mods.textContent = m.modifiers.map((mod) => {
+          if (mod.type === 'damage-multiplier') return `dmg ×${mod.value}`;
+          if (mod.type === 'cooldown-multiplier') return `cd ×${mod.value}`;
+          if (mod.type === 'cast-time-multiplier') return `cast ×${mod.value}`;
+          if (mod.type === 'projectile-speed-multiplier') return `spd ×${mod.value}`;
+          if (mod.type === 'cast-while-moving') return 'cast while moving';
+          return mod.type;
+        }).join(' · ');
+        row.appendChild(lvl);
+        row.appendChild(mods);
+        const unlocked = progress ? progress.level >= m.level : false;
+        if (!unlocked) {
+          row.style.opacity = '0.5';
+          const lock = document.createElement('div');
+          lock.style.cssText = 'font-size:10px;color:#6f6a5c;';
+          lock.textContent = 'locked';
+          row.appendChild(lock);
+        }
+        msSection.appendChild(row);
+      }
+      this.body.appendChild(msSection);
+    }
+
+    // Evolution nodes.
+    if (graph?.nodes.length) {
+      const nodeSection = document.createElement('div');
+      nodeSection.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px solid #4a3a20;';
+      const nodeTitle = document.createElement('div');
+      nodeTitle.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:6px;';
+      nodeTitle.textContent = 'EVOLUTION NODES — spend skill points';
+      nodeSection.appendChild(nodeTitle);
+      const unlockedIds = new Set(progress?.unlockedEvolutionIds ?? []);
+      for (const node of graph.nodes) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:7px 8px;border:1px solid #4a3a20;border-radius:4px;margin-bottom:5px;background:rgba(255,255,255,0.02);';
+        const unlocked = unlockedIds.has(node.id);
+        const levelOk = progress ? progress.level >= node.requiredSkillLevel : false;
+        const masteryOk = progress ? progress.mastery >= node.requiredMastery : false;
+        const canUnlock = levelOk && masteryOk && (progress?.allocatedPoints ?? 0) > 0;
+        // name
+        const name = document.createElement('div');
+        name.style.cssText = 'font-size:11px;color:#fff3d0;min-width:120px;';
+        name.textContent = node.id.replace(/_/g, ' ');
+        row.appendChild(name);
+        // req
+        const req = document.createElement('div');
+        req.style.cssText = 'font-size:9px;color:#9c8f74;flex:1;';
+        req.textContent = `Lv ${node.requiredSkillLevel} · M ${node.requiredMastery} · pts ${node.prerequisites.length > 0 ? 'req' : 1}`;
+        row.appendChild(req);
+        // button
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = unlocked ? 'UNLOCKED' : (canUnlock ? 'UNLOCK' : 'LOCKED');
+        btn.disabled = unlocked || !canUnlock;
+        btn.style.cssText = 'padding:4px 10px;background:#7a5a25;color:#fff3d0;border:1px solid #f2d06b;border-radius:4px;font-size:10px;cursor:' + (canUnlock && !unlocked ? 'pointer' : 'not-allowed') + ';';
+        btn.addEventListener('click', () => {
+          if (unlocked || !canUnlock) return;
+           const err = progression.unlockNode(skillId as any, node.id as any, graph.nodes as any);
+          if (!err) {
+            this.renderTomeTree(skillId);
+          }
+        });
+        row.appendChild(btn);
+        nodeSection.appendChild(row);
+      }
+      this.body.appendChild(nodeSection);
+    }
+
+    const hint = document.createElement('div');
+    hint.style.cssText = 'padding:8px 16px;border-top:1px solid #4a3a20;font-size:10px;color:#6f6a5c;letter-spacing:1px;';
+    hint.textContent = 'Cast this skill to gain XP and level it · ESC to close';
+    this.body.appendChild(hint);
   }
 
   /** Loads the authoritative movement-technique catalogue from the server. */

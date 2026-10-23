@@ -24,6 +24,7 @@
 import type { DataRegistry }        from './DataRegistry';
 import type { ItemInstanceSystem }  from './ItemInstanceSystem';
 import type { EntityAttributeStore } from './AttributeContainer';
+import type { AbilitySystem }       from './AbilitySystem';
 
 // ── Pickup-ID → GAS template mapping ─────────────────────────────────────────
 
@@ -44,6 +45,9 @@ const PICKUP_MAP: Readonly<Record<string, string>> = {
   tome_ice_lance:           'tome_ice_lance',
   tome_fire_imp:            'tome_fire_imp',
   tome_ice_golem:           'tome_ice_golem',
+  tome_frost_nova:          'tome_frost_nova',
+  tome_fireball:            'tome_fireball',
+  tome_poison_seed:         'tome_poison_seed',
   tome_arcane_advanced:     'tome_arcane_advanced',
   tome_poison:              'tome_poison',
   tome_holy:                'tome_holy',
@@ -69,17 +73,20 @@ export class GASBridge {
   private readonly registry:    DataRegistry;
   private readonly items:       ItemInstanceSystem;
   private readonly attributes:  EntityAttributeStore;
+  private readonly abilitySystem: AbilitySystem;
   private readonly onNotify:    ((text: string, duration?: number) => void) | null;
 
   constructor(
     registry:   DataRegistry,
     items:      ItemInstanceSystem,
     attributes: EntityAttributeStore,
+    abilitySystem: AbilitySystem,
     onNotify:   ((text: string, duration?: number) => void) | null = null,
   ) {
     this.registry   = registry;
     this.items      = items;
     this.attributes = attributes;
+    this.abilitySystem = abilitySystem;
     this.onNotify   = onNotify;
   }
 
@@ -141,6 +148,11 @@ export class GASBridge {
         const slotOccupied = inv?.equipped[template.equipSlot] !== undefined;
         if (!slotOccupied) {
           this.items.equip(playerId, instance.uuid, template.equipSlot);
+          // Grant the item's condition tags while equipped so `requiredTags`
+          // gates (e.g. 'HasFireball') let the ability fire at cast time.
+          for (const tag of template.grantedConditionTags ?? []) {
+            this.abilitySystem.addConditionTag(playerId, tag);
+          }
         }
       }
     }

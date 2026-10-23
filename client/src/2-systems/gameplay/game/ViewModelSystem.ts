@@ -59,7 +59,11 @@ export class ViewModelSystem {
   private readonly viewModelRoot = new THREE.Group();
   private readonly itemPreviewRoot = new THREE.Group();
   private readonly orbGroup = new THREE.Group();
+  private readonly frostRingGroup = new THREE.Group();
+  private readonly poisonPodGroup = new THREE.Group();
   private readonly ringGroup = new THREE.Group();
+  private palmMesh: THREE.Mesh | null = null;
+  private tomeBookMesh: THREE.Mesh | null = null;
   private currentPreviewItemId: string | null = null;
   private time = 0;
   private castKick = 0;
@@ -77,6 +81,8 @@ export class ViewModelSystem {
     this.getToolbarSystem = config.getToolbarSystem ?? (() => null);
 
     this.buildFireballViewModel();
+    this.buildFrostNovaViewModel();
+    this.buildPoisonSeedViewModel();
     this.viewModelRoot.visible = false;
     this.viewModelRoot.renderOrder = 14;
     this.itemPreviewRoot.visible = false;
@@ -113,21 +119,16 @@ export class ViewModelSystem {
 
     const toolbarSlot = this.getToolbarSystem()?.getActiveSlot();
     const itemId = toolbarSlot?.itemId ?? null;
-    const showFireball = Boolean(this.getLocalPlayerId()) && itemId === 'debug_fireball';
-    // Weapons belong to WeaponPresentationSystem, which draws a real per-weapon
-    // model with recoil and a muzzle anchor; the physgun is a tool with its own
-    // builder class. This system owns held NON-weapon, NON-tool items only —
-    // without this guard, reviving the preview would stack an item cube on top
-    // of the model that is already in the player's hand.
-    const showItemPreview = Boolean(this.getLocalPlayerId())
-      && !!itemId
-      && itemId !== 'debug_fireball'
-      && itemId !== 'physgun_tool'
-      && !itemId.startsWith('weapon_');
+    // Weapons belong to WeaponPresentationSystem (real per-weapon model with
+    // recoil + equip clip). This system owns held NON-weapon items — tomes —
+    // which get a proper procedural viewmodel instead of a floating cube.
+    const isTome = Boolean(itemId) && String(itemId).startsWith('tome_');
+    const showTome = Boolean(this.getLocalPlayerId()) && isTome;
+    const showItemPreview = false;
     const swayX = Math.sin(this.time * 1.9) * 0.012;
     const swayY = Math.cos(this.time * 2.4) * 0.01;
 
-    this.viewModelRoot.visible = showFireball;
+    this.viewModelRoot.visible = showTome;
     this.itemPreviewRoot.visible = showItemPreview;
     if (showItemPreview && itemId) {
       this.updateItemPreview(itemId);
@@ -146,13 +147,24 @@ export class ViewModelSystem {
     }
 
     this.castKick += (0 - this.castKick) * Math.min(1, dt * 12);
-    if (!showFireball && !showItemPreview) {
+    if (!showTome && !showItemPreview) {
       return;
     }
 
     const pulse = 1 + Math.sin(this.time * 6.8) * 0.08 + this.castKick * 0.18;
 
-    if (showFireball) {
+    if (showTome) {
+      // Only the selected tome's group is visible; the others stay hidden.
+      this.orbGroup.visible = itemId === 'tome_fireball';
+      this.frostRingGroup.visible = itemId === 'tome_frost_nova';
+      this.poisonPodGroup.visible = itemId === 'tome_poison_seed';
+      if (this.palmMesh) {
+        this.palmMesh.visible = itemId === 'tome_fireball';
+      }
+      if (this.tomeBookMesh) {
+        this.tomeBookMesh.visible = itemId === 'tome_fireball';
+      }
+
       this.syncRootToCamera(
         this.viewModelRoot,
         0.31 + swayX,
@@ -167,6 +179,10 @@ export class ViewModelSystem {
       this.ringGroup.rotation.x += dt * 1.4;
       this.ringGroup.rotation.y -= dt * 2.8;
       this.ringGroup.rotation.z += dt * 1.9;
+      this.frostRingGroup.rotation.z += dt * 2.2;
+      this.frostRingGroup.scale.setScalar(1 + Math.sin(this.time * 4) * 0.05);
+      this.poisonPodGroup.scale.setScalar(pulse);
+      this.poisonPodGroup.rotation.y += dt * 1.6;
     }
   }
 
@@ -185,8 +201,23 @@ export class ViewModelSystem {
   }
 
   private buildFireballViewModel(): void {
+    // ── Tome book base ──
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.022, 0.10),
+      new THREE.MeshPhongMaterial({
+        color: 0x2a1a10,
+        emissive: 0x110a05,
+        emissiveIntensity: 0.3,
+        flatShading: true,
+      }),
+    );
+    book.position.set(0.07, -0.155, 0.055);
+    book.rotation.set(-0.18, 0.10, 0.02);
+    this.tomeBookMesh = book;
+
+    // ── Fireball hovering above the book ──
     const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.12, 1),
+      new THREE.IcosahedronGeometry(0.07, 1),
       new THREE.MeshPhongMaterial({
         color: 0xff6a24,
         emissive: 0xffb347,
@@ -194,25 +225,28 @@ export class ViewModelSystem {
         flatShading: true,
       }),
     );
+    core.position.set(0, 0.135, 0); // hovers above the open book
     this.orbGroup.add(core);
+    // position the orb group so the fireball sits just above the book pages
+    this.orbGroup.position.set(0, 0.09, 0);
 
     const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 14, 14),
+      new THREE.SphereGeometry(0.14, 12, 12),
       new THREE.MeshBasicMaterial({
         color: 0xffcf7a,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.16,
         depthWrite: false,
       }),
     );
     this.orbGroup.add(glow);
 
     const ringA = new THREE.Mesh(
-      new THREE.TorusGeometry(0.18, 0.018, 8, 24),
+      new THREE.TorusGeometry(0.12, 0.014, 6, 16),
       new THREE.MeshBasicMaterial({
         color: 0xffb347,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.45,
         depthWrite: false,
       }),
     );
@@ -235,9 +269,70 @@ export class ViewModelSystem {
     palm.position.set(0.06, -0.18, 0.04);
     palm.rotation.z = -0.35;
 
+    this.palmMesh = palm;
+    this.viewModelRoot.add(book);
     this.viewModelRoot.add(this.orbGroup);
     this.viewModelRoot.add(this.ringGroup);
+    this.viewModelRoot.add(this.frostRingGroup);
+    this.viewModelRoot.add(this.poisonPodGroup);
     this.viewModelRoot.add(palm);
+  }
+
+  /** Frost nova viewmodel: an ice ring that spins around the palm. */
+  private buildFrostNovaViewModel(): void {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.016, 8, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x8ee6ff,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = Math.PI * 0.5;
+    this.frostRingGroup.add(ring);
+
+    const ringB = ring.clone();
+    ringB.rotation.z = Math.PI * 0.5;
+    this.frostRingGroup.add(ringB);
+
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.07, 1),
+      new THREE.MeshPhongMaterial({
+        color: 0x2fb3ff,
+        emissive: 0x7fd4ff,
+        emissiveIntensity: 2.0,
+        flatShading: true,
+      }),
+    );
+    core.position.set(0, -0.02, 0);
+    this.frostRingGroup.add(core);
+  }
+
+  /** Poison seed viewmodel: a green pod with a pulsing seed at the centre. */
+  private buildPoisonSeedViewModel(): void {
+    const pod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, 0.26, 10),
+      new THREE.MeshPhongMaterial({
+        color: 0x4a8f4a,
+        emissive: 0x7fd47f,
+        emissiveIntensity: 1.8,
+        flatShading: true,
+      }),
+    );
+    pod.rotation.z = Math.PI * 0.5;
+    this.poisonPodGroup.add(pod);
+
+    const seed = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.05, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xb3ff9d,
+        transparent: true,
+        opacity: 0.9,
+      }),
+    );
+    seed.position.set(0, 0, 0);
+    this.poisonPodGroup.add(seed);
   }
 
   private updateItemPreview(itemId: string): void {

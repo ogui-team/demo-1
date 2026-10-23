@@ -1313,6 +1313,12 @@ export interface GameEvents {
     remaining:  number;
   };
 
+  /** Emitted by InventoryGridUI when a tome is right-clicked → "Open Skill Tree".
+   * Phase 5 UI subscribes and opens that tome's per-tome tree in SkillPanel. */
+  INVENTORY_OPEN_SKILL_TREE: {
+    skillId: string;
+  };
+
   /**
    * Emitted by EntityManager.markPlayerPhaseReady() once all four phases
    * (entity, inventory, abilities, avatar) are confirmed.
