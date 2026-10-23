@@ -327,6 +327,59 @@ describe('ViewmodelSocketSystem — occupant queries', () => {
   });
 });
 
+describe('ViewmodelSocketSystem — getSocketWorldTransform', () => {
+  it('returns null when socket is not occupied', () => {
+    const rig = makeRig();
+    const system = new ViewmodelSocketSystem({
+      getLocalPlayerId: () => PLAYER_ID,
+      getRigGroup: () => ({ getGroup: () => rig } as never),
+      getHeldMesh: () => ({ getHeldMesh: () => makeMesh(), onMeshAttached: vi.fn(), onMeshDetached: vi.fn() } as never),
+    } as never);
+
+    expect(system.getSocketWorldTransform('socket_hand_r')).toBeNull();
+  });
+
+  it('returns a matrix when socket is occupied', () => {
+    const rig = makeRig();
+    const mesh = makeMesh();
+    const system = new ViewmodelSocketSystem({
+      getLocalPlayerId: () => PLAYER_ID,
+      getRigGroup: () => ({ getGroup: () => rig } as never),
+      getHeldMesh: () => ({ getHeldMesh: () => mesh, onMeshAttached: vi.fn(), onMeshDetached: vi.fn() } as never),
+    } as never);
+
+    system.attach('socket_hand_r', 'tome_fireball');
+    const matrix = system.getSocketWorldTransform('socket_hand_r');
+    expect(matrix).not.toBeNull();
+    expect(matrix).toBeInstanceOf(THREE.Matrix4);
+  });
+
+  it('reflects parent movement (matrix updates under moving parents)', () => {
+    const rig = makeRig();
+    const mesh = makeMesh();
+    const system = new ViewmodelSocketSystem({
+      getLocalPlayerId: () => PLAYER_ID,
+      getRigGroup: () => ({ getGroup: () => rig } as never),
+      getHeldMesh: () => ({ getHeldMesh: () => mesh, onMeshAttached: vi.fn(), onMeshDetached: vi.fn() } as never),
+    } as never);
+
+    system.attach('socket_hand_r', 'tome_fireball');
+
+    // Move the rig (simulating camera/player movement).
+    rig.position.set(5, 2, -3);
+    rig.updateMatrixWorld(true);
+
+    const matrix = system.getSocketWorldTransform('socket_hand_r');
+    expect(matrix).not.toBeNull();
+
+    // The socket world matrix should reflect the rig's new position.
+    const position = new THREE.Vector3();
+    position.setFromMatrixPosition(matrix!);
+    expect(position.x).toBeCloseTo(5.06, 1);
+    expect(position.y).toBeCloseTo(1.82, 1);
+    expect(position.z).toBeCloseTo(-2.96, 1);
+  });
+});
 describe('ViewmodelSocketSystem — detachAll', () => {
   it('detaches all occupied sockets', () => {
     const meshA = makeMesh();

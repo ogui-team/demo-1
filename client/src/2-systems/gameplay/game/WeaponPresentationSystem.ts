@@ -172,6 +172,13 @@ export class WeaponPresentationSystem {
   private tomeClipDuration = 0;
   private tomeClipDip = 0;
   /**
+   * Recoil impulse state for the mounted tome. Applied on primary attack
+   * (cast) and spring-recovers to rest pose over ~0.2 s.
+   */
+  private tomeRecoilKick = 0;
+  private tomeRecoilPitch = 0;
+  private tomeRecoilRecovery = 10;
+  /**
    * Unsubscribe function for the SKILL_NODE_UNLOCKED gameBus listener.
    * Torn down on dispose() to prevent a dangling cross-layer subscription.
    */
@@ -2158,6 +2165,15 @@ export class WeaponPresentationSystem {
   }
 
   /**
+   * Trigger a brief recoil impulse on the mounted tome (e.g. on skill cast).
+   * Spring-recovers to rest pose over ~0.1 s.
+   */
+  triggerTomeRecoil(): void {
+    this.tomeRecoilKick = 0.6;
+    this.tomeRecoilPitch = -0.4;
+  }
+
+  /**
    * Map a weapon key to its canonical socket id. Presentation logic decides
    * which socket each weapon class mounts on:
    *
@@ -2544,6 +2560,17 @@ export class WeaponPresentationSystem {
       const clipEase = clipPhase * clipPhase * (3 - 2 * clipPhase);
       const dip = this.tomeClipDip * (1 - clipEase);
       this.mountedTome.position.y += dip;
+    }
+
+    // ── Tome recoil / strike kick ──
+    // Brief per-frame procedural impulse on cast, spring-recovers to rest.
+    // Applied to the mounted tome's local rotation so it doesn't fight the
+    // socket offset (which lives on the same mesh).
+    if (this.mountedTome) {
+      this.tomeRecoilKick += (0 - this.tomeRecoilKick) * Math.min(1, dt * this.tomeRecoilRecovery);
+      this.tomeRecoilPitch += (0 - this.tomeRecoilPitch) * Math.min(1, dt * this.tomeRecoilRecovery);
+      this.mountedTome.rotation.x += this.tomeRecoilPitch * 0.15;
+      this.mountedTome.rotation.z += this.tomeRecoilKick * 0.08;
     }
 
   }
