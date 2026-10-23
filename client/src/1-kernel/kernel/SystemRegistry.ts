@@ -316,6 +316,16 @@ export class SystemRegistry implements RegistryPort {
     return this.getSystemIds();
   }
 
+  /** RegistryPort: lookup a registered system by name; undefined when absent. */
+  get<T = unknown>(name: string): T | undefined {
+    return this.getSystem<T>(name) as T | undefined;
+  }
+
+  /** RegistryPort: register a system under an optional phase scope. */
+  register<T = unknown>(name: string, system: T, phaseId?: string | null, force = false): void {
+    this.registerSystem(name, system as System | RegistrableSystem | object, phaseId ?? null, force);
+  }
+
   /**
    * Silent upsert used by metadata-oriented registries: stores the entry
    * WITHOUT calling initialize() or dispose() and WITHOUT logging. Phase

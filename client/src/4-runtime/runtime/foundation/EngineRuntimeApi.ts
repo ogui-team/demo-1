@@ -138,7 +138,7 @@ import { runRuntimeCapabilityAuditHook } from '@engine/4-runtime/audit/RuntimeCa
 import { SpatialRuntimeDebugHud } from '@engine/4-runtime/runtime/SpatialRuntimeDebugHud';
 import type { SavedWorldState } from '@engine/1-kernel/core/SaveLoadManager';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
-import { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';
+import type { RegistryPort } from '@engine/1-kernel/core/public-api';
 import { enableEditorRuntimeLifecycle as enableEditorRuntimeLifecycleInternal, disableEditorRuntimeLifecycle as disableEditorRuntimeLifecycleInternal, enablePlayRuntimeLifecycle as enablePlayRuntimeLifecycleInternal, disablePlayRuntimeLifecycle as disablePlayRuntimeLifecycleInternal, resolveInventoryPlayerId as resolveInventoryPlayerIdInternal, getEngineMode as getEngineModeInternal } from './EngineLifecycleManager';
 import type { EngineConfig, EngineInstance, EngineInternalContext, ContentPipelineAdapter } from './EngineTypes';
 
@@ -643,7 +643,7 @@ let systemWatchdog: SystemWatchdog | null = null;
 let controlTower: ControlTower | null = null;
 let debugOverlay: DebugOverlay | null = null;
 let systemContext: SystemContext | null = null;
-let systemRegistry: SystemRegistry | null = null;
+let systemRegistry: RegistryPort | null = null;
 
 /**
  * Subscribe to update events
@@ -1401,7 +1401,7 @@ export function getSystemContext(): SystemContext | null {
   return systemContext;
 }
 
-export function getSystemRegistry(): SystemRegistry | null {
+export function getSystemRegistry(): RegistryPort | null {
   return systemRegistry;
 }
 
@@ -1458,7 +1458,7 @@ export function registerRuntimeSystem(id: string, system: unknown, phaseId?: str
     console.error('[Engine] Runtime system registry not initialised');
     return false;
   }
-  systemRegistry.registerSystem(id, system as any, phaseId, force);
+  systemRegistry.register(id, system as any, phaseId, force);
   return true;
 }
 
@@ -1467,7 +1467,7 @@ export function replaceRuntimeSystem(id: string, system: unknown, phaseId?: stri
     console.error('[Engine] Runtime system registry not initialised');
     return false;
   }
-  systemRegistry.registerSystem(id, system as any, phaseId ?? systemRegistry.getPhaseOwner(id), true);
+  systemRegistry.register(id, system as any, phaseId ?? systemRegistry.getPhaseOwner(id), true);
   return true;
 }
 
