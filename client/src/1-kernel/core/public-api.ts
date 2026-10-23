@@ -211,6 +211,19 @@ export {
   type AnyKernelCommand,
 } from './kernel/KernelCommandTypes';
 
+// ─── Kernel Ports (circular dependency decoupling) ─────────────────────────
+export type { RegistryPort } from './RegistryPort';
+export type { EventBusPort } from './EventBusPort';
+export type { CommandPort } from './kernel/CommandPort';
+export type { PhasePort } from './kernel/PhasePort';
+export type { TickPort } from './kernel/TickPort';
+export type { AuditPort } from './AuditPort';
+export type { ContractPort } from './ContractPort';
+export type { FilterPort } from './FilterPort';
+export type { GameSessionPort } from './GameSessionPort';
+export type { HealthPort } from './HealthPort';
+export type { PlayerStatePort } from '../../2-systems/gameplay/game/PlayerStatePort';
+
 // ─── Raycast Layers ────────────────────────────────────────────────────────
 export type { RaycastLayer } from './RaycastLayers';
 export { matchesRaycastLayers, setRaycastLayers, setRaycastLayersRecursive } from './RaycastLayers';

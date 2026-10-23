@@ -21,6 +21,19 @@
 // Phase 2 Placeholder - no exports yet
 // Exports will be added as systems are extracted during Phase 2 refactoring
 
+// ─── System Ports (circular dependency decoupling) ─────────────────────────
+export type { CameraPort } from './camera/CameraPort';
+export type { PlayerStatePort } from './gameplay/game/PlayerStatePort';
+export type { EnemyPort } from './gameplay/systems/EnemyPort';
+export type { EnemySpawnPort } from './gameplay/systems/EnemySpawnPort';
+export type { FoliagePort } from './gameplay/systems/2d/FoliagePort';
+export type { HUDPort } from './gameplay/systems/HUDPort';
+export type { SkyPort } from './gameplay/systems/SkyPort';
+export type { SkyStatePort } from './gameplay/systems/SkyStatePort';
+export type { AnimationPort } from './gameplay/systems/animation/AnimationPort';
+export type { AudioPort } from './gameplay/systems/audio/AudioPort';
+export type { CombatPort } from './gameplay/systems/combat/CombatPort';
+
 // ============================================================
 // VALIDATION COMMENT
 // ============================================================

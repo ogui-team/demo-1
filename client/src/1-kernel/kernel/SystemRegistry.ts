@@ -41,6 +41,7 @@
 
 import { System } from '../core/types';
 import { SystemContractStore } from '../core/SystemContract';
+import type { RegistryPort } from '../core/RegistryPort';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -106,7 +107,7 @@ export interface SystemRegistryOptions {
  * pass options to control clock/logger/prefix. The class is its own
  * storage — there is no hidden inner instance.
  */
-export class SystemRegistry {
+export class SystemRegistry implements RegistryPort {
   private readonly systems = new Map<string, RegisteredSystemEntry>();
   /** phaseId → Set of system ids. Kernel scope is absent from this map. */
   private readonly phaseOwnership = new Map<string, Set<string>>();
@@ -299,6 +300,20 @@ export class SystemRegistry {
       force,
       allowUnownedPhase: true,
     });
+  }
+
+  // ─── RegistryPort: add / list ────────────────────────────────────────────
+
+  /** RegistryPort: register a name without a system payload (silent upsert). */
+  add(name: string): void {
+    if (!this.systems.has(name)) {
+      this.upsertSystem(name, {} as RegistrableSystem, { scope: 'kernel' });
+    }
+  }
+
+  /** RegistryPort: return all registered system ids (insertion order). */
+  list(): string[] {
+    return this.getSystemIds();
   }
 
   /**

@@ -14,3 +14,6 @@
  */
 
 // Phase 3 Placeholder - Network domain systems will be added here
+
+// ─── Network Ports (circular dependency decoupling) ────────────────────────
+export type { SnapshotPort } from './SnapshotPort';
