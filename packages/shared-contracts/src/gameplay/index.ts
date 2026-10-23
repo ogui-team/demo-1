@@ -78,6 +78,7 @@ export * from './progression';
 export * from './skillBuild';
 export * from './session';
 export * from './weapons';
+export * from './viewmodel-sockets';
 export * from './projectiles';
 export * from './caravan';
 export * from './tropical-horror-skills';
