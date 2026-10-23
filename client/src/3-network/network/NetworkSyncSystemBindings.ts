@@ -13,8 +13,7 @@ import {
   reportInputOverflow,
   resolveInputDeliveryPath,
 } from './InputDelivery';
-import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
-import type { NetworkSyncRemoteBindOptions } from './NetworkSyncSystemTypes';
+import type { NetworkSyncBinding, NetworkSyncRemoteBindOptions } from './NetworkSyncSystemTypes';
 import { DEFAULT_MOVEMENT_TUNING_CONFIG } from './MovementTuningConfig';
 
 export function registerPlayer(context: any, binding: NetworkSyncBinding, options: { local?: boolean } = {}): void {

@@ -1,4 +1,4 @@
-import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
+import type { NetworkSyncBinding } from './NetworkSyncSystemTypes';
 import type { MovementTuningConfig, ResolvedMovementTuningConfig } from './MovementTuningConfig';
 import type { StatusMovementModifier } from './MovementModifierContracts';
 

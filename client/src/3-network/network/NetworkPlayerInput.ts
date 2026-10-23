@@ -7,7 +7,7 @@ import {
   NetworkHitValidationResult,
 } from './NetworkRuntimeContracts';
 import { applyInput, applyRotation } from './NetworkMovementPrediction';
-import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
+import type { NetworkSyncBinding } from './NetworkSyncSystemTypes';
 
 // THE CANONICAL `queueLocalInput` lives in `NetworkSyncSystemBindings.ts` and
 // is the only owner of the outbound-input delivery decision. This file used to

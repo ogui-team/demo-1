@@ -12,7 +12,7 @@ import type {
   NetworkSyncBinding,
   NetworkMovementIntent,
   NetworkSyncConfig,
-} from './NetworkSyncSystemImpl';
+} from './NetworkSyncSystemTypes';
 import type { MovementFeelDebugConfig, MovementTuningConfig, ResolvedMovementTuningConfig } from './MovementTuningConfig';
 import type { StatusMovementModifier } from './MovementModifierContracts';
 
