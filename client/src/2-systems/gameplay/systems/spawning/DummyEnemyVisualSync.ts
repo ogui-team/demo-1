@@ -60,10 +60,10 @@ import type { SimulationKernel } from '@engine/1-kernel/core/public-api';
 import { composeAlignedOrientation } from '@engine/2-systems/graphics/TerrainAlignment';
 import { LeanBank } from '../feel/LeanBank';
 import { poiseProfileFor } from '../feel/PoiseTaxonomy';
-// Type-only imports of the shapes this synchroniser drives. They are erased at
-// compile time, so the cycle with the system under refactor is harmless; a
-// separate `types` module would be cleaner but is not worth the churn yet.
-import type { DummyEnemy, DummyPhysicsSystemAdapter } from './DummyEnemySystem';
+// Type-only imports of the shapes this synchroniser drives; the pose constants
+// come from their own module, so the synchroniser no longer imports the system
+// it mirrors.
+import type { DummyEnemy, DummyPhysicsSystemAdapter } from './DummyEnemyTypes';
 import {
   ATTACK_IDLE,
   ATTACK_WIND_UP,
@@ -78,7 +78,7 @@ import {
   CAST_RECOVERY,
   CAST_WIND_UP_SECONDS,
   CAST_RECOVERY_SECONDS,
-} from './DummyEnemySystem';
+} from './DummyEnemyConstants';
 
 /** Arm-pivot pose constants for the procedural "reaching toward the player" walk cycle. */
 const ARM_REACH_POSE = -Math.PI * 0.75;
