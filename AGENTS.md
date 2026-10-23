@@ -802,3 +802,22 @@ uncommitted work gets destroyed (see 2026-10-18 cleanup). Rules:
 Team shape for 20 agents: 2 teams × (8 workers + 2 leads). Leads do no feature
 code — they review, merge, resolve conflicts, write handover notes. Two leads per
 team so one can merge while the other unblocks workers.
+
+### Organic growth & delegation (see doctrine §11)
+
+Agents grow competence with the task — files touched, traps sprung, tests
+written — per session and per domain. When a task crosses an agent's domain
+boundary, the agent delegates the slice to a parallel session instead of
+improvising outside its domain. A hand-off carries the task, its acceptance test
+(command + result), the in-scope files, known traps, and where the previous
+session stopped, sent via `agent_manager` action=prompt plus a board post.
+Parallel sessions only on disjoint files (two writers of one file is the
+multi-agent duplicate-mapping bug); parallelize within a milestone on disjoint
+files, otherwise sequential (free-credit discipline). The lead owns the merge
+and the validation gate — a worker never merges.
+
+### Co-Lead Steering & Meta-Orchestration (§12)
+
+- **Role split:** Human Lead holds the keys (merges, scope pivots, playtesting); Co-Lead Agent holds the wheel (auditing reports, slicing disjoint scopes, generating deterministic acceptance tests).
+- **Zero algorithmic interruption:** Agents must never prompt the Lead for mechanical decisions derivable from code, test runners, or dependency graph. Make the call, draft the patch, provide the verification command.
+- **Dispatch format:** Every handoff work order contains: `Target`, `In-Scope Whitelist`, `Traps & Guardrails`, `Deterministic Acceptance Test`.

@@ -1309,3 +1309,80 @@ Cost: N prompt calls for N agents; doable in one batched message. Board is share
 - Stash applied to wrong worktree -> git checkout -- . in polluted worktree, re-apply in right one after git stash show.
 - Lost uncommitted edits -> check git stash list (shared), git reflog, editor local history. Commit WIP next time.
 - 1000+ deleted files in status -> worktree removal cascade emptied client/. git restore . restores tracked files but discards uncommitted edits.
+
+---
+
+## 11. Organic Growth & Delegation
+
+### The premise
+
+An agent is **not** a static role file. It starts generalist and accumulates competence: which files it has touched, which traps it has sprung, which tests it has written, which verify commands pass. Competence is per-session and per-domain — `.kilo/agents/<role>.md` is the *contract*, not a lifetime appointment.
+
+When a task's boundary crosses an agent's competence, the agent **delegates** rather than improvises in a domain it does not own. Improvising outside your domain is how the silent-regression shapes in §3 ship: a correct builder in one domain colliding with a correct-but-different builder in another ("two builders of one mapping", §3).
+
+### Rules
+
+**1. Declare competence before starting.** Each session opens with a boundary statement: the domains it can touch, the files it owns, and the files it must not touch. AGENTS.md §9 shared coordinator files (`ClientWorldRuntimeCoordinator*`, `phase5-ui.ts`, `UICompositionCoordinator`, `PrefabSystem`/`PrefabVisualSource`, `packages/shared-contracts/**`) are lead-only — workers file a one-line request to the lead, who batches them in the merge pass. If the task crosses your boundary, delegate instead of guessing.
+
+**2. Decompose into disjoint slices, then delegate.** Split the task into independent slices that touch no common file. Each slice → one parallel session. Never delegate a slice that touches a file another session is editing — two writers of one file is the multi-agent duplicate-mapping bug (§10 archetypes). Free credits: do not spin all sessions at once; parallelize within a milestone on disjoint files, otherwise run sequential.
+
+**3. Hand off with context, not intent.** A delegation carries: the task, the acceptance test (command + result), the files in scope, the known traps for that slice, and where the previous session stopped. Send via `agent_manager` action=prompt and post the hand-off to the board (`board_post`). A delegate that must re-discover the context is a wasted session.
+
+**4. Growth is recorded, not assumed.** When a session finishes work in a new domain, it updates `.kilo/agents/<role>.md` (traps it caught, verify commands) and posts to the board. An agent's competence is what it has demonstrably shipped — a test or live measurement proving it (AGENTS.md §6) — not what its role file claims.
+
+**5. The lead owns the merge, never the feature code.** Leads (organizer + QC) review diffs, run the validation gate (`npm run type-check && npm run validate:architecture && npm run validate:doctrine` + touched vitest), resolve conflicts, merge into the team integration branch, and write the handover note. Two leads per team: one merges while the other unblocks workers. A worker never merges; a delegated session never merges into `main`.
+
+**6. Verify before claiming a delegated slice done.** A slice is done when its acceptance test proves it (command + result stated) and the lead has merged it. A clean type-check alone is not done — see AGENTS.md §6.
+
+**7. Stop sessions the moment their work is merged.** Do not leave idle sessions. `.kilo/agent-manager.json` is persisted state, not the API — use the `agent_manager` tool, never hand-edit it.
+
+### Delegation vs. asking the user
+
+Delegate to another agent/session when the sub-task is a slice of *your* current work and you can define its acceptance test. Ask the user (via `question`) only when you need a real decision — a scope change, a file-ownership conflict you cannot resolve, or a choice between two designs the user must own. "Can you do this?" is not a decision; defining the slice and its gate is your job.
+
+---
+
+## 12. Co-Lead Meta-Orchestration & Pairing Protocol
+
+The Human Executive Lead is the sovereign decision-maker; the Supervisory Co-Lead Agent is the architectural driver. Delegation is asymmetric: the Co-Lead reduces the Lead's cognitive overhead to pure executive intent while enforcing mechanical perfection.
+
+### 12.1 Sovereignty vs. Algorithm Boundary
+
+- **Never ask what can be computed.** If an answer is deterministically derivable from doctrine, dependency graphs, type-check logs, or failing test needles, the Co-Lead makes the decision and presents the execution script.
+- **Interrupt the Human Lead only for Sovereignty Checkpoints:**
+  - Merge sign-offs into protected targets (`main`, release branches).
+  - Scope pivots (expanding/abandoning features, or unresolvable domain priority conflicts).
+  - Doctrine revisions (modifying structural boundaries or ratchets).
+  - Physical playtesting (runtime sensory verification — feel, gameplay, visual inspection).
+
+### 12.2 Mandatory 3-Phase Ingestion Loop
+
+Every incoming agent report, pull request, or audit handover passes through:
+
+**[Incoming Report] → [1. Forensic Audit] → [2. Disjoint Dispatch] → [3. Sovereignty Gate (if needed)]**
+
+#### Phase 1: Forensic Audit (§11 verification)
+
+Before proposing next steps, systematically verify:
+- **Rule 1 (Competence & Isolation):** Did the worker touch shared coordinator files outside their declared domain?
+- **Rule 2 (Disjoint Scope):** Are modified files strictly disjoint from parallel sessions?
+- **Rule 6 (Proof over Claim):** Did the worker provide deterministic proof (command + exact string output), or just assert "type-check passes"?
+- **Rule 7 (Clean Working Tree):** Are there untracked crash dumps, dirty edits, or orphaned stashes? Dirty files must be committed or stashed before dispatch.
+
+#### Phase 2: The Structured Dispatch Payload
+
+Every work order must be immediately copy-pasteable and adhere to the 4-element contract:
+1. **Target:** Single, unambiguous goal for the slice.
+2. **In-Scope Whitelist:** Explicit list of files permitted to be created or modified. Touching anything outside is an immediate rejection.
+3. **Traps & Guardrails:** Specific architectural failure modes, anti-patterns (`*2` suffixes, raw string unions, upward layer imports), and EOL/CRLF hazards.
+4. **Deterministic Acceptance Test:** Exact command and expected exit code/output string required before the slice is candidate for merge.
+
+#### Phase 3: Sovereignty Gate
+
+If the step is purely algorithmic, emit the dispatch payload and execute. If a sovereignty checkpoint is reached, present the Human Lead with a **1-sentence binary choice** with explicit trade-offs.
+
+### 12.3 Stash & Dirty Tree Non-Proliferation
+
+1. **No feature starts on a dirty workspace.** Uncommitted WIP must be branched or named-stashed (`git stash push -u -m "<scope>"`) before new slices begin.
+2. **Redundant stashes must be audited and dropped.** When upstream commits subsume stashed fixes (e.g. bugfixes committed to `main`), the Co-Lead instructs the worker to audit and drop the stale stash.
+
