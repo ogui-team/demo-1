@@ -36,6 +36,8 @@ export type { Listener } from './foundation/EventBus';
 export { TeardownRegistry } from './foundation/TeardownRegistry';
 export type { DisposableLike, TeardownLike, DestroyLike, TeardownTarget } from './foundation/TeardownRegistry';
 export { TerrainHeightProvider } from './foundation/TerrainHeightProvider';
+export type { DiagnosticsPort } from './DiagnosticsPort';
+export type { HelperPort } from './HelperPort';
 export {
   KEYBINDING_ACTIONS,
   describeBinding,

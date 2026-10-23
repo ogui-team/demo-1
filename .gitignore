@@ -70,6 +70,9 @@ runtime_metrics*
 server/data/auth-sessions.json
 server/data/user-identities.json
 
+# Crash dumps — runtime artifacts, regenerated on each crash. Do not track.
+server/data/crash-dumps/
+
 # Local git metadata backups created during recovery
 .git_backup_*/
 .git_reset_tmp_*/
