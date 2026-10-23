@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
 import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
+import { ViewmodelSocketSystem } from './ViewmodelSocketSystem';
 
 export interface FireEvent {
   shooterId: string;
@@ -106,6 +107,18 @@ export interface WeaponPresentationConfig {
   vfxMaker: VFXMaker;
   /** Optional: without a toolbar the system falls back to the combat layer. */
   getToolbarSystem?: () => WeaponPresentationToolbarPort | null;
+  /**
+   * Optional: the ViewmodelSocketSystem for socket-based first-person item
+   * attachment. When provided, equipped weapons are mounted to sockets on the
+   * rig instead of being parented directly to `viewModelRoot`.
+   */
+  getSocketSystem?: () => ViewmodelSocketSystem | null;
+  /**
+   * Optional: the rig group that socket nodes attach to. For first-person
+   * viewmodels this is `viewModelRoot` (camera-synced), so socketed weapons
+   * follow the camera through the rig's world matrix.
+   */
+  getSocketRig?: () => THREE.Group | null;
 }
 
 export interface ActiveTracer {

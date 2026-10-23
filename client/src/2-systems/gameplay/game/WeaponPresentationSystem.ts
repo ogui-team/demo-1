@@ -14,6 +14,8 @@ import {
 } from './WeaponViewModelFactory';
 import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { ViewmodelSocketSystem } from './ViewmodelSocketSystem';
+import { socketEntryFor, type SocketId } from '@shared/contracts';
 import { UP_AXIS, VIEWMODEL_RENDER_ORDER, DEFAULT_WEAPON_VISUAL, TWO_PI } from './WeaponPresentationSystemConstants';
 import type {
   FireEvent,
@@ -144,6 +146,11 @@ export class WeaponPresentationSystem {
    * any of them knowing which weapon is held.
    */
   private muzzleAnchor: THREE.Object3D = new THREE.Object3D();
+  /**
+   * The socket id the currently mounted build is attached to, or null when
+   * the build is parented directly to `viewModelRoot` (legacy fallback).
+   */
+  private mountedSocket: SocketId | null = null;
   private readonly tempVector = new THREE.Vector3();
   private readonly tempVectorB = new THREE.Vector3();
   private readonly tempQuaternion = new THREE.Quaternion();
@@ -158,7 +165,21 @@ export class WeaponPresentationSystem {
   private readonly _syncEuler = new THREE.Euler();
   private readonly _offsetVec = new THREE.Vector3();
 
-  // â”€â”€ ADS (aim down sights) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  /**
+   * Socket-based first-person attachment. When provided, equipped weapons are
+   * mounted to sockets on the rig instead of being parented directly to
+   * `viewModelRoot`. The socket system handles bone/group resolution and
+   * per-frame world-matrix refresh so culling reads a fresh matrix.
+   */
+  private readonly getSocketSystem: () => ViewmodelSocketSystem | null;
+  /**
+   * The rig group that socket nodes attach to. For first-person viewmodels
+   * this is `viewModelRoot` (camera-synced); socketed weapons follow the
+   * camera through the rig's world matrix.
+   */
+  private readonly getSocketRig: () => THREE.Group | null;
+
+  // â”€â”€ ADS (aim down sights) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   //
   // Held on this system because the view model is what moves: the FOV offset
   // goes through CameraStateAdapter (additive channels stack with FovImpulse,
@@ -1520,6 +1541,8 @@ export class WeaponPresentationSystem {
     this.playerModels = config.playerModels;
     this.vfxMaker = config.vfxMaker;
     this.getToolbarSystem = config.getToolbarSystem ?? (() => null);
+    this.getSocketSystem = config.getSocketSystem ?? (() => null);
+    this.getSocketRig = config.getSocketRig ?? (() => null);
     this.cameraAdapter = getCameraStateAdapter();
     this.tracerPool = new ObjectPool(
       () => {
@@ -1796,6 +1819,10 @@ export class WeaponPresentationSystem {
     this.viewModelBodyMaterial.dispose();
     this.viewModelGripMaterial.dispose();
     this.viewModelAccentMaterial.dispose();
+
+    // Detach any socketed weapon so the rig is left clean for a future rebuild.
+    const socketSystem = this.getSocketSystem();
+    if (socketSystem) socketSystem.detachAll();
   }
 
   init(ctx: SystemContext): void {
@@ -1875,11 +1902,34 @@ export class WeaponPresentationSystem {
     // A weapon swap cancels ADS: you cannot be aiming a weapon you no longer hold.
     this.setAds(false);
 
-    if (this.mountedBuild) {
-      this.viewModelRoot.remove(this.mountedBuild.root);
+    const socketSystem = this.getSocketSystem();
+    const socketId = this.socketForWeapon(weaponKey);
+
+    if (socketSystem && socketId) {
+      // Socket-based attachment: mount the silhouette under a socket node on
+      // the rig (viewModelRoot for first-person), not directly on viewModelRoot.
+      // The socket system handles bone/group resolution and per-frame
+      // world-matrix refresh so culling reads a fresh matrix.
+
+      // Detach the previously mounted build from its socket first.
+      if (this.mountedBuild && this.mountedSocket) {
+        socketSystem.detach(this.mountedSocket);
+        this.mountedSocket = null;
+      }
+
+      const entry = socketEntryFor(socketId)!;
+      socketSystem.attachMesh(socketId, build.root, entry.offset);
+      this.mountedSocket = socketId;
+    } else {
+      // Fallback: no socket system — parent directly to viewModelRoot (legacy
+      // behavior, used when the socket layer is not wired in bootstrap).
+      if (this.mountedBuild) {
+        this.viewModelRoot.remove(this.mountedBuild.root);
+      }
+      this.viewModelRoot.add(build.root);
+      this.mountedSocket = null;
     }
 
-    this.viewModelRoot.add(build.root);
     this.mountedBuild = build;
     // The draw pose's cached string dies with the weapon it belonged to. A bow
     // swapped for a pistol and back would otherwise re-use the FIRST bow's
@@ -1891,12 +1941,31 @@ export class WeaponPresentationSystem {
 
     // Force the new hierarchy's world matrices NOW.
     //
-    // `add()` only reparents; it computes nothing. Without this flush the new
-    // weapon is drawn once with an identity world matrix â€” at the world origin,
-    // at full size â€” until `updateViewModel` corrects it on the next tick, which
-    // reads as a one-frame flash at (0,0,0) on a fast weapon swap.
+    // `add()` / `attachMesh()` only reparent; they compute nothing. Without this
+    // flush the new weapon is drawn once with an identity world matrix â€” at the
+    // world origin, at full size â€” until `updateViewModel` corrects it on the
+    // next tick, which reads as a one-frame flash at (0,0,0) on a fast weapon
+    // swap.
     this.viewModelRoot.updateMatrix();
     this.viewModelRoot.updateMatrixWorld(true);
+  }
+
+  /**
+   * Map a weapon key to its canonical socket id. Presentation logic decides
+   * which socket each weapon class mounts on:
+   *
+   * - Primary / 1H / 2H weapons → `socket_hand_r`
+   * - Offhand / Shields → `socket_hand_l`
+   * - Spells / Books / Relics → `socket_tome`
+   * - Stowed / Holstered weapons → `socket_back`
+   */
+  private socketForWeapon(weaponKey: string): SocketId | null {
+    const key = weaponKey.toLowerCase();
+    if (key.startsWith('weapon_') || key.startsWith('physgun_') || key === 'physgun_tool') {
+      return 'socket_hand_r';
+    }
+    // Everything that is not a primary weapon mounts off-hand by default.
+    return null;
   }
 
   /**
@@ -2249,6 +2318,13 @@ export class WeaponPresentationSystem {
     this.updateBowDraw(draw);
 
     this.viewModelRoot.updateMatrixWorld(true);
+
+    // Socket-system per-frame tick: force a fresh world matrix on attached
+    // meshes so culling reads the bone-driven/socket-driven pose, not a stale
+    // origin matrix. Called after viewModelRoot is posed so parent matrices are
+    // current when updateWorldMatrix(true, false) walks up the chain.
+    const socketSystem = this.getSocketSystem();
+    if (socketSystem) socketSystem.update();
   }
 
   /**

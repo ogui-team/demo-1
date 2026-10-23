@@ -65,6 +65,9 @@ interface SocketOccupancy {
   readonly itemId: string;
   readonly mesh: THREE.Object3D;
   readonly offset: SocketTransformOffset;
+  /** Whether the socket node is a Bone (bone transform IS the socket position,
+   *  so the mesh offset is NOT applied on top) or a Group (mesh gets the offset). */
+  readonly isBone: boolean;
 }
 
 export class ViewmodelSocketSystem {
@@ -115,11 +118,15 @@ export class ViewmodelSocketSystem {
       rig.add(socketNode);
     }
 
+    const isBone = socketNode instanceof THREE.Bone;
+
     // Re-parent the mesh under the socket node and apply the socket offset.
     socketNode.add(mesh);
-    mesh.position.set(entry.offset.position[0], entry.offset.position[1], entry.offset.position[2]);
-    mesh.rotation.set(entry.offset.rotation[0], entry.offset.rotation[1], entry.offset.rotation[2]);
-    mesh.scale.set(entry.offset.scale[0], entry.offset.scale[1], entry.offset.scale[2]);
+    if (!isBone) {
+      mesh.position.set(entry.offset.position[0], entry.offset.position[1], entry.offset.position[2]);
+      mesh.rotation.set(entry.offset.rotation[0], entry.offset.rotation[1], entry.offset.rotation[2]);
+      mesh.scale.set(entry.offset.scale[0], entry.offset.scale[1], entry.offset.scale[2]);
+    }
     mesh.updateMatrixWorld(true);
 
     this.occupied.set(socketId, {
@@ -127,9 +134,67 @@ export class ViewmodelSocketSystem {
       itemId,
       mesh,
       offset: entry.offset,
+      isBone,
     });
 
     meshPort.onMeshAttached?.(itemId, mesh, socketId);
+    return true;
+  }
+
+  /** Attach a caller-supplied mesh directly to `socketId`, bypassing the mesh
+   *  port. Used by `WeaponPresentationSystem` which already owns its cached
+   *  silhouette builds and does not need to register them through `getHeldMesh`.
+   *
+   *  Replaces any existing occupant (exclusive slots). Returns false if no rig
+   *  is available.
+   */
+  attachMesh(socketId: SocketId, mesh: THREE.Object3D, offset: SocketTransformOffset): boolean {
+    const rigPort = this.getRigGroup();
+    const playerId = this.getLocalPlayerId();
+    if (!rigPort || !playerId) return false;
+
+    const rig = rigPort.getGroup(playerId);
+    if (!rig) return false;
+
+    const entry = socketEntryFor(socketId);
+    if (!entry) return false;
+
+    // Detach anything currently occupying this exclusive socket.
+    const existing = this.occupied.get(socketId);
+    if (existing) {
+      this.detach(socketId);
+    }
+
+    // Resolve (or create) the socket node under the rig.
+    let socketNode = this.socketNodes.get(socketId);
+    if (!socketNode) {
+      socketNode = this.findOrCreateSocketNode(rig, socketId, entry.offset);
+      this.socketNodes.set(socketId, socketNode);
+      rig.add(socketNode);
+    }
+
+    const isBone = socketNode instanceof THREE.Bone;
+
+    // Re-parent the mesh under the socket node. For Bone sockets the bone's
+    // animated transform IS the socket position, so the mesh offset is NOT
+    // applied on top. For Group sockets (identity under the rig) the mesh
+    // carries the socket offset.
+    socketNode.add(mesh);
+    if (!isBone) {
+      mesh.position.set(offset.position[0], offset.position[1], offset.position[2]);
+      mesh.rotation.set(offset.rotation[0], offset.rotation[1], offset.rotation[2]);
+      mesh.scale.set(offset.scale[0], offset.scale[1], offset.scale[2]);
+    }
+    mesh.updateMatrixWorld(true);
+
+    this.occupied.set(socketId, {
+      socketId,
+      itemId: mesh.userData.socketItemId ?? String(mesh.id),
+      mesh,
+      offset,
+      isBone,
+    });
+
     return true;
   }
 
@@ -151,8 +216,21 @@ export class ViewmodelSocketSystem {
 
   /** Detach all occupied sockets. */
   detachAll(): void {
+    const rigPort = this.getRigGroup();
+    const playerId = this.getLocalPlayerId();
+    const rig = rigPort && playerId ? rigPort.getGroup(playerId) : null;
+
     for (const socketId of [...this.occupied.keys()]) {
       this.detach(socketId);
+    }
+
+    // Remove socket node groups from the rig so the rig is left clean.
+    if (rig) {
+      for (const socketNode of this.socketNodes.values()) {
+        if (socketNode.parent === rig) {
+          rig.remove(socketNode);
+        }
+      }
     }
     this.socketNodes.clear();
   }
@@ -191,21 +269,23 @@ export class ViewmodelSocketSystem {
       // Re-parent the mesh under the (possibly re-resolved) socket node.
       if (entry.mesh.parent !== socketNode) {
         socketNode.add(entry.mesh);
-        entry.mesh.position.set(
-          entry.offset.position[0],
-          entry.offset.position[1],
-          entry.offset.position[2],
-        );
-        entry.mesh.rotation.set(
-          entry.offset.rotation[0],
-          entry.offset.rotation[1],
-          entry.offset.rotation[2],
-        );
-        entry.mesh.scale.set(
-          entry.offset.scale[0],
-          entry.offset.scale[1],
-          entry.offset.scale[2],
-        );
+        if (!entry.isBone) {
+          entry.mesh.position.set(
+            entry.offset.position[0],
+            entry.offset.position[1],
+            entry.offset.position[2],
+          );
+          entry.mesh.rotation.set(
+            entry.offset.rotation[0],
+            entry.offset.rotation[1],
+            entry.offset.rotation[2],
+          );
+          entry.mesh.scale.set(
+            entry.offset.scale[0],
+            entry.offset.scale[1],
+            entry.offset.scale[2],
+          );
+        }
       }
 
       // Force a fresh world matrix so culling reads the bone-driven pose,
