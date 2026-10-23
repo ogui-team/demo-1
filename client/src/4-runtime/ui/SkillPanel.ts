@@ -22,9 +22,14 @@ import {
   modifiersForSpentSkills,
   xpThresholdForLevel,
   resolveEvolutionGraph,
+  TIER_LEVELS,
+  tierForLevel,
+  tierForNode,
+  tierLabel,
   type SkillNodeDef,
   type EvolutionGraph,
   type EvolutionNode,
+  type EvolutionMilestone,
 } from '@shared/contracts';
 import type { AttributeModifier } from '../../2-systems/gameplay/systems/gas/CombatTypes';
 import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
@@ -552,7 +557,14 @@ export class SkillPanel {
   }
 
   /** Render the per-tome tree for `skillId`: level/XP from local progression,
-   * evolution nodes from the shared graph, and per-level milestones. */
+   * evolution nodes from the shared graph, and per-level milestones.
+   *
+   * Diablo II-style tiered DAG layout: six horizontal tier rows (skill levels
+   * 1/6/12/18/24/30), square node frames with investment counters, SVG
+   * connector lines showing unlock dependencies, and hover inspection
+   * tooltips. Exclusive groups are single-choice — picking one node in a
+   * group locks the others (enforced by `progression.unlockNode`).
+   */
   private renderTomeTree(skillId: string): void {
     const progression = getProgression();
     const progress = progression.get(skillId as any);
@@ -613,48 +625,207 @@ export class SkillPanel {
       this.body.appendChild(msSection);
     }
 
-    // Evolution nodes.
+    // ── Diablo II-style tiered DAG ──
     if (graph?.nodes.length) {
       const nodeSection = document.createElement('div');
       nodeSection.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px solid #4a3a20;';
       const nodeTitle = document.createElement('div');
-      nodeTitle.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:6px;';
-      nodeTitle.textContent = 'EVOLUTION NODES — spend skill points';
+      nodeTitle.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:10px;';
+      nodeTitle.textContent = 'EVOLUTION NODES — tiered DAG (spend skill points to unlock)';
       nodeSection.appendChild(nodeTitle);
+
+      const canvas = document.createElement('div');
+      const canvasWidth = 760;
+      const canvasHeight = 400;
+      canvas.style.cssText = [
+        'position:relative',
+        `width:${canvasWidth}px`,
+        `height:${canvasHeight}px`,
+        'margin:0 auto',
+        'overflow:visible',
+      ].join(';');
+
+      // SVG connector lines (drawn behind nodes).
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;';
+      svg.setAttribute('width', String(canvasWidth));
+      svg.setAttribute('height', String(canvasHeight));
+      canvas.appendChild(svg);
+
       const unlockedIds = new Set(progress?.unlockedEvolutionIds ?? []);
+      const tierCount = TIER_LEVELS.length;
+      const tierHeight = canvasHeight / tierCount;
+      const nodeSize = 56;
+
+      // Pass 1: compute positions (tier row + horizontal spread within tier).
+      const tierNodes = new Map<number, Array<{ id: string; tier: number }>>();
       for (const node of graph.nodes) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:7px 8px;border:1px solid #4a3a20;border-radius:4px;margin-bottom:5px;background:rgba(255,255,255,0.02);';
-        const unlocked = unlockedIds.has(node.id);
+        const tier = tierForNode(node as any);
+        const arr = tierNodes.get(tier) ?? [];
+        arr.push({ id: node.id as any, tier });
+        tierNodes.set(tier, arr);
+      }
+
+      const positions = new Map<string, { x: number; y: number }>();
+      for (const [tier, nodes] of tierNodes) {
+        const spread = nodes.length > 1 ? (nodes.length - 1) * 72 : 0;
+        const startX = (canvasWidth - spread) / 2;
+        for (let i = 0; i < nodes.length; i++) {
+          positions.set(nodes[i]!.id, {
+            x: startX + i * 72,
+            y: tier * tierHeight + tierHeight / 2,
+          });
+        }
+      }
+
+      // Pass 2: draw connector lines (prereq → node).
+      for (const node of graph.nodes) {
+        const pos = positions.get(node.id as any)!;
+        for (const prereqId of node.prerequisites) {
+          const prereqPos = positions.get(prereqId);
+          if (!prereqPos) continue;
+          const prereqUnlocked = unlockedIds.has(prereqId);
+          const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          line.setAttribute('x1', String(prereqPos.x + nodeSize / 2));
+          line.setAttribute('y1', String(prereqPos.y));
+          line.setAttribute('x2', String(pos.x + nodeSize / 2));
+          line.setAttribute('y2', String(pos.y));
+          line.setAttribute('stroke', prereqUnlocked ? '#f2d06b' : '#4a3a20');
+          line.setAttribute('stroke-width', prereqUnlocked ? '2.5' : '1');
+          line.setAttribute('stroke-opacity', prereqUnlocked ? '0.9' : '0.35');
+          svg.appendChild(line);
+        }
+      }
+
+      // Pass 3: draw nodes.
+      const unlockedIdsForRender = unlockedIds;
+      for (const node of graph.nodes) {
+        const pos = positions.get(node.id as any)!;
+        const unlocked = unlockedIdsForRender.has(node.id as any);
         const levelOk = progress ? progress.level >= node.requiredSkillLevel : false;
         const masteryOk = progress ? progress.mastery >= node.requiredMastery : false;
-        const canUnlock = levelOk && masteryOk && (progress?.allocatedPoints ?? 0) > 0;
-        // name
-        const name = document.createElement('div');
-        name.style.cssText = 'font-size:11px;color:#fff3d0;min-width:120px;';
-        name.textContent = node.id.replace(/_/g, ' ');
-        row.appendChild(name);
-        // req
-        const req = document.createElement('div');
-        req.style.cssText = 'font-size:9px;color:#9c8f74;flex:1;';
-        req.textContent = `Lv ${node.requiredSkillLevel} · M ${node.requiredMastery} · pts ${node.prerequisites.length > 0 ? 'req' : 1}`;
-        row.appendChild(req);
-        // button
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.textContent = unlocked ? 'UNLOCKED' : (canUnlock ? 'UNLOCK' : 'LOCKED');
-        btn.disabled = unlocked || !canUnlock;
-        btn.style.cssText = 'padding:4px 10px;background:#7a5a25;color:#fff3d0;border:1px solid #f2d06b;border-radius:4px;font-size:10px;cursor:' + (canUnlock && !unlocked ? 'pointer' : 'not-allowed') + ';';
-        btn.addEventListener('click', () => {
-          if (unlocked || !canUnlock) return;
-           const err = progression.unlockNode(skillId as any, node.id as any, graph.nodes as any);
-          if (!err) {
-            this.renderTomeTree(skillId);
-          }
+        const prereqsMet = node.prerequisites.every((pid) => unlockedIdsForRender.has(pid));
+        const canUnlock = levelOk && masteryOk && prereqsMet && (progress?.allocatedPoints ?? 0) > 0 && !unlocked;
+
+        const nodeEl = document.createElement('div');
+        nodeEl.style.cssText = [
+          'position:absolute',
+          `left:${Math.round(pos.x - nodeSize / 2)}px`,
+          `top:${Math.round(pos.y - nodeSize / 2)}px`,
+          `width:${nodeSize}px`,
+          `height:${nodeSize}px`,
+          'border:2px solid',
+          unlocked ? '#f2d06b' : canUnlock ? '#7ac74f' : '#4a3a20',
+          'border-radius:4px',
+          'background:' +
+            (unlocked
+              ? 'rgba(242,208,107,0.18)'
+              : canUnlock
+              ? 'rgba(122,199,79,0.12)'
+              : 'rgba(74,58,32,0.45)'),
+          'display:flex',
+          'flex-direction:column',
+          'align-items:center',
+          'justify-content:center',
+          'font-size:8px',
+          'color:' + (unlocked ? '#fff3d0' : canUnlock ? '#d8f0c0' : '#9c8f74'),
+          'cursor:' + (canUnlock ? 'pointer' : 'default'),
+          'user-select:none',
+          'text-align:center',
+        ].join(';');
+
+        // Investment counter (binary unlock: 0/1 or 1/1).
+        const counter = document.createElement('div');
+        counter.style.cssText = 'font-size:11px;font-weight:bold;line-height:1;';
+        counter.textContent = `${unlocked ? 1 : 0}/1`;
+        nodeEl.appendChild(counter);
+
+        // Short label.
+        const label = document.createElement('div');
+        label.style.cssText =
+          'font-size:7px;line-height:1.1;margin-top:3px;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;letter-spacing:0.5px;';
+        label.textContent = (node.id as any).toString().replace(/_/g, ' ');
+        nodeEl.appendChild(label);
+
+        // Hover inspection tooltip.
+        const tooltip = document.createElement('div');
+        tooltip.style.cssText = [
+          'position:absolute',
+          'visibility:hidden',
+          'pointer-events:none',
+          'padding:10px 12px',
+          'background:rgba(10,8,6,0.97)',
+          'border:1px solid #f2d06b',
+          'border-radius:6px',
+          'font-size:11px',
+          'color:#c9b98f',
+          'z-index:9600',
+          'max-width:280px',
+          'white-space:pre-wrap',
+          'line-height:1.4',
+        ].join(';');
+        const modNames = node.modifierIds.map((m) => {
+          if (m === 'cast-time-multiplier') return 'Cast time ×0.8';
+          if (m === 'damage-multiplier') return 'Damage ×1.2';
+          if (m === 'cooldown-multiplier') return 'Cooldown ×0.8';
+          if (m === 'projectile-speed-multiplier') return 'Projectile speed ×1.3';
+          if (m === 'cast-while-moving') return 'Cast while moving';
+          if (m === 'area-radius-multiplier') return 'Area radius ×1.3';
+          if (m === 'persistent-casting') return 'Persistent casting';
+          if (m === 'echo-cast') return 'Echo cast';
+          if (m === 'homing') return 'Homing projectiles';
+          if (m === 'explosive-fireball') return 'Explosive impact';
+          if (m === 'root-field') return 'Root field on impact';
+          if (m === 'soul-seeker') return 'Soul-seeking projectiles';
+          if (m === 'persistent-fire-zone') return 'Persistent fire zone';
+          if (m === 'multicast') return 'Multicast projectiles';
+          return m.replace(/-/g, ' ');
+        }).join('\n');
+        tooltip.textContent = `${(node.id as any).toString().replace(/_/g, ' ')}\nRequired: Lv ${node.requiredSkillLevel} · Mastery ${node.requiredMastery}\n${node.prerequisites.length > 0 ? 'Prereqs: ' + node.prerequisites.join(', ') : 'Root node'}\n${modNames}`;
+        nodeEl.appendChild(tooltip);
+
+        nodeEl.addEventListener('mouseenter', () => {
+          const rect = nodeEl.getBoundingClientRect();
+          tooltip.style.left = `${rect.right + 10}px`;
+          tooltip.style.top = `${rect.top}px`;
+          tooltip.style.visibility = 'visible';
         });
-        row.appendChild(btn);
-        nodeSection.appendChild(row);
+        nodeEl.addEventListener('mouseleave', () => {
+          tooltip.style.visibility = 'hidden';
+        });
+
+        if (canUnlock && !unlocked) {
+          nodeEl.addEventListener('click', () => {
+            const err = progression.unlockNode(skillId as any, node.id as any, graph.nodes as any);
+            if (!err) {
+              this.renderTomeTree(skillId);
+            }
+          });
+        }
+
+        canvas.appendChild(nodeEl);
       }
+
+      // Tier row labels on the left edge.
+      for (let t = 0; t < tierCount; t++) {
+        const tierLabelEl = document.createElement('div');
+        tierLabelEl.style.cssText = [
+          'position:absolute',
+          'left:6px',
+          `top:${Math.round(t * tierHeight + tierHeight / 2 - 7)}px`,
+          'width:34px',
+          'text-align:right',
+          'font-size:9px',
+          'color:#9c8f74',
+          'letter-spacing:1px',
+          'font-weight:bold',
+          'text-transform:uppercase',
+        ].join(';');
+        tierLabelEl.textContent = tierLabel(t);
+        canvas.appendChild(tierLabelEl);
+      }
+
+      nodeSection.appendChild(canvas);
       this.body.appendChild(nodeSection);
     }
 

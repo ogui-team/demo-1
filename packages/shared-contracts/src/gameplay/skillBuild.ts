@@ -735,6 +735,50 @@ export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'technomancer' as SkillId, nodes: technomancerNodes, milestones: technomancerMilestones },
 ];
 
+/**
+ * ── Diablo II-style tier rows ──
+ *
+ * The skill tree renders nodes in six horizontal tier rows. Each row corresponds
+ * to a skill level bracket; a node sits in the tier row whose bracket contains
+ * its `requiredSkillLevel`. Tiers are spaced evenly so the tree reads as a
+ * vertical progression ladder.
+ *
+ * Tier breakpoints (skill level): 1 | 6 | 12 | 18 | 24 | 30
+ *   Tier 1: levels 1-5   Tier 2: levels 6-11   Tier 3: levels 12-17
+ *   Tier 4: levels 18-23 Tier 5: levels 24-29   Tier 6: levels 30+
+ *
+ * Existing evolution nodes use levels 20/50/70/90/110/140, which all fall into
+ * tier 6 under this scheme. New skills authored for the tiered layout use levels
+ * 1-30 so they distribute across all six rows.
+ */
+export const TIER_LEVELS: readonly number[] = [1, 6, 12, 18, 24, 30];
+
+/**
+ * Map a skill level to its 0-based tier index. Level 1-5 -> 0, ..., level 30+ -> 5.
+ */
+export function tierForLevel(level: number): number {
+  let tier = TIER_LEVELS.length - 1;
+  for (let i = 0; i < TIER_LEVELS.length; i++) {
+    if (level < TIER_LEVELS[i]!) {
+      tier = i - 1;
+      break;
+    }
+  }
+  return Math.max(0, Math.min(tier, TIER_LEVELS.length - 1));
+}
+
+/**
+ * Map an evolution node to its tier row based on `requiredSkillLevel`.
+ */
+export function tierForNode(node: EvolutionNode): number {
+  return tierForLevel(node.requiredSkillLevel);
+}
+
+/** The human-readable tier label, e.g. "TIER 1". */
+export function tierLabel(tierIndex: number): string {
+  return `TIER ${tierIndex + 1}`;
+}
+
 export function resolveEvolutionGraph(skillId: SkillId): EvolutionGraph | null {
   for (const g of EVOLUTION_GRAPHS) {
     if (g.skillId === skillId) return g;
