@@ -1730,6 +1730,15 @@ export interface GameEvents {
     sourceProjectileId: string;
     clusterCount: number;
   };
+
+  /** A skill tree evolution node was unlocked by the player. */
+  SKILL_NODE_UNLOCKED: {
+    skillId: string;
+    nodeId: string;
+    nodeName: string;
+    socketId: string;
+    timestamp: number;
+  };
 }
 
 export type {
