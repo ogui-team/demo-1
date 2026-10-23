@@ -13,6 +13,7 @@
 
 import type { ISystemRegistry, IDisposable } from '@shared/contracts';
 import type { RegistryAdminPort } from './RegistryPort';
+import type { SystemRegistry } from '../kernel/SystemRegistry';
 
 /**
  * PublicSystemRegistry wraps a RegistryAdminPort (the kernel's canonical
@@ -118,9 +119,9 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     // Prevent duplicate registration
-    const hasSystem = typeof this.internal.hasSystem === 'function'
-      ? this.internal.hasSystem(id)
-      : this.internal.getSystem(id) != null;
+    const hasSystem = typeof (this.internal as any).hasSystem === 'function'
+      ? (this.internal as any).hasSystem(id)
+      : this.internal.get(id) != null;
 
     if (hasSystem) {
       throw new Error(
@@ -163,17 +164,19 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     // Call dispose if present
     if (this.isDisposable(system)) {
       try {
-        system.dispose();
+        (system as any).dispose();
       } catch (err) {
         console.error(`Error disposing system "${id}":`, err);
       }
     }
 
     // Remove from internal registry
-    if (typeof this.internal.unregisterSystem === 'function') {
-      this.internal.unregisterSystem(id);
-    } else if (typeof this.internal.removeSystem === 'function') {
-      this.internal.removeSystem(id);
+    if (typeof (this.internal as any).unregisterSystem === 'function') {
+      (this.internal as any).unregisterSystem(id);
+    } else if (typeof (this.internal as any).removeSystem === 'function') {
+      (this.internal as any).removeSystem(id);
+    } else if (typeof (this.internal as any).unregister === 'function') {
+      (this.internal as any).unregister(id);
     } else {
       console.warn(`Internal registry does not support unregistering system "${id}"`);
     }
@@ -254,8 +257,8 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     const phaseIds = (() => {
-      if (typeof this.internal.listSystems === 'function') {
-        return this.internal.listSystems();
+      if (typeof (this.internal as any).listSystems === 'function') {
+        return (this.internal as any).listSystems();
       }
       if (typeof (this.internal as any).getSystemIds === 'function') {
         return (this.internal as any).getSystemIds();
@@ -360,13 +363,13 @@ export function createMinimalSystem(id: string): IDisposable & { id: string } {
 }
 
 /** Duck-type check: does this object expose the unified registry surface? */
-function isUnifiedSystemRegistry(value: unknown): value is UnifiedSystemRegistry {
+function isUnifiedSystemRegistry(value: unknown): value is SystemRegistry {
   return (
     typeof value === 'object' &&
     value !== null &&
-    typeof (value as UnifiedSystemRegistry).registerSystem === 'function' &&
-    typeof (value as UnifiedSystemRegistry).upsertSystem === 'function' &&
-    typeof (value as UnifiedSystemRegistry).getSystemIds === 'function' &&
-    typeof (value as UnifiedSystemRegistry).removePhaseSystems === 'function'
+    typeof (value as SystemRegistry).registerSystem === 'function' &&
+    typeof (value as SystemRegistry).upsertSystem === 'function' &&
+    typeof (value as SystemRegistry).getSystemIds === 'function' &&
+    typeof (value as SystemRegistry).removePhaseSystems === 'function'
   );
 }

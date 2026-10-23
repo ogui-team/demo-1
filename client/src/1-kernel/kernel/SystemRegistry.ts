@@ -438,10 +438,10 @@ export class SystemRegistry implements RegistryAdminPort {
   }
 
   /** Read-only snapshot map of all systems (legacy B surface). */
-  getAllSystems(): ReadonlyMap<string, System | RegistrableSystem> {
-    const result = new Map<string, System | RegistrableSystem>();
+  getAllSystems(): Map<string, unknown> {
+    const result = new Map<string, unknown>();
     for (const entry of this.listSystems()) {
-      result.set(entry.id, entry.system as System);
+      result.set(entry.id, entry.system as unknown);
     }
     return result;
   }
@@ -591,7 +591,7 @@ export class SystemRegistry implements RegistryAdminPort {
   }
 
   /** Superset diagnostics: legacy B shape (metrics nested) + scope counts. */
-  getDiagnostics(): SystemRegistryDiagnostics & { metrics: SystemRegistryMetrics } {
+  getDiagnostics(): Record<string, unknown> {
     const systemsByPhase: Record<string, number> = {};
     for (const [phaseId, ids] of this.phaseOwnership) {
       systemsByPhase[phaseId] = ids.size;

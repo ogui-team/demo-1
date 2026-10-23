@@ -1465,7 +1465,7 @@ engineController.registerSystems({
     controlTower,
     debugOverlay,
     systemContext,
-    systemRegistry,
+     systemRegistry: systemRegistry as unknown as import('@engine/1-kernel/core/public-api').RegistryPort,
     renderingPipeline,
     renderOrigin: renderOriginHolder,
   };

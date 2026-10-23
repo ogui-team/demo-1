@@ -8,6 +8,7 @@ import type { QuestView } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';
+import type { RegistryAdminPort } from '@engine/1-kernel/core/RegistryPort';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
 import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
@@ -4310,7 +4311,7 @@ const report = {
     // SystemRegistry IS the container holding both bootstrap (phase-scoped)
     // and corridor-registered (kernel-scoped) systems, so the wrapper's
     // internal lookup sees both scopes. No manual fallback wiring needed.
-    const publicSystemRegistry = new PublicSystemRegistry(internalSystemRegistry as unknown as SystemRegistry);
+    const publicSystemRegistry = new PublicSystemRegistry(internalSystemRegistry as unknown as RegistryAdminPort);
     const publicEventBus = new PublicEventBus(gameBus as any);
     const pluginRegistry = new PluginRegistry();
     const gameEngineSdk = exposeGameEngineSDK(

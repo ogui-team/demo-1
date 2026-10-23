@@ -351,7 +351,7 @@ export function bindEngineContext(context: EngineInternalContext): void {
   controlTower = context.controlTower;
   debugOverlay = context.debugOverlay;
   systemContext = context.systemContext;
-  systemRegistry = context.systemRegistry;
+  systemRegistry = context.systemRegistry as unknown as RegistryAdminPort | null;
 }
 
 export function clearEngineContext(): void {
