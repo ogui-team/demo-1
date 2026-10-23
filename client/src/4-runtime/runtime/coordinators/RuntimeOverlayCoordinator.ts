@@ -341,7 +341,7 @@ export class RuntimeOverlayCoordinator {
       // fallback a default-on sky (no query param at all) would keep the
       // coordinator's `clear_day` construction default and read as "the sky
       // came back but the night didn't".
-      weather: skyOptions.weather ?? 'clear_night',
+      weather: skyOptions.weather ?? 'clear_day',
       reportDarkness: (darkness) => {
         this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
       },

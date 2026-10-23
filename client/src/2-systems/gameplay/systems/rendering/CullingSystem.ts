@@ -318,15 +318,9 @@ export class CullingSystem {
     const key = id ?? object.uuid;
     // Compute bounding sphere from geometry if available
     object.updateWorldMatrix(true, false);
-    let sphere = new THREE.Sphere(object.position.clone(), 1);
-
-    if ((object as THREE.Mesh).geometry) {
-      const geo = (object as THREE.Mesh).geometry;
-      if (!geo.boundingSphere) geo.computeBoundingSphere();
-      if (geo.boundingSphere) {
-        sphere = geo.boundingSphere.clone().applyMatrix4(object.matrixWorld);
-      }
-    }
+    const meshLike = object as THREE.Mesh;
+    const geo = meshLike.geometry;
+    const sphere = this.computeCullSphere(object, geo);
 
     this.cullEntries.set(key, { object, boundingSphere: sphere, space });
     gameBus.emit('stateMutation', {
@@ -367,6 +361,40 @@ export class CullingSystem {
     // Note the `space` argument, which is the OTHER half of this system's
     // responsibilities and the source of a much worse bug than this one - see
     // `CullEntrySpace` and `_updateFrustumCulling`.
+  }
+
+  private computeCullSphere(object: THREE.Object3D, geo?: THREE.BufferGeometry): THREE.Sphere {
+    if (geo) {
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      if (geo.boundingSphere) {
+        return geo.boundingSphere.clone().applyMatrix4(object.matrixWorld);
+      }
+    }
+    const sphere = new THREE.Sphere(new THREE.Vector3(), 0);
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    object.traverse((child) => {
+      const childGeo = (child as THREE.Mesh).geometry;
+      if (!childGeo) return;
+      if (!childGeo.boundingSphere) childGeo.computeBoundingSphere();
+      const childSphere = childGeo.boundingSphere;
+      if (!childSphere) return;
+      const childCenter = childSphere.clone().applyMatrix4(child.matrixWorld);
+      const childRadius = childSphere.radius;
+      minX = Math.min(minX, childCenter.center.x - childRadius);
+      maxX = Math.max(maxX, childCenter.center.x + childRadius);
+      minY = Math.min(minY, childCenter.center.y - childRadius);
+      maxY = Math.max(maxY, childCenter.center.y + childRadius);
+      minZ = Math.min(minZ, childCenter.center.z - childRadius);
+      maxZ = Math.max(maxZ, childCenter.center.z + childRadius);
+    });
+    const center = new THREE.Vector3((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
+    const radius = Math.max((maxX - minX) / 2, (maxY - minY) / 2, (maxZ - minZ) / 2);
+    return new THREE.Sphere(center, radius);
   }
 
   unregisterForCulling(id: string): void {

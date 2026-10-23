@@ -314,8 +314,8 @@ export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntime
     // `clear_night` and midnight are one default. The sky is DEFAULT ON now
     // (the reader no longer decides, the overlay does), so `?sky=1` and the
     // no-parameter path must not pair a night preset with noon sun placement.
-    weather: weather ? (weather as WeatherPresetId) : 'clear_night',
-    timeOfDay: Number.isFinite(time) ? time : 0,
+    weather: weather ? (weather as WeatherPresetId) : 'clear_day',
+    timeOfDay: Number.isFinite(time) ? time : 0.25,
     moonPhase: Number.isFinite(moon) ? moon : undefined,
   };
 }
