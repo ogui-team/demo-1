@@ -162,6 +162,16 @@ export class WeaponPresentationSystem {
    */
   private mountedTomeSocket: SocketId | null = null;
   /**
+   * Equip/swap spring lerp state for the mounted tome.
+   *
+   * `tomeClipTime` counts down from `tomeClipDuration`; `tomeClipDip` is the
+   * dip magnitude applied to the tome's Y offset during the transition. The
+   * dip eases from 1 (full dip) to 0 (rest pose) as `tomeClipTime` runs out.
+   */
+  private tomeClipTime = 0;
+  private tomeClipDuration = 0;
+  private tomeClipDip = 0;
+  /**
    * Unsubscribe function for the SKILL_NODE_UNLOCKED gameBus listener.
    * Torn down on dispose() to prevent a dangling cross-layer subscription.
    */
@@ -2004,6 +2014,16 @@ export class WeaponPresentationSystem {
     const tomeMesh = this.buildTomeMesh(skillId);
     if (!tomeMesh) return;
 
+    // Detach the previously mounted tome from its socket first (orphan prevention).
+    if (this.mountedTome && this.mountedTomeSocket) {
+      const socketSystem = this.getSocketSystem();
+      if (socketSystem) {
+        socketSystem.detach(this.mountedTomeSocket);
+      }
+      this.mountedTome = null;
+      this.mountedTomeSocket = null;
+    }
+
     // Tag it so the socket system can name it in diagnostics.
     tomeMesh.userData.socketItemId = `tome_${skillId}`;
 
@@ -2014,6 +2034,13 @@ export class WeaponPresentationSystem {
 
     const entry = socketEntryFor(socketId as SocketId);
     if (!entry) return;
+
+    // Start the equip spring lerp: dip the tome down, then spring rise.
+    // The dip magnitude is 0.15 m (visible but not jarring); recovery is
+    // fast enough to feel snappy (0.3 s) but slow enough to read as a motion.
+    this.tomeClipTime = 0.3;
+    this.tomeClipDuration = 0.3;
+    this.tomeClipDip = 0.15;
 
     socketSystem.attachMesh(socketId as SocketId, tomeMesh, entry.offset);
 
@@ -2505,6 +2532,20 @@ export class WeaponPresentationSystem {
     // current when updateWorldMatrix(true, false) walks up the chain.
     const socketSystem = this.getSocketSystem();
     if (socketSystem) socketSystem.update();
+
+    // ── Tome equip/swap spring lerp ──
+    // The tome dips down on equip/swap, then springs back to rest pose. The
+    // dip magnitude eases from `tomeClipDip` to 0 as `tomeClipTime` runs out.
+    if (this.mountedTome && this.tomeClipTime > 0) {
+      this.tomeClipTime = Math.max(0, this.tomeClipTime - dt);
+      const clipPhase = this.tomeClipDuration > 0
+        ? 1 - this.tomeClipTime / this.tomeClipDuration
+        : 1;
+      const clipEase = clipPhase * clipPhase * (3 - 2 * clipPhase);
+      const dip = this.tomeClipDip * (1 - clipEase);
+      this.mountedTome.position.y += dip;
+    }
+
   }
 
   /**

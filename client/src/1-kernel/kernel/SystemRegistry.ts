@@ -41,7 +41,7 @@
 
 import { System } from '../core/types';
 import { SystemContractStore } from '../core/SystemContract';
-import type { RegistryPort } from '../core/RegistryPort';
+import type { RegistryPort, RegistryAdminPort } from '../core/RegistryPort';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ export interface SystemRegistryOptions {
  * pass options to control clock/logger/prefix. The class is its own
  * storage — there is no hidden inner instance.
  */
-export class SystemRegistry implements RegistryPort {
+export class SystemRegistry implements RegistryAdminPort {
   private readonly systems = new Map<string, RegisteredSystemEntry>();
   /** phaseId → Set of system ids. Kernel scope is absent from this map. */
   private readonly phaseOwnership = new Map<string, Set<string>>();
@@ -324,6 +324,17 @@ export class SystemRegistry implements RegistryPort {
   /** RegistryPort: register a system under an optional phase scope. */
   register<T = unknown>(name: string, system: T, phaseId?: string | null, force = false): void {
     this.registerSystem(name, system as System | RegistrableSystem | object, phaseId ?? null, force);
+  }
+
+  /** RegistryAdminPort: unregister (remove without dispose) a system by name. */
+  unregister(name: string): boolean {
+    const entry = this.systems.get(name);
+    if (!entry) return false;
+    this.systems.delete(name);
+    this.contracts.remove(name);
+    this.removeFromPhase(name, entry.phaseId);
+    this.metrics.removals++;
+    return true;
   }
 
   /**

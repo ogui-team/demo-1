@@ -117,7 +117,7 @@ export interface EngineInternalContext {
   controlTower: ControlTower | null;
   debugOverlay: DebugOverlay | null;
   systemContext: import('@engine/4-runtime/runtime/BootstrapKit').SystemContext | null;
-  systemRegistry: import('@engine/1-kernel/kernel/SystemRegistry').SystemRegistry | null;
+  systemRegistry: import('@engine/1-kernel/core/public-api').RegistryPort | null;
   renderingPipeline: PS1RenderingPipeline | null;
   /**
    * Mutable holder for the floating-origin shifter, read by the render loop on
