@@ -1,6 +1,6 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus, type Entity, type EntityManager, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { TitanWorldAsset, TitanChunkAsset } from './TitanContentPipeline';
+import type { TitanWorldAsset, TitanChunkAsset } from './TitanTypes';
 import type { DeserializeSceneOptions } from '../editor/SceneSerializationSystem';
 import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';

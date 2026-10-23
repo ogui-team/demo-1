@@ -62,56 +62,14 @@ const TITAN_WORLD_FORMAT = 'titan-world-v1';
 const TITAN_CHUNK_FORMAT = 'titan-chunk-v1';
 const TITAN_PREFAB_FORMAT = 'titan-prefab-v1';
 
-export interface TitanPrefabAsset {
-  format: typeof TITAN_PREFAB_FORMAT;
-  version: 1;
-  id: string;
-  savedAt: number;
-  source: 'builtin' | 'runtime';
-  definition: PrefabDefinition;
-}
-
-export interface TitanChunkAsset {
-  format: typeof TITAN_CHUNK_FORMAT;
-  version: 1;
-  id: string;
-  worldId: string;
-  cellId: string;
-  savedAt: number;
-  bounds: SpatialCellBounds;
-  entities: SerializedSceneEntity[];
-}
-
-export interface TitanChunkManifestEntry {
-  id: string;
-  cellId: string;
-  path: string;
-  bounds: SpatialCellBounds;
-  entityCount: number;
-}
-
-export interface TitanWorldAsset {
-  format: typeof TITAN_WORLD_FORMAT;
-  version: 1;
-  id: string;
-  savedAt: number;
-  settings: SavedWorldState['settings'];
-  engineState?: Record<string, any>;
-  systemData?: Record<string, unknown>;
-  unassignedEntities: SerializedSceneEntity[];
-  chunkManifest: TitanChunkManifestEntry[];
-  chunks: TitanChunkAsset[];
-  productionSync?: TitanWorldProductionSnapshot;
-  productionBundles?: WorldProductionBundle[];
-  productionBundleIds?: string[];
-  productionState?: TitanWorldProductionState;
-}
-
-export interface TitanModPackage {
-  manifest: WorldModManifest;
-  prefabs?: TitanPrefabAsset[];
-  bundles?: WorldProductionBundle[];
-}
+import type {
+  TitanChunkAsset,
+  TitanChunkManifestEntry,
+  TitanModPackage,
+  TitanPrefabAsset,
+  TitanWorldAsset,
+} from './TitanTypes';
+export type { TitanChunkAsset, TitanChunkManifestEntry, TitanModPackage, TitanPrefabAsset, TitanWorldAsset };
 
 interface TitanChunkLoadResult {
   recreated: number;
