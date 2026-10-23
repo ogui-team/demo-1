@@ -15,7 +15,7 @@
 import { Entity, EntityData, Transform, Component } from './Entity';
 import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
-import type { SystemCapabilities, SystemContext } from './types';
+import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 interface SaveLoadEntityManagerAdapter {
   serialize(): EntityData[];

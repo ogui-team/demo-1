@@ -1,5 +1,5 @@
 import { gameBus } from './EventBus';
-import type { SystemCapabilities, SystemContext } from './types';
+import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 export interface UndoRedoAction {
   label: string;

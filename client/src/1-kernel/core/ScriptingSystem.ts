@@ -83,7 +83,7 @@ export interface Script {
 }
 
 import { gameBus } from './EventBus';
-import type { SystemCapabilities, SystemContext } from './types';
+import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 // ─── Runtime instance ────────────────────────────────────────────────────────
 

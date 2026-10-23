@@ -1,7 +1,7 @@
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { PHYSICS_CONSTANTS } from '../../PhysicsConstants';
 import { Vector3 } from '../../1-kernel/core/Entity';
-import type { SystemContext } from '../../1-kernel/core/types';
+import type { SystemContext } from '../../1-kernel/core/SystemContract';
 import type { NetworkSyncConfig } from './NetworkSyncSystemTypes';
 import type {
   NetworkInputCommand,

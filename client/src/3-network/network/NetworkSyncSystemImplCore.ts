@@ -1,4 +1,4 @@
-import type { SystemCapabilities, SystemContext } from '../../1-kernel/core/types';
+import type { SystemCapabilities, SystemContext } from '../../1-kernel/core/SystemContract';
 import { Entity, Vector3 } from '../../1-kernel/core/Entity';
 import {
   NetworkAbilityRequest,

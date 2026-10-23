@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { Entity, Vector3 } from '../../../1-kernel/core/Entity';
 import { setRaycastLayersRecursive } from '../../../1-kernel/core/RaycastLayers';
 import { gameBus } from '../../../1-kernel/core/EventBus';
-import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/types';
+import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/SystemContract';
 import {
   AVATAR_ROOT_OFFSET_Y,
   AvatarAppearance,

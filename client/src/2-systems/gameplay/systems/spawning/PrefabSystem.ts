@@ -2,7 +2,7 @@
 import { Entity, Vector3 } from '../../../../1-kernel/core/Entity';
 import { SceneGraph } from '@engine/1-kernel/core/SceneGraph';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
-import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/types';
+import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/SystemContract';
 import { createBoxCollider, createCapsuleCollider, createSphereCollider } from '../../game/components/ColliderComponent';
 import { createRenderComponent } from '../../game/components/RenderComponent';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';

@@ -42,7 +42,7 @@ export interface FeatureMeta {
 export type ChangeCallback = (enabled: boolean, key: FeatureKey) => void;
 
 import { gameBus } from './EventBus';
-import type { SystemCapabilities, SystemContext } from './types';
+import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 // ─── Default state ────────────────────────────────────────────────────────────
 
