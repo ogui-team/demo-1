@@ -1,7 +1,7 @@
 import { createIdleInputState } from '../movement/MovementRuntime';
 import { PHYSICS_CONSTANTS } from '../PhysicsConstants';
 import { getDefaultSpawnPointsForMap, type Vec3 } from '../sessionContracts';
-import type { PlayerState } from '../core/GameSession';
+import type { PlayerState } from '@shared/contracts';
 import {
   cloneTropicalHorrorArchetypeAppearance,
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
