@@ -186,11 +186,17 @@ export class PhaseResolveGate2 {
     inventoryCommands: InventoryCommand[];
     deltaTime: number;
     spawnRespawnedEntity: (denseIndex: number, spawnPos: [number, number, number]) => void;
+    phasePort?: PhasePort;
   }): {
     respawnedEntities: number[];
     droppedItems: Array<{ playerHandle: number; itemId: number; slotIndex: number }>;
   } {
     const respawnedEntities: number[] = [];
+    const droppedItems: Array<{ playerHandle: number; itemId: number; slotIndex: number }> = [];
+
+    if (params.phasePort && !params.phasePort.resolve('PHASE_RESOLVE')) {
+      return { respawnedEntities, droppedItems };
+    }
 
     // Lane A: Death Animations
     this.processDeathAnimations(
@@ -208,7 +214,7 @@ export class PhaseResolveGate2 {
     );
 
     // Lane B: Inventory Commands
-    const droppedItems = this.processInventoryCommands(
+    const laneBDropped = this.processInventoryCommands(
       params.entities,
       params.inventory,
       params.inventoryCommands,
@@ -216,6 +222,6 @@ export class PhaseResolveGate2 {
       params.animations
     );
 
-    return { respawnedEntities, droppedItems };
+    return { respawnedEntities, droppedItems: laneBDropped };
   }
 }

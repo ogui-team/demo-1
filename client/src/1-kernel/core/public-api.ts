@@ -211,19 +211,6 @@ export {
   type AnyKernelCommand,
 } from './kernel/KernelCommandTypes';
 
-// ─── Foundation Interfaces (Temporary - Phase 3: Move to 0-foundation/public-api) ──
-// Re-exported here temporarily for SystemRegistry.ts and other files
-export type {
-  INetworkReplicator,
-  IGameplayStateProvider,
-  IWeaponRules,
-  IPlayerStateManager,
-  IKernelEntity,
-  IPhysicsSystem,
-  IMeshBinding,
-  IEngineRuntime,
-} from '../../0-foundation/public-api';
-
 // ─── Raycast Layers ────────────────────────────────────────────────────────
 export type { RaycastLayer } from './RaycastLayers';
 export { matchesRaycastLayers, setRaycastLayers, setRaycastLayersRecursive } from './RaycastLayers';
