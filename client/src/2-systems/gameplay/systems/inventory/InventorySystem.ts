@@ -897,7 +897,9 @@ export class InventorySystem {
       case 'health':
       case 'armor': return 'health';
       case 'prefab': return 'prefab';
-      default: return 'misc';
+      default:
+        console.warn(`mapItemTypeToPickupKind: unknown item type "${type}", defaulting to misc`);
+        return 'misc';
     }
   }
 }

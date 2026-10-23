@@ -268,6 +268,8 @@ function normalizePalette(itemId: string): IconPalette {
   if (/scroll/i.test(itemId)) return { background: '#1e1a14', foreground: '#d8c898', accent: '#f0e8c8' };
   if (/ration/i.test(itemId)) return { background: '#221a12', foreground: '#c8a878', accent: '#e8d8b8' };
   if (/launcher|plasma|arc|flame|nail/i.test(itemId)) return { background: '#1a1620', foreground: '#c08ad8', accent: '#e8d0f5' };
+  if (/torch/i.test(itemId)) return { background: '#1a1410', foreground: '#ff9b32', accent: '#ffcc80' };
+  if (/tome/i.test(itemId)) return { background: '#0a1a2a', foreground: '#7ce8ff', accent: '#c0f0ff' };
   return { background: '#151515', foreground: '#b8b8b8', accent: '#f2f2f2' };
 }
 
@@ -771,6 +773,33 @@ function drawSupport(ctx: CanvasRenderingContext2D, itemId: string, palette: Ico
     ctx.fillRect(22, 20, 20, 3);
     ctx.fillRect(22, 27, 16, 3);
     ctx.fillRect(22, 34, 18, 3);
+  } else if (/torch/i.test(itemId)) {
+    // Torch: a wooden stick with a flame on top.
+    ctx.fillStyle = palette.foreground;
+    ctx.fillRect(28, 24, 8, 30);
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.moveTo(32, 8);
+    ctx.quadraticCurveTo(42, 18, 36, 24);
+    ctx.quadraticCurveTo(32, 28, 28, 24);
+    ctx.quadraticCurveTo(22, 18, 32, 8);
+    ctx.closePath();
+    ctx.fill();
+  } else if (/tome/i.test(itemId)) {
+    // Tome: a book with ice crystals.
+    ctx.fillStyle = palette.foreground;
+    ctx.fillRect(16, 14, 32, 36);
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 14, 32, 36);
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.moveTo(32, 20);
+    ctx.lineTo(36, 28);
+    ctx.lineTo(32, 36);
+    ctx.lineTo(28, 28);
+    ctx.closePath();
+    ctx.fill();
   } else {
     ctx.fillRect(16, 16, 32, 32);
   }

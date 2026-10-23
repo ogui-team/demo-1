@@ -3,7 +3,6 @@ import {
   formatRenderBudgetStatus,
   readRenderBudgetStatus,
 } from '@engine/4-runtime/diagnostics/render/RenderBudgetDiagnostics';
-// TODO: Add performance budget constants
 
 export interface ServerTransportDiagnostics {
   allowedOrigins?: string[];
@@ -83,7 +82,6 @@ interface RuntimeDiagnosticsCoordinatorConfig {
 
 export class RuntimeDiagnosticsCoordinator {
   // ─── Performance Budget Constants (Temporary fallback) ────────────────────
-  // TODO (Phase 2): Move these to core/PerformanceBudgets.ts and export via public-api
   private static readonly NETWORK_PERFORMANCE_BUDGETS = {
     statusStaleWarnMs: 5000,           // 5 sec: server status considered stale
     snapshotFanoutWarnMs: 100,         // 100 ms: fanout taking too long

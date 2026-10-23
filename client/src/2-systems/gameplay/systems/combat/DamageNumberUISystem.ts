@@ -169,7 +169,7 @@ export class DamageNumberUISystem {
   private projectWorldToScreen(worldPos?: [number, number, number], damageAmount = 0): [number, number] {
     if (this.canvas && this.camera && Array.isArray(worldPos) && worldPos.length === 3) {
       this.projectionVector.set(worldPos[0], worldPos[1] + 0.8, worldPos[2]);
-      this.projectionVector.project(this.camera);
+      this.projectionVector.project(this.camera); // doctrine-allow: projectionVector is overwritten with .set() each call, mutated once and immediately consumed
       if (Number.isFinite(this.projectionVector.x) && Number.isFinite(this.projectionVector.y)) {
         return [
           (this.projectionVector.x * 0.5 + 0.5) * this.canvas.width,

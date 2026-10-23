@@ -1318,6 +1318,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     Engine.getGasDataRegistry()!,
     Engine.getGasItemSystem()!,
     Engine.getGasAttributeStore()!,
+    Engine.getGasAbilitySystem()!,
     (text, duration) => gameHUD.showNotification(text, duration),
   );
 

@@ -279,8 +279,8 @@ export function writeShockwaveUniforms(uniforms: ShockwaveUniforms, camera: THRE
     if (!wave.active) continue;
 
     scratchClip.set(wave.x, wave.y, wave.z, 1);
-    scratchClip.applyMatrix4(camera.matrixWorldInverse);
-    scratchClip.applyMatrix4(camera.projectionMatrix);
+    scratchClip.applyMatrix4(camera.matrixWorldInverse); // doctrine-allow: scratchClip is a module scratch Vector4, set() then mutated once per wave
+    scratchClip.applyMatrix4(camera.projectionMatrix); // doctrine-allow: scratchClip is a module scratch Vector4, set() then mutated once per wave
 
     const w = scratchClip.w;
     if (!(w > 0)) continue;

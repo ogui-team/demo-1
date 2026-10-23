@@ -98,6 +98,7 @@ function stubController(): AdminPanelController {
     getWorldVisibilityMeters: () => 500,
     getWorldDarkness: () => 0,
     getAlchemyState: () => ({ level: 1, corrupted: false }),
+    getAtmosphereState: () => ({ active: false, timeOfDay: 0.5, weather: 'clear_day' }),
     // The real lookup, not a fake one.
     //
     // `AdminPanelUI.buildDom()` reads the spawned variant's authored stats -

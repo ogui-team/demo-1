@@ -1360,7 +1360,7 @@ export function applyCharacterSilhouette(
     const base = typeof current === 'object' && current !== null && !Array.isArray(current)
       ? current as Record<string, unknown>
       : {};
-    sink.set(path, { ...base, scaleX: silhouette.scaleX, scaleY: silhouette.scaleY });
+    sink.set(path, { ...base, scaleX: silhouette.scaleX, scaleY: silhouette.scaleY, gender: profile.gender });
   }
 }
 

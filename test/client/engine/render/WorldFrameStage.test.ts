@@ -48,6 +48,7 @@ import {
 } from '@engine/2-systems/render/world/WorldFrameStage';
 import type { TwoDRenderPass } from '@engine/2-systems/render/2d/TwoDTypes';
 import { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
+import { getContext, setContext } from '@engine/1-kernel/core/public-api';
 import { addToViewModelLayer, viewModelScene } from '@engine/2-systems/render/ViewModelLayer';
 
 const ROOT = resolve(__dirname, '../../../../');
@@ -122,6 +123,7 @@ describe('the world-frame stage (WorldFrameStage)', () => {
     weapon.add(mesh);
     addToViewModelLayer(weapon);
 
+    setContext('game');
     const { renderer, calls } = fakeRenderer();
     const target = new THREE.WebGLRenderTarget(320, 200);
     renderWorldFrameInto({
@@ -200,6 +202,7 @@ describe('the world-frame stage (WorldFrameStage)', () => {
     addToViewModelLayer(weapon);
 
     const shift = new RenderOriginShift({ initialX: 1200, initialY: 0, initialZ: 0, hysteresisMetres: 0 });
+    setContext('game');
     const { renderer, calls } = fakeRenderer();
     const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 5000);
     camera.position.set(1200, 0, 0);

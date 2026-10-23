@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { addToScene } from './Scene';
+import { getAtmosphericSkyControl } from './sky/AtmosphericSkyControl';
 
 /**
  * Lights module
@@ -269,6 +270,12 @@ export function updateGlobalSunlight(playerPosition: THREE.Vector3): void {
   if (!lights.directional) {
     return;
   }
+
+  // The atmospheric sky owns the sun when it is active. Standing down here
+  // keeps `startWorldAtmosphere` as the single writer of the sun's position,
+  // so changing the simulation time actually moves the light instead of being
+  // overwritten on the next frame by this function's hardcoded angles.
+  if (getAtmosphericSkyControl().isActive()) return;
 
   sunScratch.copy(playerPosition);
   const azimuth = THREE.MathUtils.degToRad(sunAzimuthDegrees);

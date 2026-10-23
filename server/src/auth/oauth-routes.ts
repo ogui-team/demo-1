@@ -643,7 +643,10 @@ router.delete('/characters/:id', (req: Request, res: Response) => {
   }
 
   const id = typeof req.params.id === 'string' ? req.params.id : '';
-  if (characterStore.deleteOwned(snapshot.userId, id)) {
+  console.log('[auth/characters/delete] userId=%s id=%s', snapshot.userId, id);
+  const deleted = characterStore.deleteOwned(snapshot.userId, id);
+  console.log('[auth/characters/delete] result=%s', deleted);
+  if (deleted) {
     res.json({ ok: true, deleted: id });
     return;
   }

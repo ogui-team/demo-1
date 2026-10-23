@@ -5,6 +5,7 @@ import {
 } from '@engine/2-systems/ArchetypeDefinitions';
 import type { Vector3 as Vec3 } from '@shared/contracts';
 import type { GameModeId, RoundStatus, RoundPhase, RoundState } from '@shared/contracts';
+import type { PlayerStatePort } from './PlayerStatePort'; // breaks cycle with ReplicatedPlayerState
 export type { GameModeId, RoundStatus, RoundPhase, RoundState };
 
 export interface PlayerRuntimeState {

@@ -213,6 +213,9 @@ export function sanitizePlayerAppearancePayload(value: unknown): Record<string, 
   if (candidate.modelVariant === 'operator' || candidate.modelVariant === 'scout' || candidate.modelVariant === 'heavy') {
     sanitized.modelVariant = candidate.modelVariant;
   }
+  if (candidate.gender === 'masculine' || candidate.gender === 'feminine' || candidate.gender === 'neutral') {
+    sanitized.gender = candidate.gender;
+  }
   if (candidate.textureStyle === 'flat' || candidate.textureStyle === 'checker' || candidate.textureStyle === 'stripes' || candidate.textureStyle === 'digital') {
     sanitized.textureStyle = candidate.textureStyle;
   }

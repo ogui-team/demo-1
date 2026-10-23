@@ -69,7 +69,7 @@ describe('readAtmosphericSkyOptions', () => {
 
   it('parses weather + time + moon when enabled', () => {
     expect(readAtmosphericSkyOptions('?sky=1')).toEqual({
-      enabled: true, weather: 'clear_night', timeOfDay: 0, moonPhase: undefined,
+      enabled: true, weather: 'clear_day', timeOfDay: 0.25, moonPhase: undefined,
     })
     expect(readAtmosphericSkyOptions('?sky=1&sky_weather=storm_front&sky_time=0.8&sky_moon=0.3')).toEqual({
       enabled: true, weather: 'storm_front', timeOfDay: 0.8, moonPhase: 0.3,

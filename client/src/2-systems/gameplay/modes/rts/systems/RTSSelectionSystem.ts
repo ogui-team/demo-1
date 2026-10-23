@@ -193,7 +193,7 @@ export class RTSSelectionSystem implements IDisposable, RoutedInputHandler {
     for (const entity of this.getSelectableEntities()) {
       const position = entity.getPosition();
       const screen = new THREE.Vector3(position.x, position.y, position.z);
-      screen.project(camera);
+      screen.project(camera); // doctrine-allow: screen is a locally constructed scratch Vector3, mutated once and immediately consumed
       const sx = ((screen.x + 1) / 2) * window.innerWidth;
       const sy = ((-screen.y + 1) / 2) * window.innerHeight;
       const delta = Math.hypot(sx - clientX, sy - clientY);
@@ -214,7 +214,7 @@ export class RTSSelectionSystem implements IDisposable, RoutedInputHandler {
     for (const entity of this.getSelectableEntities()) {
       const position = entity.getPosition();
       const screen = new THREE.Vector3(position.x, position.y, position.z);
-      screen.project(camera);
+      screen.project(camera); // doctrine-allow: screen is a locally constructed scratch Vector3, mutated once and immediately consumed
       const sx = ((screen.x + 1) / 2) * window.innerWidth;
       const sy = ((-screen.y + 1) / 2) * window.innerHeight;
       if (sx >= bounds.minX && sx <= bounds.maxX && sy >= bounds.minY && sy <= bounds.maxY) {

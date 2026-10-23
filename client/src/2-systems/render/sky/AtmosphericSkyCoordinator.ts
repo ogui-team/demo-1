@@ -8,6 +8,7 @@ import {
   type WeatherPresetId,
 } from './AtmosphericSkyContract';
 import { ATMOSPHERIC_SKY_VERTEX_SHADER, ATMOSPHERIC_SKY_FRAGMENT_SHADER } from './AtmosphericSkyShader';
+import type { AtmosphericSkySink } from './AtmosphericSkyControl';
 
 /**
  * AtmosphericSkyCoordinator — owns the sky dome mesh + its render-loop updates.
@@ -72,7 +73,7 @@ export interface AtmosphericSkyOptions {
   radius?: number;
 }
 
-export class AtmosphericSkyCoordinator {
+export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
   private readonly getScene: () => THREE.Scene | null;
   private readonly getCamera: () => THREE.Camera | null;
   private readonly timeSource?: () => number;
@@ -318,6 +319,11 @@ export class AtmosphericSkyCoordinator {
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
+  /** Alias for {@link setTimeOfDay}; satisfies the {@link AtmosphericSkySink} contract. */
+  applyTimeOfDay(timeOfDay: number): void {
+    this.setTimeOfDay(timeOfDay);
+  }
+
   setMoonPhase(phase: number): void {
     if (Number.isFinite(phase)) this.moonPhase = phase;
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
@@ -331,6 +337,16 @@ export class AtmosphericSkyCoordinator {
   setWeather(id: WeatherPresetId): void {
     this.weather = ATMOSPHERIC_WEATHER_PRESETS[id]();
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
+  }
+
+  /** Alias for {@link setWeather}; satisfies the {@link AtmosphericSkySink} contract. */
+  applyWeather(id: WeatherPresetId): void {
+    this.setWeather(id);
+  }
+
+  /** Apply eclipse amount; satisfies the {@link AtmosphericSkySink} contract. */
+  applyEclipse(amount: number): void {
+    this.setEclipse(amount);
   }
 
   /** Optionally set the framebuffer resolution (used for dither + star support). */

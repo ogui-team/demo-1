@@ -452,23 +452,30 @@ export class TitanContentPipeline {
         source: prefabName in BUILTIN_PREFABS ? 'builtin' : 'runtime',
         definition,
       };
-      registerAsset({
-        id: prefabName,
-        type: 'prefab',
-        path: `/assets/prefabs/${prefabName}.prefab`,
-        data: asset,
-        metadata: {
-          entityType: definition.entityType,
-          assetKey: definition.assetKey ?? null,
-          category: derivePrefabCategory(definition),
-          builtin: prefabName in BUILTIN_PREFABS,
-          affinities: runtimeMetadata.affinities ?? null,
-          surfaceType: runtimeMetadata.audioSurfaceType ?? null,
-          streamingCost: runtimeMetadata.streamingCost ?? null,
-          gpuInstancing: runtimeMetadata.gpuInstancing ?? null,
-          buildMetadata: definition.metadata ?? {},
-        },
-      });
+      try {
+        registerAsset({
+          id: prefabName,
+          type: 'prefab',
+          path: `/assets/prefabs/${prefabName}.prefab`,
+          data: asset,
+          metadata: {
+            entityType: definition.entityType,
+            assetKey: definition.assetKey ?? null,
+            category: derivePrefabCategory(definition),
+            builtin: prefabName in BUILTIN_PREFABS,
+            affinities: runtimeMetadata.affinities ?? null,
+            surfaceType: runtimeMetadata.audioSurfaceType ?? null,
+            streamingCost: runtimeMetadata.streamingCost ?? null,
+            gpuInstancing: runtimeMetadata.gpuInstancing ?? null,
+            buildMetadata: definition.metadata ?? {},
+          },
+        });
+      } catch (error) {
+        // A prefab whose name collides with an already-registered asset (e.g. a
+        // model prop prefab named after its asset key) must not abort the whole
+        // world save. The asset is already available under its original type.
+        console.warn('[TitanContentPipeline] Skipping runtime asset registration for', prefabName, error);
+      }
     }
   }
 

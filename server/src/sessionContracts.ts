@@ -229,6 +229,7 @@ export function getDefaultSpawnPointsForMap(mapId: string): Vec3[] {
       // walls; `test/server/SpawnWalkability.test.ts` proves it per point.
       return DEFAULT_SPAWN_POINTS.filter((point) => point.x !== 0 || point.z !== 0).map((point) => ({ ...point }));
     default:
+      console.warn(`getSpawnPointsForMap: unknown mapId "${mapId}", defaulting to DEFAULT_SPAWN_POINTS`);
       return DEFAULT_SPAWN_POINTS.map((point) => ({ ...point }));
   }
 }

@@ -3,6 +3,7 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
+import type { SystemPort } from '../SystemPort'; // Sprint 1 â€” all ports connected
 import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
@@ -150,7 +151,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
   // Bound HERE, rather than from the gameplay phase, because this is the first
   // place the real `AudioSystem` is in scope. The coordinator polls the provider
   // until it yields a port, so it does not matter whether Phase 3 has already run
-  // by the time this executes — the binding completes whenever the audio engine
+  // by the time this executes ï¿½ the binding completes whenever the audio engine
   // exists, in either order.
   //
   // Both members are checked because `FeelAudioPort` requires them. A backend
@@ -319,12 +320,12 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
           // and no `getState`, so the F3 inspector rendered this row as a bare
           // status line: nothing told you what the player was holding, whether
           // a cooldown was running, or whether anything was in flight. The
-          // data was already there — `getDiagnostics()` and `getEquippedState()`
+          // data was already there ï¿½ `getDiagnostics()` and `getEquippedState()`
           // were being called by nobody at render time.
           //
           // `readonly` rows, deliberately: this is telemetry to READ, and the
           // alternative (`getState`) would put the same numbers in a second
-          // grid — two owners for one mapping is the shape
+          // grid ï¿½ two owners for one mapping is the shape
           // `duplicate-mapping-ownership` exists to catch.
           properties: [
             {
@@ -380,7 +381,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
               key: 'activeProjectiles',
               label: 'Active projectiles',
               type: 'readonly',
-              description: 'Projectiles currently in flight — the only live "targets" this system has, because it is hitscan plus projectiles and holds no target list.',
+              description: 'Projectiles currently in flight ï¿½ the only live "targets" this system has, because it is hitscan plus projectiles and holds no target list.',
               get: (system) => (system as WeaponSystem).getDiagnostics().activeProjectiles,
             },
             {
@@ -394,7 +395,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
                 if (!first) return 'no tracked players';
                 const state = weapons.getEquippedState(first.playerId);
                 if (!state) return 'nothing equipped';
-                return `${state.itemDefId} — ${state.currentAmmo} / ${state.reserveAmmo}`;
+                return `${state.itemDefId} ï¿½ ${state.currentAmmo} / ${state.reserveAmmo}`;
               },
             },
             {
@@ -451,7 +452,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
       // They are already registered by the phase 3 loop in
       // `bootstrapClientRuntime`, which calls `Engine.registerRuntimeSystem` for
       // every entry of `createdSystems`. Adding them here as well gave one
-      // object two registry ids in two different registries — the admin panel
+      // object two registry ids in two different registries ï¿½ the admin panel
       // would have listed the crowd system twice, and the two entries could
       // disagree about debug state.
       //
@@ -571,7 +572,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
           category: 'Rendering',
           order: 38,
           // Readable telemetry for the viewmodel layer. "The gun is invisible"
-          // is the report that comes in; these rows answer it — `viewModelVisible`
+          // is the report that comes in; these rows answer it ï¿½ `viewModelVisible`
           // and `viewModelLayerOccupied` disagree in exactly the state where the
           // weapon is on screen and transparent geometry paints over it.
           properties: [

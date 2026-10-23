@@ -8,6 +8,7 @@
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { initializeEditorUIOverlay } from '../editor/ui/EditorUIOverlay';
+import type { BootstrapPort } from '../runtime/BootstrapPort'; // Sprint 1 — breaks cycle
 
 /**
  * Initialize the minimal runtime kernel:

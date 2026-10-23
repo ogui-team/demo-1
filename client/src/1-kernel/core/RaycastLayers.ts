@@ -71,6 +71,7 @@ export function getContextRaycastLayers(context: InputContext): RaycastLayer[] {
     case 'ui':
     case 'loading':
     default:
+      console.warn(`getContextRaycastLayers: unknown InputContext "${context}", returning no layers`);
       return [];
   }
 }

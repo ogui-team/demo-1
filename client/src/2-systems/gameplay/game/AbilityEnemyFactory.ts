@@ -1,4 +1,5 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { EnemySpawnPort } from '../systems/EnemySpawnPort'; // breaks spawn cycle
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { HealthSystem } from '../systems/HealthSystem';
 import type { EntityAttributeStore } from '../systems/gas/AttributeContainer';

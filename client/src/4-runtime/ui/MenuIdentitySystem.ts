@@ -22,7 +22,9 @@ import {
   createAvatarGroup,
   disposeAvatarGroup,
   normalizeAvatarAppearance,
+  setAvatarEquippedItem,
 } from '../../2-systems/gameplay/game/AvatarBuilder';
+import type { CharacterGender } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 const MENU_IDENTITY_STATE_PATH = 'lobby.localPlayer.appearance';
@@ -177,6 +179,10 @@ export class MenuIdentitySystem {
   getElement(): HTMLElement {
     this.sync();
     return this.root;
+  }
+
+  getAppearance(): AvatarAppearance {
+    return { ...this.appearance };
   }
 
   getViewportElement(): HTMLElement {
@@ -443,6 +449,19 @@ export class MenuIdentitySystem {
     return wrapper;
   }
 
+  /** Merge a partial appearance patch (gender, scale, ...) and rebuild the preview. */
+  applyAppearancePatch(patch: Partial<AvatarAppearance>): void {
+    this.appearance = normalizeAvatarAppearance({ ...this.appearance, ...patch });
+    this.stateManager.set(MENU_IDENTITY_STATE_PATH, { ...this.appearance });
+    this.stateManager.set(PLAYER_APPEARANCE_STATE_PATH, { ...this.appearance });
+  }
+
+  /** Update the avatar's gender and rebuild the preview. */
+  setGender(gender: CharacterGender): void {
+    if (this.appearance.gender === gender) return;
+    this.applyAppearancePatch({ gender });
+  }
+
   private sync(): void {
     this.archetypeId = this.readArchetypeId();
     const archetype = getTropicalHorrorArchetype(this.archetypeId);
@@ -494,6 +513,8 @@ export class MenuIdentitySystem {
     }
 
     if (this.previewAvatar) {
+      const primaryWeapon = getTropicalHorrorArchetype(this.archetypeId)?.spawn?.weapons?.[0];
+      if (primaryWeapon) setAvatarEquippedItem(this.previewAvatar, primaryWeapon);
       this.previewAvatar.position.set(0, -0.1, 0);
     }
     this.renderer.render(this.previewScene, this.previewCamera);

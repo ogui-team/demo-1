@@ -283,6 +283,7 @@ function classifyRuntimeEventPriority(type: RuntimeEventKey): RuntimeEventPriori
     case 'RUNTIME_SIMULATION_BUDGET':
       return 'telemetry_debug';
     default:
+      console.warn(`classifyRuntimeEventPriority: unknown event type "${type}", defaulting to gameplay`);
       return 'gameplay';
   }
 }

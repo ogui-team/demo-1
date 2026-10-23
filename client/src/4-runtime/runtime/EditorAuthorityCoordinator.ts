@@ -198,12 +198,12 @@ export class EditorAuthorityCoordinator {
                         color,
                         geometry: { compositeParts: visual.compositeParts },
                       };
-                    default:
-                      return {
-                        meshType: 'box',
-                        color,
-                        geometry: { width: 1, height: 1, depth: 1 },
-                      };
+                   case 'primitive':
+                     return {
+                       meshType: 'box',
+                       color,
+                       geometry: { width: 1, height: 1, depth: 1 },
+                     };
                   }
                 })()
               : {

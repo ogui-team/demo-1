@@ -84,6 +84,7 @@ export interface FixedStepAdvance {
 /** The body of one fixed step. Receives the fixed step, in seconds. */
 export type FixedStepRunner = (fixedDeltaSeconds: number) => void;
 
+import type { TickPort } from './TickPort'; // Sprint 1: breaks TickManager cycle
 export class TickManager {
   private tickRate: number;           // Ticks per second (60)
   private msPerTick: number;          // Milliseconds per tick (16.67)

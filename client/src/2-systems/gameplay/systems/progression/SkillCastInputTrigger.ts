@@ -29,6 +29,14 @@ export interface SkillCastInputTriggerDeps {
   ) => boolean;
   /** Sendet den Intent an den Server (optional, für SP bleibt null). */
   sendIntent?: (intent: CastSkillIntent) => void;
+  /** Vergibt Skill-XP nach einem erfolgreichen Cast (level by use). */
+  grantSkillXp?: (skillId: SkillId, xp: number) => void;
+  /** Sperrt/gibt WASD-Bewegung frei (wird während eines Cast-Kanals genutzt). */
+  setMovementInputLock: (locked: boolean) => void;
+  /** Wird am Beginn eines Cast-Kanals aufgerufen (zeigt den Cast-Bar). */
+  onCastChannelStart: (castTimeMs: number) => void;
+  /** Wird am Ende eines Cast-Kanals aufgerufen (blendet den Cast-Bar aus). */
+  onCastChannelEnd: () => void;
   /** Entity-ID des lokalen Spielers (getter, da sich bei Rebind ändert). */
   getCasterId: () => string;
   /** Liefert den aktuell aktiven Toolbar-Slot (itemId). */
@@ -74,20 +82,59 @@ export class SkillCastInputTrigger {
     const origin = this.deps.getOrigin();
     const direction = this.deps.getDirection();
 
-    const result = castSkill(
-      {
-        casterId: this.deps.getCasterId(),
-        getSkillDefinition: () => definition,
-        getSkillProgress: () => progress,
-        getEvolutionGraph: () => graph ?? null,
-        activateResolvedSkill: this.deps.activateResolvedSkill,
-        sendIntent: this.deps.sendIntent,
-      },
-      { skillId },
-      origin,
-      direction,
-    );
+    // ── INSTANT CAST ──
+    // Keine Cast-Zeit oder 'cast-while-moving' → sofort feuern, kein Kanal.
+    if (skill.castTimeMs <= 0 || skill.behaviorIds.includes('cast-while-moving')) {
+      const result = castSkill(
+        {
+          casterId: this.deps.getCasterId(),
+          getSkillDefinition: () => definition,
+          getSkillProgress: () => progress,
+          getEvolutionGraph: () => graph ?? null,
+          activateResolvedSkill: this.deps.activateResolvedSkill,
+          sendIntent: this.deps.sendIntent,
+          grantSkillXp: this.deps.grantSkillXp,
+        },
+        { skillId },
+        origin,
+        direction,
+      );
+      return result.locallyFired;
+    }
 
-    return result.locallyFired;
+    // ── TIMED CAST (Kanal) ──
+    // Spieler steht still, Cast-Bar wird angezeigt, nach castTimeMs feuert der Skill.
+    // 'cast-while-moving' wäre oben abgefangen; hier steht der Spieler still.
+    this.deps.setMovementInputLock(true);
+    this.deps.onCastChannelStart(skill.castTimeMs);
+
+    const channelTimer = setTimeout(() => {
+      this.deps.setMovementInputLock(false);
+      this.deps.onCastChannelEnd();
+
+      const result = castSkill(
+        {
+          casterId: this.deps.getCasterId(),
+          getSkillDefinition: () => definition,
+          getSkillProgress: () => progress,
+          getEvolutionGraph: () => graph ?? null,
+          activateResolvedSkill: this.deps.activateResolvedSkill,
+          sendIntent: this.deps.sendIntent,
+          grantSkillXp: this.deps.grantSkillXp,
+        },
+        { skillId },
+        origin,
+        direction,
+      );
+
+      if (!result.locallyFired) {
+        console.debug(`[SkillCastInputTrigger] ${skillId} channel completed but cast refused: ${result.result.reason}`);
+      }
+    }, skill.castTimeMs);
+
+    // Timer-Referenz vorhalten, damit der Kanal abgebrochen werden kann (z. B.
+    // wenn der Spieler die Tome wechselt). Hier vereinfacht: läuft aus.
+    void channelTimer;
+    return true; // Kanal gestartet
   }
 }

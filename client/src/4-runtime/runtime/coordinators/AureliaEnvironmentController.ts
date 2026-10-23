@@ -165,6 +165,13 @@ export class AureliaEnvironmentController {
    */
   private lastAppliedDensity: number | null = null;
   private lastAppliedDarkness: number | null = null;
+  /**
+   * True while the atmospheric sky tandem owns the scene's lights/fog/background.
+   * While true, `apply()` is a no-op — the tandem is the single writer. Set true
+   * by `reportTandemDarkness` (called by the tandem every frame), false by
+   * `setTandemActive(false)` (called from the tandem's teardown).
+   */
+  private _tandemActive = false;
 
   getState(): AureliaEnvironmentState {
     return { darkness: this.darkness, visibilityMeters: this.visibilityMeters };
@@ -212,6 +219,17 @@ export class AureliaEnvironmentController {
    */
   reportTandemDarkness(darkness: number): void {
     this.darkness = clamp01(darkness);
+    this._tandemActive = true;
+  }
+
+  /**
+   * Tell the controller whether the atmospheric sky tandem is active.
+   * While active, `apply()` does nothing — the tandem is the single writer.
+   * Called from the tandem's teardown so admin/environment changes can
+   * take over again once the sky is gone.
+   */
+  setTandemActive(active: boolean): void {
+    this._tandemActive = active;
   }
 
   /**
@@ -226,6 +244,11 @@ export class AureliaEnvironmentController {
   }
 
   private apply(): void {
+    // The atmospheric sky tandem owns every value this method writes while it
+    // runs. Two writers on one value is how the last writer wins instead of
+    // the right one — so stand down entirely while the tandem is active.
+    if (this._tandemActive) return;
+
     const scene = getSceneSafe();
     if (!scene) return;
 

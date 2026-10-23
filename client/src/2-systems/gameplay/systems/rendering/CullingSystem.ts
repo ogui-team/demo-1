@@ -414,7 +414,7 @@ export class CullingSystem {
     for (const mesh of meshes) {
       mesh.updateWorldMatrix(true, false);
       const geo = mesh.geometry.clone();
-      geo.applyMatrix4(mesh.matrixWorld);
+      geo.applyMatrix4(mesh.matrixWorld); // doctrine-allow: geo is a fresh clone, mutated once and immediately consumed
       geometries.push(geo);
     }
 

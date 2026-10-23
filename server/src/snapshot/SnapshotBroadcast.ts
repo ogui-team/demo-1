@@ -657,7 +657,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       });
     }
 
-      if (isLocalPlayer) {
+      if (isLocalPlayer && process.env.DEBUG_SNAPSHOT === '1') {
         console.log('[SERVER_SNAPSHOT_PREPARE] Local player entity included in snapshot', {
           playerId: player.id,
           entityId: entity.id,

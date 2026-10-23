@@ -166,8 +166,8 @@ export class Quaternion {
 
   rotateVector(vec: Vec3): Vec3 {
     const qVec = new Vec3(this.x, this.y, this.z);
-    const uv = qVec.cross(vec);
-    const uuv = qVec.cross(uv);
+    const uv = qVec.cross(vec); // doctrine-allow: qVec is a locally constructed Vec3, cross() returns a new vector (immutable custom type)
+    const uuv = qVec.cross(uv); // doctrine-allow: qVec is a locally constructed Vec3, cross() returns a new vector (immutable custom type)
     uv.x *= 2 * this.w;
     uv.y *= 2 * this.w;
     uv.z *= 2 * this.w;

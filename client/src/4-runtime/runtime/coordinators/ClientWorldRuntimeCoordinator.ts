@@ -2061,6 +2061,7 @@ export class ClientWorldRuntimeCoordinator {
     // when the build throws — a memo left installed would answer with
     // pre-edit terrain for the rest of the session, which reads as "the terrain
     // pen stopped working" and has nothing to do with the pen.
+    const buildStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const endHeightMemo = beginHeightMemo();
     let level: THREE.Group;
     this.markLaunchStep('aurelia:build:start');
@@ -2074,6 +2075,8 @@ export class ClientWorldRuntimeCoordinator {
     } finally {
       endHeightMemo();
     }
+    const buildElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - buildStart;
+    console.log(`[WorldBuild] generation took ${buildElapsed.toFixed(1)} ms`);
     // the world is a discovery game, so there is exactly ONE place the player
     // can start: the central meadow. The other anchors remain valid respawn
     // targets (the death director uses WORLD_RESPAWN_ANCHORS) but are not

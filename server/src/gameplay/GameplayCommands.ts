@@ -624,6 +624,7 @@ export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand
     case 'WAYPOINT_TELEPORT':
       return 'waypoint_teleport';
     default:
+      console.warn(`mapLegacyGameplayAction: unknown action "${action}", returning null`);
       return null;
   }
 }

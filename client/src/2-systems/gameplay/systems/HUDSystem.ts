@@ -306,6 +306,7 @@ export class HUDSystem {
     this.toolbar = toolbar;
     toolbar.onActiveSlotChange((slot) => this._onActiveSlotChanged(slot));
     this._onActiveSlotChanged(toolbar.getActiveSlot());
+    this._updateHeldItemLabel();
   }
 
   /** Inject the satchel so the HUD can show backpack fill level. */
@@ -1322,15 +1323,21 @@ export class HUDSystem {
   private _updateAmmo(): void {
     if (!this.weapons || !this.ammoEl) return;
 
+    // Hide ammo display when a non-weapon (tool/tome) is the active toolbar slot.
+    const activeIsWeapon = this.toolbar ? this.toolbar.isActiveWeapon() : true;
+    if (!activeIsWeapon) {
+      this.ammoEl.textContent = '';
+      if (this.ammoReserveEl) this.ammoReserveEl.textContent = '';
+      if (this.reloadingEl) this.reloadingEl.style.display = 'none';
+      this._updateHeldItemLabel();
+      return;
+    }
+
     const current = this.weapons.getCurrentAmmo(this.playerId);
     const reserve = this.weapons.getReserveAmmo(this.playerId);
     const reload  = this.weapons.isReloading(this.playerId);
-    const equippedId = this.weapons.getEquipped(this.playerId);
-    const def = equippedId ? this.weapons.getDefinition(equippedId) : null;
 
-    if (this.weaponNameEl) {
-      this.weaponNameEl.textContent = def?.name ?? '';
-    }
+    this._updateHeldItemLabel();
 
     if (current === -1) {
       this.ammoEl.textContent = '∞';
@@ -1393,11 +1400,42 @@ export class HUDSystem {
     if (!slot?.itemId) {
       this.activeTomeTag = null;
       this._updateManaVisibility();
+      this._updateHeldItemLabel();
       return;
     }
     const tag = tomeTagForItem(slot.itemId);
     this.activeTomeTag = tag;
     this._updateManaVisibility();
+    this._updateHeldItemLabel();
+  }
+
+  private _updateHeldItemLabel(): void {
+    if (!this.weaponNameEl) return;
+    if (this.toolbar) {
+      const slot = this.toolbar.getActiveSlot();
+      this.weaponNameEl.textContent = this._resolveHeldItemLabel(slot);
+      return;
+    }
+    if (!this.weapons) {
+      this.weaponNameEl.textContent = '';
+      return;
+    }
+    const equippedId = this.weapons.getEquipped(this.playerId);
+    const def = equippedId ? this.weapons.getDefinition(equippedId) : null;
+    this.weaponNameEl.textContent = def?.name ?? '';
+  }
+
+  private _resolveHeldItemLabel(slot: ToolbarSlot | null): string {
+    if (!slot?.itemId) return '';
+    const s = slot as { label?: string; name?: string };
+    if (typeof s.label === 'string' && s.label) return s.label;
+    if (typeof s.name === 'string' && s.name) return s.name;
+    const catalog = this.toolbar?.getCatalog?.();
+    const info = catalog?.get?.(slot.itemId) as { label?: string } | undefined;
+    if (info?.label) return info.label;
+    const def = this.weapons?.getDefinition?.(slot.itemId) as { name?: string } | undefined;
+    if (def?.name) return def.name;
+    return slot.itemId;
   }
 
   private _updateManaVisibility(): void {

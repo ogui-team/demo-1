@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { getCameraAuthority as getKernelCameraAuthority, setCameraAuthority as setKernelCameraAuthority, type CameraAuthority } from '@engine/1-kernel/core/CameraState';
 export type { CameraAuthority };
-import { getCamera } from '../render/Camera';
 
 /**
  * Minimal state-manager surface consumed by this adapter. Declared locally so
@@ -25,6 +24,14 @@ let stateManagerProvider: StateManagerProvider = () => null;
  */
 export function setStateManagerProvider(provider: StateManagerProvider): void {
   stateManagerProvider = provider;
+}
+
+type CameraProvider = () => THREE.Camera | null;
+
+let cameraProvider: CameraProvider = () => null;
+
+export function setCameraProvider(provider: CameraProvider): void {
+  cameraProvider = provider;
 }
 
 export interface CameraSnapshot {
@@ -81,7 +88,7 @@ export class CameraStateAdapter {
   private readonly scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor() {
-    this.camera = getCamera();
+    this.camera = cameraProvider();
     this.stateManager = stateManagerProvider();
 
     if (!this.camera || !this.stateManager) {

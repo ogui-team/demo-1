@@ -557,6 +557,25 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   getActiveSlot(): ToolbarSlot { return this.slots[this.activeIndex]; }
 
+  /** Label of the active slot's item, resolved through the catalog. */
+  getActiveSlotLabel(): string {
+    const slot = this.slots[this.activeIndex];
+    if (!slot?.itemId) return '';
+    const info = this.manager.getCatalog().get(slot.itemId);
+    return info?.label ?? slot.itemId;
+  }
+
+  /** Whether the active slot holds a weapon (vs a tool/misc item). */
+  isActiveWeapon(): boolean {
+    const itemId = this.slots[this.activeIndex]?.itemId;
+    if (!itemId) return false;
+    return this.catalogTypeOf(itemId) === 'weapon';
+  }
+
+  getCatalog(): Map<string, { label?: string }> {
+    return this.manager.getCatalog() as Map<string, { label?: string }>;
+  }
+
   setCooldownProvider(provider: (slot: ToolbarSlot) => number): void {
     this.cooldownProvider = provider;
   }
@@ -1013,7 +1032,12 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
   private catalogTypeOf(itemId: string): string {
     if (!itemId) return '';
     const def = this.manager.getCatalog().get(itemId) as (ItemInfo & { type?: string }) | undefined;
-    return def?.type ?? '';
+    if (def?.type) return def.type;
+    // Catalog may not be hydrated yet (tests, early boot). Fall back to the
+    // id prefix so a weapon-shaped item is still treated as a weapon.
+    if (itemId.startsWith('weapon_')) return 'weapon';
+    if (itemId === 'torch' || itemId.endsWith('_tool')) return 'misc';
+    return '';
   }
 
   /**
@@ -1411,6 +1435,23 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    */
   private _writeCooldown(index: number, slot: ToolbarSlot): void {
     const provider = this.cooldownProvider;
+    // Hide the armed-ability cooldown meter when a non-weapon (tool/misc) is
+    // selected — the bar is meaningless for a torch or physgun in hand.
+    const activeItemId = this.slots[this.activeIndex]?.itemId ?? null;
+    const activeIsWeapon = !!activeItemId && this.catalogTypeOf(activeItemId) === 'weapon';
+    if (!activeIsWeapon) {
+      const fill = this._cooldownFills[index];
+      if (fill !== undefined && this._cooldownPercents[index] !== 0) {
+        this._cooldownPercents[index] = 0;
+        fill.style.width = '0%';
+      }
+      const bar = this._cooldownBars[index];
+      if (bar !== undefined && this._cooldownOpacities[index] !== '0') {
+        this._cooldownOpacities[index] = '0';
+        bar.style.opacity = '0';
+      }
+      return;
+    }
     const fraction = provider !== null ? provider(slot) : 0;
     const clamped = fraction > 0 ? (fraction < 1 ? fraction : 1) : 0;
 

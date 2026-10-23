@@ -526,14 +526,7 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
           });
         }
 
-        console.log('[INPUT_REPLAY] Starting replay', {
-          playerId: localBinding.playerId,
-          tick: snapshot.tick,
-          pendingInputCount: replayCount,
-          totalBuffered: remaining.length,
-          ackSequence,
-          ackTick,
-        });
+        /* replay start */
       }
 
       for (let i = 0; i < replayCount; i += 1) {
@@ -555,16 +548,7 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
 
       if (remaining.length > 0) {
         const posAfterReplay = localBinding.entity.getPosition();
-        console.log('[INPUT_REPLAY] Replay complete', {
-          playerId: localBinding.playerId,
-          replayed: replayCount,
-          overflowed: remaining.length > MAX_REPLAY_INPUTS,
-          positionAfter: {
-            x: posAfterReplay.x.toFixed(3),
-            y: posAfterReplay.y.toFixed(3),
-            z: posAfterReplay.z.toFixed(3),
-          },
-        });
+        /* replay complete */
       }
 
       // ── THE RESIDUAL, TARGETED AT THE RE-SIMULATED POSITION ────────────

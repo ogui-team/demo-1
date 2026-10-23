@@ -727,7 +727,24 @@ export class ModelBrowserPanel {
       card.append(badge);
     }
 
-    card.append(thumb, name, stats);
+    const spawnButton = document.createElement('button');
+    spawnButton.type = 'button';
+    spawnButton.textContent = 'Spawn as prop';
+    spawnButton.style.cssText = [
+      'margin-top:2px',
+      'padding:2px 6px',
+      'font-size:9px',
+      'cursor:pointer',
+      'border:1px solid var(--suite-border)',
+      'background:var(--suite-bg-2)',
+      'color:var(--suite-fg-1)',
+    ].join(';');
+    spawnButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.options.onPick?.(entry.key);
+    }, this.listenerOptions);
+
+    card.append(thumb, name, stats, spawnButton);
 
     // Click handler - copy key and allow pick action
     card.addEventListener('click', () => {

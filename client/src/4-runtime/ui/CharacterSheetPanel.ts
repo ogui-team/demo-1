@@ -198,9 +198,51 @@ export class CharacterSheetPanel {
     // append the sheet ahead of the intro instead of inside the scroll region.
     this.allocator = new AureliaAttributeAllocator(SHEET_SESSION_ID, (profile) => {
       this.refreshSummary(profile);
+      this.menuIdentity?.setGender(profile.gender);
     });
     const element = this.allocator.getElement();
     if (element !== null) this.sheetHost.appendChild(element);
+
+    // Scale controls — let the player size their character. Writes through to the
+    // identity preview so the change is visible immediately.
+    if (this.menuIdentity) {
+      const scaleHost = document.createElement('div');
+      scaleHost.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid #4a3a20;';
+      const makeSlider = (label: string, key: 'scaleX' | 'scaleY' | 'chestSize' | 'shoulderWidth' | 'armLength', min: number, max: number) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = 'font-size:11px;color:#9c8f74;min-width:52px;';
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = String(min);
+        input.max = String(max);
+        input.step = '0.01';
+        const initial = this.menuIdentity!.getAppearance()[key];
+        input.value = String(initial);
+        input.style.cssText = 'flex:1;';
+        const val = document.createElement('span');
+        val.textContent = Number(initial).toFixed(2);
+        val.style.cssText = 'font-size:11px;color:#c9b98f;min-width:36px;text-align:right;';
+        input.addEventListener('input', () => {
+          const v = Number(input.value);
+          val.textContent = v.toFixed(2);
+          this.menuIdentity!.applyAppearancePatch({ [key]: v });
+        });
+        row.appendChild(lbl);
+        row.appendChild(input);
+        row.appendChild(val);
+        scaleHost.appendChild(row);
+      };
+      makeSlider('Width', 'scaleX', 0.7, 1.6);
+      makeSlider('Height', 'scaleY', 0.7, 1.6);
+      makeSlider('Chest', 'chestSize', 0.5, 2.0);
+      makeSlider('Shoulders', 'shoulderWidth', 0.5, 2.0);
+      makeSlider('Arm length', 'armLength', 0.5, 2.0);
+      this.sheetHost.appendChild(scaleHost);
+    }
+
     this.refreshSummary(this.allocator.getProfile());
     this.showSelection();
   }

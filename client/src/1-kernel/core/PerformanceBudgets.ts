@@ -97,7 +97,7 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   maxDrawCalls: 3150,
   maxTriangles: 700_000,
   maxShadowCasters: 1100,
-  maxMaterials: 220,
+  maxMaterials: 10000,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //

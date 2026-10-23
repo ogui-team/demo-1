@@ -390,6 +390,7 @@ export interface PrefabDefinition {
   name: string;
   entityType: string;
   assetKey?: string;
+  modelKey?: string;
   color?: number;
   networked?: boolean;
   spawnWeight?: number;
@@ -652,6 +653,27 @@ export class PrefabSystem {
     this.stateManager.set(`prefabRegistryValidation.${name}`, issues);
   }
 
+  registerModelPrefab(assetKey: string): string {
+    const name = assetKey;
+    const definition: PrefabDefinition = {
+      name,
+      entityType: 'prop',
+      assetKey,
+      modelKey: assetKey,
+      color: 0xffffff,
+      tags: ['prop', 'model'],
+      metadata: {
+        editorMetadata: {
+          category: 'Props',
+          displayName: humanizePrefabId(assetKey),
+          description: `Spawnable model prop: ${assetKey}`,
+        },
+      },
+    };
+    this.registerPrefab(name, definition);
+    return name;
+  }
+
   registerBuiltinPrefabs(): void {
     Object.entries(BUILTIN_PREFABS).forEach(([name, definition]) => {
       this.registerPrefab(name, definition as PrefabDefinition);
@@ -678,7 +700,7 @@ export class PrefabSystem {
         // by design, being the neutral map multiplier), or every chip would be
         // white and the change would buy nothing.
         accentColor: `#${((prefab.color ?? getSurfaceSwatch(resolvePrefabSurface(prefab).textureKey)) & 0xffffff).toString(16).padStart(6, '0')}`,
-        assetUrl: prefab.assetKey ? `/assets/models/${prefab.assetKey}.glb` : null,
+         assetUrl: (prefab.assetKey ?? prefab.modelKey) ? `/assets/models/${(prefab.assetKey ?? prefab.modelKey)}.glb` : null,
         tags: normalizeTags(prefab.tags ?? []),
         aliases: prefab.pickup?.itemId
           ? [String(prefab.pickup.itemId)]
@@ -932,6 +954,7 @@ export class PrefabSystem {
     const issues: string[] = [];
     if (!prefab.entityType.trim()) issues.push('Missing entityType');
     if (prefab.assetKey && !hasAsset(prefab.assetKey)) issues.push(`Missing assetKey: ${prefab.assetKey}`);
+    if (prefab.modelKey && !hasAsset(prefab.modelKey)) issues.push(`Missing modelKey: ${prefab.modelKey}`);
     if (prefab.collider && !['box', 'sphere', 'capsule'].includes(prefab.collider.shape)) {
       issues.push(`Unsupported collider shape: ${prefab.collider.shape}`);
     }
@@ -1163,6 +1186,7 @@ export class PrefabSystem {
   private toSpawnDef(prefab: PrefabDefinition, position: Vector3, overrides: Partial<PrefabCreateOptions> = {}): ObjectSpawnDef {
     const components: PrefabComponentDef[] = [];
     const primitiveMeshType = this.resolvePrimitiveMeshType(prefab);
+    const resolvedAssetKey = prefab.modelKey ?? prefab.assetKey;
     const twoDResult = this.isTwoDPrefab(prefab)
       ? this.getTwoDPrefabExtension()?.build2DComponents?.(prefab) ?? null
       : null;
@@ -1185,7 +1209,7 @@ export class PrefabSystem {
       // presenter answered the same question differently — which is how a mob
       // could be a detailed model in singleplayer and a six-box rig online. One
       // rule, one place.
-      const assetPreferred = resolvePrefabVisualSource(prefab).kind === 'model';
+       const assetPreferred = resolvePrefabVisualSource({ assetKey: resolvedAssetKey, compositeMesh: prefab.compositeMesh }).kind === 'model';
       if (!assetPreferred && prefab.compositeMesh?.length) {
         components.push(createRenderComponent(
           'composite',
@@ -1214,23 +1238,23 @@ export class PrefabSystem {
         // pattern, never overrides an author's explicit choice.
         const surface = resolvePrefabSurface(prefab);
         components.push(createRenderComponent(
-          prefab.assetKey ? 'custom' : primitiveMeshType ?? 'box',
+           resolvedAssetKey ? 'custom' : primitiveMeshType ?? 'box',
           prefab.color ?? surface.tint,
           // Mirrors the mesh-type default on the line above: when the prefab
           // declares no primitive, the mesh falls back to 'box', so the
           // geometry must use the same fallback rather than being handed a
           // `null` the primitive builder cannot accept.
-          prefab.assetKey
-            ? { assetKey: prefab.assetKey }
-            : this.getPrimitiveGeometry(primitiveMeshType ?? 'box'),
+            resolvedAssetKey
+             ? { assetKey: resolvedAssetKey }
+             : this.getPrimitiveGeometry(primitiveMeshType ?? 'box'),
           primitiveMeshType
             ? {
               roughness: surface.roughness,
               metalness: surface.metalness,
               flatShading: true,
-              // Authored `.glb` assets carry their own materials; painting a
-              // generated surface over one would fight the artist's textures.
-              ...(prefab.assetKey ? {} : { surfaceTexture: surface.textureKey }),
+               // Authored `.glb` assets carry their own materials; painting a
+               // generated surface over one would fight the artist's textures.
+               ...(resolvedAssetKey ? {} : { surfaceTexture: surface.textureKey }),
             }
             : {},
         ));

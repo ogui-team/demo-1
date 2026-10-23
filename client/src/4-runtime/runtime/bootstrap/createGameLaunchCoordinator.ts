@@ -182,6 +182,7 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
           || itemId.startsWith('debug_')
           || itemId.startsWith('tome_')
           || itemId === 'physgun_tool'
+          || itemId === 'torch'
           ? itemId
           : `weapon_${itemId}`,
       );

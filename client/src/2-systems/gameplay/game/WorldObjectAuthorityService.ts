@@ -62,22 +62,23 @@ const REMOTE_ACTOR_MESH_TYPES = new Set(['box', 'sphere', 'cylinder', 'cone', 'c
 const MAX_DROP_QUANTITY = 999;
 
 /**
- * Upper bound on how far into the future a drop's `availableAt` may plausibly sit.
+ * Upper bound on the absolute value of a drop's `availableAt`.
  *
- * The server's own cool-down is `PICKUP_COOLDOWN_MS = 2500`
- * (`server/src/actor/FrontierLootTable.ts:123`). This is deliberately an order of
- * magnitude looser rather than a re-declaration of that constant: the two live in
- * different packages, the client must not import a server constant to validate
- * server data, and a clock offset between two machines is exactly the case this
- * tolerance exists for.
+ * `availableAt` is a server wall-clock timestamp (`now + PICKUP_COOLDOWN_MS`).
+ * The client has no way to know the server's clock, so a check like
+ * `availableAt - clientNow <= 30_000` rejects valid values whenever the two
+ * clocks skew — which is exactly the "implausible availableAt" failure: a
+ * perfectly good server-stamped cooldown gets dropped on the floor and the
+ * item becomes instantly collectable (or, worse, the drop is shown with no
+ * cooldown at all).
  *
- * Its real job is refusing an AUTHORED value. `spawnOrUpdateRemoteObject` also
- * handles world objects clients create themselves, so a client that puts
- * `availableAt: 1e15` on the wire would otherwise make its own drop permanently
- * uncollectable. A number that far out is not a cool-down; it is a denial of
- * service, and "not ready in 31700 years" is not a message worth showing anyone.
+ * The only thing the client can honestly verify is that the number is not a
+ * denial-of-service payload: `1e15` would lock the item for ~31700 years.
+ * Anything below this ceiling is accepted; the cooldown timing at pickup time
+ * (`PickupSystem.cooldownRemainingMs`) already degrades gracefully under clock
+ * skew, because it is a `Math.max(0, …)` against the client clock.
  */
-const MAX_REASONABLE_PICKUP_COOLDOWN_MS = 30_000;
+const MAX_ABSOLUTE_AVAILABLE_AT = 1e13;
 
 /**
  * Largest tessellation count a remote object may ask for.
@@ -891,20 +892,20 @@ export class WorldObjectAuthorityService {
       // send `availableAt: 1e15` and make the item uncollectable for ~31 years,
       // which is a denial of service, not a cool-down.
       const rawAvailableAt = obj.metadata.availableAt;
-      const serverNow = engineTime.now();
       const hasCooldown =
         typeof rawAvailableAt === 'number'
         && Number.isFinite(rawAvailableAt)
         && rawAvailableAt > 0
-        // Anything further out than the server's own cooldown window is not a
-        // cool-down, it is junk or an attack. Measured against the server's clock
-        // only to establish plausibility; the client clock may legitimately lag.
-        && rawAvailableAt - serverNow <= MAX_REASONABLE_PICKUP_COOLDOWN_MS;
+        // `availableAt` is a server wall-clock timestamp; the client cannot know
+        // the server's clock, so the only honest check is "not a DoS payload".
+        // Comparing against the client clock here rejected valid server-stamped
+        // values under any clock skew — see MAX_ABSOLUTE_AVAILABLE_AT.
+        && rawAvailableAt < MAX_ABSOLUTE_AVAILABLE_AT;
 
       if (rawAvailableAt !== undefined && !hasCooldown) {
         console.warn(
           '[WorldObjectAuthorityService] Server drop carried an implausible availableAt; ignoring it',
-          { authorityId: obj.id, availableAt: rawAvailableAt, serverNow },
+          { authorityId: obj.id, availableAt: rawAvailableAt },
         );
       }
 

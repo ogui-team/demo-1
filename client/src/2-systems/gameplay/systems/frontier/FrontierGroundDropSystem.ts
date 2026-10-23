@@ -1369,7 +1369,7 @@ function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
         compositeSpin: 0.6,
         compositeBob: 0.07,
         emissive: GOLD_COLOR,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.8,
         castShadow: false,
       }),
       // The COIN SPRITES that ride with the bag.

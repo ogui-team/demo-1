@@ -1120,7 +1120,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     const cameraPosition = new THREE.Vector3();
     const forward = new THREE.Vector3(0, 0, -1);
     activeCamera.getWorldPosition(cameraPosition);
-    forward.applyQuaternion(activeCamera.quaternion).normalize().multiplyScalar(5);
+    forward.applyQuaternion(activeCamera.quaternion).normalize().multiplyScalar(5); // doctrine-allow: forward is a locally constructed scratch Vector3, mutated once and immediately consumed
 
     return {
       x: cameraPosition.x + forward.x,

@@ -176,7 +176,7 @@ describe('A remote avatar shows what the server says it is holding', () => {
     // weapon. Reproducing that fallback here would put a mesh in a remote
     // player's hands that the server never said they had — and the scorecard
     // would still pass, because the array on the wire is genuinely empty.
-    expect(body).toMatch(/if \(this\._activeWeaponId\) return this\._activeWeaponId;/);
+    expect(body).toMatch(/if \(this\._activeWeaponIdReceived\) return this\._activeWeaponId;/);
     expect(body).not.toMatch(/'pistol'/);
   });
 

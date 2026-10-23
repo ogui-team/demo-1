@@ -365,6 +365,7 @@ export function buildAbilityMovementIntent(player: PlayerState, abilityId: strin
       };
     }
     default:
+      console.warn(`buildAbilityMovementIntent: unknown abilityId "${abilityId}", returning undefined`);
       return undefined;
   }
 }

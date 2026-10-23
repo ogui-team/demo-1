@@ -80,7 +80,10 @@ export class InputManager {
       this.router.handleWheel(event);
     };
     this.contextMenuHandler = (event) => {
-      if (this.router.getCurrentContext() === 'editor') {
+      // In gameplay the browser's context menu must never appear: right-click
+      // is aim-down-sights, and the menu would steal the press/release pair.
+      const ctx = this.router.getCurrentContext();
+      if (ctx === 'editor' || ctx === 'game') {
         event.preventDefault();
       }
     };

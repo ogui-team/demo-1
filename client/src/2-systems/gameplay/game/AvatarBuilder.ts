@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
+import type { CharacterGender } from '@shared/contracts';
 import { normalizeSilhouetteKey, WeaponViewModelFactory } from './WeaponViewModelFactory';
 import type { WeaponViewModelMaterials } from './WeaponViewModelFactory';
 import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
@@ -20,6 +21,10 @@ export interface AvatarAppearance {
   scaleX: number;
   scaleY: number;
   scaleZ: number;
+  gender?: CharacterGender;
+  chestSize?: number;
+  shoulderWidth?: number;
+  armLength?: number;
 }
 
 export interface AvatarAppearanceInput extends Partial<AvatarAppearance> {
@@ -381,6 +386,10 @@ const DEFAULT_APPEARANCE: AvatarAppearance = {
   scaleX: 1,
   scaleY: 1,
   scaleZ: 1,
+  gender: 'masculine',
+  chestSize: 1,
+  shoulderWidth: 1,
+  armLength: 1,
 };
 
 export const AVATAR_SCALE_MIN = 0.1;
@@ -535,6 +544,10 @@ export function normalizeAvatarAppearance(partial: AvatarAppearanceInput = {}): 
     scaleX: clamp(partial.scaleX ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleX, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
     scaleY: clamp(partial.scaleY ?? legacyHeightScale ?? DEFAULT_APPEARANCE.scaleY, AVATAR_SCALE_MIN, AVATAR_SCALE_Y_MAX),
     scaleZ: clamp(partial.scaleZ ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleZ, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
+    gender: partial.gender ?? DEFAULT_APPEARANCE.gender,
+    chestSize: partial.chestSize ?? DEFAULT_APPEARANCE.chestSize,
+    shoulderWidth: partial.shoulderWidth ?? DEFAULT_APPEARANCE.shoulderWidth,
+    armLength: partial.armLength ?? DEFAULT_APPEARANCE.armLength,
   };
 }
 
@@ -544,6 +557,8 @@ export function createAvatarGroup(
 ): THREE.Group {
   const appearance = normalizeAvatarAppearance(appearanceInput);
   const profile = MODEL_PROFILES[appearance.modelVariant];
+  const gender = appearance.gender ?? 'masculine';
+
   const root = new THREE.Group();
 
   const bodyMat = createMaterial(appearance.bodyColor, appearance.textureStyle, appearance.accentColor);
@@ -555,8 +570,10 @@ export function createAvatarGroup(
     () => new THREE.BoxGeometry(...profile.torso),
   );
   const headGeometry = getSharedGeometry(
-    `${appearance.modelVariant}:head`,
-    () => new THREE.BoxGeometry(...profile.head),
+    `${appearance.modelVariant}:head:${gender}`,
+    () => gender === 'neutral'
+      ? new THREE.BoxGeometry(...profile.head)
+      : new THREE.SphereGeometry((gender === 'feminine' ? 1.25 : 1.0) * Math.max(profile.head[0], profile.head[1]) / 2, 24, 16),
   );
   const armGeometry = getSharedGeometry(
     `${appearance.modelVariant}:arm`,
@@ -571,9 +588,98 @@ export function createAvatarGroup(
   torsoMesh.position.set(0, profile.offsets.torsoY, 0);
   root.add(torsoMesh);
 
+  // Gender-specific silhouette tweaks.
+  if (gender === 'feminine') {
+    // Narrower waist.
+    torsoMesh.scale.set(0.72, 1.0, 0.85);
+  } else if (gender === 'neutral') {
+    // Root/vein body instead of a thick trunk: several thin cylinders spread out.
+    const rootGeometry = getSharedGeometry(
+      `${appearance.modelVariant}:root`,
+      () => new THREE.CylinderGeometry(0.06, 0.09, profile.torso[1], 8),
+    );
+    const offsets = [
+      [0, 0, 0],
+      [0.18, 0, 0.12],
+      [-0.16, 0, 0.1],
+      [0.12, 0, -0.14],
+      [-0.1, 0, -0.12],
+    ];
+    // Replace the original box torso with a group of roots by hiding it (scale to near-zero)
+    // and adding root meshes to the torsoMesh parent (root). We'll instead clear torsoMesh
+    // and add roots to root directly.
+    torsoMesh.visible = false;
+    for (let i = 0; i < offsets.length; i++) {
+      const [rx, ry, rz] = offsets[i];
+      const r = stampMeshMetadata(new THREE.Mesh(rootGeometry, bodyMat), appearance.bodyColor, false);
+      r.position.set(rx, profile.offsets.torsoY, rz);
+      r.rotation.x = (i % 2 === 0 ? 0.1 : -0.08);
+      r.rotation.z = (i % 3 === 0 ? -0.06 : 0.09);
+      root.add(r);
+    }
+    // Branches on the upper roots.
+    const branchGeometry = getSharedGeometry('avatar:branch', () => new THREE.CylinderGeometry(0.03, 0.05, 0.45, 6));
+    for (const [bx, by, bz, rotZ] of [[0.25, profile.offsets.torsoY + 0.2, 0, 0.6], [-0.22, profile.offsets.torsoY + 0.1, 0.1, -0.5], [0.1, profile.offsets.torsoY + 0.3, -0.15, 0.4]] as Array<[number, number, number, number]>) {
+      const branch = stampMeshMetadata(new THREE.Mesh(branchGeometry, bodyMat), appearance.bodyColor, false);
+      branch.position.set(bx, by, bz);
+      branch.rotation.z = rotZ;
+      root.add(branch);
+    }
+  }
+
   const headMesh = stampMeshMetadata(new THREE.Mesh(headGeometry, skinMat), appearance.skinColor, false);
   headMesh.position.set(0, profile.offsets.headY, 0);
   root.add(headMesh);
+
+  // Eyes — small dark boxes on the front of the head so other players can read
+  // which way this avatar is looking. Parented to the head mesh so they follow
+  // animation/procedural pose changes for free.
+  const eyeGeometry = getSharedGeometry('avatar:eye', () => new THREE.SphereGeometry(0.035, 8, 6));
+  const eyeMaterial = new THREE.MeshLambertMaterial({ color: 0x1a1a1a, flatShading: true });
+  const eyeLeft = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
+  eyeLeft.position.set(-0.09, 0.05, profile.head[0] / 2 + 0.01);
+  headMesh.add(eyeLeft);
+  const eyeRight = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
+  eyeRight.position.set(0.09, 0.05, profile.head[0] / 2 + 0.01);
+  headMesh.add(eyeRight);
+
+  // Gender-driven head decoration.
+  if (gender === 'masculine') {
+    // Dreadlock crest on the crown, with short-cut sides.
+    const crestGeometry = getSharedGeometry('avatar:dreadlock-crest', () => new THREE.BoxGeometry(0.08, 0.22, 0.18));
+    const crestMesh = stampMeshMetadata(new THREE.Mesh(crestGeometry, bodyMat), appearance.bodyColor, false);
+    crestMesh.position.set(0, profile.head[1] / 2 + 0.08, -0.02);
+    headMesh.add(crestMesh);
+    const sideGeometry = getSharedGeometry('avatar:sideburn', () => new THREE.BoxGeometry(0.04, 0.12, 0.06));
+    for (const sx of [-1, 1]) {
+      const side = stampMeshMetadata(new THREE.Mesh(sideGeometry, bodyMat), appearance.bodyColor, false);
+      side.position.set(sx * (profile.head[0] / 2 + 0.01), -0.05, profile.head[2] / 2 - 0.02);
+      headMesh.add(side);
+    }
+  } else if (gender === 'feminine') {
+    // Long hair flowing behind the head.
+    const hairGeometry = getSharedGeometry('avatar:long-hair', () => new THREE.BoxGeometry(profile.head[0] + 0.06, profile.head[1] + 0.12, profile.head[2] + 0.08));
+    const hairMesh = stampMeshMetadata(new THREE.Mesh(hairGeometry, bodyMat), appearance.bodyColor, false);
+    hairMesh.position.set(0, -0.04, -0.06);
+    headMesh.add(hairMesh);
+  } else {
+    // Neutral: a tree-like creature with a CRT monitor for a head.
+    const monitorGeometry = getSharedGeometry('avatar:crt-monitor', () => new THREE.BoxGeometry(profile.head[0] + 0.18, profile.head[1] + 0.12, profile.head[2] + 0.14));
+    const monitorMesh = stampMeshMetadata(new THREE.Mesh(monitorGeometry, bodyMat), appearance.bodyColor, false);
+    monitorMesh.position.set(0, 0, 0);
+    headMesh.add(monitorMesh);
+    // Screen face.
+    const screenGeometry = getSharedGeometry('avatar:crt-screen', () => new THREE.BoxGeometry(profile.head[0] + 0.1, profile.head[1] + 0.06, 0.02));
+    const screenMat = new THREE.MeshLambertMaterial({ color: 0x2a4a2a, flatShading: true });
+    const screenMesh = stampMeshMetadata(new THREE.Mesh(screenGeometry, screenMat), 0x2a4a2a, false);
+    screenMesh.position.set(0, 0, profile.head[2] / 2 + 0.08);
+    headMesh.add(screenMesh);
+    // Antenna (tree branch).
+    const antennaGeometry = getSharedGeometry('avatar:crt-antenna', () => new THREE.CylinderGeometry(0.02, 0.02, 0.2, 4));
+    const antennaMesh = stampMeshMetadata(new THREE.Mesh(antennaGeometry, bodyMat), appearance.bodyColor, false);
+    antennaMesh.position.set(0, profile.head[1] / 2 + 0.12, 0);
+    headMesh.add(antennaMesh);
+  }
 
   const armLeftMesh = stampMeshMetadata(new THREE.Mesh(armGeometry, bodyMat), appearance.bodyColor, false);
   armLeftMesh.position.set(-profile.offsets.armX, profile.offsets.armY, 0);
@@ -585,6 +691,50 @@ export function createAvatarGroup(
   armRightMesh.userData.avatarPart = 'rightArm';
   root.add(armRightMesh);
 
+  // Gender-specific arm tweaks.
+  const chestSize = appearance.chestSize ?? 1;
+  const shoulderWidth = appearance.shoulderWidth ?? 1;
+  const armLength = appearance.armLength ?? 1;
+
+  if (gender === 'masculine') {
+    // Broad shoulders: scale arms outward and add shoulder pads.
+    armLeftMesh.position.x = -profile.offsets.armX * shoulderWidth;
+    armRightMesh.position.x = profile.offsets.armX * shoulderWidth;
+    armLeftMesh.scale.set(1.15 * shoulderWidth, 1.0, 1.15 * shoulderWidth);
+    armRightMesh.scale.set(1.15 * shoulderWidth, 1.0, 1.15 * shoulderWidth);
+    const padGeometry = getSharedGeometry('avatar:shoulder-pad', () => new THREE.BoxGeometry(0.22, 0.12, 0.28));
+    for (const arm of [armLeftMesh, armRightMesh]) {
+      const pad = stampMeshMetadata(new THREE.Mesh(padGeometry, bodyMat), appearance.bodyColor, false);
+      pad.position.set(0, profile.arm[1] / 2 + 0.05, 0);
+      arm.add(pad);
+    }
+  } else if (gender === 'feminine') {
+    // Chest: two low-poly spheres (Lara Croft style) on the torso front.
+    const chestGeometry = getSharedGeometry('avatar:chest', () => new THREE.SphereGeometry(0.16, 8, 6));
+    for (const sx of [-1, 1]) {
+      const chestMesh = stampMeshMetadata(new THREE.Mesh(chestGeometry, bodyMat), appearance.bodyColor, false);
+      chestMesh.position.set(sx * 0.12, profile.offsets.torsoY + profile.torso[1] / 2 - 0.02, profile.torso[2] / 2 + 0.1);
+      chestMesh.scale.set(chestSize, chestSize, chestSize * 0.85);
+      root.add(chestMesh);
+    }
+    // Thinner arms.
+    armLeftMesh.scale.set(0.7, 1.0, 0.7);
+    armRightMesh.scale.set(0.7, 1.0, 0.7);
+  } else {
+    // Neutral/robot: spindly arms with joints; length via slider.
+    armLeftMesh.scale.set(0.4, armLength, 0.4);
+    armRightMesh.scale.set(0.4, armLength, 0.4);
+    const jointGeometry = getSharedGeometry('avatar:joint', () => new THREE.SphereGeometry(0.07, 8, 6));
+    for (const arm of [armLeftMesh, armRightMesh]) {
+      const joint = stampMeshMetadata(new THREE.Mesh(jointGeometry, bodyMat), appearance.bodyColor, false);
+      joint.position.set(0, 0, 0);
+      arm.add(joint);
+      const joint2 = stampMeshMetadata(new THREE.Mesh(jointGeometry, bodyMat), appearance.bodyColor, false);
+      joint2.position.set(0, -profile.arm[1] / 2, 0);
+      arm.add(joint2);
+    }
+  }
+
   const legLeftMesh = stampMeshMetadata(new THREE.Mesh(legGeometry, legMat), appearance.legColor, false);
   legLeftMesh.position.set(-profile.offsets.legX, profile.offsets.legY, 0);
   legLeftMesh.userData.avatarPart = 'leftLeg';
@@ -594,6 +744,34 @@ export function createAvatarGroup(
   legRightMesh.position.set(profile.offsets.legX, profile.offsets.legY, 0);
   legRightMesh.userData.avatarPart = 'rightLeg';
   root.add(legRightMesh);
+
+  // Neck, hands and feet for a more humanoid silhouette.
+  const neckGeometry = getSharedGeometry('avatar:neck', () => new THREE.CylinderGeometry(0.09, 0.11, 0.18, 10));
+  const neckMesh = stampMeshMetadata(new THREE.Mesh(neckGeometry, skinMat), appearance.skinColor, false);
+  neckMesh.position.set(0, profile.offsets.torsoY + profile.torso[1] / 2 + 0.05, 0);
+  root.add(neckMesh);
+
+  const handGeometry = getSharedGeometry('avatar:hand', () => new THREE.SphereGeometry(0.07, 10, 8));
+  const handLeft = stampMeshMetadata(new THREE.Mesh(handGeometry, skinMat), appearance.skinColor, false);
+  handLeft.position.set(0, -profile.arm[1] / 2 - 0.05, 0);
+  armLeftMesh.add(handLeft);
+  const handRight = stampMeshMetadata(new THREE.Mesh(handGeometry, skinMat), appearance.skinColor, false);
+  handRight.position.set(0, -profile.arm[1] / 2 - 0.05, 0);
+  armRightMesh.add(handRight);
+
+  const footGeometry = getSharedGeometry('avatar:foot', () => new THREE.BoxGeometry(profile.leg[0] * 1.1, 0.12, profile.leg[2] * 1.6));
+  const footLeft = stampMeshMetadata(new THREE.Mesh(footGeometry, legMat), appearance.legColor, false);
+  footLeft.position.set(0, -profile.leg[1] / 2 - 0.04, 0.06);
+  legLeftMesh.add(footLeft);
+  const footRight = stampMeshMetadata(new THREE.Mesh(footGeometry, legMat), appearance.legColor, false);
+  footRight.position.set(0, -profile.leg[1] / 2 - 0.04, 0.06);
+  legRightMesh.add(footRight);
+
+  if (gender === 'neutral') {
+    // Spindly legs.
+    legLeftMesh.scale.set(0.35, 1.0, 0.35);
+    legRightMesh.scale.set(0.35, 1.0, 0.35);
+  }
 
   if (options.includeHitbox !== false) {
     const hitboxGeometry = new THREE.BoxGeometry(0.7, 1.85, 0.5);

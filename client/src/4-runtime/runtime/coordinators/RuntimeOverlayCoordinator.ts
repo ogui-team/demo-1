@@ -345,6 +345,9 @@ export class RuntimeOverlayCoordinator {
       reportDarkness: (darkness) => {
         this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
       },
+      onTandemTeardown: () => {
+        this.config.worldRuntime?.getEnvironmentController()?.setTandemActive(false);
+      },
     }));
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {

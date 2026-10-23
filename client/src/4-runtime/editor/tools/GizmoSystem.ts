@@ -389,7 +389,7 @@ export class GizmoSystem {
     if (usesLocalSpace && this.selectedEntityId) {
       const entityObject = this.scene.getObjectByName(`entity_${this.selectedEntityId}`) as THREE.Object3D | null;
       if (entityObject) {
-        return direction.applyQuaternion(entityObject.getWorldQuaternion(new THREE.Quaternion())).normalize();
+        return direction.applyQuaternion(entityObject.getWorldQuaternion(new THREE.Quaternion())).normalize(); // doctrine-allow: direction is a locally constructed scratch Vector3, mutated once and immediately consumed
       }
     }
 

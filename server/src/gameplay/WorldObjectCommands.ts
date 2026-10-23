@@ -69,6 +69,7 @@ export function mapWorldObjectAction(action: string): WorldObjectCommand | null 
     case 'WORLD_OBJECT_RELEASE':
       return 'world_object_release';
     default:
+      console.warn(`mapWorldObjectAction: unknown action "${action}", returning null`);
       return null;
   }
 }

@@ -57,6 +57,7 @@ import type { AtmosphericSkyCoordinator } from './AtmosphericSkyCoordinator';
 export interface AtmosphericSkySink {
   applyTimeOfDay(timeOfDay: number): void;
   applyWeather(weather: WeatherPresetId): void;
+  applyEclipse?(amount: number): void;
 }
 
 /** The weather preset ids the control accepts, in the order the panel shows them. */
@@ -90,6 +91,7 @@ export class AtmosphericSkyControl {
   private timeOfDay = 0;
 
   private weather: WeatherPresetId = 'clear_night';
+  private eclipse = 0;
 
   private readonly sinks = new Set<AtmosphericSkySink>();
 
@@ -105,6 +107,10 @@ export class AtmosphericSkyControl {
 
   getWeather(): WeatherPresetId {
     return this.weather;
+  }
+
+  getEclipse(): number {
+    return this.eclipse;
   }
 
   /**
@@ -138,7 +144,11 @@ export class AtmosphericSkyControl {
   setWeather(preset: WeatherPresetId): void {
     if (!ATMOSPHERE_WEATHER_IDS.includes(preset)) return;
     this.weather = preset;
-    for (const sink of this.sinks) sink.applyWeather(preset);
+    this.eclipse = preset === 'lunar_eclipse' ? 1 : 0;
+    for (const sink of this.sinks) {
+      sink.applyWeather(preset);
+      sink.applyEclipse?.(this.eclipse);
+    }
   }
 
   /**
@@ -152,6 +162,7 @@ export class AtmosphericSkyControl {
     this.sinks.add(sink);
     sink.applyTimeOfDay(this.timeOfDay);
     sink.applyWeather(this.weather);
+    sink.applyEclipse?.(this.eclipse);
     return () => {
       this.sinks.delete(sink);
     };

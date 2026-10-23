@@ -363,5 +363,25 @@ describe('PrefabSystem', () => {
 
     expect(prefabSystem.getPrefab('box')?.color).not.toBe(0x123456)
   })
+
+  it('registers a model asset as a spawnable prop prefab', () => {
+    prefabSystem.registerModelPrefab('model_tome_dark')
+
+    expect(prefabSystem.listPrefabs()).toContain('model_tome_dark')
+    const prefab = prefabSystem.getPrefab('model_tome_dark')
+    expect(prefab?.assetKey).toBe('model_tome_dark')
+    expect(prefab?.modelKey).toBe('model_tome_dark')
+
+    prefabSystem.create('model_tome_dark', { x: 0, y: 0, z: 0 })
+
+    expect(objectCreator.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        components: expect.arrayContaining([
+          expect.objectContaining({ type: 'render', meshType: 'custom', geometry: { assetKey: 'model_tome_dark' } }),
+        ]),
+      }),
+      null,
+    )
+  })
 })
 

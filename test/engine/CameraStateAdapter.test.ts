@@ -6,12 +6,9 @@ let callbackStore: Record<string, (value: any) => void>
 let state: Record<string, any>
 let unsubscribed = false
 
-// Mock the state store at the new DI seam (setStateManagerProvider), matching
-// the adapter's unidirectional contract: the bootstrap layer injects the
-// state-manager lookup; the adapter never imports the runtime state manager.
-vi.mock('../../client/src/2-systems/render/Camera', () => ({
-  getCamera: () => camera,
-}))
+// The state store and the camera are injected at the adapter's DI seams
+// (setStateManagerProvider / setCameraProvider), matching the adapter's
+// unidirectional contract: the consumers inject; the adapter never imports.
 
 describe('CameraStateAdapter', () => {
   beforeEach(async () => {
@@ -28,7 +25,8 @@ describe('CameraStateAdapter', () => {
     camera.position.set(1, 2, 3)
     camera.updateProjectionMatrix = vi.fn()
 
-    const { setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
+    const { setCameraProvider, setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
+    setCameraProvider(() => camera)
     setStateManagerProvider(() => ({
       subscribe: (path: string, callback: (value: any) => void) => {
         callbackStore[path] = callback
@@ -47,8 +45,9 @@ describe('CameraStateAdapter', () => {
   })
 
   afterEach(async () => {
-    const { setCameraAuthorityController, setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
+    const { setCameraAuthorityController, setCameraProvider, setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthorityController(null)
+    setCameraProvider(() => null)
     setStateManagerProvider(() => null)
     vi.resetAllMocks()
   })

@@ -50,10 +50,10 @@ describe('readAtmosphericSkyOptions', () => {
     });
   });
 
-  it('defaults to the clear_night preset at midnight unless time is explicitly supplied', () => {
+  it('defaults to the clear_day preset at dawn unless time is explicitly supplied', () => {
     const options = readAtmosphericSkyOptions('?sky=1');
-    expect(options.weather).toBe('clear_night');
-    expect(options.timeOfDay).toBe(0);
+    expect(options.weather).toBe('clear_day');
+    expect(options.timeOfDay).toBe(0.25);
     expect(options.moonPhase).toBeUndefined();
   });
 
@@ -71,7 +71,8 @@ describe('readAtmosphericSkyOptions', () => {
     expect(runtime.length).toBeGreaterThan(0);
     expect(runtime).toMatch(/const timeOfDay = options\.timeOfDay \?\? 0;/);
     expect(runtime).toMatch(/coordinator\.setTimeOfDay\(timeOfDay\)/);
-    expect(runtime).toMatch(/startWorldAtmosphere\(\{\s*timeOfDay,/);
+    expect(runtime).toMatch(/get timeOfDay\(\): number \{/);
+    expect(runtime).toMatch(/return control\.getTimeOfDay\(\);/);
   });
 });
 

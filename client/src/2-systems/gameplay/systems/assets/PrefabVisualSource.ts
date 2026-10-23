@@ -52,6 +52,7 @@ import { hasAsset } from './AssetRegistry';
  */
 export interface PrefabVisualShape {
   readonly assetKey?: string;
+  readonly modelKey?: string;
   readonly compositeMesh?: readonly unknown[];
 }
 
@@ -87,7 +88,7 @@ export interface ResolvedPrefabVisualSource {
  * to the body that IS there.
  */
 export function resolvePrefabVisualSource(prefab: PrefabVisualShape): ResolvedPrefabVisualSource {
-  const assetKey = prefab.assetKey;
+  const assetKey = prefab.assetKey ?? prefab.modelKey;
   if (assetKey !== undefined && hasAsset(assetKey)) {
     return { kind: 'model', assetKey, compositeParts: [] };
   }

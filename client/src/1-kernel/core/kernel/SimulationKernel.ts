@@ -13,7 +13,7 @@ import { PhaseResolveGate2 } from './PhaseResolveGate2';
 import { BinaryTraceCoordinator } from './BinaryTraceCoordinator';
 import { TraceStrideOffset } from './TraceStrideLayout';
 import { TickManager } from './TickManager';
-import { gameBus } from '../public-api';
+import { gameBus } from '../EventBus';
 
 type ReconciliationEventRecorderLike = any;
 import type { BufferSystem, EntityHandle, KernelCommandConsumer, SimulationCommandSource, AuthoritativeSnapshot, IKernelSystem } from './types';
@@ -63,7 +63,7 @@ export class SimulationKernel {
    */
   readonly poise: PoiseStorage;
   readonly commands: KernelCommandQueue;
-readonly tickManager: TickManager;
+    readonly tickManager: TickManager;
 
   private readonly systems: BufferSystem[] = [];
   private readonly kernelSystems: IKernelSystem[] = [];

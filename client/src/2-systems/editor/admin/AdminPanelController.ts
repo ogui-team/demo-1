@@ -1793,6 +1793,10 @@ export class AdminPanelController {
     if (this.disposed) return;
     const active = this.atmosphere.isActive();
     this.atmosphere.setWeather(weather);
+    // A weather preset implies a time of day: "Clear Day" must actually be day,
+    // otherwise the sky turns blue while the world stays lit for midnight.
+    if (weather === 'clear_day') this.atmosphere.setTimeOfDay(0.5);
+    else if (weather === 'clear_night' || weather === 'lunar_eclipse') this.atmosphere.setTimeOfDay(0);
     if (!active) {
       this.appendLog(
         `Weather preset "${weather}" set, but the atmospheric sky is not running, so nothing is reading it yet`,

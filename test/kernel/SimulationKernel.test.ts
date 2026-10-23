@@ -1,7 +1,37 @@
 import { SimulationKernel } from '../../client/src/1-kernel/core/kernel/SimulationKernel'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 import { SystemCategory, type IKernelSystem } from '../../client/src/1-kernel/core/kernel/types'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 describe('SimulationKernel', () => {
+  it('imports the event bus without creating a public-api barrel cycle', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'client/src/1-kernel/core/kernel/SimulationKernel.ts'),
+      'utf8',
+    )
+
+    expect(source).toMatch(/import\s+\{\s*gameBus\s*\}\s+from\s+['"]\.\.\/EventBus['"]/)
+    expect(source).not.toMatch(/^\s*import\b[^\n]*from\s+['"]\.\.\/public-api['"]/m)
+  })
+
+  it('emits kernel tick telemetry through the shared event bus', () => {
+    const kernel = new SimulationKernel({ maxEntities: 1, commandCapacity: 4 })
+    const tickTimes: number[] = []
+    const unsubscribe = (gameBus as any).on('KERNEL_TICK_TIME', ({ ms }: { ms: number }) => {
+      tickTimes.push(ms)
+    })
+
+    try {
+      kernel.tickOnce(16)
+    } finally {
+      unsubscribe()
+    }
+
+    expect(tickTimes).toHaveLength(1)
+    expect(Number.isFinite(tickTimes[0])).toBe(true)
+  })
+
   it('creates and destroys entities with default health and ammo', () => {
     const kernel = new SimulationKernel({ maxEntities: 2, commandCapacity: 8 })
     const handle = kernel.createEntity(1, 2, 3)

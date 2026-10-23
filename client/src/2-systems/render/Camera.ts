@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCameraAuthority, getCameraStateAdapter } from '../camera/CameraStateAdapter';
+import { getCameraAuthority, getCameraStateAdapter, setCameraProvider } from '../camera/CameraStateAdapter';
 import {
   applyProjectionPolicy,
   defaultClassicPolicy,
@@ -78,6 +78,7 @@ export function getProjectionPolicyConfig(): ProjectionPolicyConfig {
 }
 
 export function initCamera(): THREE.PerspectiveCamera {
+  setCameraProvider(() => activeCamera);
   const projection = resolveProjectionReport().config;
   perspectiveCamera = new THREE.PerspectiveCamera(
     projection.fovDegrees,

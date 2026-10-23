@@ -522,9 +522,18 @@ export class WeaponViewModelFactory {
       case 'quetzalBow':
         this.buildBow(build);
         return;
-      case 'torch':
-        this.buildTorch(build);
-        return;
+       case 'torch':
+         this.buildTorch(build);
+         return;
+       case 'gold_bag':
+         this.buildCoinBag(build);
+         return;
+       case 'tome_frost_nova':
+       case 'tome_fireball':
+       case 'tome_poison_seed':
+       case 'tome_lesserFlame':
+         this.buildTome(build);
+         return;
       case PHYSGUN_KEY:
         this.buildPhysgun(build);
         return;
@@ -1306,14 +1315,51 @@ export class WeaponViewModelFactory {
     this.box(root, this.materials.body, 0.32, 0.005, -0.34, 0.085, 0.045, 0.075);
     this.part(root, this.unitCone, accent, 0.32, 0.105, -0.34, 0.075, 0.16, 0.075);
     this.glow(build, 0.32, 0.095, -0.34, 0.08, 0.08, 0.08);
-    muzzleAnchor.position.set(0.32, 0.16, -0.34);
+     muzzleAnchor.position.set(0.32, 0.16, -0.34);
 
-    accent.color.setHex(0xffa43a);
-    accent.emissive.setHex(0xff6b16);
-    accent.emissiveIntensity = 1.8;
-    build.accents.visible = true;
-    root.userData.structuralGlow = true;
-  }
+     accent.color.setHex(0xffa43a);
+     accent.emissive.setHex(0xff6b16);
+     accent.emissiveIntensity = 1.8;
+     build.accents.visible = true;
+     root.userData.structuralGlow = true;
+   }
+
+   private buildCoinBag(build: WeaponViewModelBuild): void {
+     const { root, muzzleAnchor } = build;
+     const body = this.materials.body;
+     const accent = build.accentMaterial;
+
+     // Small sack.
+     this.box(root, body, 0.28, -0.10, -0.30, 0.12, 0.16, 0.10);
+     // Coin glint on top.
+     this.glow(build, 0.28, -0.02, -0.30, 0.05, 0.05, 0.02);
+     muzzleAnchor.position.set(0.28, -0.02, -0.34);
+
+     accent.color.setHex(0xf7d15c);
+     accent.emissive.setHex(0xffc247);
+     accent.emissiveIntensity = 1.2;
+     build.accents.visible = true;
+   }
+
+   private buildTome(build: WeaponViewModelBuild): void {
+     const { root, muzzleAnchor } = build;
+     const body = this.materials.body;
+     const grip = this.materials.grip;
+     const accent = build.accentMaterial;
+
+     // Book cover (spine along Y).
+     this.box(root, body, 0.28, -0.05, -0.30, 0.16, 0.22, 0.04);
+     // Pages.
+     this.box(root, grip, 0.28, -0.05, -0.27, 0.14, 0.20, 0.03);
+     // Glowing rune on cover.
+     this.glow(build, 0.28, -0.05, -0.32, 0.06, 0.06, 0.01);
+     muzzleAnchor.position.set(0.28, -0.05, -0.34);
+
+     accent.color.setHex(0x7cb3ff);
+     accent.emissive.setHex(0x4a8cff);
+     accent.emissiveIntensity = 1.4;
+     build.accents.visible = true;
+   }
 
   /**
    * PHYSGUN — the science-fiction tool, and the only model that is always

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import { AtmosphericSkyCoordinator } from '@engine/2-systems/render/sky/AtmosphericSkyCoordinator';
 import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
 import {
@@ -40,6 +41,11 @@ export interface AtmosphericSkyRuntimeOptions {
    * while it runs.
    */
   reportDarkness?: (darkness: number) => void;
+  /**
+   * Optional teardown hook forwarded to `startWorldAtmosphere`. Called when the
+   * tandem stops, so a caller that set a tandem-active flag can clear it.
+   */
+  onTandemTeardown?: () => void;
 }
 
 /**
@@ -71,8 +77,17 @@ export function startAtmosphericSky(
 
   if (onCoordinator) onCoordinator(coordinator);
 
-  if (options.weather) coordinator.setWeather(options.weather);
+  // Seed the ONE control with the initial time so the admin panel reads the
+  // truth instead of 0, and attach the coordinator as a sink so the dome
+  // follows when the operator moves the slider. Without this the control's
+  // `isActive()` is always false and the slider silently does nothing.
+  const control = getAtmosphericSkyControl();
   const timeOfDay = options.timeOfDay ?? 0;
+  control.setTimeOfDay(timeOfDay);
+  if (options.weather) control.setWeather(options.weather);
+  const detachSink = control.attach(coordinator);
+
+  if (options.weather) coordinator.setWeather(options.weather);
   coordinator.setTimeOfDay(timeOfDay);
   if (options.moonPhase !== undefined) coordinator.setMoonPhase(options.moonPhase);
 
@@ -85,14 +100,23 @@ export function startAtmosphericSky(
   // are ONE feature: a night sky over a daylight world reads as a backdrop pasted
   // on a lit scene, which is exactly the failure mode the dome was added to fix.
   // `startWorldAtmosphere` returns a restore-able teardown of its own.
+  // The world tandem reads `options.timeOfDay` live each frame. Pass a getter
+  // bound to the ONE control so the admin panel's slider moves the world light,
+  // not just the dome. A captured number would be undone on the next frame.
   const stopWorldAtmosphere = startWorldAtmosphere({
-    timeOfDay,
+    get timeOfDay(): number {
+      return control.getTimeOfDay();
+    },
     coordinator,
     // The frontier's environment controller, when it exists, is told the darkness
     // being driven (not written) so the admin slider keeps reading the truth.
     reportDarkness: options.reportDarkness,
+    onTandemTeardown: options.onTandemTeardown,
   });
   if (stopWorldAtmosphere) disposers.unshift(stopWorldAtmosphere);
+
+  // Detach the coordinator from the control so isActive() reflects reality.
+  disposers.push(() => detachSink());
 
   let disposed = false;
   return () => {
@@ -147,12 +171,19 @@ export function startAtmosphericSky(
  * is never allowed to write while the tandem is active.
  */
 export interface WorldAtmosphereOptions {
-  /** Fraction of day 0..1. THE authority for both bodies. */
-  timeOfDay: number;
+  /** Fraction of day 0..1. THE authority for both bodies. Read live each frame. */
+  readonly timeOfDay: number;
   /** The dome whose horizon colour this tandem drives. Null when no dome is up. */
   coordinator?: AtmosphericSkyCoordinator | null;
   /** Optional: report the driven darkness so a UI mirror stays truthful. */
   reportDarkness?: (darkness: number) => void;
+  /**
+   * Optional teardown hook. Called when the tandem stops, so a caller that
+   * set a tandem-active flag can clear it and let the environment controller
+   * write the scene again. Without this the flag stays true forever and the
+   * controller's sliders silently do nothing after the sky is turned off.
+   */
+  onTandemTeardown?: () => void;
 }
 
 /** Distance at which the tandem's night fog is fully opaque. Day stays authored. */
@@ -188,8 +219,15 @@ export function startWorldAtmosphere(options: WorldAtmosphereOptions): (() => vo
   const coordinatorRef = options.coordinator ?? null;
 
   const unsubscribe = onUpdate(() => {
-    const sample: DayNightSample = sampleDayNight(options.timeOfDay);
-    computeSunMoonDirections(options.timeOfDay, dirs);
+    // Read the time-of-day from the options the caller gave us — a live getter
+    // when the caller wants the admin panel's slider to move the world light,
+    // a captured number when the caller only needs the start value. Reading
+    // the global singleton here was the defect: a control that changed the
+    // time was undone on the very next frame because the singleton still held
+    // the old value (or a different session's value). One owner, read live.
+    const timeOfDay = options.timeOfDay;
+    const sample: DayNightSample = sampleDayNight(timeOfDay);
+    computeSunMoonDirections(timeOfDay, dirs);
 
     // The moon's elevation and its direction of travel, both read off the ONE
     // direction model. Two reads, not a second model.
@@ -248,6 +286,9 @@ export function startWorldAtmosphere(options: WorldAtmosphereOptions): (() => vo
       if (authoredFogColor) scene.fog.color.copy(authoredFogColor);
     }
     coordinatorRef?.setNightSky(nightSkyTop, nightSkyHorizon, 0);
+    // Let the environment controller write the scene again now that the
+    // tandem no longer owns every light and fog value.
+    options.onTandemTeardown?.();
   };
 }
 
