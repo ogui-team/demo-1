@@ -276,7 +276,9 @@ export class DODInspectorPlugin implements GamePlugin {
       return;
     }
 
-    const systemIds = context.systemRegistry.listSystems().slice().sort((a, b) => a.localeCompare(b));
+    const systemIds = (context.systemRegistry.listSystems() as unknown as Array<{ id?: string; name?: string }>)
+      .map((entry) => String(entry?.id ?? entry?.name ?? entry))
+      .sort((a, b) => a.localeCompare(b));
     const existingSelection = this.selectedSystem && systemIds.includes(this.selectedSystem)
       ? this.selectedSystem
       : systemIds[0] ?? null;

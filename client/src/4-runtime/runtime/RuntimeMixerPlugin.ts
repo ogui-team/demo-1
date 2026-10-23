@@ -227,8 +227,8 @@ export class RuntimeMixerService implements IRuntimeMixerService {
       'hudSystem',
     ]);
 
-    return this.context.systemRegistry
-      .listSystems()
+    return (this.context.systemRegistry.listSystems() as unknown as Array<{ id?: string; name?: string }>)
+      .map((entry) => String(entry?.id ?? entry?.name ?? entry))
       .filter((id) => !excluded.has(id))
       .filter((id) => /System$|Manager$|Runtime$/.test(id))
       .filter((id) => {

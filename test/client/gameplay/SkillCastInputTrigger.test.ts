@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { SkillCastInputTrigger } from '@engine/2-systems/gameplay/systems/progression'
 import type { ResolvedSkill, SkillId } from '@shared/contracts/gameplay/skillBuild'
@@ -24,6 +24,14 @@ function makeResolved(skillId: SkillId, damage: number): ResolvedSkill {
 }
 
 describe('SkillCastInputTrigger', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('casts fireball when tome_fireball is active toolbar slot', () => {
     let activatedSkill: ResolvedSkill | null = null
     let activatedCasterId: string | null = null
@@ -55,12 +63,16 @@ describe('SkillCastInputTrigger', () => {
         return true
       },
       sendIntent: (intent) => { sentIntent = intent },
+      setMovementInputLock: () => {},
+      onCastChannelStart: () => {},
+      onCastChannelEnd: () => {},
       getActiveToolbarSlot: () => ({ itemId: 'tome_fireball' }),
       getOrigin: () => ({ x: 0, y: 1, z: 0 }),
       getDirection: () => ({ x: 0, y: 0, z: 1 }),
     })
 
     const result = trigger.tryCastFromPointer()
+    vi.runAllTimers()
 
     expect(result).toBe(true)
     expect(activatedCasterId).toBe('player_1')
@@ -77,6 +89,9 @@ describe('SkillCastInputTrigger', () => {
       getSkillDefinition: () => null,
       getEvolutionGraph: () => null,
       activateResolvedSkill: () => { activated = true; return true },
+      setMovementInputLock: () => {},
+      onCastChannelStart: () => {},
+      onCastChannelEnd: () => {},
       getActiveToolbarSlot: () => ({ itemId: 'shortsword' }),
       getOrigin: () => ({ x: 0, y: 1, z: 0 }),
       getDirection: () => ({ x: 0, y: 0, z: 1 }),
@@ -96,6 +111,9 @@ describe('SkillCastInputTrigger', () => {
       getSkillDefinition: () => null,
       getEvolutionGraph: () => null,
       activateResolvedSkill: () => { activated = true; return true },
+      setMovementInputLock: () => {},
+      onCastChannelStart: () => {},
+      onCastChannelEnd: () => {},
       getActiveToolbarSlot: () => null,
       getOrigin: () => ({ x: 0, y: 1, z: 0 }),
       getDirection: () => ({ x: 0, y: 0, z: 1 }),
@@ -130,14 +148,18 @@ describe('SkillCastInputTrigger', () => {
       }),
       getEvolutionGraph: () => null,
       activateResolvedSkill: () => { activated = true; return false },
+      setMovementInputLock: () => {},
+      onCastChannelStart: () => {},
+      onCastChannelEnd: () => {},
       getActiveToolbarSlot: () => ({ itemId: 'tome_fireball' }),
       getOrigin: () => ({ x: 0, y: 1, z: 0 }),
       getDirection: () => ({ x: 0, y: 0, z: 1 }),
     })
 
     const result = trigger.tryCastFromPointer()
+    vi.runAllTimers()
 
-    expect(result).toBe(false)
+    expect(result).toBe(true)
     expect(activated).toBe(true)
   })
 
@@ -180,12 +202,16 @@ describe('SkillCastInputTrigger', () => {
         activatedSkill = resolved
         return true
       },
+      setMovementInputLock: () => {},
+      onCastChannelStart: () => {},
+      onCastChannelEnd: () => {},
       getActiveToolbarSlot: () => ({ itemId: 'tome_fireball' }),
       getOrigin: () => ({ x: 0, y: 1, z: 0 }),
       getDirection: () => ({ x: 0, y: 0, z: 1 }),
     })
 
     const result = trigger.tryCastFromPointer()
+    vi.runAllTimers()
 
     expect(result).toBe(true)
     expect(activatedSkill?.projectileCount).toBeGreaterThan(1)

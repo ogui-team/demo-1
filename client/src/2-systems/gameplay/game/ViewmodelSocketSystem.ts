@@ -308,6 +308,26 @@ export class ViewmodelSocketSystem {
     };
   }
 
+  /** Return the world-space transform of a socket, if occupied.
+   *
+   *  The returned matrix is the socket node's world matrix. Callers can read
+   *  position (`matrix.decompose()` gives translation, rotation, scale) or
+   *  extract the forward vector from the matrix basis. Returns null when the
+   *  socket is not occupied or the rig is unavailable.
+   */
+  getSocketWorldTransform(socketId: SocketId): THREE.Matrix4 | null {
+    const entry = this.occupied.get(socketId);
+    if (!entry) return null;
+
+    const socketNode = this.socketNodes.get(socketId);
+    if (!socketNode) return null;
+
+    // Force a fresh world matrix before reading so the result reflects the
+    // current bone/rig pose, not a stale frame.
+    socketNode.updateMatrixWorld(true);
+    return socketNode.matrixWorld.clone();
+  }
+
   /** Find an existing bone/group named after the socket, or create a Group. */
   private findOrCreateSocketNode(
     rig: THREE.Object3D,

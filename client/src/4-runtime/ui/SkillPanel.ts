@@ -34,6 +34,7 @@ import {
 import type { AttributeModifier } from '../../2-systems/gameplay/systems/gas/CombatTypes';
 import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
 import { isSkillTreeKey } from '../runtime/foundation/DebugKeyPredicates';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
   loadSelectedCharacterId,
   type ServerCharacterEntry,
@@ -356,6 +357,18 @@ export class SkillPanel {
         this.applySkillsToGas();
         this.render();
         this.deps.notify?.(`${node.name} RANK ${updated.skills[nodeId] ?? 1}`, 2);
+
+        // Broadcast the unlock to presentation systems so the socket-mounted
+        // viewmodel can bind the newly unlocked tome/skill mesh in real time.
+        // Layer 4 (UI) may not import layer 2 (systems), so the event bus is
+        // the only cross-layer channel.
+        gameBus.emit('SKILL_NODE_UNLOCKED', {
+          skillId: node.id,
+          nodeId: node.id,
+          nodeName: node.name,
+                socketId: socketIdForSkill(node.id) ?? '',
+          timestamp: Date.now(),
+        });
       }
     } catch {
       // Offline mid-click. The panel keeps its state; the next open refetches.
@@ -799,6 +812,15 @@ export class SkillPanel {
             const err = progression.unlockNode(skillId as any, node.id as any, graph.nodes as any);
             if (!err) {
               this.renderTomeTree(skillId);
+              // Broadcast the evolution-node unlock so the socket-mounted
+              // viewmodel can bind the tome mesh in real time.
+              gameBus.emit('SKILL_NODE_UNLOCKED', {
+                skillId: skillId as string,
+                nodeId: node.id,
+                nodeName: node.id.replace(/_/g, ' '),
+          socketId: socketIdForSkill(node.id) ?? '',
+                timestamp: Date.now(),
+              });
             }
           });
         }
@@ -895,4 +917,42 @@ function mapEntry(raw: unknown): ServerCharacterEntry | null {
     skillCredits: num(rec.skillCredits),
     skills,
   };
+}
+
+/**
+ * Map a skill ID to the socket its visual should mount on.
+ *
+ * Tome / spell skills mount on `socket_tome`. Non-tome skills (passive
+ * branches like VIT / AGI) return null — they have no visual attachment.
+ *
+ * Stance resolution happens in WeaponPresentationSystem: if a 1H weapon is
+ * already on `socket_hand_r`, the tome moves to `socket_hand_l`
+ * (Battle-Mage dual stance). If no weapon is equipped, the tome takes
+ * `socket_hand_r` directly. A 2H weapon stows its offhand first.
+ */
+function socketIdForSkill(nodeId: string): string | null {
+  const NODE_PREFIX_TO_SKILL: Record<string, string> = {
+    'fb_': 'fireball',
+    'fn_': 'frost-nova',
+    'ps_': 'poison-seed',
+    'st_': 'storm',
+    'sc_': 'shadow-clone',
+    'lb_': 'laser-bolt',
+    'rg_': 'root-grasp',
+    'ss_': 'snowstorm',
+    'sw_': 'spirit-walk',
+    'co_': 'curse-of-one',
+    'bm_': 'blood-mage',
+    'aa_': 'arcane-archer',
+    'nm_': 'necromancer',
+    'pd_': 'paladin',
+    'br_': 'berserker',
+    'dr_': 'druid',
+    'il_': 'illusionist',
+    'tm_': 'technomancer',
+  };
+  const prefix = nodeId.slice(0, 3);
+  const skillId = NODE_PREFIX_TO_SKILL[prefix];
+  if (!skillId) return null;
+  return 'socket_tome';
 }

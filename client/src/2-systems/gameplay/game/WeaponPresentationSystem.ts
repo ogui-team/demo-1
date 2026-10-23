@@ -15,7 +15,7 @@ import {
 import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { ViewmodelSocketSystem } from './ViewmodelSocketSystem';
-import { socketEntryFor, type SocketId } from '@shared/contracts';
+import { socketEntryFor, type SocketId, type SocketTransformOffset } from '@shared/contracts';
 import { UP_AXIS, VIEWMODEL_RENDER_ORDER, DEFAULT_WEAPON_VISUAL, TWO_PI } from './WeaponPresentationSystemConstants';
 import type {
   FireEvent,
@@ -151,6 +151,21 @@ export class WeaponPresentationSystem {
    * the build is parented directly to `viewModelRoot` (legacy fallback).
    */
   private mountedSocket: SocketId | null = null;
+  /**
+   * The tome mesh currently mounted on a socket (skill-tree unlock binding),
+   * if any. Tracked separately from `mountedBuild` because a Battle-Mage stance
+   * holds a weapon in one hand and a tome in the other.
+   */
+  private mountedTome: THREE.Object3D | null = null;
+  /**
+   * The socket id the mounted tome is attached to, if any.
+   */
+  private mountedTomeSocket: SocketId | null = null;
+  /**
+   * Unsubscribe function for the SKILL_NODE_UNLOCKED gameBus listener.
+   * Torn down on dispose() to prevent a dangling cross-layer subscription.
+   */
+  private unsubscribeSkillUnlock: (() => void) | null = null;
   private readonly tempVector = new THREE.Vector3();
   private readonly tempVectorB = new THREE.Vector3();
   private readonly tempQuaternion = new THREE.Quaternion();
@@ -1582,6 +1597,13 @@ export class WeaponPresentationSystem {
     // world, restored into the editor, and drawn there at the last camera
     // position it happened to hold.
     this.viewModelRoot.userData.editorTransient = true;
+
+    // Subscribe to skill-tree unlocks so the socket-mounted viewmodel can bind
+    // a newly unlocked tome/skill mesh in real time. The listener is stored so
+    // it can be torn down on dispose().
+    this.unsubscribeSkillUnlock = gameBus.on('SKILL_NODE_UNLOCKED', (payload) => {
+      this.bindSkillToSocket(payload.skillId, payload.socketId);
+    });
   }
 
   handleFire(event: FireEvent): void {
@@ -1815,12 +1837,20 @@ export class WeaponPresentationSystem {
     // nothing else to free.
     this.modelFactory.dispose();
     this.mountedBuild = null;
+    this.mountedTome = null;
+    this.mountedTomeSocket = null;
     this.viewModelRoot.removeFromParent();
     this.viewModelBodyMaterial.dispose();
     this.viewModelGripMaterial.dispose();
     this.viewModelAccentMaterial.dispose();
 
-    // Detach any socketed weapon so the rig is left clean for a future rebuild.
+    // Tear down the skill-unlock subscription so no dangling cross-layer
+    // listener outlives this system.
+    this.unsubscribeSkillUnlock?.();
+    this.unsubscribeSkillUnlock = null;
+
+    // Detach any socketed weapon or tome so the rig is left clean for a future
+    // rebuild.
     const socketSystem = this.getSocketSystem();
     if (socketSystem) socketSystem.detachAll();
   }
@@ -1948,6 +1978,156 @@ export class WeaponPresentationSystem {
     // swap.
     this.viewModelRoot.updateMatrix();
     this.viewModelRoot.updateMatrixWorld(true);
+  }
+
+  /**
+   * Bind a newly unlocked skill tome to a socket. Stance resolution:
+   *
+   * - 1H weapon on `socket_hand_r` → tome mounts on `socket_hand_l`
+   *   (Battle-Mage dual stance: weapon + tome simultaneously visible)
+   * - No weapon equipped → tome mounts on `socket_hand_r`
+   * - A 2H weapon occupies both hands → the tome mounts on `socket_tome`
+   *   (dedicated back/tome slot, not held in a hand)
+   *
+   * The requested `socketId` from the event is a HINT; the final socket is
+   * resolved here based on what is already equipped.
+   */
+  private bindSkillToSocket(skillId: string, requestedSocketId: string | null | undefined): void {
+    const socketSystem = this.getSocketSystem();
+    if (!socketSystem) return;
+
+    const socketId = this.resolveTomeSocket(requestedSocketId);
+    if (!socketId) return;
+
+    // Build a simple tome mesh (book with hovering elemental orb). This is a
+    // procedural silhouette, not a full asset — no model files in this engine.
+    const tomeMesh = this.buildTomeMesh(skillId);
+    if (!tomeMesh) return;
+
+    // Tag it so the socket system can name it in diagnostics.
+    tomeMesh.userData.socketItemId = `tome_${skillId}`;
+
+    // Apply the viewmodel render layer so it never clips into world geometry.
+    tomeMesh.traverse((node) => {
+      node.layers.enable(VIEWMODEL_RENDER_ORDER > 0 ? VIEWMODEL_RENDER_ORDER : 8);
+    });
+
+    const entry = socketEntryFor(socketId as SocketId);
+    if (!entry) return;
+
+    socketSystem.attachMesh(socketId as SocketId, tomeMesh, entry.offset);
+
+    this.mountedTome = tomeMesh;
+    this.mountedTomeSocket = socketId as SocketId;
+  }
+
+  /**
+   * Resolve the final socket for a tome, given the requested socket hint and
+   * the currently equipped weapon. Stance auto-resolution per the doctrine.
+   */
+  private resolveTomeSocket(requested: string | null | undefined): SocketId | null {
+    const socketSystem = this.getSocketSystem();
+    if (!socketSystem) return null;
+
+    const hint = requested ?? 'socket_tome';
+
+    // If a weapon is mounted on socket_hand_r, move the tome to hand_l
+    // (Battle-Mage dual stance).
+    if (socketSystem.isOccupied('socket_hand_r') && hint !== 'socket_hand_r') {
+      return 'socket_hand_l';
+    }
+
+    // If no weapon is equipped, the tome takes the primary hand.
+    if (!socketSystem.isOccupied('socket_hand_r')) {
+      return 'socket_hand_r';
+    }
+
+    // Otherwise fall back to the dedicated tome socket.
+    return 'socket_tome' as SocketId;
+  }
+
+  /**
+   * Build a simple procedural tome mesh: an open book with a hovering
+   * elemental orb above it. No asset files are loaded; every part is scaled
+   * unit geometry.
+   */
+  private buildTomeMesh(skillId: string): THREE.Group | null {
+    const tome = new THREE.Group();
+
+    // ── Open book base ──
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.022, 0.10),
+      new THREE.MeshLambertMaterial({
+        color: 0x2a1a10,
+        flatShading: true,
+      }),
+    );
+    book.position.set(0, 0, 0);
+    book.rotation.set(-0.18, 0.10, 0.02);
+    tome.add(book);
+
+    // ── Pages ──
+    const pages = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.016, 0.08),
+      new THREE.MeshLambertMaterial({
+        color: 0xf5efe0,
+        flatShading: true,
+      }),
+    );
+    pages.position.set(0, 0.008, 0);
+    tome.add(pages);
+
+    // ── Elemental orb hovering above the book ──
+    const orbColor = this.tomeColorForSkill(skillId);
+    const orb = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.07, 1),
+      new THREE.MeshLambertMaterial({
+        color: orbColor,
+        flatShading: true,
+      }),
+    );
+    orb.position.set(0, 0.14, 0);
+    tome.add(orb);
+
+    // ── Orb glow ──
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 10, 10),
+      new THREE.MeshBasicMaterial({
+        color: orbColor,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      }),
+    );
+    tome.add(glow);
+
+    tome.name = `tome_${skillId}`;
+    return tome;
+  }
+
+  /** Elemental color per skill, used for the hovering orb. */
+  private tomeColorForSkill(skillId: string): number {
+    const colors: Record<string, number> = {
+      fireball: 0xff6a24,
+      'frost-nova': 0x8ee6ff,
+      'poison-seed': 0x4a8f4a,
+      storm: 0xa8b4ff,
+      'shadow-clone': 0x8a8a8a,
+      'laser-bolt': 0xffd700,
+      'root-grasp': 0x4a8f4a,
+      snowstorm: 0x8ee6ff,
+      'spirit-walk': 0x8a8a8a,
+      'curse-of-one': 0xff4444,
+      'blood-mage': 0x8b0000,
+      'arcane-archer': 0x9f8ad8,
+      necromancer: 0x5a4a4a,
+      paladin: 0xffd700,
+      berserker: 0xff4400,
+      druid: 0x4a8f4a,
+      illusionist: 0x8a8a8a,
+      technomancer: 0xb8e0ff,
+    };
+    return colors[skillId] ?? 0xffffff;
   }
 
   /**
