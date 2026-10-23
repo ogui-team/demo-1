@@ -262,7 +262,7 @@ export {
 } from './EntityAttributes';
 
 // ─── Performance Budgets ────────────────────────────────────────────────────
-// export { PerformanceBudgets } from './PerformanceBudgets'; // TODO: Check exports
+export { NETWORK_PERFORMANCE_BUDGETS, RENDER_PERFORMANCE_BUDGETS, BUILD_PERFORMANCE_BUDGETS } from './PerformanceBudgets';
 
 // ─── Project Config ────────────────────────────────────────────────────────
 export type { ProjectConfig } from './ProjectConfig';

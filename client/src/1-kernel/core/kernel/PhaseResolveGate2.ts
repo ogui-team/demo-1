@@ -33,6 +33,7 @@ export interface InventoryCommand {
  * Phase 2 Resolve Logic - Handles death animation and inventory mutations
  * Called once per tick in PHASE_RESOLVE phase
  */
+import type { PhasePort } from './PhasePort'; // Sprint 1 — breaks cycle
 export class PhaseResolveGate2 {
   /**
    * Process death timers and respawn transitions
