@@ -14,3 +14,9 @@
  */
 
 // Phase 4+ Placeholder - Runtime domain systems will be added here
+
+// ─── Runtime Ports (circular dependency decoupling) ────────────────────────
+export type { BootstrapPort } from './runtime/BootstrapPort';
+export type { FinalPort } from './runtime/FinalPort';
+export type { RuntimePort } from './runtime/RuntimePort';
+export type { SystemPort } from './runtime/SystemPort';
