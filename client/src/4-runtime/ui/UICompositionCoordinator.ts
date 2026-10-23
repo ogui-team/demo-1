@@ -799,6 +799,18 @@ export class UICompositionCoordinator {
     menu.onOpenEditor(() => {
       void this.openEditor();
     });
+    menu.onOpenModelBuilder(() => {
+      void (async () => {
+        await this.openEditor();
+        // Switch the bottom dock to the Model Builder tab so the entry does
+        // not just re-open the default Spawn Library view.
+        window.setTimeout(() => {
+          const btns = Array.from(document.querySelectorAll('button')) as HTMLButtonElement[];
+          const tab = btns.find((b) => (b.textContent || '').trim() === 'Model Builder');
+          if (tab) tab.click();
+        }, 50);
+      })();
+    });
     // "OPEN IN EDITOR" on a generated world (e.g. Aurelia Frontier) must build
     // the world, capture it into the editor buffer, and only then switch to the
     // editor. Without this registration the callback stays null and the mode is

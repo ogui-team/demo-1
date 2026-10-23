@@ -441,6 +441,68 @@ function createGrenadeLauncherPickup(): THREE.Group {
   return group;
 }
 
+function createClub(): THREE.Group {
+  const group = new THREE.Group();
+  const handle = mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.2, 8), 0x5a3a1a);
+  handle.position.y = 0.6;
+  const head = mesh(new THREE.SphereGeometry(0.22, 8, 8), 0x6b4a2a);
+  head.position.y = 1.35;
+  head.scale.set(1.4, 1.0, 1.0);
+  group.add(handle, head);
+  return group;
+}
+
+function createDagger(): THREE.Group {
+  const group = new THREE.Group();
+  const blade = mesh(new THREE.BoxGeometry(0.08, 0.55, 0.02), 0xaaaaaa);
+  blade.position.y = 0.55;
+  const guard = mesh(new THREE.BoxGeometry(0.22, 0.05, 0.12), 0x5a3a1a);
+  guard.position.y = 0.25;
+  const grip = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6), 0x3a2a10);
+  grip.position.y = 0.1;
+  group.add(blade, guard, grip);
+  return group;
+}
+
+function createLongsword(): THREE.Group {
+  const group = new THREE.Group();
+  const blade = mesh(new THREE.BoxGeometry(0.1, 1.1, 0.025), 0xbbbbbb);
+  blade.position.y = 0.9;
+  const guard = mesh(new THREE.BoxGeometry(0.35, 0.06, 0.14), 0x5a3a1a);
+  guard.position.y = 0.3;
+  const grip = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.35, 6), 0x3a2a10);
+  grip.position.y = 0.12;
+  const pommel = mesh(new THREE.SphereGeometry(0.08, 8, 8), 0xd4a017);
+  pommel.position.y = -0.08;
+  group.add(blade, guard, grip, pommel);
+  return group;
+}
+
+function createMacuahuitl(): THREE.Group {
+  const group = new THREE.Group();
+  const body = mesh(new THREE.BoxGeometry(0.12, 1.3, 0.04), 0x5a3a1a);
+  body.position.y = 0.7;
+  for (let i = 0; i < 6; i++) {
+    const tooth = mesh(new THREE.BoxGeometry(0.18, 0.06, 0.03), 0xbbbbbb);
+    tooth.position.set(0.12, 0.3 + i * 0.18, 0);
+    group.add(tooth);
+  }
+  group.add(body);
+  return group;
+}
+
+function createShortsword(): THREE.Group {
+  const group = new THREE.Group();
+  const blade = mesh(new THREE.BoxGeometry(0.09, 0.6, 0.02), 0xbbbbbb);
+  blade.position.y = 0.5;
+  const guard = mesh(new THREE.BoxGeometry(0.25, 0.05, 0.12), 0x5a3a1a);
+  guard.position.y = 0.18;
+  const grip = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6), 0x3a2a10);
+  grip.position.y = 0.08;
+  group.add(blade, guard, grip);
+  return group;
+}
+
 export function registerBuiltinModelAssets(): void {
   registerModelTemplate('model_crate_supply', createCrate);
   registerModelTemplate('model_barrel_rust', createBarrel);
@@ -476,6 +538,11 @@ export function registerBuiltinModelAssets(): void {
   registerModelTemplate('model_sniper_rifle', createSniperRiflePickup);
   registerModelTemplate('model_grenade_launcher', createGrenadeLauncherPickup);
   registerModelTemplate('model_smg', createSmgPickup);
+  registerModelTemplate('model_club', createClub);
+  registerModelTemplate('model_dagger', createDagger);
+  registerModelTemplate('model_longsword', createLongsword);
+  registerModelTemplate('model_macuahuitl', createMacuahuitl);
+  registerModelTemplate('model_shortsword', createShortsword);
 
   // Alias, not a rename. `DataRegistry` points two item templates at
   // `model_shotgun`, which has never existed — the registry has only ever

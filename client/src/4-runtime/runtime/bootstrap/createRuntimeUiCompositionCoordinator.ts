@@ -18,6 +18,7 @@ import { CommandPalette } from '../../ui/docking/CommandPalette';
 import { EditorSelectionStore } from '../../ui/docking/EditorSelectionStore';
 import { GridSpawnLibrary } from '../../ui/docking/GridSpawnLibrary';
 import { ModelBrowserPanel } from '../../ui/docking/ModelBrowserPanel';
+import * as AssetRegistry from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import { HierarchyPanel } from '../../ui/docking/HierarchyPanel';
 import { InspectorPanel } from '../../ui/docking/InspectorPanel';
 import { SystemsPanel } from '../../ui/docking/SystemsPanel';
@@ -25,6 +26,7 @@ import { TabbedBottomPanel } from '../../ui/docking/TabbedBottomPanel';
 import { ThemeManager } from '../../ui/docking/ThemeManager';
 import { TopActionBar } from '../../ui/docking/TopActionBar';
 import { PrefabGeneratorPanel } from '../../ui/prefab-generator/PrefabGeneratorPanel';
+import { ModelBuilderPanel } from '../../ui/model-builder/ModelBuilderPanel';
 import type { LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { RendererRebindService } from '../RendererRebindService';
 import type { WorldBuildService } from '../WorldBuildService';
@@ -1325,7 +1327,15 @@ metadata: {
   // returns empty string during 'dragover' (browser security restriction).
   let activeDragPrefabId: string | null = null;
   window.addEventListener('editor:spawn-library-drag-start', (evt) => {
-    activeDragPrefabId = (evt as CustomEvent<{ prefabId: string }>).detail?.prefabId ?? null;
+    const prefabId = (evt as CustomEvent<{ prefabId: string }>).detail?.prefabId ?? null;
+    activeDragPrefabId = prefabId;
+    if (prefabId) {
+      const prefabSystem = Engine.getPrefabSystem();
+      if (prefabSystem && !prefabSystem.getPrefab(prefabId) && AssetRegistry.hasAsset(prefabId)) {
+        prefabSystem.registerModelPrefab(prefabId);
+        options.editorAuthorityCoordinator.syncEditorPrefabLibrary();
+      }
+    }
   }, { capture: true, signal: placementSignal });
   window.addEventListener('editor:spawn-library-drag-end', () => {
     activeDragPrefabId = null;
@@ -1533,6 +1543,11 @@ metadata: {
       }
     }
     if (!prefabId) return;
+    const prefabSystem = Engine.getPrefabSystem();
+    if (prefabSystem && !prefabSystem.getPrefab(prefabId) && AssetRegistry.hasAsset(prefabId)) {
+      prefabSystem.registerModelPrefab(prefabId);
+      options.editorAuthorityCoordinator.syncEditorPrefabLibrary();
+    }
     finishPlacementSession(event.clientX, event.clientY, prefabId);
   }, { signal: placementSignal, capture: true });
 
@@ -1793,12 +1808,13 @@ metadata: {
   // out, and it skips rendering entirely when hidden, so the first real load
   // happens when the tab is actually opened.
   const modelBrowserPanel = new ModelBrowserPanel({
-    // No `onPick` is wired here, and that is the honest choice rather than a
-    // missing one. An asset key is not a prefab id, and the canonical spawn
-    // catalog does not expose asset keys to reverse-map — so the only action
-    // the key genuinely supports is copying it, which the panel already does.
-    // Wiring a spawn here would require inventing the key→prefab mapping, and a
-    // wrong guess silently places the wrong object in the world.
+    onPick: (assetKey) => {
+      const prefabSystem = Engine.getPrefabSystem();
+      if (!prefabSystem) return;
+      prefabSystem.registerModelPrefab(assetKey);
+      options.editorAuthorityCoordinator.syncEditorPrefabLibrary();
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+    },
   });
 
   // ORDER IS INTENTIONAL, AND THE ORDER *IS* THE FEATURE.
@@ -1818,6 +1834,11 @@ metadata: {
     prefabSystem: Engine.getPrefabSystem()!,
     editorAuthorityCoordinator: options.editorAuthorityCoordinator,
     notify: (msg) => console.info('[PrefabGeneratorPanel]', msg),
+  });
+
+  const modelBuilderPanel = new ModelBuilderPanel({
+    onSaveOverride: (override) => console.info('[ModelBuilderPanel] override', override),
+    notify: (msg) => console.info('[ModelBuilderPanel]', msg),
   });
 
   const tabbedBottomPanel = new TabbedBottomPanel([
@@ -1840,6 +1861,11 @@ metadata: {
       id: 'prefab-generator-tab',
       label: 'Prefab Generator',
       content: prefabGeneratorPanel.getElement(),
+    },
+    {
+      id: 'model-builder-tab',
+      label: 'Model Builder',
+      content: modelBuilderPanel.getElement(),
     },
   ]);
 
@@ -2250,6 +2276,7 @@ metadata: {
         // The model browser creates a throwaway WebGLRenderer per thumbnail, so
         // unlike the DOM-only panels above it leaks GPU resources if skipped.
         modelBrowserPanel.destroy();
+        modelBuilderPanel.destroy();
         hierarchyPanel.destroy();
         topActionBar.destroy();
         authAvatarBadge.destroy();
@@ -2260,3 +2287,6 @@ metadata: {
 
   return uiCoordinator;
 }
+
+
+

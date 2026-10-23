@@ -220,6 +220,7 @@ export class MainMenu {
   private _onQuickStart: (() => void) | null = null;
   private _onStartLevel: ((levelId: string) => void) | null = null;
   private _onOpenEditor: (() => void) | null = null;
+  private _onOpenModelBuilder: (() => void) | null = null;
   private _onOpenMultiplayer: (() => void) | null = null;
   private _onHostCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onJoinCharacter: ((profile: ICharacterProfile) => void) | null = null;
@@ -355,6 +356,7 @@ export class MainMenu {
   onQuickStart(cb: () => void): void { this._onQuickStart = cb; }
   onStartLevel(cb: (levelId: string) => void): void { this._onStartLevel = cb; }
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
+  onOpenModelBuilder(cb: () => void): void { this._onOpenModelBuilder = cb; }
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
   onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
   onJoinCharacter(cb: (profile: ICharacterProfile) => void): void { this._onJoinCharacter = cb; }
@@ -618,6 +620,12 @@ export class MainMenu {
         label: 'Save Level',
         description: 'Write the current scene state back out through the save system.',
         action: () => this.openSaveScreen(),
+      },
+      {
+        id: 'model-builder',
+        label: 'Model Builder',
+        description: 'Edit procedural models live: disc base + parts, transforms, colours, save override JSON.',
+        action: () => { this.hide(); this._onOpenModelBuilder?.(); },
       },
       {
         id: 'debug',
@@ -1840,3 +1848,5 @@ export class MainMenu {
     this.renderer.destroy();
   }
 }
+
+
