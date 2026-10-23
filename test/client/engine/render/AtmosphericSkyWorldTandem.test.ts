@@ -61,7 +61,7 @@ describe('readAtmosphericSkyOptions', () => {
     const source = fs.readFileSync(
       path.resolve(process.cwd(), 'client/src/4-runtime/runtime/coordinators/AtmosphericSkyRuntime.ts'),
       'utf8',
-    );
+    ).replace(/\r\n/g, '\n');
     const start = source.indexOf('export function startAtmosphericSky(');
     const end = source.indexOf('\n/**\n * The WORLD half of the sky tandem.', start);
     const runtime = source.slice(start, end);
