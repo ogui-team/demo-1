@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Agent doctrine gate.
  *
  * Every rule here encodes a bug shape that has ALREADY cost this engine a
@@ -14,8 +14,8 @@
  * Doctrine and provenance: docs/AGENT_DOCTRINE.md, AGENTS.md.
  *
  * Severities:
- *   error — a regression of a fixed bug. Blocks. Suppress with a reason.
- *   warn  — a known-open risk or a shape that needs a human decision.
+ *   error â€” a regression of a fixed bug. Blocks. Suppress with a reason.
+ *   warn  â€” a known-open risk or a shape that needs a human decision.
  *
  * Suppression: put `doctrine-allow` (ideally with a reason) on the offending
  * line, or record a standing exception in scripts/agent-doctrine-allow.json.
@@ -134,17 +134,20 @@ const CLASSIFIER_NAME = /(?:function\s+)?(?:normalize|classify|categorize|catego
 const CATCH_ALL_RETURN = /^\s*default\s*:\s*(?:\/\/[^\n]*)?\s*$|^\s*return\s+['"][^'"]+['"]/
 const UNKNOWN_VISIBLE = /(?:unknown|throw\s+new|console\.|warn\(|logger\.)/i
 const IN_PLACE_MUTATOR = '(cross|applyQuaternion|applyMatrix4|applyNormalMatrix|applyEuler|project|unproject)'
+const RESOLVER_CALL = /resolvePrefabVisualSource\s*\(/
+const FUNCTION_DECL = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+[\w$]/
+const METHOD_LIKE = /^\s*[\w$]+\s*:\s*(?:async\s*)?\(/
 /**
- * Shape 6 — the type-discriminating catch-all `else`.
+ * Shape 6 â€” the type-discriminating catch-all `else`.
  *
  * `LightingSystem.createLightEntry` read
  *
- *   if (data.type === 'spot') { … SpotLight … } else { … PointLight … }
+ *   if (data.type === 'spot') { â€¦ SpotLight â€¦ } else { â€¦ PointLight â€¦ }
  *
  * `data.type` is typed `'point' | 'spot'`, so the `if` is exhaustive and the
  * `else` looks like it can only be `'point'`. It could not: component data is
  * carried as unvalidated JSON/prefab data, and `WorldBuildService` wrote
- * `type: 'directional'` — a value the union did not contain and nothing rejected.
+ * `type: 'directional'` â€” a value the union did not contain and nothing rejected.
  * The `else` reinterpreted a SUN as a `PointLight`, with `distance` left undefined
  * (three's default `0`, i.e. infinite) and `castShadow` true. A point-light shadow
  * is SIX cube faces, so the misread cost six full-scene depth passes every frame,
@@ -152,8 +155,8 @@ const IN_PLACE_MUTATOR = '(cross|applyQuaternion|applyMatrix4|applyNormalMatrix|
  *
  * This is `black-hole-classifier-default` wearing a different hat. That rule looks
  * for `default:` inside a function NAMED like a classifier; this one looks for the
- * `if (x.type === 'literal') … else` shape, which needs no classifier name and no
- * `default:` — the `else` IS the catch-all.
+ * `if (x.type === 'literal') â€¦ else` shape, which needs no classifier name and no
+ * `default:` â€” the `else` IS the catch-all.
  *
  * What makes it a finding rather than a style note is that the two branches
  * construct DIFFERENT types. A same-type if/else (a threshold, a range) has an
@@ -185,7 +188,7 @@ function collectTypeDiscriminatingElseFindings(relativePath, lines) {
     if (testIndex === -1) continue
 
     // Bodies are indent-scoped, and the `if` body is bounded by the `else` line
-    // itself rather than by its own closing brace — the brace that ends the `if`
+    // itself rather than by its own closing brace â€” the brace that ends the `if`
     // branch is at the SAME indent as the `if`, so an indent test cannot see it.
     const elseIndent = lines[i].search(/\S/)
     const ifBody = lines.slice(testIndex + 1, i)
@@ -224,9 +227,9 @@ function collectTypeDiscriminatingElseFindings(relativePath, lines) {
 /** Distinct constructor names appearing in a set of lines, in first-seen order. */
 function constructedTypeNames(lines) {
   const names = []
-  // Dotted names matter: `new THREE.SpotLight(…)` is the common case, and a
+  // Dotted names matter: `new THREE.SpotLight(â€¦)` is the common case, and a
   // character class that stops at `.` captures `THREE` and then fails to find the
-  // `(` — which is a rule that silently never fires, the worst possible failure.
+  // `(` â€” which is a rule that silently never fires, the worst possible failure.
   for (const match of lines.join('\n').matchAll(/\bnew\s+([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)\s*[(<]/g)) {
     if (!names.includes(match[1])) names.push(match[1])
   }
@@ -268,8 +271,16 @@ function enclosingMethodStart(lines, lineIndex) {
   return 0
 }
 
+function enclosingDeclarationStart(lines, lineIndex) {
+  const floor = Math.max(0, lineIndex - 80)
+  for (let j = lineIndex; j >= floor; j -= 1) {
+    if (FUNCTION_DECL.test(lines[j]) || METHOD_LIKE.test(lines[j])) return j
+  }
+  return -1
+}
+
 /**
- * Shape 1 — per-child collapse.
+ * Shape 1 â€” per-child collapse.
  * `applyMaterialSettings` used to stamp the prefab's top-level swatch onto
  * every mesh it traversed, flattening six authored part colours into one. The
  * data was correct the whole time. Composite subtrees are the only place where
@@ -317,7 +328,7 @@ function collectChildAppearanceCollapseFindings(relativePath, lines) {
 }
 
 /**
- * Shape 2 — cumulative-delta compounding.
+ * Shape 2 â€” cumulative-delta compounding.
  * `worldDelta` is an offset from drag start, not a per-frame increment.
  * Premultiplying it onto the live quaternion every frame compounded the
  * rotation until the handle visibly slipped off the object.
@@ -359,7 +370,7 @@ function collectCumulativeDeltaFindings(relativePath, lines) {
 }
 
 /**
- * Shape 3 — silent no-op API.
+ * Shape 3 â€” silent no-op API.
  * `BoxHelper.update()` is a no-op in this three build because `helper.box` is
  * undefined; the selection outline just stopped following the object with no
  * error anywhere.
@@ -388,8 +399,8 @@ function collectSilentNoopFindings(relativePath, masked) {
 }
 
 /**
- * Shape 4 — duplicate mapping ownership.
- * `EditorAuthorityCoordinator` rebuilt the prefab→renderData mapping inline
+ * Shape 4 â€” duplicate mapping ownership.
+ * `EditorAuthorityCoordinator` rebuilt the prefabâ†’renderData mapping inline
  * instead of calling `prefabSystem.create()`, so every fix made in
  * `toSpawnDef` silently stopped reaching the editor. Still open.
  */
@@ -399,6 +410,10 @@ function collectDuplicateMappingFindings(relativePath, lines) {
   for (let i = 0; i < lines.length; i += 1) {
     if (hasSuppression(lines[i])) continue
     if (!COMPOSITE_RENDER_DATA.test(lines[i])) continue
+    const declarationStart = enclosingDeclarationStart(lines, i)
+    const scopeStart = declarationStart === -1 ? 0 : declarationStart
+    const scopeLines = lines.slice(scopeStart, i + 1)
+    if (scopeLines.some((l) => RESOLVER_CALL.test(l))) continue
     const window = lines.slice(Math.max(0, i - 6), i + 6).join('\n')
     if (!/compositeParts|color\s*:/.test(window)) continue
     findings.push(
@@ -407,7 +422,7 @@ function collectDuplicateMappingFindings(relativePath, lines) {
         'warn',
         relativePath,
         i + 1,
-        'A prefab→renderData composite mapping is built inline here. '
+        'A prefabâ†’renderData composite mapping is built inline here. '
         + 'PrefabSystem owns that mapping; a second copy silently ignores every fix made to toSpawnDef.',
       ),
     )
@@ -416,7 +431,7 @@ function collectDuplicateMappingFindings(relativePath, lines) {
 }
 
 /**
- * Shape 5 — the black-hole classifier.
+ * Shape 5 â€” the black-hole classifier.
  * `GridSpawnLibrary.normalizeCategory` returned `'whitebox'` for every value
  * it did not recognise, filing 24 enemies and 23 FX as throwaway blockout.
  * A catch-all default is only a fallback if unknown input stays observable.
@@ -454,11 +469,11 @@ function collectBlackHoleClassifierFindings(relativePath, lines) {
 }
 
 /**
- * Shape 5 — the half-in-place three.js vector operator.
+ * Shape 5 â€” the half-in-place three.js vector operator.
  *
  * `THREE.Vector3.cross()` overwrites its receiver. `GizmoSystem.applyRotation`
  * computed the rotation SIGN with `axisDir.cross(worldDelta)`, which silently
- * rewrote the rotation axis into the cross product — a 0.5-length vector — and
+ * rewrote the rotation axis into the cross product â€” a 0.5-length vector â€” and
  * the next line built the quaternion from it. The object still turned, but the
  * gizmo group received a non-unit quaternion, and three.js turns that into an
  * implicit scale of |q|^2, so the arrows grew and shrank with every turn.
@@ -470,9 +485,9 @@ function collectBlackHoleClassifierFindings(relativePath, lines) {
  *
  * warn, not error, and deliberately narrow. Deliberate in-place use on a locally
  * constructed vector is normal (`const v = new Vector3(); v.applyQuaternion(q)`),
- * so a hit is a "look here" prompt, not a verdict — `// doctrine-allow` with a
+ * so a hit is a "look here" prompt, not a verdict â€” `// doctrine-allow` with a
  * reason is the expected response for an intentional scratch vector. The mutator
- * set excludes the arithmetic operators (`add`, `sub`, `multiplyScalar`, …),
+ * set excludes the arithmetic operators (`add`, `sub`, `multiplyScalar`, â€¦),
  * which are used that way constantly in hot paths; including them produced 701
  * findings and no signal.
  */
@@ -500,7 +515,7 @@ function collectInPlaceVectorMutationFindings(relativePath, masked) {
           relativePath,
           i + 1,
           `\`${name}.${match[1]}()\` mutates a \`const\` vector in place. `
-          + 'Three.js vector operators are half in-place, so the binding keeps its name while its value changes — '
+          + 'Three.js vector operators are half in-place, so the binding keeps its name while its value changes â€” '
           + 'which silently corrupted a rotation axis in GizmoSystem.applyRotation. '
           + 'Use the copying form (crossVectors/addVectors) or `.clone()`.',
         ),
@@ -512,7 +527,7 @@ function collectInPlaceVectorMutationFindings(relativePath, masked) {
 }
 
 /**
- * Shape — a local-space bake applied to shared instanced geometry.
+ * Shape â€” a local-space bake applied to shared instanced geometry.
  * `applyVertexAOToGroup` used to bake ground proximity onto the unit geometry
  * shared by every tree instance. The result was a wrong gradient that was later
  * multiplied by each instance's authored material colour. Keep the guard in this
@@ -575,16 +590,16 @@ function collectInstancedGeometryBakeFindings(relativePath, lines) {
  * ---------------------------------------
  * The two tools disagree about it, and only one of them runs in CI:
  *
- *   · tsconfig `paths` maps `@shared/contracts/*` with a WILDCARD, so the
+ *   Â· tsconfig `paths` maps `@shared/contracts/*` with a WILDCARD, so the
  *     compiler resolves sub-paths happily, and `npm run type-check` is green.
- *   · the vitest/vite alias maps `@shared/contracts` with an EXACT match, so
+ *   Â· the vitest/vite alias maps `@shared/contracts` with an EXACT match, so
  *     a sub-path import fails to resolve and every suite that transitively
- *     touches the module dies at COLLECTION — no test in the file runs, and
+ *     touches the module dies at COLLECTION â€” no test in the file runs, and
  *     the failure reads as a broken import rather than as a wrong specifier.
  *
  * That is how this cost the tree three times in one week: `ClientWorldRuntimeCoordinator`
  * (`.../gameplay/frontier-waypoints`), the same file again, and `MountSystem`
- * (`.../gameplay/frontier-mounts`) — each found by watching a green suite go
+ * (`.../gameplay/frontier-mounts`) â€” each found by watching a green suite go
  * red-for-the-wrong-reason hours after the commit landed. The wildcard exists
  * for the build; every CONSUMER should go through the barrel, which re-exports
  * every module by construction.
@@ -594,7 +609,7 @@ function collectInstancedGeometryBakeFindings(relativePath, lines) {
  */
 
 /**
- * Doctrine #1 — never call Atomics.wait() on the main UI thread.
+ * Doctrine #1 â€” never call Atomics.wait() on the main UI thread.
  * forbid it, and a spinning lock freezes input. The simulation worker writes
  * to the back buffer and atomically flips a head index; the render thread
  * polls. Any Atomics.wait outside src/workers/ is a regression.
@@ -635,7 +650,7 @@ function collectSharedContractsSubpathFindings(relativePath, masked) {
         'error',
         relativePath,
         line,
-        `imports '@shared/contracts/${match[1]}' by sub-path. tsc resolves it through its wildcard 'paths', but the vitest alias is an exact match, so every suite touching this module fails at COLLECTION. Import from '@shared/contracts' — the barrel re-exports the module.`,
+        `imports '@shared/contracts/${match[1]}' by sub-path. tsc resolves it through its wildcard 'paths', but the vitest alias is an exact match, so every suite touching this module fails at COLLECTION. Import from '@shared/contracts' â€” the barrel re-exports the module.`,
       ),
     )
   }

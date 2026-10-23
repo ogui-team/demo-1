@@ -1,4 +1,4 @@
-# Agent Doctrine
+﻿# Agent Doctrine
 
 **Purpose:** the failures in this engine that cost real debugging time, written
 down so they cannot be paid for twice — and, where a machine can hold the line,
@@ -916,7 +916,7 @@ npm run validate:doctrine:strict   # warnings block too
 | `cumulative-delta-compound` | error / warn | `quaternion.premultiply(delta)` (error) and `position.add(cumulativeDelta)` (warn) |
 | `silent-noop-helper-refresh` | error | `BoxHelper.update()` — the API that succeeds and does nothing here |
 | `in-place-vector-mutation` | warn | an in-place three.js operator (`cross`, `applyQuaternion`, …) applied to a `const` binding |
-| `duplicate-mapping-ownership` | warn | a prefab→renderData mapping rebuilt inline instead of via `PrefabSystem` |
+| `duplicate-mapping-ownership` | warn | a prefab→renderData mapping rebuilt inline instead of via the single-owner visual-source resolver |
 | `black-hole-classifier-default` | warn | a classifier catch-all that hides unknown input |
 | `type-discriminating-catch-all-else` | warn | an `if (x.type === 'literal')` whose `else` constructs a **different** type, so any value outside the enumerated set silently gets the last branch's semantics |
 
@@ -947,6 +947,16 @@ stops at `.` captures `THREE`, then fails to find the `(` — which yields a rul
 silently never fires. That is the worst shape a static check can have, and it is
 why the failure case in `test/runtime/AgentDoctrineValidator.test.ts` uses the real
 `THREE.` prefix rather than a bare name.
+
+The duplicate-mapping-ownership rule was refined after it began firing on code that had
+already been routed through the single owner. The rule originally keyed on the
+emission of a composite mapping (the meshType literal plus compositeParts), which is
+indistinguishable from a second construction site until the enclosing builder is known
+to consult the prefab visual source resolver. The two standing-open hits from 2026-10-05
+(EditorAuthorityCoordinator, TitanContentPipelineUtils) had both been fixed by
+delegation; the two warnings were stale ghosts. The refined rule keys on the decision
+- does the enclosing declaration consult the resolver? - instead of the output, so the
+gate can no longer be talked into crying wolf.
 
 ### Flags that other subsystems also read
 
