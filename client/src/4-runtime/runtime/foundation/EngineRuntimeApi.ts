@@ -138,7 +138,7 @@ import { runRuntimeCapabilityAuditHook } from '@engine/4-runtime/audit/RuntimeCa
 import { SpatialRuntimeDebugHud } from '@engine/4-runtime/runtime/SpatialRuntimeDebugHud';
 import type { SavedWorldState } from '@engine/1-kernel/core/SaveLoadManager';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
-import type { RegistryPort } from '@engine/1-kernel/core/public-api';
+import type { RegistryAdminPort } from '@engine/1-kernel/core/public-api';
 import { enableEditorRuntimeLifecycle as enableEditorRuntimeLifecycleInternal, disableEditorRuntimeLifecycle as disableEditorRuntimeLifecycleInternal, enablePlayRuntimeLifecycle as enablePlayRuntimeLifecycleInternal, disablePlayRuntimeLifecycle as disablePlayRuntimeLifecycleInternal, resolveInventoryPlayerId as resolveInventoryPlayerIdInternal, getEngineMode as getEngineModeInternal } from './EngineLifecycleManager';
 import type { EngineConfig, EngineInstance, EngineInternalContext, ContentPipelineAdapter } from './EngineTypes';
 
@@ -351,7 +351,7 @@ export function bindEngineContext(context: EngineInternalContext): void {
   controlTower = context.controlTower;
   debugOverlay = context.debugOverlay;
   systemContext = context.systemContext;
-  systemRegistry = context.systemRegistry;
+  systemRegistry = context.systemRegistry as unknown as RegistryAdminPort | null;
 }
 
 export function clearEngineContext(): void {
@@ -643,7 +643,7 @@ let systemWatchdog: SystemWatchdog | null = null;
 let controlTower: ControlTower | null = null;
 let debugOverlay: DebugOverlay | null = null;
 let systemContext: SystemContext | null = null;
-let systemRegistry: RegistryPort | null = null;
+let systemRegistry: RegistryAdminPort | null = null;
 
 /**
  * Subscribe to update events
@@ -1401,7 +1401,7 @@ export function getSystemContext(): SystemContext | null {
   return systemContext;
 }
 
-export function getSystemRegistry(): RegistryPort | null {
+export function getSystemRegistry(): RegistryAdminPort | null {
   return systemRegistry;
 }
 

@@ -41,7 +41,7 @@
 
 import { System } from '../core/types';
 import { SystemContractStore } from '../core/SystemContract';
-import type { RegistryPort } from '../core/RegistryPort';
+import type { RegistryPort, RegistryAdminPort } from '../core/RegistryPort';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ export interface SystemRegistryOptions {
  * pass options to control clock/logger/prefix. The class is its own
  * storage — there is no hidden inner instance.
  */
-export class SystemRegistry implements RegistryPort {
+export class SystemRegistry implements RegistryAdminPort {
   private readonly systems = new Map<string, RegisteredSystemEntry>();
   /** phaseId → Set of system ids. Kernel scope is absent from this map. */
   private readonly phaseOwnership = new Map<string, Set<string>>();
@@ -326,6 +326,17 @@ export class SystemRegistry implements RegistryPort {
     this.registerSystem(name, system as System | RegistrableSystem | object, phaseId ?? null, force);
   }
 
+  /** RegistryAdminPort: unregister (remove without dispose) a system by name. */
+  unregister(name: string): boolean {
+    const entry = this.systems.get(name);
+    if (!entry) return false;
+    this.systems.delete(name);
+    this.contracts.remove(name);
+    this.removeFromPhase(name, entry.phaseId);
+    this.metrics.removals++;
+    return true;
+  }
+
   /**
    * Silent upsert used by metadata-oriented registries: stores the entry
    * WITHOUT calling initialize() or dispose() and WITHOUT logging. Phase
@@ -427,10 +438,10 @@ export class SystemRegistry implements RegistryPort {
   }
 
   /** Read-only snapshot map of all systems (legacy B surface). */
-  getAllSystems(): ReadonlyMap<string, System | RegistrableSystem> {
-    const result = new Map<string, System | RegistrableSystem>();
+  getAllSystems(): Map<string, unknown> {
+    const result = new Map<string, unknown>();
     for (const entry of this.listSystems()) {
-      result.set(entry.id, entry.system as System);
+      result.set(entry.id, entry.system as unknown);
     }
     return result;
   }
@@ -580,7 +591,7 @@ export class SystemRegistry implements RegistryPort {
   }
 
   /** Superset diagnostics: legacy B shape (metrics nested) + scope counts. */
-  getDiagnostics(): SystemRegistryDiagnostics & { metrics: SystemRegistryMetrics } {
+  getDiagnostics(): Record<string, unknown> {
     const systemsByPhase: Record<string, number> = {};
     for (const [phaseId, ids] of this.phaseOwnership) {
       systemsByPhase[phaseId] = ids.size;
