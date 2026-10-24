@@ -24,7 +24,7 @@ export function createInitialEngineState(engineConfig: EngineInitialStateConfig)
     fog: {
       density: engineConfig.fogDensity,
       color: engineConfig.fogColor,
-      enabled: true,
+      enabled: false,
     },
     lighting: {
       ambientIntensity: engineConfig.ambientLightIntensity,

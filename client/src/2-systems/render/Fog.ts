@@ -19,8 +19,8 @@ interface FogConfigResult {
 }
 
 const defaultConfig: Required<FogConfig> = {
-  color: 0x334444,
-  density: 0.02,
+  color: 0x7aaed6,
+  density: 0.004,
 };
 
 export function initFog(config: FogConfig = {}): THREE.FogExp2 {

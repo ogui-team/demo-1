@@ -132,8 +132,8 @@ const engineScope = new ResourceScope();
   initRuntimePerformanceMode();
 
   const config: Required<EngineConfig> = {
-    fogDensity: 0.08,
-    fogColor: 0x1a1a1a,
+    fogDensity: 0.004,
+    fogColor: 0x7aaed6,
     ambientLightIntensity: 0.6,
     directionalLightIntensity: 1.0,
     ...options,

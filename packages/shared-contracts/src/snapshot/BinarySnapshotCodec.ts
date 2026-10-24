@@ -669,3 +669,22 @@ function decodeEntityRecord(
 
   return { value: entity, nextOffset: offset };
 }
+
+// --- Delta compression helpers (M3) ---
+export const DIRTY_BIT_POSITION = 1 << 0;
+export const DIRTY_BIT_HEALTH = 1 << 1;
+export const DIRTY_BIT_ANIM = 1 << 2;
+export const DIRTY_BIT_TRANSFORM = 1 << 3;
+export const KEYFRAME_INTERVAL_TICKS = 60;
+export function isKeyframeTick(tick: number, k: number = KEYFRAME_INTERVAL_TICKS): boolean {
+  return tick % k === 0;
+}
+export function computeDirtyMask(prev: any, next: any): number {
+  let mask = 0;
+  if (!prev || !next) return 0x0f;
+  if (prev.x !== next.x || prev.y !== next.y || prev.z !== next.z) mask |= DIRTY_BIT_POSITION;
+  if (prev.health !== next.health) mask |= DIRTY_BIT_HEALTH;
+  if (prev.anim !== next.anim) mask |= DIRTY_BIT_ANIM;
+  if (prev.transform !== next.transform) mask |= DIRTY_BIT_TRANSFORM;
+  return mask;
+}
