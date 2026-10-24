@@ -12,6 +12,7 @@
  */
 
 import type { SimulationKernel, EntityHandle } from '@engine/1-kernel/core/public-api';
+import type { SnapshotPort } from '@engine/0-foundation/public-api';
 
 export interface KernelSnapshot {
   tick: number;
@@ -28,7 +29,9 @@ export interface KernelSnapshot {
   stateHash?: number;
 }
 
-export class SnapshotWriter {
+export class SnapshotWriter implements SnapshotPort<KernelSnapshot> {
+  private readonly snapshots: KernelSnapshot[] = [];
+
   /**
    * Capture complete kernel state to snapshot
    */
@@ -91,5 +94,17 @@ export class SnapshotWriter {
    */
   static parse(json: string): KernelSnapshot {
     return JSON.parse(json) as KernelSnapshot;
+  }
+
+  // ─── SnapshotPort: save / filter ─────────────────────────────────────────
+
+  /** SnapshotPort: persist a captured snapshot to internal storage. */
+  save(snapshot: KernelSnapshot): void {
+    this.snapshots.push(snapshot);
+  }
+
+  /** SnapshotPort: return stored snapshots matching the predicate. */
+  filter(predicate: (record: KernelSnapshot) => boolean): KernelSnapshot[] {
+    return this.snapshots.filter(predicate);
   }
 }

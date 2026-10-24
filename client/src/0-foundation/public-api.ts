@@ -38,6 +38,7 @@ export type { DisposableLike, TeardownLike, DestroyLike, TeardownTarget } from '
 export { TerrainHeightProvider } from './foundation/TerrainHeightProvider';
 export type { DiagnosticsPort } from './DiagnosticsPort';
 export type { HelperPort } from './HelperPort';
+export type { SnapshotPort } from './SnapshotPort';
 export {
   KEYBINDING_ACTIONS,
   describeBinding,
