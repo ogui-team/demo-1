@@ -205,6 +205,11 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'cenoteScythe':
     case 'sunDiscGlaive':
     case 'soulLanternMace':
+    // ── Club and dagger were also absent. ─────────────────────────────────────
+    // A club is a hafted blunt head — BLADE by shape. A dagger is a short blade
+    // — BLADE by shape. Both fell through to SIDEARM and were drawn as pistols.
+    case 'club':
+    case 'dagger':
       return WeaponSilhouetteClass.BLADE;
     case 'spiritSwarmStaff':
     case 'spiritLantern':
@@ -590,6 +595,39 @@ export class WeaponViewModelFactory {
         return;
       case 'boneCaster':
         this.buildBoneCaster(build);
+        return;
+      // ── Weapons authored after dispatchBuilder's original list: route each
+      // to its closest matching builder so they draw their own silhouette
+      // instead of the family fallback.
+      case 'club':
+        this.buildKnife(build);
+        return;
+      case 'shortswordDawn':
+        this.buildShortsword(build);
+        return;
+      case 'bastardSword':
+        this.buildLongsword(build);
+        return;
+      case 'runicAxe':
+        this.buildMacuahuitl(build);
+        return;
+      case 'halberdEclipse':
+        this.buildLongsword(build);
+        return;
+      case 'warHammer':
+        this.buildStoneHammer(build);
+        return;
+      case 'jadeDagger':
+        this.buildKnife(build);
+        return;
+      case 'cenoteScythe':
+        this.buildWarScythe(build);
+        return;
+      case 'sunDiscGlaive':
+        this.buildGlaive(build);
+        return;
+      case 'jungleCrossbow':
+        this.buildBow(build);
         return;
       default:
         break;

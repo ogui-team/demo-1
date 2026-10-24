@@ -128,6 +128,20 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#101a1a', symbol: 'KNF',
   },
   {
+    id: 'weapon_dagger', label: 'Iron Dagger', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Short, sharp, and honest.',
+    stats: { damage: 28, range: 1.5, rateOfFire: 2 },
+    color: '#2a3038', symbol: 'DGR',
+  },
+  {
+    id: 'weapon_club', label: 'Oak Club', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A heavy lump of wood. Hits like one.',
+    stats: { damage: 34, range: 1.8, rateOfFire: 1.5 },
+    color: '#5d4037', symbol: 'CLB',
+  },
+  {
     id: 'weapon_smg', label: 'SMG', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 2, maxStack: 1,
     description: 'Compact submachine gun. High rate of fire.',

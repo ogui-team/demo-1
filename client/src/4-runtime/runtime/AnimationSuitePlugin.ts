@@ -23,17 +23,24 @@ import type { GamePlugin, PluginInitContext, IService } from '@shared/contracts'
 import {
   exportAnimationSuiteState,
   importAnimationSuitePayload,
+  registerModelClips,
+  setEntityAnimationClip,
   type AnimationSuiteHost,
   ANIMATION_SUITE_SERVICE_ID,
   EVENT_EXPORT_REQUEST,
   EVENT_EXPORTED,
   EVENT_IMPORT,
   EVENT_IMPORTED,
+  EVENT_REGISTER_CLIPS,
+  EVENT_REGISTERED_CLIPS,
+  EVENT_SET_CLIP,
+  EVENT_CLIP_SET,
 } from './AnimationSuiteBridge';
 import type { PrefabSpawnCatalogEntry, PrefabDefinition } from '@engine/2-systems/gameplay/systems/spawning/PrefabSystem';
 import { createAnimationComponent } from '@engine/2-systems/gameplay/systems/animation/AnimationComponent';
 import type { SystemContext } from '@engine/1-kernel/core/SystemContract';
 import type { Entity } from '@engine/1-kernel/core/Entity';
+import type { AnimationSuiteClipDefinition } from '@shared/contracts';
 
 /** Structural view of the prefab system the plugin hands to the bridge. */
 interface PrefabCatalogLike {
@@ -45,6 +52,8 @@ interface PrefabCatalogLike {
 interface AnimationSuiteSdkService extends IService {
   exportPayload(): unknown;
   importPayload(payload: unknown): unknown;
+  registerModelClips(key: string, clipDefs: unknown): unknown;
+  setEntityAnimationClip(entityId: string, clipName: string): boolean;
 }
 
 export class AnimationSuitePlugin implements GamePlugin {
@@ -56,11 +65,13 @@ export class AnimationSuitePlugin implements GamePlugin {
   readonly capabilities = {
     hooks: [],
     systems: ['plugin_animation_suite'],
-    events: [EVENT_EXPORTED, EVENT_IMPORTED],
+    events: [EVENT_EXPORTED, EVENT_IMPORTED, EVENT_REGISTERED_CLIPS, EVENT_CLIP_SET],
   };
 
   private context: PluginInitContext | null = null;
   private unsubscribeImport: (() => void) | null = null;
+  private unsubscribeRegisterClips: (() => void) | null = null;
+  private unsubscribeSetClip: (() => void) | null = null;
   private service: AnimationSuiteSdkService | null = null;
 
   init(context: PluginInitContext): void | Promise<void> {
@@ -93,15 +104,34 @@ export class AnimationSuitePlugin implements GamePlugin {
         entity.addComponent(createAnimationComponent(data));
         return true;
       },
+      setEntityAnimationClip: (entityId, clipName) => {
+        const entity = entityManager?.getEntity(entityId);
+        if (!entity) return false;
+        const current = entity.getComponent('animation')?.data as Record<string, unknown> | undefined;
+        entity.addComponent(
+          createAnimationComponent({
+            ...(current ?? {}),
+            clip: clipName,
+          }),
+        );
+        return true;
+      },
     };
 
     this.service = {
       id: ANIMATION_SUITE_SERVICE_ID,
       exportPayload: () => exportAnimationSuiteState(host, context.sdk.version),
       importPayload: (payload) => importAnimationSuitePayload(payload, host, context.sdk.version),
+      registerModelClips: (key, clipDefs) =>
+        registerModelClips(key, clipDefs as readonly AnimationSuiteClipDefinition[], host),
+      setEntityAnimationClip: (entityId, clipName) => setEntityAnimationClip(entityId, clipName, host),
       dispose: () => {
         this.unsubscribeImport?.();
+        this.unsubscribeRegisterClips?.();
+        this.unsubscribeSetClip?.();
         this.unsubscribeImport = null;
+        this.unsubscribeRegisterClips = null;
+        this.unsubscribeSetClip = null;
       },
     };
     context.sdk.registerService(ANIMATION_SUITE_SERVICE_ID, this.service);
@@ -118,12 +148,44 @@ export class AnimationSuitePlugin implements GamePlugin {
       context.eventBus.emit(EVENT_IMPORTED, { result });
     });
 
+    // Event-bus channel: suite registers authored clip bodies against a model key.
+    this.unsubscribeRegisterClips = context.eventBus.on(EVENT_REGISTER_CLIPS, (payload) => {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        context.eventBus.emit(EVENT_REGISTERED_CLIPS, {
+          result: { accepted: false, key: '', registered: 0, rejected: [], errors: ['invalid payload'] },
+        });
+        return;
+      }
+      const record = payload as Record<string, unknown>;
+      const result = registerModelClips(
+        String(record.key ?? ''),
+        (record.clipDefs ?? []) as readonly AnimationSuiteClipDefinition[],
+        host,
+      );
+      context.eventBus.emit(EVENT_REGISTERED_CLIPS, { result });
+    });
+
+    // Event-bus channel: suite sets the clip on a living entity (mode selector).
+    this.unsubscribeSetClip = context.eventBus.on(EVENT_SET_CLIP, (payload) => {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        context.eventBus.emit(EVENT_CLIP_SET, { ok: false, entityId: '', reason: 'invalid payload' });
+        return;
+      }
+      const record = payload as Record<string, unknown>;
+      const ok = setEntityAnimationClip(String(record.entityId ?? ''), String(record.clipName ?? ''), host);
+      context.eventBus.emit(EVENT_CLIP_SET, { ok, entityId: String(record.entityId ?? ''), reason: ok ? undefined : 'entity not found' });
+    });
+
     context.logger.log('[AnimationSuite] plugin active — service registered, event bus channels open');
   }
 
   onUnload(): void | Promise<void> {
     this.unsubscribeImport?.();
+    this.unsubscribeRegisterClips?.();
+    this.unsubscribeSetClip?.();
     this.unsubscribeImport = null;
+    this.unsubscribeRegisterClips = null;
+    this.unsubscribeSetClip = null;
   }
 
   dispose(): void {

@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import {
   exportAnimationSuiteState,
   importAnimationSuitePayload,
+  registerModelClips,
+  setEntityAnimationClip,
   deserializeImportPayload,
   type AnimationSuiteHost,
 } from '../../../../client/src/4-runtime/runtime/AnimationSuiteBridge';
@@ -26,6 +28,7 @@ import type {
   AnimationSuiteExportPayload,
   AnimationSuiteImportPayload,
   AnimationSuiteEnemyAssignment,
+  AnimationSuiteClipDefinition,
 } from '@shared/contracts';
 import { ANIMATION_SUITE_CONTRACT_VERSION } from '@shared/contracts';
 
@@ -75,12 +78,21 @@ function buildHost(): AnimationSuiteHost & {
       registrations.push({ name, definition: JSON.parse(JSON.stringify(definition)) });
     },
     findEntitiesByPrefab: (prefabName) => finds[prefabName] ?? [],
-    applyAnimationToEntity: (entityId, data) => {
-      applications.push({ entityId, data });
-      return true;
-    },
-  };
-  return { ...host, registrations, applications, finds } as AnimationSuiteHost & {
+      applyAnimationToEntity: (entityId, data) => {
+        applications.push({ entityId, data });
+        return true;
+      },
+      setEntityAnimationClip: (entityId, clipName) => {
+        const existing = applications.find((a) => a.entityId === entityId);
+        if (!existing) return false;
+        applications.push({
+          entityId,
+          data: { ...(existing.data ?? {}), clip: clipName },
+        });
+        return true;
+      },
+    };
+    return { ...host, registrations, applications, finds } as AnimationSuiteHost & {
     registrations: Array<{ name: string; definition: PrefabDefinition }>;
     applications: Array<{ entityId: string; data: unknown }>;
     finds: Record<string, string[]>;
@@ -309,5 +321,83 @@ describe('AnimationSuiteBridge.deserializeImportPayload', () => {
     expect(payload).toBeNull();
     expect(typeof error).toBe('string');
     expect(error!.length).toBeGreaterThan(0);
+  });
+});
+
+describe('AnimationSuiteBridge.registerModelClips', () => {
+  const clipDef: AnimationSuiteClipDefinition = {
+    name: 'anim_idle',
+    duration: 1,
+    loop: true,
+    speed: 1,
+    tracks: [
+      {
+        target: 'LeftArm.rotation',
+        times: [0, 1],
+        values: [0, 0, 0, 1, 0, 0.7071, 0, 0.7071],
+        valueSize: 4,
+      },
+    ],
+  };
+
+  it('registers clips against a model key through a faked host', () => {
+    const host = buildHost();
+    const result = registerModelClips('model_enemy_stalker', [clipDef], host);
+
+    expect(result.accepted).toBe(true);
+    expect(result.registered).toBe(1);
+  });
+
+  it('rejects an empty model key', () => {
+    const host = buildHost();
+    const result = registerModelClips('', [clipDef], host);
+
+    expect(result.accepted).toBe(false);
+    expect(result.registered).toBe(0);
+  });
+
+  it('works without a host (registry-only call)', () => {
+    const result = registerModelClips('model_enemy_stalker', [clipDef]);
+    expect(result.accepted).toBe(true);
+    expect(result.registered).toBe(1);
+  });
+});
+
+describe('AnimationSuiteBridge.setEntityAnimationClip', () => {
+  it('sets only the clip on a living entity, preserving speed and loop', () => {
+    const host = buildHost();
+    // Seed an existing animation component with speed/loop.
+    host.applyAnimationToEntity?.('entity_living_mob_1', {
+      clip: 'anim_idle',
+      speed: 1.5,
+      loop: true,
+      blendTime: 0.2,
+    });
+
+    const ok = setEntityAnimationClip('entity_living_mob_1', 'anim_walk', host);
+    expect(ok).toBe(true);
+
+    const last = host.applications[host.applications.length - 1];
+    expect(last.entityId).toBe('entity_living_mob_1');
+    expect(last.data).toMatchObject({ clip: 'anim_walk', speed: 1.5, loop: true });
+  });
+
+  it('returns false when the host lacks both setters', () => {
+    const host = buildHost();
+    // Strip both setters to simulate a minimal host.
+    host.applyAnimationToEntity = undefined as any;
+    host.setEntityAnimationClip = undefined as any;
+
+    const ok = setEntityAnimationClip('entity_living_mob_1', 'anim_walk', host);
+    expect(ok).toBe(false);
+  });
+
+  it('returns false for a missing entity', () => {
+    const host = buildHost();
+    host.findEntitiesByPrefab = () => [];
+    host.applyAnimationToEntity = () => false;
+
+    const ok = setEntityAnimationClip('entity_does_not_exist', 'anim_walk', host);
+    expect(ok).toBe(false);
   });
 });

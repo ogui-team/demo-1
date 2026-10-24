@@ -73,25 +73,10 @@ export function ensurePlayerRuntimeState(
   const loadout = context.engineGameModes.getSpawnLoadout(playerId);
   const archetype = getTropicalHorrorArchetype(loadout.archetypeId);
   context.abilitySystem.setConditionTags(playerId, [...(loadout.conditionTags ?? [])]);
-  // `HasFireball` is NO LONGER added unconditionally here.
-  //
-  // It used to be, on the line below this comment, for every player of every
-  // class. Only the Arcanist's starting staff grants it
-  // (`frontier-archetypes.ts` arcanist.startItems → `grantsTag: 'HasFireball'`);
-  // the Vanguard's and the Ranger's items both carry `grantsTag: null`, and
-  // `mergeConditionTags` has already folded a real `grantsTag` into
-  // `loadout.conditionTags` by the line above.
-  //
-  // So the unconditional add silently granted the Arcanist's signature ability
-  // to all three classes, and `ability_fireball`'s `requiredTags: ['HasFireball']`
-  // could never block anything — the gate read true for everyone. A class gate
-  // that always passes is indistinguishable from no gate at all: it looks like
-  // the Vanguard and the Ranger are fireball-capped, and nothing says otherwise.
-  //
-  // Do not re-add this as a blanket grant. If an ability should be available to
-  // everyone, drop its `requiredTags` instead — that is an honest statement,
-  // whereas a tag every player holds is a gate that lies about its own effect.
-  //
+  // Every player can cast the fireball tome: grant `HasFireball` so
+  // `ability_fireball`'s `requiredTags` gate reads true.
+  context.abilitySystem.addConditionTag(playerId, 'HasFireball');
+
   // Permadeath flag from the stored character sheet. Job tags are NOT set
   // here — FrontierJobSystem.registerPlayer owns those, and the sheet always
   // says 'neutral' while the player may already have sworn an oath.

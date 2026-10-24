@@ -58,3 +58,14 @@ export {
   type AnimationSystemStats,
   type FootstepSink,
 } from './AnimationSystem';
+
+export {
+  registerClipsForKey,
+  getClipsForKey,
+  getClipDefinitionsForKey,
+  hasClipsForKey,
+  unregisterClipsForKey,
+  listClipKeys,
+  getClipRegistryStats,
+  clearClipRegistry,
+} from './AnimationClipRegistry';

@@ -64,6 +64,30 @@ export interface AnimationSuiteClip {
   trackCount: number;
 }
 
+/** A serializable track the suite can author against a model's node names. */
+export interface AnimationSuiteTrackDefinition {
+  /** The three.js track target, e.g. `LeftArm.rotation` or `Spine.position`. */
+  target: string;
+  /** Keyframe times, ascending, in seconds. */
+  times: number[];
+  /** Keyframe values, `times.length * valueSize` numbers. */
+  values: number[];
+  /** Number of components per value (1 scalar, 3 vector, 4 quaternion). */
+  valueSize: 1 | 3 | 4;
+}
+
+/** A clip the suite authors and registers against a model key. */
+export interface AnimationSuiteClipDefinition {
+  name: string;
+  /** Seconds. The clip loops from duration back to zero when looped. */
+  duration: number;
+  /** Whether the clip repeats. Defaults true for locomotion/idle. */
+  loop?: boolean;
+  /** Playback rate. 1 is authored speed. Defaults 1. */
+  speed?: number;
+  tracks: AnimationSuiteTrackDefinition[];
+}
+
 /** Per-enemy animation assignment authored in the suite and imported back. */
 export interface AnimationSuiteEnemyAssignment {
   idle?: string;
@@ -110,3 +134,12 @@ export const DEFAULT_ANIMATION_SUITE_APPLIED_ANIMATION: AnimationSuiteAppliedAni
   loop: true,
   blendTime: 0.2,
 };
+
+/** Result of registering authored clips against a model key. */
+export interface AnimationSuiteClipRegistrationResult {
+  accepted: boolean;
+  key: string;
+  registered: number;
+  rejected: Array<{ clipName: string; reason: string }>;
+  errors: string[];
+}

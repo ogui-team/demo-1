@@ -32,7 +32,12 @@ import type {
   PrefabDefinition,
 } from '@engine/2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { RegisteredAssetInfo } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
-import { listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';import type { AnimationComponentData } from '@engine/2-systems/gameplay/systems/animation/AnimationComponent';
+import { listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
+import {
+  registerClipsForKey,
+  getClipRegistryStats,
+} from '@engine/2-systems/gameplay/systems/animation/AnimationClipRegistry';
+import type { AnimationComponentData } from '@engine/2-systems/gameplay/systems/animation/AnimationComponent';
 import { ANIMATION_SUITE_CONTRACT_VERSION } from '@shared/contracts';
 import type {
   AnimationSuiteExportPayload,
@@ -41,6 +46,8 @@ import type {
   AnimationSuiteEnemyEntry,
   AnimationSuiteModelEntry,
   AnimationSuiteEnemyAssignment,
+  AnimationSuiteClipDefinition,
+  AnimationSuiteClipRegistrationResult,
 } from '@shared/contracts';
 
 /** Public event bus channels the suite can subscribe to / emit on. */
@@ -49,6 +56,10 @@ export const EVENT_EXPORT_REQUEST = 'animationSuite:exportRequest';
 export const EVENT_EXPORTED = 'animationSuite:exported';
 export const EVENT_IMPORT = 'animationSuite:import';
 export const EVENT_IMPORTED = 'animationSuite:imported';
+export const EVENT_REGISTER_CLIPS = 'animationSuite:registerClips';
+export const EVENT_REGISTERED_CLIPS = 'animationSuite:registeredClips';
+export const EVENT_SET_CLIP = 'animationSuite:setClip';
+export const EVENT_CLIP_SET = 'animationSuite:clipSet';
 
 /** Default rest transform for prefabs that author none. */
 const DEFAULT_REST: Required<AnimationSuiteEnemyEntry['rest']> = {
@@ -78,6 +89,8 @@ export interface AnimationSuiteHost {
   findEntitiesByPrefab?(prefabName: string): readonly string[];
   /** Optional: add/replace the `animation` component on a living entity. */
   applyAnimationToEntity?(entityId: string, data: Partial<AnimationComponentData>): boolean;
+  /** Optional: set only the clip on a living entity's animation component — the suite's mode selector (Idle / Walk / Attack / Cast) drives this. */
+  setEntityAnimationClip?(entityId: string, clipName: string): boolean;
 }
 
 function restTransformOf(def: PrefabDefinition | undefined): AnimationSuiteEnemyEntry['rest'] {
@@ -258,6 +271,71 @@ export function importAnimationSuitePayload(
 
   result.accepted = true;
   return result;
+}
+
+/**
+ * Suite → engine. Registers authored clips the suite created against a model
+ * key so `getAuthoredAnimationClips` (and therefore the AnimationSystem) can
+ * resolve them by name. The clip data travels with the call; the registry
+ * builds real `THREE.AnimationClip` objects from the serializable definitions.
+ *
+ * This is the write half of the import path: `importAnimationSuitePayload`
+ * stores clip NAMES on prefabs; `registerModelClips` supplies the clip BODIES
+ * those names refer to.
+ */
+export function registerModelClips(
+  key: string,
+  clipDefs: readonly AnimationSuiteClipDefinition[],
+  host?: AnimationSuiteHost,
+): AnimationSuiteClipRegistrationResult {
+  const result = registerClipsForKey(key, clipDefs);
+
+  // If a host is supplied, refresh every living entity of that model's prefab
+  // so the newly registered clips become playable immediately. The registry
+  // itself is the source of truth; the host pass is an optimization, not a
+  // second owner of the mapping.
+  if (host) {
+    for (const [name, def] of prefabDefinitionsByModelKey(host)) {
+      if (def.assetKey === key || def.modelKey === key) {
+        const ids = host.findEntitiesByPrefab?.(name) ?? [];
+        for (const entityId of ids) {
+          host.setEntityAnimationClip?.(entityId, def.animation?.idle ?? '');
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+/** Every prefab whose model key resolves to the given key, plus its definition. */
+function prefabDefinitionsByModelKey(host: AnimationSuiteHost): Array<[string, PrefabDefinition]> {
+  const out: Array<[string, PrefabDefinition]> = [];
+  for (const entry of host.getSpawnCatalog()) {
+    const def = host.getPrefabDefinition(entry.id);
+    if (def) out.push([entry.id, def]);
+  }
+  return out;
+}
+
+/**
+ * Suite → engine. Sets only the clip on a living entity's animation component.
+ * This is how the suite's Mode Selector (Idle / Walk / Attack / Cast) drives
+ * an entity: pick a mode, look up its clip name from the imported assignment,
+ * and call this for each entity of that prefab.
+ *
+ * Falls back to `applyAnimationToEntity` when the host does not expose the
+ * clip-only setter, preserving the clip while keeping speed/loop intact.
+ */
+export function setEntityAnimationClip(
+  entityId: string,
+  clipName: string,
+  host: AnimationSuiteHost,
+): boolean {
+  if (typeof host.setEntityAnimationClip === 'function') {
+    return host.setEntityAnimationClip(entityId, clipName);
+  }
+  return host.applyAnimationToEntity?.(entityId, { clip: clipName }) ?? false;
 }
 
 /** Convenience: JSON string of an export payload, ready to send to the suite. */

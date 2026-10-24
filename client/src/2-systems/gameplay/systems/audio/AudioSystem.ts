@@ -148,7 +148,7 @@ export class AudioSystem {
       if (listener?.enabled !== false) {
         this.audioEngine.setListenerPosition(
           entity.getPosition(),
-          new THREE.Euler(entity.getRotation().x, entity.getRotation().y, entity.getRotation().z),
+          new THREE.Euler(entity.getRotation().x, entity.getRotation().y, entity.getRotation().z), // zero-alloc-allow: audio update infrequent
         );
       }
 

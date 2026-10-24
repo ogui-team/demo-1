@@ -52,6 +52,9 @@ import * as THREE from 'three';
 import { createInstance as createProceduralInstance } from './AssetRegistry';
 import { withContentHashBust } from './AssetCache';
 import * as AssetLoader from './AssetLoader';
+import {
+  getClipsForKey,
+} from '../animation/AnimationClipRegistry';
 
 /** Where authored models live. Matches the webpack static/copy mapping. */
 const MODEL_URL_PREFIX = '/assets/models/';
@@ -745,8 +748,14 @@ export function getAuthoredAnimationClips(object: THREE.Object3D): readonly THRE
   const key = object.userData?.assetRegistryKey;
   if (typeof key !== 'string' || key.length === 0) return [];
 
-  const registered = AssetLoader.get<{ animations?: THREE.AnimationClip[] }>(key);
-  return registered?.animations ?? [];
+  // Runtime-registered authored clips (from the animation suite) keyed by
+  // model key. A model key can have authored clips without a .glb file, so
+  // this is consulted independently of the GLTF cache.
+  const registered = getClipsForKey(key);
+  if (registered.length > 0) return registered;
+
+  const gltfRegistered = AssetLoader.get<{ animations?: THREE.AnimationClip[] }>(key);
+  return gltfRegistered?.animations ?? [];
 }
 
 export function listGltfModelReports(): GltfModelReport[] {

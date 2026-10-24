@@ -1072,7 +1072,7 @@ export class PlayController {
     if (!this.isPlayActive && !this.isReconciliationOverrideActive()) return false;
     
     // ─ SKILL CAST: Left-click with an active skill tome fires the skill ─
-    if (e.button === 0 && this.mouseLocked && this._skillCastTrigger) {
+    if (e.button === 0 && this._skillCastTrigger) {
       if (this._skillCastTrigger.tryCastFromPointer()) {
         return true; // Consumed by skill cast
       }
@@ -1134,6 +1134,8 @@ export class PlayController {
     if (e.button === 0) {
       this.dragLookActive = false;
       this.lastPointerPosition = null;
+      // ─ SKILL CAST: Release left-click during a channel cancels it ─
+      this._skillCastTrigger?.cancelChannel?.();
     }
     // ─ ADS: Release right-click to leave aim-down-sights ─
     if (e.button === 2) {

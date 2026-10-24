@@ -33,6 +33,7 @@ const ITEM_IDS = [
   'weapon_shotgun',
   'weapon_rifle',
   'weapon_knife',
+  'weapon_club',
   'weapon_shortsword',
   'weapon_longsword',
   'weapon_smg',
@@ -431,7 +432,7 @@ function drawWeapon(ctx: CanvasRenderingContext2D, itemId: string, palette: Icon
     ctx.moveTo(0, -21);
     ctx.lineTo(0, -7);
     ctx.stroke();
-  } else if (/axe|hammer|mace|scythe|glaive|halberd|cudgel/i.test(itemId)) {
+  } else if (/axe|hammer|mace|scythe|glaive|halberd|cudgel|club/i.test(itemId)) {
     // Hafted: shaft plus a head whose shape reads as the weapon class.
     ctx.fillStyle = palette.foreground;
     ctx.fillRect(-2, -4, 4, 26);

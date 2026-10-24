@@ -49,6 +49,7 @@ export interface SkillCastInputTriggerDeps {
 
 export class SkillCastInputTrigger {
   private readonly deps: SkillCastInputTriggerDeps;
+  private channelTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: SkillCastInputTriggerDeps) {
     this.deps = deps;
@@ -108,9 +109,10 @@ export class SkillCastInputTrigger {
     this.deps.setMovementInputLock(true);
     this.deps.onCastChannelStart(skill.castTimeMs);
 
-    const channelTimer = setTimeout(() => {
+    this.channelTimer = setTimeout(() => {
       this.deps.setMovementInputLock(false);
       this.deps.onCastChannelEnd();
+      this.channelTimer = null;
 
       const result = castSkill(
         {
@@ -132,9 +134,16 @@ export class SkillCastInputTrigger {
       }
     }, skill.castTimeMs);
 
-    // Timer-Referenz vorhalten, damit der Kanal abgebrochen werden kann (z. B.
-    // wenn der Spieler die Tome wechselt). Hier vereinfacht: läuft aus.
-    void channelTimer;
     return true; // Kanal gestartet
+  }
+
+  /** Bricht einen laufenden Kanal ab: Cast-Bar aus, Bewegung entsperren, kein Cast. */
+  cancelChannel(): void {
+    if (this.channelTimer) {
+      clearTimeout(this.channelTimer);
+      this.channelTimer = null;
+    }
+    this.deps.setMovementInputLock(false);
+    this.deps.onCastChannelEnd();
   }
 }

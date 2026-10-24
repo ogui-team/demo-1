@@ -259,7 +259,7 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
     startItems: [
       { itemId: 'shortsword', equipSlot: 'Primary', label: 'Frontier Shortsword', autoEquip: true, grantsTag: null },
       { itemId: 'pistol', equipSlot: 'Secondary', label: 'Repeater Pistol', autoEquip: false, grantsTag: null },
-      { itemId: 'tome_fireball', equipSlot: 'Spellbook', label: 'Tome of Fireball', autoEquip: false, grantsTag: null },
+      { itemId: 'tome_fireball', equipSlot: 'Spellbook', label: 'Tome of Fireball', autoEquip: true, grantsTag: null },
     ],
     signatureAbilityId: 'ability_shield_dash',
     signatureAbilityLabel: 'Shield Dash',

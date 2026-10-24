@@ -3176,7 +3176,14 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       if (body) body.position = { ...proj.position };
 
       if (proj.visualEntityId) {
-        this.em.getEntity(proj.visualEntityId)?.setPosition({ ...proj.position });
+        const entity = this.em.getEntity(proj.visualEntityId);
+        if (entity) {
+          entity.setPosition({ ...proj.position });
+          // Keep the Three.js mesh in step with the entity position. syncEntity
+          // updates an existing mesh in place (it does not recreate it), so this
+          // is safe to call every frame for fast-moving projectiles.
+          this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
+        }
       }
 
       // An emitter fires from where it IS, not from where its caster is. It runs
