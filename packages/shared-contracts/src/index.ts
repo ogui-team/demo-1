@@ -56,3 +56,4 @@ export * from './snapshot/index';
 // when there is no server. See `news/news-feed.ts` for why an operator editing
 // a JSON file on a box is exactly the threat model the parser exists for.
 export * from './news/news-feed';
+export * from './commands/Command';
