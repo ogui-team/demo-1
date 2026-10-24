@@ -9,3 +9,4 @@ export * from './plugin-contracts';
 export * from './services';
 export * from './auth-contracts';
 export * from './deterministic-utils';
+export * from './animation-suite-contracts';
