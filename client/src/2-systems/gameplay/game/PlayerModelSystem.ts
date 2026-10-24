@@ -233,6 +233,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localAvatarLastZ = 0;
   private localAvatarMotionInitialized = false;
   private localPresentationMovementState = { isCrouching: false, isAirborne: false };
+  /** Offset applied to the local avatar's visual position when mounted. Null when not mounted. */
+  private avatarMountOffset: { x: number; y: number; z: number } | null = null;
   /**
    * Players pruned since the last `releaseRemotePlayerBindings` call.
    *
@@ -474,6 +476,11 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       }
     });
     return nestedMesh;
+  }
+
+  /** Set a Y offset applied to the local avatar's visual position while mounted. */
+  setAvatarMountOffset(offset: { x: number; y: number; z: number } | null): void {
+    this.avatarMountOffset = offset;
   }
 
   getPlayerWorldPosition(playerId: string): Vector3 | null {
@@ -1084,10 +1091,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const dx = transform.position.x - this.localAvatarLastX;
     const dz = transform.position.z - this.localAvatarLastZ;
     const planarSpeed = this.localAvatarMotionInitialized ? Math.hypot(dx, dz) / this.lastUpdateDt : 0;
+    const ox = this.avatarMountOffset?.x ?? 0;
+    const oy = this.avatarMountOffset?.y ?? 0;
+    const oz = this.avatarMountOffset?.z ?? 0;
     this.localAvatarGroup.position.set(
-      transform.position.x,
-      this.toVisualGroundY(transform.position.y),
-      transform.position.z,
+      transform.position.x + ox,
+      this.toVisualGroundY(transform.position.y) + oy,
+      transform.position.z + oz,
     );
     this.localAvatarGroup.rotation.set(0, transform.rotation.y, 0);
     this.localAvatarGroup.visible = this.localAvatarVisible;

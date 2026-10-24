@@ -81,6 +81,8 @@ interface PlayerModelSystemAdapter {
   getLocalPlayerEntity(): Entity | null;
   getLocalPlayerPosition(): Vector3 | null;
   getLocalPlayerRotation(): number;
+  /** Offset the local avatar's visual position while mounted (feet above the mount). Null when not mounted. */
+  setAvatarMountOffset(offset: { x: number; y: number; z: number } | null): void;
 }
 
 /** Adapter for combat lock system. */
@@ -120,6 +122,9 @@ interface MultiplayerClientAdapter {
 interface UpdateLoopAdapter {
   onUpdate: (callback: (dt: number) => void) => () => void;
 }
+
+/** Vertical offset (in world units) of the rider's feet above the mount's origin when mounted. */
+const MOUNT_RIDER_OFFSET_Y = 1.5;
 
 /** Internal mount state. */
 interface MountState {
@@ -593,29 +598,25 @@ export class MountSystem {
     this.staminaBarUI.fill.style.background = gradient;
   }
 
-  /** Sync the mount entity transform to predicted position. */
+  /** Sync the mount entity transform to the player's position every frame. */
   private syncEntityTransform(): void {
-    if (!this.state.entityId || !this.state.predictedPosition) return;
+    if (!this.state.entityId) return;
 
     const entityManager = this.config.entityManager;
-    const physicsSystem = this.config.physicsSystem;
-    if (!entityManager || !physicsSystem) return;
+    const entityRenderer = this.config.entityRenderer;
+    const playerModelSystem = this.config.playerModelSystem;
+    if (!entityManager || !entityRenderer || !playerModelSystem) return;
 
     const entity = entityManager.getEntity(this.state.entityId);
     if (!entity) return;
 
-    // Update position if it differs significantly
-    const currentPos = physicsSystem.getPosition(this.state.entityId);
-    if (currentPos) {
-      const dx = currentPos.x - this.state.predictedPosition.x;
-      const dz = currentPos.z - this.state.predictedPosition.z;
-      if (dx * dx + dz * dz > 0.01) {
-        physicsSystem.setPosition(this.state.entityId, this.state.predictedPosition);
-      }
-    }
+    const playerPos = playerModelSystem.getLocalPlayerPosition();
+    if (!playerPos) return;
 
-    // Sync rotation
-    // (Rotation is handled by CharacterActorSystem for the player; mount follows)
+    // The mount rides beneath the player: its origin tracks the player's capsule
+    // centre so the rider offset puts the player's feet on the mount's back.
+    entity.setPosition(playerPos);
+    entityRenderer.syncEntity(entity);
   }
 
   /** Get stamina bonus from equipped gear. Sums each equipped gear's `staminaMax` modifier. */
@@ -653,11 +654,14 @@ export class MountSystem {
     if (hasInstance && !hadVisual) {
       // Mount summoned - create visual
       this.createMountVisual(snapshot);
+      // Put the rider on the mount: offset the local avatar above the mount origin.
+      this.config.playerModelSystem?.setAvatarMountOffset?.({ x: 0, y: MOUNT_RIDER_OFFSET_Y, z: 0 });
       return;
     }
     if (!hasInstance) {
       // Server says no mount: the visual goes, and it is the only thing that goes.
       this.removeMountVisual();
+      this.config.playerModelSystem?.setAvatarMountOffset?.(null);
       return;
     }
     this.updateMountVisual(snapshot);
@@ -681,6 +685,7 @@ export class MountSystem {
     this.state.snapshot = null;
     this.state.isGalloping = false;
     this.removeMountVisual();
+    this.config.playerModelSystem?.setAvatarMountOffset?.(null);
   }
 
   /** Create mount visual from prefab. */

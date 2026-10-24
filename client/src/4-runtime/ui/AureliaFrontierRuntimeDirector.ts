@@ -3851,6 +3851,9 @@ export class AureliaFrontierRuntimeDirector {
       getLocalPlayerEntity: () => rt.playerModelSystem?.getLocalPlayerEntity?.() ?? null,
       getLocalPlayerPosition: () => rt.playerModelSystem?.getLocalPlayerPosition?.() ?? null,
       getLocalPlayerRotation: () => rt.playerModelSystem?.getLocalPlayerRotation?.() ?? 0,
+      setAvatarMountOffset: (offset: { x: number; y: number; z: number } | null) => {
+        rt.playerModelSystem?.setAvatarMountOffset?.(offset);
+      },
     };
 
     // Re-bind the mount system with real ports
