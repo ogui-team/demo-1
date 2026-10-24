@@ -85,6 +85,23 @@ export class EntityRenderer {
   private entityManager: EntityManager;
   private scene: THREE.Object3D;
   private meshMap: Map<string | number, THREE.Object3D> = new Map(); // Support both string entity IDs and number handles
+
+  /**
+   * The render-component DATA OBJECT each mesh was built from, by entity id.
+   *
+   * `syncEntity` updates an existing mesh in place instead of recreating it, so
+   * it needs a way to tell "the same snapshot again" from "a different body".
+   * It cannot enumerate the fields that select a body: the set spans
+   * `meshType`, `geometry.assetKey`, `compositeParts`, `enemyVariant` and more,
+   * and an exhaustive list that misses one is a silent stale-avatar bug. The
+   * data object's own identity answers the real question, because an edit
+   * replaces the object rather than mutating it.
+   *
+   * Deliberately a private Map and NOT `mesh.userData`: userData is serialised
+   * with the scene, and holding an arbitrary component data object in it would
+   * put a reference cycle in the save path.
+   */
+  private readonly meshRenderDataSources = new Map<string | number, unknown>();
   private unsubscribers: Array<() => void> = [];
   private enableLogging: boolean = false;
   private stateManager: StateManager | null = null;
@@ -125,7 +142,7 @@ export class EntityRenderer {
   constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
     this.entityManager = entityManager;
     // `??` only falls through on null/undefined, so a value that is merely
-    // WRONG — a boolean in the third slot, a string, a stale import — becomes
+    // WRONG ï¿½ a boolean in the third slot, a string, a stale import ï¿½ becomes
     // the scene and every `this.scene.add` dies with "not a function" three
     // layers away from the mistake. This is the `if (x)`-is-not-a-distinction
     // shape: nullish coalescing answers "was a value supplied", not "was a
@@ -183,11 +200,11 @@ export class EntityRenderer {
    * -------------------
    * `createCheckerTexture` and `createPrototypeGridTexture` used to build a
    * brand new `THREE.CanvasTexture` for EVERY entity that asked for one. Two
-   * hundred cycled entities meant two hundred 128×128 canvas textures, each
+   * hundred cycled entities meant two hundred 128ï¿½128 canvas textures, each
    * with its own GPU upload: the same twelve hundred pixels, copied two
    * hundred times, and re-uploaded every time a mob was recycled. The
    * textures were individually disposable, so nothing "leaked" in the sense
-   * of an unreachable object — the cost was in the COUNT, and it scaled with
+   * of an unreachable object ï¿½ the cost was in the COUNT, and it scaled with
    * the population rather than with the number of distinct appearances.
    *
    * The fix is the one `EnemyHealthBars` already uses for its level chips:
@@ -197,7 +214,7 @@ export class EntityRenderer {
    * DISPOSAL OWNERSHIP RUNS ONE LEVEL DEEPER THAN THE OBJECT GRAPH
    * --------------------------------------------------------------
    * Whoever creates a GPU resource owns its `dispose()`. The cache creates
-   * these textures, so the CACHE disposes them — and the per-entity
+   * these textures, so the CACHE disposes them ï¿½ and the per-entity
    * teardown must NOT, because the other forty-nine entities drawing the
    * same checkerboard would be left sampling a deleted texture. This is the
    * same rule the shared body geometries follow, and it is enforced the same
@@ -222,7 +239,7 @@ export class EntityRenderer {
   }
 
   /**
-   * Drop every shared generated texture. Called from `destroy()` only —
+   * Drop every shared generated texture. Called from `destroy()` only ï¿½
    * per-entity disposal must never reach these, and a texture is only
    * unreachable once the whole renderer is going away with it.
    */
@@ -287,7 +304,7 @@ export class EntityRenderer {
     // The key carries EVERYTHING that changes the pixels or how they are
     // tiled. Two entities that ask for the same key are asking for the same
     // texture; two that differ in any of these fields are not, and sharing
-    // them would be the "a later pass undid the builder" shape in reverse —
+    // them would be the "a later pass undid the builder" shape in reverse ï¿½
     // one entity's tiling silently stamped onto another's.
     const key = `checker|${size}|${colorA}|${colorB}|${repeatX}x${repeatY}`;
     return EntityRenderer.sharedGeneratedTexture(key, () => {
@@ -755,7 +772,7 @@ let geometry!: THREE.BufferGeometry;
         } else if (data.textureMode === 'prototypeGrid') {
           // The repeat is part of the cache KEY and is applied when the
           // texture is built. Writing it here would mutate a SHARED texture
-          // after the fact — which is the "a later pass undid the builder"
+          // after the fact ï¿½ which is the "a later pass undid the builder"
           // shape in reverse.
           const gridTexture = this.createPrototypeGridTexture({ colorA: '#aeb4ba', colorB: '#d5d7d9' });
           material = new THREE.MeshStandardMaterial({
@@ -2008,7 +2025,7 @@ let geometry!: THREE.BufferGeometry;
     // -- rootscourge ----------------------------------------------------------
     // Wide and low, and it STOPS swaying. Everything else in the table bobs with
     // the walk; a body that does not reads as rooted, which is the whole species.
-    // No rotation here at all — the geometry is already wide in the stats, and
+    // No rotation here at all ï¿½ the geometry is already wide in the stats, and
     // the tell is the absence of motion rather than a change of shape.
     if (variant === 'rootscourge') {
       if (leanGroup) leanGroup.rotation.x = 0.1;
@@ -2288,6 +2305,7 @@ let geometry!: THREE.BufferGeometry;
    */
   private removeMeshForEntity(entity: Entity): void {
     proxy2DManager.unregisterProxy(entity.id);
+    this.meshRenderDataSources.delete(entity.id);
     const mesh = this.meshMap.get(entity.id);
     if (mesh) {
       this.cullingSystem?.unregisterForCulling(entity.id);
@@ -2450,16 +2468,41 @@ let geometry!: THREE.BufferGeometry;
 
   /**
    * Manually sync entity mesh (call this after adding components)
+   *
+   * If a mesh already exists for this entity AND was built from the same
+   * render-component data object, it is updated in place via
+   * `updateMeshForEntity` rather than removed and recreated. That keeps
+   * fast-moving entities (projectiles, wards, orbs) from leaving a trail of
+   * disposed geometries behind them every time their position changes.
+   *
+   * If the render data object CHANGED, the mesh is rebuilt: the body is
+   * selected by that data, so reusing the old geometry would silently keep the
+   * previous avatar. See `meshRenderDataSources`.
    */
   syncEntity(entity: Entity): void {
-    // If entity already has a mesh, remove it
-    if (this.meshMap.has(entity.id)) {
+    const mesh = this.meshMap.get(entity.id);
+    const renderData = entity.getComponent('render')?.data;
+    if (mesh) {
+      // SAME data object => the same body, moved: update transform/scale/
+      // material in place and keep the geometry. A DIFFERENT data object means
+      // the entity was re-authored (weapon swap, prefab change, variant
+      // change), and the only correct answer then is a rebuild -- the previous
+      // unconditional remove-and-recreate did that by accident, and doing it
+      // unconditionally every frame is what left a trail of disposed
+      // geometries behind fast-moving entities.
+      if (this.meshRenderDataSources.get(entity.id) === renderData) {
+        this.updateMeshForEntity(entity);
+        return;
+      }
       this.removeMeshForEntity(entity);
     }
 
     // Create new mesh if entity has render component
     if (entity.hasComponent('render')) {
       this.createMeshForEntity(entity);
+      if (this.meshMap.has(entity.id)) {
+        this.meshRenderDataSources.set(entity.id, renderData);
+      }
 
       if (this.enableLogging) {
         console.log(`[EntityRenderer] Synced entity: ${entity.id}`);
@@ -2732,7 +2775,7 @@ function disposeRenderedObjectResources(root: THREE.Object3D): void {
         // Same rule, one level deeper: a SHARED GENERATED TEXTURE is owned by
         // `EntityRenderer.sharedTextureCache`. Every entity drawing the same
         // checkerboard samples the same texture object, so disposing it here
-        // would delete the texture out from under all of them — the visible
+        // would delete the texture out from under all of them ï¿½ the visible
         // symptom is a black or magenta square on every other mob, long after
         // the entity that "caused" it is gone.
         if (value instanceof THREE.Texture && value.userData?.sharedGeneratedTexture) {
