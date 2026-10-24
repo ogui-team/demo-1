@@ -20,8 +20,10 @@ import type {
 import { PickupComponent, createPickupComponent } from '../components/PickupComponent';
 import type { InteractableComponent } from '../components/InteractableComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
+import { createAnimationComponent } from '../animation/AnimationComponent';
 import { hasAsset, invalidateAsset, listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import { resolvePrefabVisualSource } from '@engine/2-systems/gameplay/systems/assets/PrefabVisualSource';
+import type { AnimationSuiteEnemyAssignment } from '@shared/contracts';
 import {
   getSurfaceSwatch,
   resolveSurfaceFamily,
@@ -412,6 +414,14 @@ export interface PrefabDefinition {
   input2d?: Partial<Input2DComponentData>;
   compositeMesh?: CompositeMeshPart[];
   contentHash?: string;
+  /** Authored rest transform (base pose the animation suite returns to on pause). */
+  restTransform?: {
+    position: { x: number; y: number; z: number };
+    rotation: { x: number; y: number; z: number };
+    scale: { x: number; y: number; z: number };
+  };
+  /** Animation assignment authored in the suite and imported back into the engine. */
+  animation?: AnimationSuiteEnemyAssignment;
 }
 
 /** Canonical normalized catalog entry shared by editor and gameplay spawn UI. */
@@ -777,6 +787,17 @@ export class PrefabSystem {
         contentHash: prefab.contentHash,
       },
     });
+
+    if (prefab.animation) {
+      entity.addComponent(
+        createAnimationComponent({
+          clip: prefab.animation.idle ?? '',
+          speed: prefab.animation.speed ?? 1,
+          loop: prefab.animation.loop ?? true,
+        }),
+      );
+    }
+
     if (this.isPlaceholderPrefab(prefabName, prefab)) {
       entity.addComponent({
         name: 'placeholder',

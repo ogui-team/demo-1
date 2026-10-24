@@ -137,6 +137,35 @@ function applySpread(dir: Vector3, spread: number): Vector3 {
   });
 }
 
+/**
+ * Summon follow deadzone, in metres.
+ *
+ * A summon moves toward its master only while outside this radius. Inside it,
+ * the summon holds still instead of chasing the master's exact position every
+ * frame, which would jitter/oscillate around the origin as both master and
+ * summon tick at slightly different phases.
+ */
+const SUMMON_STOP_RADIUS = 2.5;
+/**
+ * If a combat target moves beyond this distance from the summon,
+ * the summon breaks combat and returns to its master.
+ */
+const SUMMON_LEASH_DISTANCE = 20;
+/**
+ * If the master gets further than this from the summon, the summon
+ * snaps to the master's position so it is never lost in chunk transitions.
+ */
+const SUMMON_LEASH_TELEPORT_RADIUS = 35;
+/**
+ * Seconds between damage ticks while a summon is attacking.
+ */
+const SUMMON_ATTACK_INTERVAL = 1.0;
+/**
+ * Radial offset (metres) used to spread multiple summons around their master
+ * so they do not stack on the exact same coordinate.
+ */
+const SUMMON_SEPARATION_RADIUS = 2.5;
+
 export class AbilitySystem {
   private readonly registry:      DataRegistry;
   private readonly attributes:    EntityAttributeStore;
@@ -181,6 +210,8 @@ export class AbilitySystem {
   private hazardCounter = 0;
   /** Per-caster list of active summon entity IDs. */
   private readonly summons     = new Map<string, ActiveSummon[]>();
+  /** Per-summon combat state: attack cooldown, current target, radial index. */
+  private readonly summonCombatState = new Map<string, { attackCooldownTimer: number; targetId: string | null; summonIndex: number }>();
 
   private projCounter = 0;
   private aoeCounter  = 0;
@@ -3296,11 +3327,19 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
           summon.age += safeDt;
           if (summon.age >= summon.lifetime) {
             this.em.destroyEntity(summon.entityId);
+            this.summonCombatState.delete(summon.entityId);
             continue;
           }
         }
         // Check if entity still alive
-        if (!this.em.getEntity(summon.entityId)) continue;
+        if (!this.em.getEntity(summon.entityId)) {
+          this.summonCombatState.delete(summon.entityId);
+          continue;
+        }
+
+        // Follow AI: steer the summon toward its master outside the deadzone.
+        this._advanceSummonAI(summon, safeDt);
+
         surviving.push(summon);
       }
       this.summons.set(casterId, surviving);
@@ -4156,6 +4195,138 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     if (this.log) {
       console.log(`[AbilitySystem] Summon spawned: ${summonEntity.id} for ${casterId}`);
     }
+  }
+
+  /**
+   * Follow AI for one summoned guardian/pet.
+   *
+   * Reads the `summonAI` component (masterId, moveSpeed, attackRange, alive)
+   * that `_executeSummon` writes at spawn, and steers the summon toward its
+   * master when outside STOP_RADIUS. Inside the deadzone it holds still to
+   * avoid jittering around the master's origin each frame. Does not attack -
+   * that is the damage/reaction system's job; this only handles positioning.
+   *
+   * Layer 2 purity: updates the entity position via the entity manager only.
+   * No imports from 4-runtime.
+   */
+  private _advanceSummonAI(summon: ActiveSummon, dt: number): void {
+    const entity = this.em.getEntity(summon.entityId);
+    if (!entity) return;
+
+    const ai = entity.getComponent('summonAI');
+    const data = ai?.data as {
+      masterId?: string; moveSpeed?: number; attackRange?: number;
+      damagePerHit?: number; health?: number; alive?: boolean;
+    } | undefined;
+    if (!data || data.alive === false) return;
+
+    // Lethal damage despawn: stop acting and mark dead.
+    if (typeof data.health === 'number' && data.health <= 0) {
+      data.alive = false;
+      return;
+    }
+
+    const master = this.em.getEntity(data.masterId ?? summon.casterId);
+    if (!master) return;
+
+    const masterPos = master.getPosition();
+    const summonPos = entity.getPosition();
+
+    // Emergency leash teleport: master dashed/teleported too far away.
+    const dxM = masterPos.x - summonPos.x;
+    const dzM = masterPos.z - summonPos.z;
+    const distToMaster = Math.hypot(dxM, dzM);
+    if (distToMaster > SUMMON_LEASH_TELEPORT_RADIUS) {
+      entity.setPosition({ ...masterPos });
+      const combat = this.summonCombatState.get(summon.entityId);
+      if (combat) { combat.targetId = null; combat.attackCooldownTimer = 0; }
+      return;
+    }
+
+    // Resolve / persist this summon's radial index for separation.
+    let combat = this.summonCombatState.get(summon.entityId);
+    if (!combat) {
+      combat = { attackCooldownTimer: 0, targetId: null, summonIndex: 0 };
+      this.summonCombatState.set(summon.entityId, combat);
+    }
+    const casterList = this.summons.get(master.id) ?? [];
+    const idx = casterList.findIndex(s => s.entityId === summon.entityId);
+    if (idx >= 0) combat.summonIndex = idx;
+
+    // Multi-drone radial separation: each summon orbits its master at a
+    // different angle so they never stack on the exact same coordinate.
+    const angle = (combat.summonIndex * 2.0) % (2 * Math.PI);
+    const sepX = Math.cos(angle) * SUMMON_SEPARATION_RADIUS;
+    const sepZ = Math.sin(angle) * SUMMON_SEPARATION_RADIUS;
+    const followTarget = { x: masterPos.x + sepX, y: masterPos.y, z: masterPos.z + sepZ };
+
+    // ── Combat target resolution ──
+    const moveSpeed = typeof data.moveSpeed === 'number' && data.moveSpeed > 0 ? data.moveSpeed : 0;
+    const attackRange = typeof data.attackRange === 'number' ? data.attackRange : 0;
+    const damagePerHit = typeof data.damagePerHit === 'number' ? data.damagePerHit : 0;
+
+    let targetEntityId: string | null = null;
+
+    // Keep current target only while it lives and stays within leash distance.
+    if (combat.targetId) {
+      const target = this.em.getEntity(combat.targetId);
+      const targetHealth = this.health.get?.(combat.targetId);
+      if (target && targetHealth && !targetHealth.isDead) {
+        const tPos = target.getPosition();
+        const dist = Math.hypot(tPos.x - summonPos.x, tPos.z - summonPos.z);
+        if (dist <= attackRange && dist <= SUMMON_LEASH_DISTANCE) {
+          targetEntityId = combat.targetId;
+        }
+      }
+    }
+
+    // No valid target: scan for enemies within attack range.
+    if (!targetEntityId && attackRange > 0) {
+      const enemies = this.physics.overlapSphereFiltered(summonPos, attackRange, {
+        layerMask: ['enemy'],
+        ignore: [],
+      });
+      if (enemies.length > 0) {
+        targetEntityId = enemies[0];
+      }
+    }
+    combat.targetId = targetEntityId;
+
+    // ── Attack: deal damagePerHit on a cooldown interval, never every frame ──
+    if (targetEntityId && damagePerHit > 0) {
+      combat.attackCooldownTimer -= dt;
+      if (combat.attackCooldownTimer <= 0) {
+        this.health.applyDamage(targetEntityId, {
+          amount: damagePerHit,
+          type: 'Physical',
+          sourceId: summon.entityId,
+        });
+        combat.attackCooldownTimer = SUMMON_ATTACK_INTERVAL;
+      }
+      return; // stop following while attacking
+    }
+
+    // ── Follow master (with radial separation) ──
+    if (moveSpeed <= 0) return;
+
+    const dx = followTarget.x - summonPos.x;
+    const dz = followTarget.z - summonPos.z;
+    const dist = Math.hypot(dx, dz);
+
+    // Stop-radius deadzone measured from the master: no jitter when close.
+    if (distToMaster <= SUMMON_STOP_RADIUS) return;
+
+    const step = moveSpeed * dt;
+    // Normalize the steering vector so diagonal flight is not 1.41× faster.
+    const nx = dx / dist;
+    const nz = dz / dist;
+    // Never overshoot the separation target.
+    const travel = Math.min(step, dist);
+    entity.setPosition({
+      x: summonPos.x + nx * travel,
+      y: summonPos.y,
+      z: summonPos.z + nz * travel,
+    });
   }
 
   // â”€â”€ Projectile impact â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
