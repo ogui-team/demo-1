@@ -83,8 +83,11 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   //                               the static world alone)
   //   maxTriangles      700,000 = 566,362 measured + 133,638 (+23.6 %),
   //                              which covers the mob pack as well
-  //   maxShadowCasters     900 =   667 measured +   233 (the mob pack and
-  //                              headroom)
+  //   maxShadowCasters   1,100 =   667 measured +   433 for the dev build's own
+  //                              additions (raised from 900 by da343de0, whose
+  //                              measurement excluded them -- this comment said
+  //                              900 while the code said 1,100 until it was
+  //                              reconciled)
   //   maxMaterials         140 =   110 measured +    30
   //
   // The measurement is reproduced by
@@ -94,10 +97,18 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // the mob pack (or a full mob pack would trip it on every frame), and it
   // must not exceed that by more than a quarter (or the budget is a
   // decoration with a hundred times the headroom it needs).
+  //
+  // maxMaterials was raised to 10,000 by 6cc75388 -- a mixed commit whose
+  // message does not mention budgets -- without touching this arithmetic.
+  // 10,000 is 90x the measurement, so the budget could not fail and was a
+  // decoration rather than a guard, which is exactly what
+  // `RenderBudgetMeasurement` exists to catch. Re-armed to its documented value
+  // on 2026-10-25; the live measurement was still 110, so the arithmetic above
+  // is current.
   maxDrawCalls: 3150,
   maxTriangles: 700_000,
   maxShadowCasters: 1100,
-  maxMaterials: 10000,
+  maxMaterials: 140,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //
