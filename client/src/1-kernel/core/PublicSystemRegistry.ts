@@ -171,15 +171,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     // Remove from internal registry
-    if (typeof (this.internal as any).unregisterSystem === 'function') {
-      (this.internal as any).unregisterSystem(id);
-    } else if (typeof (this.internal as any).removeSystem === 'function') {
-      (this.internal as any).removeSystem(id);
-    } else if (typeof (this.internal as any).unregister === 'function') {
-      (this.internal as any).unregister(id);
-    } else {
-      console.warn(`Internal registry does not support unregistering system "${id}"`);
-    }
+    this.internal.unregister(id);
 
     this.pluginSystems.delete(id);
 
@@ -224,7 +216,12 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     // Return shallow copy to prevent external modification
-    return { ...this.internal.getAllSystems() };
+    const map = this.internal.getAllSystems();
+    const record: Record<string, any> = {};
+    for (const [key, value] of map) {
+      record[key] = value;
+    }
+    return record;
   }
 
   /**
@@ -256,19 +253,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       return [];
     }
 
-    const phaseIds = (() => {
-      if (typeof (this.internal as any).listSystems === 'function') {
-        return (this.internal as any).listSystems();
-      }
-      if (typeof (this.internal as any).getSystemIds === 'function') {
-        return (this.internal as any).getSystemIds();
-      }
-      const allSystems = this.internal.getAllSystems();
-      if (allSystems instanceof Map) {
-        return Array.from(allSystems.keys());
-      }
-      return Object.keys(allSystems);
-    })();
+    const phaseIds = this.internal.list();
 
     // Merge kernel fallback ids (read-only view over both registries).
     if (this.kernelFallback) {
