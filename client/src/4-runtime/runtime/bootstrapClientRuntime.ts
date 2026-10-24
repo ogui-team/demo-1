@@ -174,6 +174,7 @@ import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
 import { PluginRegistry } from './PluginRegistry';
 import { GameEngineSDKImpl, createPluginLogger, exposeGameEngineSDK } from './GameEngineSdk';
 import { SettingsPlugin } from './SettingsPlugin';
+import { AnimationSuitePlugin } from './AnimationSuitePlugin';
 import { AudioPlugin } from './AudioPlugin';
 import { DODInspectorPlugin } from './DODInspectorPlugin';
 import { AuthPlugin } from './AuthPlugin';
@@ -4320,6 +4321,7 @@ const report = {
     pluginRegistry.register(runtimeMixerPlugin);
     pluginRegistry.register(new AudioPlugin());
     pluginRegistry.register(new SettingsPlugin());
+    pluginRegistry.register(new AnimationSuitePlugin());
 
     // Create plugin initialization context
     // Note: Engine.time.now() and Engine.random.next() are already shimmed to be deterministic
