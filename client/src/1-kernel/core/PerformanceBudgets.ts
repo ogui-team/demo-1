@@ -113,6 +113,11 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   maxInternalResolutionScale: 1.0,
 } as const;
 
+export const SIM_PERFORMANCE_BUDGETS = {
+  simTickWarnMs: 0.1,
+  simTicksPerSecondTarget: 10000,
+} as const;
+
 export const BUILD_PERFORMANCE_BUDGETS = {
   clientBundleWarnBytes: 1_200_000,
   clientBundleCriticalBytes: 1_500_000,
