@@ -192,24 +192,44 @@ function deriveCatalogCategory(prefab: PrefabDefinition): PrefabCatalogCategory 
   return 'Props';
 }
 
+/**
+ * The glyph drawn in the corner of a spawn-library card.
+ *
+ * THESE WERE MOJIBAKE, AND THE MAPPING IS KNOWN
+ * ---------------------------------------------
+ * Every shape below arrived in the library as its own UTF-8 bytes decoded as
+ * CP1252 and re-encoded - a fern was literally `ðŸŒ¿` on screen, drawn by
+ * `renderThumbnail` with `ctx.fillText`. This file has been round-tripped
+ * through two encodings, and the damage is reversible: those characters are the
+ * original code points, recovered by decoding the bytes back as UTF-8.
+ *
+ * So the answer is not to hide the symptom behind letters, it is to put the
+ * right code point back. What makes this worth a docblock is that the SAME
+ * damage can be reintroduced by any tool that writes this file as CP1252, which
+ * is why the guard for it is a test that reads the bytes rather than the visible
+ * characters.
+ *
+ * Category names come from `deriveCatalogCategory`, so adding a category there
+ * means adding its glyph here.
+ */
 function deriveCatalogGlyph(prefab: PrefabDefinition): string {
   const explicit = prefab.metadata?.editorMetadata?.iconKey?.trim();
   if (explicit) return explicit;
   const category = deriveCatalogCategory(prefab).toLowerCase();
-  if (category.includes('pickup')) return 'â—‡';
-  if (category.includes('foliage')) return 'ðŸŒ¿';
-  if (category.includes('fx')) return 'âœ¦';
-  if (category.includes('enemy')) return 'â˜ ';
-  if (category.includes('spawn')) return 'â—‰';
+  if (category.includes('pickup')) return '◇';
+  if (category.includes('foliage')) return '🌿';
+  if (category.includes('fx')) return '✦';
+  if (category.includes('enemy')) return '☠';
+  if (category.includes('spawn')) return '◉';
   // Ordered BEFORE the generic structure/prop checks below, because the split
   // between a placeable SET PIECE and a small decoration is exactly what the
   // glyph is for. Without these two the 22 altars and 11 castle pieces all drew
-  // the same `â—¼` as a swamp fern, which is what made the library unreadable
+  // the same ◼ as a swamp fern, which is what made the library unreadable
   // before the categories were split apart.
-  if (category.includes('set') || category.includes('landmark')) return 'âŒ‚';
-  if (category.includes('structure')) return 'â–£';
-  if (category.includes('prop') || category.includes('dressing')) return 'â˜˜';
-  return 'â—¼';
+  if (category.includes('set') || category.includes('landmark')) return '⌂';
+  if (category.includes('structure')) return '▣';
+  if (category.includes('prop') || category.includes('dressing')) return '☘';
+  return '◼';
 }
 
 function normalizeTags(tags: unknown): string[] {
