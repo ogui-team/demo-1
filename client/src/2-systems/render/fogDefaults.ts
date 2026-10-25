@@ -1,56 +1,37 @@
-/**
- * The default atmosphere, written down ONCE.
- *
- * WHY THIS FILE EXISTS
- * --------------------
- * The clear-day atmosphere (`0x7aaed6`, density `0.004`) was adopted by
- * `Fog.ts`, `VisualStyle`, `EditorDayNightToggle`, `EditorMenu` and the
- * bootstrap — but the *authoritative* copy, `INITIAL_STATE_SCHEMA.fog`, was
- * left behind at the previous pair (`0x334444`, density `0.02`). The schema is
- * what `WorldEnvironmentService.applyFog()` reads, so the reader's value won
- * and the editor has been rendering the old dark atmosphere ever since.
- *
- * The two pairs are not a matter of taste. `FogExp2` attenuates by
- * `exp(-(d * density)^2)`, so with density `0.02`:
- *
- *   | distance | fraction fogged toward the fog colour |
- *   |----------|--------------------------------------|
- *   | 25 m     | 22 %                                 |
- *   | 50 m     | 63 %                                 |
- *   | 100 m    | 98 %                                 |
- *
- * A 100 m level therefore renders almost entirely in `0x334444`, which is a
- * very dark slate — reported as "the fog turns everything black until I
- * disable it". At density `0.004` the same 100 m is 15 % fogged, which is what
- * an atmosphere is for.
- *
- * THREE MORE COPIES WERE FOUND AT THE SAME TIME: `WorldEnvironmentService`,
- * `InspectorPanel` and both state hydrators each carried `0x334444` / `0.02` as
- * their own private fallback. Four copies of one number means the next
- * atmosphere change updates whichever copy its author happened to open, and the
- * other three quietly disagree — which is precisely how this one happened.
- *
- * Every one of them now reads from here.
- */
-
 import * as THREE from 'three';
+import {
+  FOG_DEFAULTS,
+  FOG_DENSITY_MAX,
+} from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 
 /**
- * The clear-day atmosphere. `color` is the same value the login vista's sky
- * meets its fog with, so the horizon has no seam — a backdrop whose sky and
- * fog disagree paints a band at the horizon that reads as an unfinished sky.
+ * The default atmosphere and the three.js-side rules for applying it.
+ *
+ * THE NUMBERS ARE NOT HERE. They live in
+ * `0-foundation/foundation/fogAtmosphereDefaults.ts`, because `SaveLoadManager`
+ * is in `1-kernel` and may not import from `2-systems` — so a constant that only
+ * existed at this layer forced the save format to keep a private copy, and that
+ * copy was `0.015 / 0x1a1a1a` (near-black). One owner, at the bottom.
+ *
+ * This module re-exports them so every reader at this layer and above keeps one
+ * import, and adds the two helpers that genuinely need three.js.
+ *
+ * WHY THE OLD PAIR WAS A BLACKOUT
+ * -------------------------------
+ * `FogExp2` attenuates by `exp(-(d * density)^2)`, so density `0.02` fogs a
+ * level to 63 % at 50 m and 98 % at 100 m. Against the old dark slate
+ * (`0x334444`) that is a black screen with a player somewhere inside it —
+ * reported, correctly, as "the fog turns everything black until I disable it".
+ * At `0.004` the same 100 m is 15 % fogged.
+ *
+ * Four copies of that pair existed (`WorldEnvironmentService`, `InspectorPanel`,
+ * both state hydrators) and each was a plausible owner. Fixing those four was
+ * not enough: the live boot path passed `0.02 / 0x334444` as an explicit
+ * override in `bootstrapMinimalRuntime`, which beat all of them — a second owner
+ * at the call site, not a second copy in a reader.
  */
-export const FOG_DEFAULTS = Object.freeze({
-  color: 0x7aaed6,
-  density: 0.004,
-});
 
-/**
- * Density is hard-clamped by every consumer that writes it. Kept here so the
- * ceiling is not re-invented per call site (`applyFog` clamped to `0.05`, the
- * inspector slider to `0.05`, and there was no reason for the two to differ).
- */
-export const FOG_DENSITY_MAX = 0.05;
+export { FOG_DEFAULTS, FOG_DENSITY_MAX };
 
 export interface ResolvedFogAtmosphere {
   enabled: boolean;

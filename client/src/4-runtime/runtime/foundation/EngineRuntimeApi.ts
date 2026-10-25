@@ -5,6 +5,7 @@ import { initCamera, updateCameraAspect, getCamera } from '@engine/2-systems/ren
 import { initRenderer, render, setRendererSize, getRenderer } from '@engine/2-systems/render/Renderer';
 import { initLights, updateGlobalSunlight, setAmbientIntensity, setDirectionalColor, setDirectionalIntensity, setSunAngles } from '@engine/2-systems/render/Lights';
 import { initFog, setFogDensity, setFogColor, getFogConfig } from '@engine/2-systems/render/Fog';
+import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import { startGameLoop, stopGameLoop, onUpdate, onRender, getGameLoopStats } from './GameLoop';
 import {
   setEngineTimeScale,
@@ -161,8 +162,10 @@ export type { EngineConfig, EngineInstance } from './EngineTypes';
 
 let currentContext: EngineInternalContext | null = null;
 const config: Required<EngineConfig> = {
-  fogDensity: 0.08,
-  fogColor: 0x1a1a1a,
+  // One owner for the atmosphere — see `fogAtmosphereDefaults`. These were
+  // `0.08 / 0x1a1a1a`, which is a black screen at 25 m.
+  fogDensity: FOG_DEFAULTS.density,
+  fogColor: FOG_DEFAULTS.color,
   ambientLightIntensity: 0.6,
   directionalLightIntensity: 1.0,
 };

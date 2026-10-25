@@ -3,6 +3,7 @@ import {
   buildAtmosphericSkyUniforms,
   computeSunMoonDirections,
   ATMOSPHERIC_WEATHER_PRESETS,
+  DEFAULT_SKY_TIME_OF_DAY,
   type AtmosphericSkyUniforms,
   type WeatherPreset,
   type WeatherPresetId,
@@ -115,7 +116,7 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
 
   // Sky state (set by callers; the authoritative time-of-day arrives here once the
   // global-time migration lands — see docs/AURELIA_DAY_NIGHT_GLOBAL_TIME.md).
-  private timeOfDay = 0.5; // 0.25 sunrise .. 0.5 noon .. 0.75 sunset
+  private timeOfDay = DEFAULT_SKY_TIME_OF_DAY; // 0.25 sunrise .. 0.5 noon .. 0.75 sunset
   private moonPhase = 0.5;
   private eclipse = 0;
   private weather: WeatherPreset;

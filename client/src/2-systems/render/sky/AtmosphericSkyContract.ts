@@ -14,6 +14,34 @@ import * as THREE from 'three';
 /** Weather state identities. Each is a named, tuned starting point. */
 export type WeatherPresetId = 'clear_day' | 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
 
+/**
+ * The time of day a session starts at when nobody asked for one: NOON.
+ *
+ * WHY THIS IS A CONSTANT AND NOT A LITERAL AT EACH CALL SITE
+ * ----------------------------------------------------------
+ * There were three answers to "what time is it":
+ *
+ *   `AtmosphericSkyCoordinator` field   `0.5`  (noon)
+ *   `readAtmosphericSkyOptions` default `0.25` (sunrise)
+ *   `startAtmosphericSky` fallback      `0`    (midnight)
+ *
+ * The sky is DEFAULT ON, and `readAtmosphericSkyOptions` only fills in a time
+ * when `?sky=1` is passed explicitly — so on the ordinary no-parameter boot the
+ * overlay enabled the sky, defaulted the *weather* to `clear_day`, and let the
+ * runtime seed the one clock that matters with `0`. Midnight.
+ *
+ * The result was reported for a fortnight as four unrelated bugs: "the editor is
+ * pitch black", "the main menu has no login vista", "the benchmark flythrough is
+ * super dark", "a black void creeps up on me". All four are one number. The tell
+ * that cracked it was the user's own workaround — `?sky=0` made the editor work,
+ * which no fog setting can explain.
+ *
+ * So the value lives here, beside the presets it has to agree with: `clear_day`
+ * is authored for noon, and pairing it with any other hour is how a "clear day"
+ * sky came to paint a near-black dome over a lit world.
+ */
+export const DEFAULT_SKY_TIME_OF_DAY = 0.5;
+
 export interface WeatherPreset {
   readonly id: WeatherPresetId;
   readonly label: string;

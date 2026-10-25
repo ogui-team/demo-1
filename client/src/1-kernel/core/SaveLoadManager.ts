@@ -15,6 +15,7 @@
 import { Entity, EntityData, Transform, Component } from './Entity';
 import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
+import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 interface SaveLoadEntityManagerAdapter {
@@ -181,8 +182,14 @@ export class SaveLoadManager {
       systemData,
       settings: {
         fog: {
-          density: state.fog?.density ?? 0.015,
-          color: state.fog?.color ?? 0x1a1a1a,
+          // The save format used to carry its own `0.015 / 0x1a1a1a` pair, because
+          // `1-kernel` may not import from `2-systems` and the atmosphere constant
+          // lived there. A saved world is the most durable copy of a default there
+          // is — restoring it re-created the black editor on every boot long after
+          // the live defaults had been fixed. The constant moved down to
+          // `0-foundation` so this file can read the real owner.
+          density: state.fog?.density ?? FOG_DEFAULTS.density,
+          color: state.fog?.color ?? FOG_DEFAULTS.color,
           enabled: state.fog?.enabled ?? true,
         },
         lighting: {

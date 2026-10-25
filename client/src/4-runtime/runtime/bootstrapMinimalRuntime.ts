@@ -25,10 +25,24 @@ export async function bootstrapMinimalRuntime(canvas: HTMLCanvasElement): Promis
     console.log('[MinimalRuntime] Initializing kernel...');
     
     await Engine.initCore(canvas, {
-      fogDensity: 0.02,
-      fogColor: 0x334444,
-      ambientLightIntensity: 0.4,
-      directionalLightIntensity: 0.8,
+      // NO ATMOSPHERE OVERRIDE HERE.
+      //
+      // This call used to pass `fogDensity: 0.02, fogColor: 0x334444` (and
+      // `0.4 / 0.8` light intensities). `Engine.initCore` spreads its options
+      // OVER `bootstrapCoreEngine`'s defaults, so those two numbers beat every
+      // reader that had already been moved onto the shared fog constant:
+      // `Fog.ts`, the state schema, `WorldEnvironmentService` and the inspector
+      // all agreed on `0.004 / 0x7aaed6` and the live boot path replaced the
+      // value after they ran. That is why the editor stayed black through a fix
+      // that changed four owners correctly.
+      //
+      // The light intensities were doing the same thing from the other side:
+      // `bootstrapCoreEngine`'s defaults were unreachable, and the values here
+      // only reached the state tree, never `initLights()`.
+      //
+      // Both now come from the ONE owner (`fogAtmosphereDefaults.ts` and the
+      // bootstrap config). A launch path that wants a different atmosphere
+      // passes it where the atmosphere is OWNED, not by pre-empting the default.
     });
 
     // Initialize DOM-Overlay system for editor UI

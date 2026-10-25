@@ -5,6 +5,7 @@ import { initCamera, updateCameraAspect, getCamera } from '@engine/2-systems/ren
 import { initRenderer, render, setRendererSize, getRenderer, setRenderOrigin } from '@engine/2-systems/render/Renderer';
 import { initLights, updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { initFog, setFogDensity, setFogColor } from '@engine/2-systems/render/Fog';
+import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import { startGameLoop, stopGameLoop, onUpdate, onRender } from './GameLoop';
 import { initAtmosphericEffects, getAtmosphereManager } from '@engine/2-systems/render/AtmosphericEffects';
 import { getCameraAuthority, getCameraStateAdapter, initCameraStateAdapter, setStateManagerProvider, setCameraAuthority, setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
@@ -133,10 +134,16 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     console.warn('[Engine] EditorUIOverlay initialization failed:', error);
   }
 
-  // Merge custom config
+  // Merge custom config.
+  //
+  // The fog pair used to be `0.08 / 0x1a1a1a` here — the PS1-horror preset,
+  // written out at a second bootstrap that `Engine.initCore()` never reaches.
+  // It is not a taste question: at density 0.08 the world is 98 % fogged at
+  // 25 m, and a reader that later changed only this file would have believed
+  // it had changed the atmosphere. One owner, see `fogAtmosphereDefaults`.
   const config: Required<EngineConfig> = {
-    fogDensity: 0.08,
-    fogColor: 0x1a1a1a,
+    fogDensity: FOG_DEFAULTS.density,
+    fogColor: FOG_DEFAULTS.color,
     ambientLightIntensity: 0.6,
     directionalLightIntensity: 1.0,
     ...options,

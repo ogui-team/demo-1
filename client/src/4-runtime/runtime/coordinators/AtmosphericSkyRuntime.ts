@@ -3,7 +3,10 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import { AtmosphericSkyCoordinator } from '@engine/2-systems/render/sky/AtmosphericSkyCoordinator';
-import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
+import {
+  DEFAULT_SKY_TIME_OF_DAY,
+  type WeatherPresetId,
+} from '@engine/2-systems/render/sky/AtmosphericSkyContract';
 import {
   type DayNightSample,
   applyDayNightToScene,
@@ -21,12 +24,15 @@ import {
  * scene/camera/loop injected, which is why this file exists as the seam (layer
  * order law). It mirrors the day/night `DayNightCycleRuntime` seam.
  *
- * OPT-IN + determinism: off by default (`?sky=1` to enable), so no scene,
- * test or replay changes unless a world asks for it. The sky is a CLIENT VISUAL
- * gated behind the same rule the rest of the sky/day-night work follows: the sun/
- * moon PLACEMENT should come from the server-authoritative world-time once the
- * global-time migration doc in docs/ lands; until then
- * `timeOfDay` is a fixed/default value passed in by the caller.
+ * DEFAULT ON, `?sky=0` to opt out — the decision belongs to
+ * `RuntimeOverlayCoordinator`, which is the only place that knows what the
+ * session is for (menu, editor, world). This module's job is to be correct when
+ * it is on, which includes choosing a TIME OF DAY for a caller that did not
+ * specify one: see `DEFAULT_SKY_TIME_OF_DAY`.
+ *
+ * The sun/moon PLACEMENT should come from the server-authoritative world-time
+ * once the global-time migration doc in docs/ lands; until then `timeOfDay` is
+ * the default above or a value the caller passes in.
  */
 export interface AtmosphericSkyRuntimeOptions {
   enabled?: boolean;
@@ -82,7 +88,14 @@ export function startAtmosphericSky(
   // follows when the operator moves the slider. Without this the control's
   // `isActive()` is always false and the slider silently does nothing.
   const control = getAtmosphericSkyControl();
-  const timeOfDay = options.timeOfDay ?? 0;
+  // NOON, not midnight. `?? 0` was here, and 0 is the middle of the night:
+  // `sampleDayNight(0)` puts the sun at its lowest elevation, so the dome paints
+  // near-black, the fog is the 150 m night fog and the fill light is moonlight
+  // only. The sky is default-ON and `readAtmosphericSkyOptions` supplies a time
+  // only for an explicit `?sky=1`, so the ordinary boot took this branch every
+  // single time — the editor, the menu backdrop and the flythrough were all
+  // rendering at midnight. See `DEFAULT_SKY_TIME_OF_DAY`.
+  const timeOfDay = options.timeOfDay ?? DEFAULT_SKY_TIME_OF_DAY;
   control.setTimeOfDay(timeOfDay);
   if (options.weather) control.setWeather(options.weather);
   const detachSink = control.attach(coordinator);
@@ -311,11 +324,18 @@ export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntime
   const moon = moonRaw === null ? NaN : Number(moonRaw);
   return {
     enabled: true,
-    // `clear_night` and midnight are one default. The sky is DEFAULT ON now
-    // (the reader no longer decides, the overlay does), so `?sky=1` and the
-    // no-parameter path must not pair a night preset with noon sun placement.
+    // `clear_day` is authored for NOON, so the fallback time has to be noon too.
+    // It used to be `0.25` (sunrise) here while the coordinator's own default was
+    // `0.5` and the runtime's fallback was `0` — three answers to one question,
+    // and the caller could not tell which one it had got.
+    //
+    // This reader still reports `enabled: false` for anything but an explicit
+    // `?sky=1`, because `RuntimeOverlayCoordinator` owns that decision now and
+    // overrides it. That is exactly why the time matters here: the overlay takes
+    // `weather` from this object and enables the sky itself, so a reader that
+    // withheld its time left the runtime on its own fallback.
     weather: weather ? (weather as WeatherPresetId) : 'clear_day',
-    timeOfDay: Number.isFinite(time) ? time : 0.25,
+    timeOfDay: Number.isFinite(time) ? time : DEFAULT_SKY_TIME_OF_DAY,
     moonPhase: Number.isFinite(moon) ? moon : undefined,
   };
 }

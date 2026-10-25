@@ -30,6 +30,7 @@ import {
   sampleDayNight,
   sampleNightHorizonColors,
 } from '@engine/2-systems/render/DayNightCycle';
+import { DEFAULT_SKY_TIME_OF_DAY } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
 
 /** Dusk sample used to exercise the day/night transition. */
 const SKY_DEFAULT_TIME = 0.75;
@@ -50,11 +51,25 @@ describe('readAtmosphericSkyOptions', () => {
     });
   });
 
-  it('defaults to the clear_day preset at dawn unless time is explicitly supplied', () => {
+  it('defaults to the clear_day preset at NOON unless time is explicitly supplied', () => {
     const options = readAtmosphericSkyOptions('?sky=1');
     expect(options.weather).toBe('clear_day');
-    expect(options.timeOfDay).toBe(0.25);
+    expect(options.timeOfDay).toBe(DEFAULT_SKY_TIME_OF_DAY);
+    expect(options.timeOfDay).toBe(0.5);
     expect(options.moonPhase).toBeUndefined();
+  });
+
+  it('the default time of day is DAYLIGHT, not midnight', () => {
+    // The bug this locks: `startAtmosphericSky` seeded the clock with `?? 0`,
+    // which is midnight — so a default-on sky painted a near-black dome over the
+    // editor, the menu and the flythrough, and `?sky=0` was the only way to see
+    // anything. Asserting the CONSTANT is 0.5 would be a test of a literal; this
+    // asserts the property that matters: the default hour has no night factor at
+    // all, so the dome is the clear-day sky rather than a night one.
+    const sample = sampleDayNight(DEFAULT_SKY_TIME_OF_DAY);
+    expect(sample.nightFactor).toBe(0);
+    // ... and that the value it replaced would have failed this.
+    expect(sampleDayNight(0).nightFactor).toBe(1);
   });
 
   it('passes one resolved time-of-day to both halves of the sky tandem', () => {
@@ -69,7 +84,11 @@ describe('readAtmosphericSkyOptions', () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(runtime.length).toBeGreaterThan(0);
-    expect(runtime).toMatch(/const timeOfDay = options\.timeOfDay \?\? 0;/);
+    // This used to pin `options.timeOfDay ?? 0` — i.e. it asserted the BUG.
+    // Midnight is not a neutral fallback; it is the darkest hour of the cycle, so
+    // the assertion "the tandem is seeded from one value" was true and useless at
+    // the same time. It now pins the shared daylight default.
+    expect(runtime).toMatch(/const timeOfDay = options\.timeOfDay \?\? DEFAULT_SKY_TIME_OF_DAY;/);
     expect(runtime).toMatch(/coordinator\.setTimeOfDay\(timeOfDay\)/);
     expect(runtime).toMatch(/get timeOfDay\(\): number \{/);
     expect(runtime).toMatch(/return control\.getTimeOfDay\(\);/);

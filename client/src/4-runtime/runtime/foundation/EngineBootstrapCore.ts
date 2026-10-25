@@ -4,6 +4,7 @@ import { initCamera } from '@engine/2-systems/render/Camera';
 import { initRenderer, setRenderOrigin } from '@engine/2-systems/render/Renderer';
 import { initLights } from '@engine/2-systems/render/Lights';
 import { initFog } from '@engine/2-systems/render/Fog';
+import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import { initAtmosphericEffects } from '@engine/2-systems/render/AtmosphericEffects';
 import { beginGpuFrame, endGpuFrame } from '@engine/2-systems/render/GpuTimer';
 import { PS1RenderingPipeline, registerActivePipeline, unregisterActivePipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
@@ -132,8 +133,8 @@ const engineScope = new ResourceScope();
   initRuntimePerformanceMode();
 
   const config: Required<EngineConfig> = {
-    fogDensity: 0.004,
-    fogColor: 0x7aaed6,
+    fogDensity: FOG_DEFAULTS.density,
+    fogColor: FOG_DEFAULTS.color,
     ambientLightIntensity: 0.6,
     directionalLightIntensity: 1.0,
     ...options,
