@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createBestAvailableInstance } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import { createBestAvailableInstance, hasLoadedGltfModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 
 export interface PreviewRenderData {
   meshType: string;
@@ -57,6 +57,23 @@ function createPreviewMaterial(color: THREE.Color): THREE.MeshStandardMaterial {
     emissiveIntensity: 0.08,
     flatShading: true,
   });
+}
+
+/**
+ * The asset key this preview is waiting on, or null if it is not waiting.
+ *
+ * A `custom` build returns null until the `.glb` is in `GltfModelCache` — the
+ * cache the world draws from. The card has to be able to tell a WAIT from a
+ * MISS: a wait must re-render when the load lands, a miss should stay a glyph.
+ * Without that distinction every model prop sat on its glyph forever while the
+ * world showed the model, because a thumbnail is rendered once, at card
+ * creation, and nothing drew it again except a hover.
+ */
+export function pendingPreviewAssetKey(renderData: PreviewRenderData): string | null {
+  if (renderData.meshType !== 'custom') return null;
+  const assetKey = String(renderData.geometry.assetKey ?? '');
+  if (!assetKey) return null;
+  return hasLoadedGltfModel(assetKey) ? null : assetKey;
 }
 
 export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Object3D | null {

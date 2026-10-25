@@ -6,7 +6,8 @@
  */
 
 import * as THREE from 'three';
-import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../preview/RenderDataPreview';
+import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, pendingPreviewAssetKey } from '../preview/RenderDataPreview';
+import { loadGltfModel } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
 
 /**
@@ -181,6 +182,16 @@ export class GridSpawnLibrary {
   private selectedCategory: SpawnLibraryCategory = 'all';
   private categories: Map<Exclude<SpawnLibraryCategory, 'all'>, SpawnLibraryMetadata[]> = new Map();
   private readonly previewCache: Map<string, string> = new Map();
+  /**
+   * Cards waiting on a model that has not loaded yet, keyed by entry id.
+   *
+   * A thumbnail is rendered ONCE, when the card is created. A model prop's
+   * `.glb` is not in `GltfModelCache` at that moment, so the card fell back to
+   * its glyph and — with nothing to re-render it — stayed a glyph for the whole
+   * session while the world drew the model. One subscription per card, released
+   * when the load lands.
+   */
+  private readonly pendingPreviewRefreshes: Set<string> = new Set();
   private previewRendererCanvas: HTMLCanvasElement | null = null;
   private previewRenderer: THREE.WebGLRenderer | null = null;
   /**
@@ -939,7 +950,11 @@ export class GridSpawnLibrary {
 
     const previewObject = buildRenderDataPreview(renderData);
     if (!previewObject) {
+      // Draw the glyph, then re-render this card when the model lands. A MISS
+      // (`pendingPreviewAssetKey` null: no asset key, or a load that already
+      // failed) stays a glyph and subscribes to nothing.
       this.renderThumbnail(canvas, entry);
+      this.refreshPreviewWhenModelLands(canvas, entry);
       return;
     }
 
@@ -998,6 +1013,32 @@ export class GridSpawnLibrary {
     // before disposing is what keeps the shared stage drawable.
     scene.remove(previewObject);
     this.disposeScene(previewObject);
+  }
+
+  /**
+   * Re-renders one card's thumbnail once the model it is waiting on lands.
+   *
+   * The card was created before the `.glb` was in `GltfModelCache`, so it drew
+   * its glyph. Nothing re-renders a thumbnail after creation, and the only code
+   * that redrew one was the hover loop — which is why model props looked like
+   * they "only appear when you hover". This is the wait, not a retry timer: one
+   * subscription per card, gone when the load settles, and the card is not
+   * touched if it has since been removed from the DOM.
+   */
+  private refreshPreviewWhenModelLands(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    const renderData = entry.previewRenderData;
+    if (!renderData) return;
+    const assetKey = pendingPreviewAssetKey(renderData);
+    if (!assetKey) return;
+    if (this.pendingPreviewRefreshes.has(entry.id)) return;
+    this.pendingPreviewRefreshes.add(entry.id);
+    void loadGltfModel(assetKey).then(() => {
+      this.pendingPreviewRefreshes.delete(entry.id);
+      // A card scrolled out or filtered away is not re-rendered: its canvas is
+      // detached, and drawing into it would be work nobody can see.
+      if (!canvas.isConnected) return;
+      this.renderPreview(canvas, entry);
+    });
   }
 
   /**
