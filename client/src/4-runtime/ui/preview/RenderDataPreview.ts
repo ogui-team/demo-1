@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createInstance as createAssetInstance } from '../../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { createBestAvailableInstance } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 
 export interface PreviewRenderData {
   meshType: string;
@@ -63,7 +63,20 @@ export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Obj
   if (renderData.meshType === 'custom') {
     const assetKey = String(renderData.geometry.assetKey ?? '');
     if (!assetKey) return null;
-    return createAssetInstance(assetKey);
+    // THE SAME CALL THE RENDERER MAKES, ON PURPOSE.
+    //
+    // This used to resolve through `AssetRegistry.createInstance` alone, which
+    // reads `AssetLoader`/templates. The world draws through
+    // `createBestAvailableInstance`, which prefers `GltfModelCache` and only then
+    // falls back to the registry. Two different answers to "which body is this
+    // key", so a card could show a colourful procedural body while the placed
+    // prefab showed the flat-coloured `.glb` (or a wireframe box while the file
+    // was still arriving) — and the user reads that as "textured in the library,
+    // not in the game".
+    //
+    // One rule, called by both. The load it kicks off is a bonus: it is the same
+    // fetch the placement would have made, and a hover re-renders this card.
+    return createBestAvailableInstance(assetKey);
   }
 
   const color = new THREE.Color(renderData.color ?? 0x888888);

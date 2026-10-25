@@ -26,8 +26,6 @@ import {
   LIMB_RIGHT_ARM,
   LIMB_RIGHT_LEG,
 } from './Dismemberment';
-import * as AssetLoader from '../gameplay/systems/assets/AssetLoader';
-import { onReady as onAssetReady } from '../gameplay/systems/assets/AssetLoader';
 import {
   clearGltfModelCache,
   createBestAvailableInstance,
@@ -1047,28 +1045,38 @@ let geometry!: THREE.BufferGeometry;
     return geometry;
   }
 
+  /**
+   * Queues a rebuild for a `custom` entity whose body was not ready.
+   *
+   * IT MUST WAIT ON THE CACHE THE RENDERER READS.
+   * --------------------------------------------
+   * This used to load the file with `AssetLoader.loadGLTF` and rebuild when
+   * `AssetLoader` reported it ready. The renderer, however, draws from
+   * `GltfModelCache` (`createBestAvailableInstance`), which is a DIFFERENT cache:
+   * `AssetLoader` holding the GLTF says nothing about `GltfModelCache` holding an
+   * instance. So the rebuild fired while the cache was still empty, re-created
+   * the identical wireframe box, and cleared the waiter list — and nothing waited
+   * on `GltfModelCache` at all, so the box was permanent until some unrelated
+   * `syncEntity` (a selection, a drag, an inspector edit) re-ran the builder.
+   *
+   * That is the whole of three separate reports: props that "only load when I
+   * hover over them in the scene hierarchy", props with "no model shown", and a
+   * placeholder that appears to fight the prefab that eventually replaces it.
+   * It also explains why the SPAWN LIBRARY thumbnail looked right while the world
+   * did not: the thumbnail resolves through `AssetRegistry`, which reads
+   * `AssetLoader` — the cache the old code populated. The world reads the other
+   * one.
+   *
+   * `ensurePendingAuthoredModel` below already got this right. There were two
+   * mechanisms for one event and one of them was pointed at the wrong source;
+   * this is the same wait, so it is the same code path shape.
+   */
   private ensurePendingAssetReload(assetKey: string, entityId: string): void {
     let pending = this.pendingAssetReloads.get(assetKey);
     if (!pending) {
       pending = new Set<string>();
       this.pendingAssetReloads.set(assetKey, pending);
-      onAssetReady(assetKey, () => this.onPendingAssetReady(assetKey));
-      if (!AssetLoader.has(assetKey)) {
-        const url = `/assets/models/${assetKey}.glb`;
-        console.error('[EntityRenderer] Custom asset is not registered; attempting async model load', {
-          assetKey,
-          url,
-          entityId,
-        });
-        void AssetLoader.loadGLTF(assetKey, url)
-          .catch((error: unknown) => {
-            console.error('[EntityRenderer] Custom asset load failed', {
-              assetKey,
-              url,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          });
-      }
+      void loadGltfModel(assetKey).then(() => this.onPendingAssetReady(assetKey));
     }
     pending.add(entityId);
   }
@@ -1077,6 +1085,11 @@ let geometry!: THREE.BufferGeometry;
     const pending = this.pendingAssetReloads.get(assetKey);
     if (!pending) return;
     this.pendingAssetReloads.delete(assetKey);
+
+    // A failed load must not consume the waiters. Rebuilding here would replace
+    // the stand-in with the identical stand-in and, with the set already
+    // deleted, leave nothing to rebuild when a later attempt succeeds.
+    if (!hasLoadedGltfModel(assetKey)) return;
 
     for (const entityId of pending) {
       const entity = this.entityManager.getEntity(entityId);
