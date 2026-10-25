@@ -30,6 +30,7 @@ import { RoomGroupingSystem } from '@engine/4-runtime/editor/tools/RoomGroupingS
 import { PrefabPlacementSystem } from '@engine/4-runtime/editor/tools/PrefabPlacementSystem';
 import { SelectionSystem, type SelectionModeManagerFacade } from '@engine/4-runtime/editor/tools/SelectionSystem';
 import { GizmoSystem } from '@engine/4-runtime/editor/tools/GizmoSystem';
+import { ComponentInspector } from '@engine/4-runtime/editor/ComponentInspector';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 export interface GameplayEditorStack {
@@ -122,6 +123,35 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     options.teardown.register(selectUnsub);
     options.teardown.register(deselectUnsub);
     console.log('[EditorDraftingStack] Constructed missing GizmoSystem (minimal boot path)');
+  }
+
+  // ─ COMPONENT INSPECTOR (the WRITE half of the Transform panel) ─
+  //
+  // The third null in `EngineBootstrapCore`'s system block, and the one that was
+  // never repaired here. `InspectorPanel` reads the selected entity every frame,
+  // so the panel always SHOWED the truth a gizmo drag produced — and every edit
+  // typed into it emits `EDITOR_UPDATE_COMPONENT`, whose ONLY listener lives in
+  // `ComponentInspector` (`ComponentInspector.ts:70`). On the live boot route
+  // that system did not exist, so the emit went to a bus with no subscriber:
+  // drag the position slider and nothing moved, with no error anywhere.
+  //
+  // The handler itself is well covered (`ComponentInspector.test.ts` emits the
+  // real event and asserts the entity changed), which is precisely why this
+  // stayed invisible — the same shape as the interaction/pickup stack. See
+  // `ComponentInspectorWiring.guard.test.ts`.
+  let componentInspector = Engine.getComponentInspector();
+  const ownsComponentInspector = componentInspector === null;
+  if (!componentInspector && entityManager && selectionSystem) {
+    componentInspector = new ComponentInspector({
+      selectionSystem,
+      entityManager,
+      enableLogging: false,
+    });
+    // Binds the SYSTEM CONTEXT too, which `ComponentInspector.init()` needs to
+    // reach `systems.entityRenderer` — without it an edit changes the ECS
+    // transform and never reaches the mesh.
+    Engine.bindExternalSystemContext('componentInspector', componentInspector);
+    console.log('[EditorDraftingStack] Constructed missing ComponentInspector (minimal boot path)');
   }
 
   // ─ PREFAB PLACEMENT (shared dependency of painter + trigger volume tools) ─
@@ -255,6 +285,12 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     terrainPenTool?.setEnabled(false);
     texturePaintTool?.dispose();
     triggerVolumeTool?.destroy();
+    // Owns `gameBus.on('EDITOR_UPDATE_COMPONENT')` and two selection
+    // subscriptions; a teardown that leaves them is a second inspector writing
+    // into the next session's entities. Only ours to release if this stack
+    // constructed it — an inspector the engine already had belongs to whoever
+    // built it.
+    if (ownsComponentInspector) componentInspector?.destroy();
   });
 
   // Mode transitions (mirror EngineBootstrapper wiring): drafting tools are
