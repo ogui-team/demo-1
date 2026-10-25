@@ -968,6 +968,23 @@ export class GridSpawnLibrary {
     scene.add(previewObject);
     this.previewRenderer!.render(scene, camera);
 
+    // THE MISSING BLIT.
+    //
+    // `render()` draws into the SHARED preview renderer's canvas — never into the
+    // card's own `<canvas>` that `createCard` just appended to the grid. So this
+    // function produced a correct frame, cached it, and left the card showing the
+    // container's dark gradient. Nothing painted the shared canvas into the card
+    // until the SECOND call for that entry, which found the cache and drew it
+    // through an `Image`.
+    //
+    // The second call only ever happened on `mouseleave`, because `mouseenter`
+    // starts the hover animation — whose tick loop DOES blit (see
+    // `startHoverAnimation`). That is the whole of "the assets only load when I
+    // hover over them": hover was not loading anything, it was the first code
+    // path that ever copied the frame onto the card. The hover loop is the only
+    // place that had this line, and it is exactly the same line.
+    this.blitPreviewToCard(canvas);
+
     try {
       const dataUrl = this.previewRendererCanvas?.toDataURL('image/png');
       if (dataUrl) {
@@ -981,6 +998,21 @@ export class GridSpawnLibrary {
     // before disposing is what keeps the shared stage drawable.
     scene.remove(previewObject);
     this.disposeScene(previewObject);
+  }
+
+  /**
+   * Copy the shared preview renderer's current frame onto one card's canvas.
+   *
+   * The ONE place that performs this copy. Both callers — the static first
+   * render and the hover animation's tick — draw the same frame the same way,
+   * and having it written out twice is how the static one came to be missing.
+   */
+  private blitPreviewToCard(canvas: HTMLCanvasElement): void {
+    const ctx = canvas.getContext('2d');
+    const source = this.previewRendererCanvas;
+    if (!ctx || !source) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   }
 
   /**
@@ -1060,11 +1092,7 @@ export class GridSpawnLibrary {
       }
       sharedRenderer.render(currentPreview.scene, currentPreview.camera);
 
-      const ctx = canvas.getContext('2d');
-      if (ctx && this.previewRendererCanvas) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(this.previewRendererCanvas, 0, 0, canvas.width, canvas.height);
-      }
+      this.blitPreviewToCard(canvas);
 
       const handle = requestAnimationFrame(tick);
       this.hoverAnimationHandles.set(canvas, handle);
