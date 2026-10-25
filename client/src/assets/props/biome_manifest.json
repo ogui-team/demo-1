@@ -1,0 +1,5839 @@
+{
+  "packName": "Dark Fantasy Low-Poly Tropical Horror 100-Asset Production Pack",
+  "engine": "ogui.duckdns.org",
+  "theme": "blighted_jungle",
+  "baseSeed": 1337,
+  "pipeline": {
+    "meshoptOptimized": true,
+    "vertexAOBaked": true,
+    "compoundPhysics": "Rapier3D/PhysX ready",
+    "lodsCalculated": true
+  },
+  "propsCount": 106,
+  "props": [
+    {
+      "file": "blighted_palm.glb",
+      "template": "blighted_palm",
+      "seed": 1337,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.48,
+        "height": 6.24,
+        "offset": [
+          0,
+          3.12,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy_spores",
+          "name": "Canopy Spores",
+          "position": [
+            0.19196704138719323,
+            5.668823665194213,
+            0.0159014811467523
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 2008,
+        "triangles": 1396,
+        "parts": 93,
+        "height": 6.24,
+        "footprintRadius": 2.95
+      },
+      "lods": {
+        "lod0": 1396,
+        "lod1": 698,
+        "lod2": 209
+      },
+      "groundOffsetY": 0.154,
+      "measured": {
+        "minY": -0.154,
+        "maxY": 6.086,
+        "height": 6.24
+      }
+    },
+    {
+      "file": "gnarled_cypress.glb",
+      "template": "gnarled_cypress",
+      "seed": 1354,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.22,
+        "height": 7.03,
+        "offset": [
+          0,
+          3.51,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            6.3,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 328,
+        "triangles": 282,
+        "parts": 10,
+        "height": 7.03,
+        "footprintRadius": 2.64
+      },
+      "lods": {
+        "lod0": 282,
+        "lod1": 141,
+        "lod2": 42
+      },
+      "groundOffsetY": 0.018,
+      "measured": {
+        "minY": -0.018,
+        "maxY": 7.011,
+        "height": 7.029
+      }
+    },
+    {
+      "file": "weeping_rot_willow.glb",
+      "template": "weeping_rot_willow",
+      "seed": 1371,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.79,
+        "height": 7.38,
+        "offset": [
+          0,
+          3.69,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.8500000000000005,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 855,
+        "triangles": 1188,
+        "parts": 42,
+        "height": 7.38,
+        "footprintRadius": 2.13
+      },
+      "lods": {
+        "lod0": 1188,
+        "lod1": 594,
+        "lod2": 178
+      },
+      "groundOffsetY": 0.03,
+      "measured": {
+        "minY": -0.03,
+        "maxY": 7.351,
+        "height": 7.381
+      }
+    },
+    {
+      "file": "dead_mangrove_snag.glb",
+      "template": "dead_mangrove_snag",
+      "seed": 1388,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.61,
+        "height": 5.54,
+        "offset": [
+          0,
+          2.77,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hollow_loot",
+          "name": "Root Hollow Cache",
+          "position": [
+            0,
+            1.1,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 1371,
+        "triangles": 1036,
+        "parts": 32,
+        "height": 5.54,
+        "footprintRadius": 1.92
+      },
+      "lods": {
+        "lod0": 1036,
+        "lod1": 518,
+        "lod2": 155
+      },
+      "groundOffsetY": 0.032,
+      "measured": {
+        "minY": -0.032,
+        "maxY": 5.505,
+        "height": 5.537
+      }
+    },
+    {
+      "file": "baobab_of_sorrows.glb",
+      "template": "baobab_of_sorrows",
+      "seed": 1405,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.51,
+        "height": 8.29,
+        "offset": [
+          0,
+          4.15,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            6.75,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 560,
+        "triangles": 272,
+        "parts": 17,
+        "height": 8.29,
+        "footprintRadius": 2.99
+      },
+      "lods": {
+        "lod0": 272,
+        "lod1": 136,
+        "lod2": 41
+      },
+      "groundOffsetY": 0.011,
+      "measured": {
+        "minY": -0.011,
+        "maxY": 8.283,
+        "height": 8.294
+      }
+    },
+    {
+      "file": "cursed_ironwood.glb",
+      "template": "cursed_ironwood",
+      "seed": 1422,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.92,
+        "height": 7.5,
+        "offset": [
+          0,
+          3.75,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.4,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 284,
+        "triangles": 300,
+        "parts": 13,
+        "height": 7.5,
+        "footprintRadius": 2.29
+      },
+      "lods": {
+        "lod0": 300,
+        "lod1": 150,
+        "lod2": 45
+      },
+      "groundOffsetY": 0.009,
+      "measured": {
+        "minY": -0.009,
+        "maxY": 7.488,
+        "height": 7.497
+      }
+    },
+    {
+      "file": "bone_grafted_pine.glb",
+      "template": "bone_grafted_pine",
+      "seed": 1439,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.85,
+        "height": 6.8,
+        "offset": [
+          0,
+          3.4,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            6.12,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 404,
+        "triangles": 452,
+        "parts": 11,
+        "height": 6.8,
+        "footprintRadius": 2.2
+      },
+      "lods": {
+        "lod0": 452,
+        "lod1": 226,
+        "lod2": 68
+      },
+      "groundOffsetY": 0.003,
+      "measured": {
+        "minY": -0.003,
+        "maxY": 6.801,
+        "height": 6.803
+      }
+    },
+    {
+      "file": "hollow_skull_trunk.glb",
+      "template": "hollow_skull_trunk",
+      "seed": 1456,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.66,
+        "height": 3.9,
+        "offset": [
+          0,
+          1.95,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            3.7800000000000002,
+            0
+          ],
+          "type": "particles"
+        },
+        {
+          "id": "skull_light",
+          "name": "Shrine Light",
+          "position": [
+            0,
+            1.5750000000000002,
+            0.15
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 254,
+        "triangles": 154,
+        "parts": 11,
+        "height": 3.9,
+        "footprintRadius": 0.78
+      },
+      "lods": {
+        "lod0": 154,
+        "lod1": 77,
+        "lod2": 23
+      },
+      "groundOffsetY": 0.005,
+      "measured": {
+        "minY": -0.005,
+        "maxY": 3.895,
+        "height": 3.901
+      }
+    },
+    {
+      "file": "ashen_scorched_stump.glb",
+      "template": "ashen_scorched_stump",
+      "seed": 1473,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 1.51,
+        "offset": [
+          0,
+          0.76,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            1.9800000000000002,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 173,
+        "triangles": 132,
+        "parts": 6,
+        "height": 1.51,
+        "footprintRadius": 0.85
+      },
+      "lods": {
+        "lod0": 132,
+        "lod1": 66,
+        "lod2": 20
+      },
+      "groundOffsetY": 0.018,
+      "measured": {
+        "minY": -0.018,
+        "maxY": 1.495,
+        "height": 1.513
+      }
+    },
+    {
+      "file": "toxic_spore_pine.glb",
+      "template": "toxic_spore_pine",
+      "seed": 1490,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.27,
+        "height": 6.29,
+        "offset": [
+          0,
+          3.15,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.22,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 1083,
+        "triangles": 612,
+        "parts": 16,
+        "height": 6.29,
+        "footprintRadius": 2.7
+      },
+      "lods": {
+        "lod0": 612,
+        "lod1": 306,
+        "lod2": 92
+      },
+      "groundOffsetY": 0.024,
+      "measured": {
+        "minY": -0.024,
+        "maxY": 6.268,
+        "height": 6.292
+      }
+    },
+    {
+      "file": "strangler_fig_monolith.glb",
+      "template": "strangler_fig_monolith",
+      "seed": 1507,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.15,
+        "height": 7.82,
+        "offset": [
+          0,
+          3.91,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.760000000000001,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 302,
+        "triangles": 328,
+        "parts": 10,
+        "height": 7.82,
+        "footprintRadius": 1.37
+      },
+      "lods": {
+        "lod0": 328,
+        "lod1": 164,
+        "lod2": 49
+      },
+      "groundOffsetY": 0.05,
+      "measured": {
+        "minY": -0.05,
+        "maxY": 7.767,
+        "height": 7.817
+      }
+    },
+    {
+      "file": "calcified_coral_tree.glb",
+      "template": "calcified_coral_tree",
+      "seed": 1524,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.47,
+        "height": 4.7,
+        "offset": [
+          0,
+          2.35,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            4.680000000000001,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 344,
+        "triangles": 314,
+        "parts": 13,
+        "height": 4.7,
+        "footprintRadius": 1.75
+      },
+      "lods": {
+        "lod0": 314,
+        "lod1": 157,
+        "lod2": 47
+      },
+      "groundOffsetY": 0.007,
+      "measured": {
+        "minY": -0.007,
+        "maxY": 4.691,
+        "height": 4.698
+      }
+    },
+    {
+      "file": "giant_bramble_bole.glb",
+      "template": "giant_bramble_bole",
+      "seed": 1541,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.91,
+        "height": 4.66,
+        "offset": [
+          0,
+          2.33,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            4.05,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 656,
+        "triangles": 432,
+        "parts": 40,
+        "height": 4.66,
+        "footprintRadius": 1.08
+      },
+      "lods": {
+        "lod0": 432,
+        "lod1": 216,
+        "lod2": 65
+      },
+      "groundOffsetY": 0.121,
+      "measured": {
+        "minY": -0.121,
+        "maxY": 4.536,
+        "height": 4.657
+      }
+    },
+    {
+      "file": "eldritch_tendril_tree.glb",
+      "template": "eldritch_tendril_tree",
+      "seed": 1558,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.72,
+        "height": 4.85,
+        "offset": [
+          0,
+          2.42,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.04,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 493,
+        "triangles": 660,
+        "parts": 13,
+        "height": 4.85,
+        "footprintRadius": 3.24
+      },
+      "lods": {
+        "lod0": 660,
+        "lod1": 330,
+        "lod2": 99
+      },
+      "groundOffsetY": 0.011,
+      "measured": {
+        "minY": -0.011,
+        "maxY": 4.834,
+        "height": 4.845
+      }
+    },
+    {
+      "file": "drowned_mast_tree.glb",
+      "template": "drowned_mast_tree",
+      "seed": 1575,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.18,
+        "height": 5.74,
+        "offset": [
+          0,
+          2.87,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.4,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 130,
+        "triangles": 132,
+        "parts": 5,
+        "height": 5.74,
+        "footprintRadius": 1.4
+      },
+      "lods": {
+        "lod0": 132,
+        "lod1": 66,
+        "lod2": 20
+      },
+      "groundOffsetY": 0.041,
+      "measured": {
+        "minY": -0.041,
+        "maxY": 5.7,
+        "height": 5.741
+      }
+    },
+    {
+      "file": "bleached_ribwood.glb",
+      "template": "bleached_ribwood",
+      "seed": 1592,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.53,
+        "height": 4.24,
+        "offset": [
+          0,
+          2.12,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            4.32,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 160,
+        "triangles": 240,
+        "parts": 5,
+        "height": 4.24,
+        "footprintRadius": 1.82
+      },
+      "lods": {
+        "lod0": 240,
+        "lod1": 120,
+        "lod2": 36
+      },
+      "groundOffsetY": 0.023,
+      "measured": {
+        "minY": -0.023,
+        "maxY": 4.22,
+        "height": 4.243
+      }
+    },
+    {
+      "file": "witch_birch_snag.glb",
+      "template": "witch_birch_snag",
+      "seed": 1609,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.28,
+        "height": 5.42,
+        "offset": [
+          0,
+          2.71,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            4.86,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 194,
+        "triangles": 210,
+        "parts": 4,
+        "height": 5.42,
+        "footprintRadius": 0.34
+      },
+      "lods": {
+        "lod0": 210,
+        "lod1": 105,
+        "lod2": 32
+      },
+      "groundOffsetY": 0.018,
+      "measured": {
+        "minY": -0.018,
+        "maxY": 5.402,
+        "height": 5.42
+      }
+    },
+    {
+      "file": "jungle_cedar_crypt.glb",
+      "template": "jungle_cedar_crypt",
+      "seed": 1626,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.85,
+        "height": 7.2,
+        "offset": [
+          0,
+          3.6,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            6.48,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 236,
+        "triangles": 180,
+        "parts": 7,
+        "height": 7.2,
+        "footprintRadius": 2.2
+      },
+      "lods": {
+        "lod0": 180,
+        "lod1": 90,
+        "lod2": 27
+      },
+      "groundOffsetY": 0.003,
+      "measured": {
+        "minY": -0.003,
+        "maxY": 7.201,
+        "height": 7.204
+      }
+    },
+    {
+      "file": "bloodsap_acacia.glb",
+      "template": "bloodsap_acacia",
+      "seed": 1643,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.41,
+        "height": 4.39,
+        "offset": [
+          0,
+          2.19,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            4.5,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 230,
+        "triangles": 142,
+        "parts": 10,
+        "height": 4.39,
+        "footprintRadius": 2.87
+      },
+      "lods": {
+        "lod0": 142,
+        "lod1": 71,
+        "lod2": 21
+      },
+      "groundOffsetY": 0.01,
+      "measured": {
+        "minY": -0.01,
+        "maxY": 4.376,
+        "height": 4.386
+      }
+    },
+    {
+      "file": "phantom_jade_tree.glb",
+      "template": "phantom_jade_tree",
+      "seed": 1660,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.47,
+        "height": 6.14,
+        "offset": [
+          0,
+          3.07,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "canopy",
+          "name": "Canopy Center",
+          "position": [
+            0,
+            5.49,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 287,
+        "triangles": 436,
+        "parts": 5,
+        "height": 6.14,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 436,
+        "lod1": 218,
+        "lod2": 65
+      },
+      "groundOffsetY": 0.031,
+      "measured": {
+        "minY": -0.031,
+        "maxY": 6.109,
+        "height": 6.14
+      }
+    },
+    {
+      "file": "giant_corpse_lily.glb",
+      "template": "giant_corpse_lily",
+      "seed": 1677,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.7,
+        "height": 1.1,
+        "offset": [
+          0,
+          0.55,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "spores",
+          "name": "Stink Spores",
+          "position": [
+            0,
+            0.45,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 225,
+        "triangles": 100,
+        "parts": 12,
+        "height": 1.1,
+        "footprintRadius": 0.84
+      },
+      "lods": {
+        "lod0": 100,
+        "lod1": 50,
+        "lod2": 15
+      },
+      "groundOffsetY": 0.5,
+      "measured": {
+        "minY": -0.5,
+        "maxY": 0.601,
+        "height": 1.101
+      }
+    },
+    {
+      "file": "sickly_tropical_fern.glb",
+      "template": "sickly_tropical_fern",
+      "seed": 1694,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.45,
+        "height": 0.94,
+        "offset": [
+          0,
+          0.47,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 378,
+        "triangles": 504,
+        "parts": 21,
+        "height": 0.94,
+        "footprintRadius": 1.72
+      },
+      "lods": {
+        "lod0": 504,
+        "lod1": 252,
+        "lod2": 76
+      },
+      "groundOffsetY": 0.071,
+      "measured": {
+        "minY": -0.071,
+        "maxY": 0.873,
+        "height": 0.943
+      }
+    },
+    {
+      "file": "carnivorous_pitcher_pod.glb",
+      "template": "carnivorous_pitcher_pod",
+      "seed": 1711,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.4,
+        "height": 2.12,
+        "offset": [
+          0,
+          1.06,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 120,
+        "triangles": 92,
+        "parts": 3,
+        "height": 2.12,
+        "footprintRadius": 0.48
+      },
+      "lods": {
+        "lod0": 92,
+        "lod1": 46,
+        "lod2": 14
+      },
+      "groundOffsetY": 0.013,
+      "measured": {
+        "minY": -0.013,
+        "maxY": 2.105,
+        "height": 2.118
+      }
+    },
+    {
+      "file": "biolum_shroom_cluster.glb",
+      "template": "biolum_shroom_cluster",
+      "seed": 1728,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.63,
+        "height": 4.89,
+        "offset": [
+          0,
+          2.45,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "spore_burst",
+          "name": "Spore Emitter Socket",
+          "position": [
+            0,
+            4.234376675635576,
+            0
+          ],
+          "type": "particles"
+        },
+        {
+          "id": "biolum_light",
+          "name": "Bioluminescent Ambient Light",
+          "position": [
+            0,
+            2.7540636729449033,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 1156,
+        "triangles": 646,
+        "parts": 24,
+        "height": 4.89,
+        "footprintRadius": 1.94
+      },
+      "lods": {
+        "lod0": 646,
+        "lod1": 323,
+        "lod2": 97
+      },
+      "groundOffsetY": 0.106,
+      "measured": {
+        "minY": -0.106,
+        "maxY": 4.786,
+        "height": 4.892
+      }
+    },
+    {
+      "file": "sawtooth_coastal_agave.glb",
+      "template": "sawtooth_coastal_agave",
+      "seed": 1745,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.35,
+        "height": 1.29,
+        "offset": [
+          0,
+          0.64,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 360,
+        "triangles": 144,
+        "parts": 24,
+        "height": 1.29,
+        "footprintRadius": 0.42
+      },
+      "lods": {
+        "lod0": 144,
+        "lod1": 72,
+        "lod2": 22
+      },
+      "groundOffsetY": 0.677,
+      "measured": {
+        "minY": -0.677,
+        "maxY": 0.612,
+        "height": 1.289
+      }
+    },
+    {
+      "file": "strangler_reed_clump.glb",
+      "template": "strangler_reed_clump",
+      "seed": 1762,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.56,
+        "height": 2.54,
+        "offset": [
+          0,
+          1.27,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 590,
+        "triangles": 340,
+        "parts": 20,
+        "height": 2.54,
+        "footprintRadius": 0.66
+      },
+      "lods": {
+        "lod0": 340,
+        "lod1": 170,
+        "lod2": 51
+      },
+      "groundOffsetY": 0.002,
+      "measured": {
+        "minY": -0.002,
+        "maxY": 2.539,
+        "height": 2.54
+      }
+    },
+    {
+      "file": "blood_spore_puff.glb",
+      "template": "blood_spore_puff",
+      "seed": 1779,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 1.71,
+        "offset": [
+          0,
+          0.86,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "blood_burst",
+          "name": "Crimson Spores",
+          "position": [
+            0,
+            1.53,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 524,
+        "triangles": 184,
+        "parts": 5,
+        "height": 1.71,
+        "footprintRadius": 0.85
+      },
+      "lods": {
+        "lod0": 184,
+        "lod1": 92,
+        "lod2": 28
+      },
+      "groundOffsetY": 0.085,
+      "measured": {
+        "minY": -0.085,
+        "maxY": 1.63,
+        "height": 1.715
+      }
+    },
+    {
+      "file": "rotting_kelp_stalks.glb",
+      "template": "rotting_kelp_stalks",
+      "seed": 1796,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.79,
+        "height": 1.99,
+        "offset": [
+          0,
+          0.99,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 418,
+        "triangles": 416,
+        "parts": 11,
+        "height": 1.99,
+        "footprintRadius": 0.94
+      },
+      "lods": {
+        "lod0": 416,
+        "lod1": 208,
+        "lod2": 62
+      },
+      "groundOffsetY": 0.261,
+      "measured": {
+        "minY": -0.261,
+        "maxY": 1.728,
+        "height": 1.988
+      }
+    },
+    {
+      "file": "swamp_horsetail_stand.glb",
+      "template": "swamp_horsetail_stand",
+      "seed": 1813,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.42,
+        "height": 2.64,
+        "offset": [
+          0,
+          1.32,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 456,
+        "triangles": 240,
+        "parts": 16,
+        "height": 2.64,
+        "footprintRadius": 0.5
+      },
+      "lods": {
+        "lod0": 240,
+        "lod1": 120,
+        "lod2": 36
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.644,
+        "height": 2.644
+      }
+    },
+    {
+      "file": "ghostly_nightshade_bush.glb",
+      "template": "ghostly_nightshade_bush",
+      "seed": 1830,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.83,
+        "height": 1.12,
+        "offset": [
+          0,
+          0.56,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 550,
+        "triangles": 340,
+        "parts": 15,
+        "height": 1.12,
+        "footprintRadius": 0.99
+      },
+      "lods": {
+        "lod0": 340,
+        "lod1": 170,
+        "lod2": 51
+      },
+      "groundOffsetY": 0.003,
+      "measured": {
+        "minY": -0.003,
+        "maxY": 1.117,
+        "height": 1.119
+      }
+    },
+    {
+      "file": "bone_thorn_briar.glb",
+      "template": "bone_thorn_briar",
+      "seed": 1847,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.87,
+        "height": 1.47,
+        "offset": [
+          0,
+          0.74,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 335,
+        "triangles": 240,
+        "parts": 20,
+        "height": 1.47,
+        "footprintRadius": 1.03
+      },
+      "lods": {
+        "lod0": 240,
+        "lod1": 120,
+        "lod2": 36
+      },
+      "groundOffsetY": 0.049,
+      "measured": {
+        "minY": -0.049,
+        "maxY": 1.425,
+        "height": 1.474
+      }
+    },
+    {
+      "file": "abyssal_coral_frond.glb",
+      "template": "abyssal_coral_frond",
+      "seed": 1864,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 1.6,
+        "offset": [
+          0,
+          0.8,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 85,
+        "triangles": 94,
+        "parts": 2,
+        "height": 1.6,
+        "footprintRadius": 0.84
+      },
+      "lods": {
+        "lod0": 94,
+        "lod1": 47,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.6,
+        "height": 1.6
+      }
+    },
+    {
+      "file": "sulfur_moss_mound.glb",
+      "template": "sulfur_moss_mound",
+      "seed": 1881,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.21,
+        "height": 1.43,
+        "offset": [
+          0,
+          0.71,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "sulfur_steam",
+          "name": "Noxious Fumes",
+          "position": [
+            0,
+            0.8,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 534,
+        "triangles": 204,
+        "parts": 4,
+        "height": 1.43,
+        "footprintRadius": 1.44
+      },
+      "lods": {
+        "lod0": 204,
+        "lod1": 102,
+        "lod2": 31
+      },
+      "groundOffsetY": 0.27,
+      "measured": {
+        "minY": -0.27,
+        "maxY": 1.159,
+        "height": 1.429
+      }
+    },
+    {
+      "file": "creeping_eyeball_vine.glb",
+      "template": "creeping_eyeball_vine",
+      "seed": 1898,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.63,
+        "height": 0.33,
+        "offset": [
+          0,
+          0.16,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 355,
+        "triangles": 450,
+        "parts": 10,
+        "height": 0.33,
+        "footprintRadius": 1.94
+      },
+      "lods": {
+        "lod0": 450,
+        "lod1": 225,
+        "lod2": 68
+      },
+      "groundOffsetY": 0.037,
+      "measured": {
+        "minY": -0.037,
+        "maxY": 0.29,
+        "height": 0.327
+      }
+    },
+    {
+      "file": "poison_berry_bramble.glb",
+      "template": "poison_berry_bramble",
+      "seed": 1915,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 0.86,
+        "offset": [
+          0,
+          0.43,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 1368,
+        "triangles": 528,
+        "parts": 16,
+        "height": 0.86,
+        "footprintRadius": 0.85
+      },
+      "lods": {
+        "lod0": 528,
+        "lod1": 264,
+        "lod2": 79
+      },
+      "groundOffsetY": 0.045,
+      "measured": {
+        "minY": -0.045,
+        "maxY": 0.817,
+        "height": 0.862
+      }
+    },
+    {
+      "file": "calcified_sea_fan.glb",
+      "template": "calcified_sea_fan",
+      "seed": 1932,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.44,
+        "height": 1.97,
+        "offset": [
+          0,
+          0.99,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 224,
+        "triangles": 186,
+        "parts": 9,
+        "height": 1.97,
+        "footprintRadius": 0.53
+      },
+      "lods": {
+        "lod0": 186,
+        "lod1": 93,
+        "lod2": 28
+      },
+      "groundOffsetY": 0.174,
+      "measured": {
+        "minY": -0.174,
+        "maxY": 1.8,
+        "height": 1.974
+      }
+    },
+    {
+      "file": "desert_bone_aloe.glb",
+      "template": "desert_bone_aloe",
+      "seed": 1949,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.36,
+        "height": 1.23,
+        "offset": [
+          0,
+          0.62,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 150,
+        "triangles": 60,
+        "parts": 10,
+        "height": 1.23,
+        "footprintRadius": 0.43
+      },
+      "lods": {
+        "lod0": 60,
+        "lod1": 30,
+        "lod2": 9
+      },
+      "groundOffsetY": 0.552,
+      "measured": {
+        "minY": -0.552,
+        "maxY": 0.679,
+        "height": 1.231
+      }
+    },
+    {
+      "file": "lurking_lilypad_cluster.glb",
+      "template": "lurking_lilypad_cluster",
+      "seed": 1966,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.14,
+        "height": 0.04,
+        "offset": [
+          0,
+          0.02,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 156,
+        "triangles": 96,
+        "parts": 3,
+        "height": 0.04,
+        "footprintRadius": 1.36
+      },
+      "lods": {
+        "lod0": 96,
+        "lod1": 48,
+        "lod2": 14
+      },
+      "groundOffsetY": -0.03,
+      "measured": {
+        "minY": 0.03,
+        "maxY": 0.07,
+        "height": 0.04
+      }
+    },
+    {
+      "file": "toxic_jungle_nettle.glb",
+      "template": "toxic_jungle_nettle",
+      "seed": 1983,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.32,
+        "height": 1.94,
+        "offset": [
+          0,
+          0.97,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 528,
+        "triangles": 240,
+        "parts": 30,
+        "height": 1.94,
+        "footprintRadius": 0.38
+      },
+      "lods": {
+        "lod0": 240,
+        "lod1": 120,
+        "lod2": 36
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.941,
+        "height": 1.941
+      }
+    },
+    {
+      "file": "spotted_deathcap_trio.glb",
+      "template": "spotted_deathcap_trio",
+      "seed": 2000,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.69,
+        "height": 1.72,
+        "offset": [
+          0,
+          0.86,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 570,
+        "triangles": 462,
+        "parts": 21,
+        "height": 1.72,
+        "footprintRadius": 0.82
+      },
+      "lods": {
+        "lod0": 462,
+        "lod1": 231,
+        "lod2": 69
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.717,
+        "height": 1.717
+      }
+    },
+    {
+      "file": "bone_palisade.glb",
+      "template": "bone_palisade",
+      "seed": 2017,
+      "collision": {
+        "type": "box",
+        "width": 3.03,
+        "height": 3.2,
+        "depth": 0.34,
+        "offset": [
+          0,
+          1.6,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 473,
+        "triangles": 360,
+        "parts": 18,
+        "height": 3.2,
+        "footprintRadius": 1.78
+      },
+      "lods": {
+        "lod0": 360,
+        "lod1": 180,
+        "lod2": 54
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.202,
+        "height": 3.202
+      }
+    },
+    {
+      "file": "driftwood_spike_fence.glb",
+      "template": "driftwood_spike_fence",
+      "seed": 2034,
+      "collision": {
+        "type": "box",
+        "width": 3.12,
+        "height": 2.19,
+        "depth": 1.21,
+        "offset": [
+          0,
+          1.1,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 982,
+        "triangles": 556,
+        "parts": 31,
+        "height": 2.19,
+        "footprintRadius": 1.84
+      },
+      "lods": {
+        "lod0": 556,
+        "lod1": 278,
+        "lod2": 83
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.191,
+        "height": 2.191
+      }
+    },
+    {
+      "file": "tied_bamboo_barricade.glb",
+      "template": "tied_bamboo_barricade",
+      "seed": 2051,
+      "collision": {
+        "type": "box",
+        "width": 3.07,
+        "height": 2.16,
+        "depth": 0.26,
+        "offset": [
+          0,
+          1.08,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 1370,
+        "triangles": 1508,
+        "parts": 47,
+        "height": 2.16,
+        "footprintRadius": 1.81
+      },
+      "lods": {
+        "lod0": 1508,
+        "lod1": 754,
+        "lod2": 226
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.156,
+        "height": 2.156
+      }
+    },
+    {
+      "file": "shipwreck_timber_rampart.glb",
+      "template": "shipwreck_timber_rampart",
+      "seed": 2068,
+      "collision": {
+        "type": "box",
+        "width": 3.05,
+        "height": 2.88,
+        "depth": 0.46,
+        "offset": [
+          0,
+          1.44,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 678,
+        "triangles": 384,
+        "parts": 22,
+        "height": 2.88,
+        "footprintRadius": 1.79
+      },
+      "lods": {
+        "lod0": 384,
+        "lod1": 192,
+        "lod2": 58
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.875,
+        "height": 2.875
+      }
+    },
+    {
+      "file": "rusted_anchor_barrier.glb",
+      "template": "rusted_anchor_barrier",
+      "seed": 2085,
+      "collision": {
+        "type": "box",
+        "width": 3.14,
+        "height": 2.78,
+        "depth": 1.7,
+        "offset": [
+          0,
+          1.39,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 457,
+        "triangles": 572,
+        "parts": 10,
+        "height": 2.78,
+        "footprintRadius": 1.85
+      },
+      "lods": {
+        "lod0": 572,
+        "lod1": 286,
+        "lod2": 86
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.78,
+        "height": 2.78
+      }
+    },
+    {
+      "file": "chained_gibbet_fence.glb",
+      "template": "chained_gibbet_fence",
+      "seed": 2102,
+      "collision": {
+        "type": "box",
+        "width": 3.12,
+        "height": 2.86,
+        "depth": 0.37,
+        "offset": [
+          0,
+          1.43,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 443,
+        "triangles": 208,
+        "parts": 17,
+        "height": 2.86,
+        "footprintRadius": 1.84
+      },
+      "lods": {
+        "lod0": 208,
+        "lod1": 104,
+        "lod2": 31
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.86,
+        "height": 2.86
+      }
+    },
+    {
+      "file": "wicker_hex_hurdle.glb",
+      "template": "wicker_hex_hurdle",
+      "seed": 2119,
+      "collision": {
+        "type": "box",
+        "width": 2.95,
+        "height": 1.6,
+        "depth": 0.18,
+        "offset": [
+          0,
+          0.8,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 353,
+        "triangles": 182,
+        "parts": 15,
+        "height": 1.6,
+        "footprintRadius": 1.73
+      },
+      "lods": {
+        "lod0": 182,
+        "lod1": 91,
+        "lod2": 27
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.6,
+        "height": 1.6
+      }
+    },
+    {
+      "file": "spiked_bone_gate.glb",
+      "template": "spiked_bone_gate",
+      "seed": 2136,
+      "collision": {
+        "type": "box",
+        "width": 2.76,
+        "height": 4.2,
+        "depth": 0.55,
+        "offset": [
+          0,
+          2.1,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "gate_passage",
+          "name": "Gate Passage Trigger",
+          "position": [
+            0,
+            1.4400000000000002,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 372,
+        "triangles": 268,
+        "parts": 12,
+        "height": 4.2,
+        "footprintRadius": 1.62
+      },
+      "lods": {
+        "lod0": 268,
+        "lod1": 134,
+        "lod2": 40
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.201,
+        "height": 4.201
+      }
+    },
+    {
+      "file": "tribal_stake_line.glb",
+      "template": "tribal_stake_line",
+      "seed": 2153,
+      "collision": {
+        "type": "box",
+        "width": 3.03,
+        "height": 2.33,
+        "depth": 0.53,
+        "offset": [
+          0,
+          1.16,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 332,
+        "triangles": 144,
+        "parts": 17,
+        "height": 2.33,
+        "footprintRadius": 1.78
+      },
+      "lods": {
+        "lod0": 144,
+        "lod1": 72,
+        "lod2": 22
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.326,
+        "height": 2.326
+      }
+    },
+    {
+      "file": "rotting_plank_palisade.glb",
+      "template": "rotting_plank_palisade",
+      "seed": 2170,
+      "collision": {
+        "type": "box",
+        "width": 3.01,
+        "height": 2.3,
+        "depth": 0.29,
+        "offset": [
+          0,
+          1.15,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 390,
+        "triangles": 204,
+        "parts": 15,
+        "height": 2.3,
+        "footprintRadius": 1.77
+      },
+      "lods": {
+        "lod0": 204,
+        "lod1": 102,
+        "lod2": 31
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.304,
+        "height": 2.304
+      }
+    },
+    {
+      "file": "skull_topped_post_fence.glb",
+      "template": "skull_topped_post_fence",
+      "seed": 2187,
+      "collision": {
+        "type": "box",
+        "width": 2.83,
+        "height": 2.6,
+        "depth": 0.47,
+        "offset": [
+          0,
+          1.3,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 737,
+        "triangles": 328,
+        "parts": 25,
+        "height": 2.6,
+        "footprintRadius": 1.67
+      },
+      "lods": {
+        "lod0": 328,
+        "lod1": 164,
+        "lod2": 49
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.595,
+        "height": 2.595
+      }
+    },
+    {
+      "file": "calcified_coral_wall.glb",
+      "template": "calcified_coral_wall",
+      "seed": 2204,
+      "collision": {
+        "type": "box",
+        "width": 3.08,
+        "height": 1.86,
+        "depth": 0.99,
+        "offset": [
+          0,
+          0.93,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 1112,
+        "triangles": 404,
+        "parts": 14,
+        "height": 1.86,
+        "footprintRadius": 1.81
+      },
+      "lods": {
+        "lod0": 404,
+        "lod1": 202,
+        "lod2": 61
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.861,
+        "height": 1.861
+      }
+    },
+    {
+      "file": "iron_hook_barricade.glb",
+      "template": "iron_hook_barricade",
+      "seed": 2221,
+      "collision": {
+        "type": "box",
+        "width": 3.03,
+        "height": 1.93,
+        "depth": 0.87,
+        "offset": [
+          0,
+          0.96,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 224,
+        "triangles": 228,
+        "parts": 8,
+        "height": 1.93,
+        "footprintRadius": 1.78
+      },
+      "lods": {
+        "lod0": 228,
+        "lod1": 114,
+        "lod2": 34
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.929,
+        "height": 1.929
+      }
+    },
+    {
+      "file": "torture_rack_fence.glb",
+      "template": "torture_rack_fence",
+      "seed": 2238,
+      "collision": {
+        "type": "box",
+        "width": 2.61,
+        "height": 2.3,
+        "depth": 0.47,
+        "offset": [
+          0,
+          1.15,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 350,
+        "triangles": 168,
+        "parts": 14,
+        "height": 2.3,
+        "footprintRadius": 1.54
+      },
+      "lods": {
+        "lod0": 168,
+        "lod1": 84,
+        "lod2": 25
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.3,
+        "height": 2.3
+      }
+    },
+    {
+      "file": "cursed_chain_barrier.glb",
+      "template": "cursed_chain_barrier",
+      "seed": 2255,
+      "collision": {
+        "type": "box",
+        "width": 2.99,
+        "height": 1.84,
+        "depth": 0.57,
+        "offset": [
+          0,
+          0.92,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 406,
+        "triangles": 452,
+        "parts": 12,
+        "height": 1.84,
+        "footprintRadius": 1.76
+      },
+      "lods": {
+        "lod0": 452,
+        "lod1": 226,
+        "lod2": 68
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.845,
+        "height": 1.845
+      }
+    },
+    {
+      "file": "witch_hurdle_fence.glb",
+      "template": "witch_hurdle_fence",
+      "seed": 2272,
+      "collision": {
+        "type": "box",
+        "width": 2.91,
+        "height": 1.7,
+        "depth": 0.37,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 584,
+        "triangles": 224,
+        "parts": 10,
+        "height": 1.7,
+        "footprintRadius": 1.71
+      },
+      "lods": {
+        "lod0": 224,
+        "lod1": 112,
+        "lod2": 34
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.7,
+        "height": 1.7
+      }
+    },
+    {
+      "file": "bramble_briar_wall.glb",
+      "template": "bramble_briar_wall",
+      "seed": 2289,
+      "collision": {
+        "type": "box",
+        "width": 2.8,
+        "height": 2.17,
+        "depth": 0.52,
+        "offset": [
+          0,
+          1.08,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 335,
+        "triangles": 250,
+        "parts": 20,
+        "height": 2.17,
+        "footprintRadius": 1.64
+      },
+      "lods": {
+        "lod0": 250,
+        "lod1": 125,
+        "lod2": 38
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.168,
+        "height": 2.168
+      }
+    },
+    {
+      "file": "sunken_keel_barrier.glb",
+      "template": "sunken_keel_barrier",
+      "seed": 2306,
+      "collision": {
+        "type": "box",
+        "width": 3.27,
+        "height": 2.33,
+        "depth": 0.79,
+        "offset": [
+          0,
+          1.16,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 144,
+        "triangles": 114,
+        "parts": 5,
+        "height": 2.33,
+        "footprintRadius": 1.92
+      },
+      "lods": {
+        "lod0": 114,
+        "lod1": 57,
+        "lod2": 17
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.329,
+        "height": 2.329
+      }
+    },
+    {
+      "file": "shark_tooth_fence.glb",
+      "template": "shark_tooth_fence",
+      "seed": 2323,
+      "collision": {
+        "type": "box",
+        "width": 2.9,
+        "height": 1.78,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0.89,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 270,
+        "triangles": 200,
+        "parts": 14,
+        "height": 1.78,
+        "footprintRadius": 1.7
+      },
+      "lods": {
+        "lod0": 200,
+        "lod1": 100,
+        "lod2": 30
+      },
+      "groundOffsetY": -0.431,
+      "measured": {
+        "minY": 0.431,
+        "maxY": 2.209,
+        "height": 1.778
+      }
+    },
+    {
+      "file": "gallows_timber_fence.glb",
+      "template": "gallows_timber_fence",
+      "seed": 2340,
+      "collision": {
+        "type": "box",
+        "width": 3.03,
+        "height": 3.11,
+        "depth": 0.27,
+        "offset": [
+          0,
+          1.55,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        }
+      ],
+      "stats": {
+        "vertices": 232,
+        "triangles": 164,
+        "parts": 9,
+        "height": 3.11,
+        "footprintRadius": 1.78
+      },
+      "lods": {
+        "lod0": 164,
+        "lod1": 82,
+        "lod2": 25
+      },
+      "groundOffsetY": -0.013,
+      "measured": {
+        "minY": 0.013,
+        "maxY": 3.119,
+        "height": 3.105
+      }
+    },
+    {
+      "file": "skull_totem.glb",
+      "template": "skull_totem",
+      "seed": 2357,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.08,
+        "height": 5.19,
+        "offset": [
+          0,
+          2.59,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Runic Interaction Trigger",
+          "position": [
+            0,
+            1.2,
+            0.75
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "crown_flame",
+          "name": "Totem Crown Flame",
+          "position": [
+            0,
+            4.800000000000001,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 1379,
+        "triangles": 632,
+        "parts": 56,
+        "height": 5.19,
+        "footprintRadius": 1.29
+      },
+      "lods": {
+        "lod0": 632,
+        "lod1": 316,
+        "lod2": 95
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 5.189,
+        "height": 5.189
+      }
+    },
+    {
+      "file": "sacrificial_altar.glb",
+      "template": "sacrificial_altar",
+      "seed": 2374,
+      "collision": {
+        "type": "box",
+        "width": 2.85,
+        "height": 1.85,
+        "depth": 2.06,
+        "offset": [
+          0,
+          0.93,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "altar_offering",
+          "name": "Sacrificial Offering Slab",
+          "position": [
+            0,
+            0.95,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "torch_left",
+          "name": "Left Brazier Fire",
+          "position": [
+            -1.4,
+            1.3,
+            0
+          ],
+          "type": "light"
+        },
+        {
+          "id": "torch_right",
+          "name": "Right Brazier Fire",
+          "position": [
+            1.4,
+            1.3,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 841,
+        "triangles": 392,
+        "parts": 30,
+        "height": 1.85,
+        "footprintRadius": 1.68
+      },
+      "lods": {
+        "lod0": 392,
+        "lod1": 196,
+        "lod2": 59
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.85,
+        "height": 1.85
+      }
+    },
+    {
+      "file": "bone_brazier.glb",
+      "template": "bone_brazier",
+      "seed": 2391,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 2.34,
+        "offset": [
+          0,
+          1.17,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "witch_fire",
+          "name": "Witch Fire Emitter",
+          "position": [
+            0,
+            1.8,
+            0
+          ],
+          "type": "light"
+        },
+        {
+          "id": "smoke_plume",
+          "name": "Smoke Plume",
+          "position": [
+            0,
+            2.2,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 449,
+        "triangles": 198,
+        "parts": 14,
+        "height": 2.34,
+        "footprintRadius": 0.85
+      },
+      "lods": {
+        "lod0": 198,
+        "lod1": 99,
+        "lod2": 30
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.34,
+        "height": 2.34
+      }
+    },
+    {
+      "file": "tide_monolith.glb",
+      "template": "tide_monolith",
+      "seed": 2408,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.11,
+        "height": 4.64,
+        "offset": [
+          0,
+          2.32,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "rune_focus",
+          "name": "Runic Focus Attunement",
+          "position": [
+            0,
+            2.340443910029717,
+            0.44000000000000006
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "monolith_pulse",
+          "name": "Eldritch Pulse Emitter",
+          "position": [
+            0,
+            4.255352563690394,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 933,
+        "triangles": 448,
+        "parts": 20,
+        "height": 4.64,
+        "footprintRadius": 1.33
+      },
+      "lods": {
+        "lod0": 448,
+        "lod1": 224,
+        "lod2": 67
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.642,
+        "height": 4.642
+      }
+    },
+    {
+      "file": "pirate_gibbet_gallows.glb",
+      "template": "pirate_gibbet_gallows",
+      "seed": 2425,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.9,
+        "height": 4.21,
+        "offset": [
+          0,
+          2.1,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "cage_interact",
+          "name": "Gibbet Cage Inspect",
+          "position": [
+            1.53,
+            2.1,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "cage_creak",
+          "name": "Gibbet Sway Audio/Fx",
+          "position": [
+            1.53,
+            3.1500000000000004,
+            0
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 357,
+        "triangles": 192,
+        "parts": 12,
+        "height": 4.21,
+        "footprintRadius": 1.07
+      },
+      "lods": {
+        "lod0": 192,
+        "lod1": 96,
+        "lod2": 29
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.205,
+        "height": 4.205
+      }
+    },
+    {
+      "file": "hex_doll_effigy.glb",
+      "template": "hex_doll_effigy",
+      "seed": 2442,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 3.55,
+        "offset": [
+          0,
+          1.77,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.25,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 205,
+        "triangles": 92,
+        "parts": 7,
+        "height": 3.55,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 92,
+        "lod1": 46,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.546,
+        "height": 3.546
+      }
+    },
+    {
+      "file": "demon_skull_post.glb",
+      "template": "demon_skull_post",
+      "seed": 2459,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 4.55,
+        "offset": [
+          0,
+          2.27,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.75,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 205,
+        "triangles": 92,
+        "parts": 7,
+        "height": 4.55,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 92,
+        "lod1": 46,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.546,
+        "height": 4.546
+      }
+    },
+    {
+      "file": "blood_gutter_font.glb",
+      "template": "blood_gutter_font",
+      "seed": 2476,
+      "collision": {
+        "type": "box",
+        "width": 1.87,
+        "height": 1.44,
+        "depth": 1.1,
+        "offset": [
+          0,
+          0.72,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.8,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 160,
+        "triangles": 84,
+        "parts": 6,
+        "height": 1.44,
+        "footprintRadius": 1.1
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.44,
+        "height": 1.44
+      }
+    },
+    {
+      "file": "shrunken_head_line.glb",
+      "template": "shrunken_head_line",
+      "seed": 2493,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 2.84,
+        "offset": [
+          0,
+          1.42,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 186,
+        "triangles": 84,
+        "parts": 6,
+        "height": 2.84,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.835,
+        "height": 2.835
+      }
+    },
+    {
+      "file": "voodoo_cauldron_pit.glb",
+      "template": "voodoo_cauldron_pit",
+      "seed": 2510,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.44,
+        "height": 1.89,
+        "offset": [
+          0,
+          0.95,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.85,
+            0.6
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "fire_light",
+          "name": "Brazier Light",
+          "position": [
+            0,
+            1.36,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 57,
+        "triangles": 30,
+        "parts": 2,
+        "height": 1.89,
+        "footprintRadius": 0.52
+      },
+      "lods": {
+        "lod0": 30,
+        "lod1": 15,
+        "lod2": 5
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.89,
+        "height": 1.89
+      }
+    },
+    {
+      "file": "bone_wind_chime_tree.glb",
+      "template": "bone_wind_chime_tree",
+      "seed": 2527,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 3.94,
+        "offset": [
+          0,
+          1.97,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.55,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 186,
+        "triangles": 84,
+        "parts": 6,
+        "height": 3.94,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.935,
+        "height": 3.935
+      }
+    },
+    {
+      "file": "sacrificial_stone_slab.glb",
+      "template": "sacrificial_stone_slab",
+      "seed": 2544,
+      "collision": {
+        "type": "box",
+        "width": 1.87,
+        "height": 1.14,
+        "depth": 1.1,
+        "offset": [
+          0,
+          0.57,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.6,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 160,
+        "triangles": 84,
+        "parts": 6,
+        "height": 1.14,
+        "footprintRadius": 1.1
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.14,
+        "height": 1.14
+      }
+    },
+    {
+      "file": "runed_basalt_stele.glb",
+      "template": "runed_basalt_stele",
+      "seed": 2561,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.64,
+        "height": 3.83,
+        "offset": [
+          0,
+          1.92,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.9,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 58,
+        "triangles": 32,
+        "parts": 2,
+        "height": 3.83,
+        "footprintRadius": 0.76
+      },
+      "lods": {
+        "lod0": 32,
+        "lod1": 16,
+        "lod2": 5
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.834,
+        "height": 3.834
+      }
+    },
+    {
+      "file": "cursed_tiki_shrine.glb",
+      "template": "cursed_tiki_shrine",
+      "seed": 2578,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 4.45,
+        "offset": [
+          0,
+          2.22,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.7,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 205,
+        "triangles": 92,
+        "parts": 7,
+        "height": 4.45,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 92,
+        "lod1": 46,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.446,
+        "height": 4.446
+      }
+    },
+    {
+      "file": "skull_pyre.glb",
+      "template": "skull_pyre",
+      "seed": 2595,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.44,
+        "height": 2.03,
+        "offset": [
+          0,
+          1.02,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.95,
+            0.6
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "fire_light",
+          "name": "Brazier Light",
+          "position": [
+            0,
+            1.52,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 57,
+        "triangles": 30,
+        "parts": 2,
+        "height": 2.03,
+        "footprintRadius": 0.52
+      },
+      "lods": {
+        "lod0": 30,
+        "lod1": 15,
+        "lod2": 5
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.03,
+        "height": 2.03
+      }
+    },
+    {
+      "file": "crypt_stone_brazier.glb",
+      "template": "crypt_stone_brazier",
+      "seed": 2612,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.44,
+        "height": 1.75,
+        "offset": [
+          0,
+          0.87,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.75,
+            0.6
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "fire_light",
+          "name": "Brazier Light",
+          "position": [
+            0,
+            1.2000000000000002,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 57,
+        "triangles": 30,
+        "parts": 2,
+        "height": 1.75,
+        "footprintRadius": 0.52
+      },
+      "lods": {
+        "lod0": 30,
+        "lod1": 15,
+        "lod2": 5
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.75,
+        "height": 1.75
+      }
+    },
+    {
+      "file": "bone_throne_seat.glb",
+      "template": "bone_throne_seat",
+      "seed": 2629,
+      "collision": {
+        "type": "box",
+        "width": 1.87,
+        "height": 2.19,
+        "depth": 1.1,
+        "offset": [
+          0,
+          1.1,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.3,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 160,
+        "triangles": 84,
+        "parts": 6,
+        "height": 2.19,
+        "footprintRadius": 1.1
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.19,
+        "height": 2.19
+      }
+    },
+    {
+      "file": "offering_wicker_basket.glb",
+      "template": "offering_wicker_basket",
+      "seed": 2646,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.5,
+        "height": 3.15,
+        "offset": [
+          0,
+          1.57,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1.05,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 205,
+        "triangles": 92,
+        "parts": 7,
+        "height": 3.15,
+        "footprintRadius": 0.6
+      },
+      "lods": {
+        "lod0": 92,
+        "lod1": 46,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.146,
+        "height": 3.146
+      }
+    },
+    {
+      "file": "cursed_boundary_stone.glb",
+      "template": "cursed_boundary_stone",
+      "seed": 2663,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.64,
+        "height": 2.03,
+        "offset": [
+          0,
+          1.01,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            1,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 58,
+        "triangles": 32,
+        "parts": 2,
+        "height": 2.03,
+        "footprintRadius": 0.76
+      },
+      "lods": {
+        "lod0": 32,
+        "lod1": 16,
+        "lod2": 5
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.03,
+        "height": 2.03
+      }
+    },
+    {
+      "file": "necrotic_reliquary_chest.glb",
+      "template": "necrotic_reliquary_chest",
+      "seed": 2680,
+      "collision": {
+        "type": "box",
+        "width": 1.87,
+        "height": 1.59,
+        "depth": 1.1,
+        "offset": [
+          0,
+          0.8,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Ritual Focus",
+          "position": [
+            0,
+            0.9,
+            0.6
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 160,
+        "triangles": 84,
+        "parts": 6,
+        "height": 1.59,
+        "footprintRadius": 1.1
+      },
+      "lods": {
+        "lod0": 84,
+        "lod1": 42,
+        "lod2": 13
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.59,
+        "height": 1.59
+      }
+    },
+    {
+      "file": "chained_cursed_chest.glb",
+      "template": "chained_cursed_chest",
+      "seed": 2697,
+      "collision": {
+        "type": "box",
+        "width": 1.3,
+        "height": 1.01,
+        "depth": 1.16,
+        "offset": [
+          0,
+          0.5,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "chest_lid",
+          "name": "Chest Interaction Trigger",
+          "position": [
+            0,
+            0.8,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "curse_aura",
+          "name": "Cursed Emission Glow",
+          "position": [
+            0,
+            0.48,
+            0.405
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 836,
+        "triangles": 624,
+        "parts": 26,
+        "height": 1.01,
+        "footprintRadius": 0.76
+      },
+      "lods": {
+        "lod0": 624,
+        "lod1": 312,
+        "lod2": 94
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.01,
+        "height": 1.01
+      }
+    },
+    {
+      "file": "ghost_shipwreck_ribs.glb",
+      "template": "ghost_shipwreck_ribs",
+      "seed": 2714,
+      "collision": {
+        "type": "cylinder",
+        "radius": 2.98,
+        "height": 3.1,
+        "offset": [
+          0,
+          1.55,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hull_cache",
+          "name": "Sunken Cargo Cache",
+          "position": [
+            0,
+            0.4,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "mast_lantern",
+          "name": "Mast Lantern Hook",
+          "position": [
+            -1.5,
+            2.8,
+            0
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 994,
+        "triangles": 870,
+        "parts": 34,
+        "height": 3.1,
+        "footprintRadius": 3.55
+      },
+      "lods": {
+        "lod0": 870,
+        "lod1": 435,
+        "lod2": 131
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.104,
+        "height": 3.104
+      }
+    },
+    {
+      "file": "sunken_bronze_cannon.glb",
+      "template": "sunken_bronze_cannon",
+      "seed": 2731,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.29,
+        "height": 0.93,
+        "offset": [
+          0,
+          0.46,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.65,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 240,
+        "triangles": 140,
+        "parts": 7,
+        "height": 0.93,
+        "footprintRadius": 1.54
+      },
+      "lods": {
+        "lod0": 140,
+        "lod1": 70,
+        "lod2": 21
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 0.928,
+        "height": 0.928
+      }
+    },
+    {
+      "file": "castaway_dugout_canoe.glb",
+      "template": "castaway_dugout_canoe",
+      "seed": 2748,
+      "collision": {
+        "type": "box",
+        "width": 3.08,
+        "height": 0.73,
+        "depth": 0.94,
+        "offset": [
+          0,
+          0.36,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.5,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 48,
+        "triangles": 24,
+        "parts": 2,
+        "height": 0.73,
+        "footprintRadius": 1.81
+      },
+      "lods": {
+        "lod0": 24,
+        "lod1": 12,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 0.728,
+        "height": 0.728
+      }
+    },
+    {
+      "file": "whalebones_ribcage.glb",
+      "template": "whalebones_ribcage",
+      "seed": 2765,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.22,
+        "height": 3.8,
+        "offset": [
+          0,
+          1.9,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.9,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 34,
+        "triangles": 20,
+        "parts": 1,
+        "height": 3.8,
+        "footprintRadius": 0.27
+      },
+      "lods": {
+        "lod0": 20,
+        "lod1": 10,
+        "lod2": 3
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.8,
+        "height": 3.8
+      }
+    },
+    {
+      "file": "driftwood_warning_pike.glb",
+      "template": "driftwood_warning_pike",
+      "seed": 2782,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.32,
+        "height": 2.87,
+        "offset": [
+          0,
+          1.44,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.4,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 175,
+        "triangles": 76,
+        "parts": 6,
+        "height": 2.87,
+        "footprintRadius": 0.38
+      },
+      "lods": {
+        "lod0": 76,
+        "lod1": 38,
+        "lod2": 11
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.87,
+        "height": 2.87
+      }
+    },
+    {
+      "file": "rusted_ship_capstan.glb",
+      "template": "rusted_ship_capstan",
+      "seed": 2799,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.8,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "sea_witch_cauldron.glb",
+      "template": "sea_witch_cauldron",
+      "seed": 2816,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.75,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "barnacled_rum_cask.glb",
+      "template": "barnacled_rum_cask",
+      "seed": 2833,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.46,
+        "height": 1.2,
+        "offset": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.6,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 202,
+        "triangles": 124,
+        "parts": 4,
+        "height": 1.2,
+        "footprintRadius": 0.55
+      },
+      "lods": {
+        "lod0": 124,
+        "lod1": 62,
+        "lod2": 19
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.2,
+        "height": 1.2
+      }
+    },
+    {
+      "file": "sunken_diving_bell.glb",
+      "template": "sunken_diving_bell",
+      "seed": 2850,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.71,
+        "height": 2.49,
+        "offset": [
+          0,
+          1.25,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.2,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 99,
+        "triangles": 48,
+        "parts": 4,
+        "height": 2.49,
+        "footprintRadius": 0.84
+      },
+      "lods": {
+        "lod0": 48,
+        "lod1": 24,
+        "lod2": 7
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.49,
+        "height": 2.49
+      }
+    },
+    {
+      "file": "pirate_skeleton_stake.glb",
+      "template": "pirate_skeleton_stake",
+      "seed": 2867,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.32,
+        "height": 2.39,
+        "offset": [
+          0,
+          1.2,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.1,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 175,
+        "triangles": 76,
+        "parts": 6,
+        "height": 2.39,
+        "footprintRadius": 0.38
+      },
+      "lods": {
+        "lod0": 76,
+        "lod1": 38,
+        "lod2": 11
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.39,
+        "height": 2.39
+      }
+    },
+    {
+      "file": "rotting_dock_piling.glb",
+      "template": "rotting_dock_piling",
+      "seed": 2884,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.15,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "weathered_compass_pedestal.glb",
+      "template": "weathered_compass_pedestal",
+      "seed": 2901,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "sunken_iron_anchor.glb",
+      "template": "sunken_iron_anchor",
+      "seed": 2918,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.76,
+        "height": 2.97,
+        "offset": [
+          0,
+          1.49,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.25,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 103,
+        "triangles": 96,
+        "parts": 3,
+        "height": 2.97,
+        "footprintRadius": 0.9
+      },
+      "lods": {
+        "lod0": 96,
+        "lod1": 48,
+        "lod2": 14
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.974,
+        "height": 2.974
+      }
+    },
+    {
+      "file": "shattered_ships_wheel.glb",
+      "template": "shattered_ships_wheel",
+      "seed": 2935,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.85,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "cursed_cargo_crates.glb",
+      "template": "cursed_cargo_crates",
+      "seed": 2952,
+      "collision": {
+        "type": "box",
+        "width": 0.96,
+        "height": 1.71,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0.85,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.8,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 52,
+        "triangles": 26,
+        "parts": 3,
+        "height": 1.71,
+        "footprintRadius": 0.56
+      },
+      "lods": {
+        "lod0": 26,
+        "lod1": 13,
+        "lod2": 4
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.71,
+        "height": 1.71
+      }
+    },
+    {
+      "file": "beached_shark_skeleton.glb",
+      "template": "beached_shark_skeleton",
+      "seed": 2969,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.32,
+        "height": 1.61,
+        "offset": [
+          0,
+          0.81,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 156,
+        "triangles": 68,
+        "parts": 5,
+        "height": 1.61,
+        "footprintRadius": 0.38
+      },
+      "lods": {
+        "lod0": 68,
+        "lod1": 34,
+        "lod2": 10
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.61,
+        "height": 1.61
+      }
+    },
+    {
+      "file": "ghost_lantern_post.glb",
+      "template": "ghost_lantern_post",
+      "seed": 2986,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.22,
+        "height": 2.7,
+        "offset": [
+          0,
+          1.35,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.35,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 34,
+        "triangles": 20,
+        "parts": 1,
+        "height": 2.7,
+        "footprintRadius": 0.27
+      },
+      "lods": {
+        "lod0": 20,
+        "lod1": 10,
+        "lod2": 3
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.7,
+        "height": 2.7
+      }
+    },
+    {
+      "file": "ship_figurehead_idol.glb",
+      "template": "ship_figurehead_idol",
+      "seed": 3003,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.22,
+        "height": 2.6,
+        "offset": [
+          0,
+          1.3,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            1.3,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 34,
+        "triangles": 20,
+        "parts": 1,
+        "height": 2.6,
+        "footprintRadius": 0.27
+      },
+      "lods": {
+        "lod0": 20,
+        "lod1": 10,
+        "lod2": 3
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 2.6,
+        "height": 2.6
+      }
+    },
+    {
+      "file": "cursed_treasure_mound.glb",
+      "template": "cursed_treasure_mound",
+      "seed": 3020,
+      "collision": {
+        "type": "box",
+        "width": 0.45,
+        "height": 1.35,
+        "depth": 0.64,
+        "offset": [
+          0,
+          0.68,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "interact",
+          "name": "Loot Anchor",
+          "position": [
+            0,
+            0.45,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 175,
+        "triangles": 76,
+        "parts": 6,
+        "height": 1.35,
+        "footprintRadius": 0.38
+      },
+      "lods": {
+        "lod0": 76,
+        "lod1": 38,
+        "lod2": 11
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 1.35,
+        "height": 1.35
+      }
+    },
+    {
+      "file": "mangrove_horror.glb",
+      "template": "mangrove_horror",
+      "seed": 3037,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.87,
+        "height": 5.11,
+        "offset": [
+          0,
+          2.56,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            2.1,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            3.57,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "eye",
+          "name": "Eye Aggro Ray",
+          "position": [
+            0,
+            3.684,
+            0.35
+          ],
+          "type": "light"
+        },
+        {
+          "id": "weapon_r",
+          "name": "Right Claw Weapon",
+          "position": [
+            1.5,
+            2.9699999999999998,
+            0.7
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_l",
+          "name": "Left Claw Weapon",
+          "position": [
+            -1.5,
+            2.9699999999999998,
+            0.7
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 1380,
+        "triangles": 1208,
+        "parts": 35,
+        "height": 5.11,
+        "footprintRadius": 2.23
+      },
+      "lods": {
+        "lod0": 1208,
+        "lod1": 604,
+        "lod2": 181
+      },
+      "groundOffsetY": 0.028,
+      "measured": {
+        "minY": -0.028,
+        "maxY": 5.083,
+        "height": 5.111
+      }
+    },
+    {
+      "file": "shipwreck_tide_golem.glb",
+      "template": "shipwreck_tide_golem",
+      "seed": 3054,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.19,
+        "height": 4.89,
+        "offset": [
+          0,
+          2.45,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            2.4,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            4.08,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_r",
+          "name": "Anchor Smash",
+          "position": [
+            1.1,
+            2.016,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_l",
+          "name": "Boulder Slam",
+          "position": [
+            -1.1,
+            2.016,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 561,
+        "triangles": 332,
+        "parts": 15,
+        "height": 4.89,
+        "footprintRadius": 1.42
+      },
+      "lods": {
+        "lod0": 332,
+        "lod1": 166,
+        "lod2": 50
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 4.891,
+        "height": 4.891
+      }
+    },
+    {
+      "file": "corpse_blossom_stalker.glb",
+      "template": "corpse_blossom_stalker",
+      "seed": 3071,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.44,
+        "height": 1.2,
+        "offset": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            1.1,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            1.87,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_mouth",
+          "name": "Snapping Bite",
+          "position": [
+            0,
+            0.8999999999999999,
+            1.4
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "cast",
+          "name": "Venom Spores",
+          "position": [
+            0,
+            1.1,
+            0.8
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 435,
+        "triangles": 310,
+        "parts": 18,
+        "height": 1.2,
+        "footprintRadius": 1.71
+      },
+      "lods": {
+        "lod0": 310,
+        "lod1": 155,
+        "lod2": 47
+      },
+      "groundOffsetY": 0.015,
+      "measured": {
+        "minY": -0.015,
+        "maxY": 1.186,
+        "height": 1.201
+      }
+    },
+    {
+      "file": "spore_hulk_behemoth.glb",
+      "template": "spore_hulk_behemoth",
+      "seed": 3088,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.35,
+        "height": 3.62,
+        "offset": [
+          0,
+          1.81,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            1.9,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            3.23,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_r",
+          "name": "Right Club Smash",
+          "position": [
+            1.2,
+            0.3,
+            0.5
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_l",
+          "name": "Left Club Smash",
+          "position": [
+            -1.2,
+            0.3,
+            0.5
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "cast",
+          "name": "Spore Burst",
+          "position": [
+            0,
+            3.3154999999999997,
+            -0.4
+          ],
+          "type": "particles"
+        }
+      ],
+      "stats": {
+        "vertices": 504,
+        "triangles": 272,
+        "parts": 15,
+        "height": 3.62,
+        "footprintRadius": 1.61
+      },
+      "lods": {
+        "lod0": 272,
+        "lod1": 136,
+        "lod2": 41
+      },
+      "groundOffsetY": 0,
+      "measured": {
+        "minY": 0,
+        "maxY": 3.618,
+        "height": 3.618
+      }
+    },
+    {
+      "file": "deep_trench_crustacean.glb",
+      "template": "deep_trench_crustacean",
+      "seed": 3105,
+      "collision": {
+        "type": "cylinder",
+        "radius": 1.46,
+        "height": 1.6,
+        "offset": [
+          0,
+          0.8,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            1.2,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            2.04,
+            0
+          ],
+          "type": "interact"
+        }
+      ],
+      "stats": {
+        "vertices": 459,
+        "triangles": 384,
+        "parts": 15,
+        "height": 1.6,
+        "footprintRadius": 1.74
+      },
+      "lods": {
+        "lod0": 384,
+        "lod1": 192,
+        "lod2": 58
+      },
+      "groundOffsetY": 0.015,
+      "measured": {
+        "minY": -0.015,
+        "maxY": 1.588,
+        "height": 1.603
+      }
+    },
+    {
+      "file": "drowned_corsair_wraith.glb",
+      "template": "drowned_corsair_wraith",
+      "seed": 3122,
+      "collision": {
+        "type": "cylinder",
+        "radius": 0.95,
+        "height": 3.06,
+        "offset": [
+          0,
+          1.53,
+          0
+        ]
+      },
+      "sockets": [
+        {
+          "id": "ground",
+          "name": "Ground Anchor",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "type": "ground"
+        },
+        {
+          "id": "hitbox_body",
+          "name": "Body Hitbox",
+          "position": [
+            0,
+            1.4,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "hitbox_head",
+          "name": "Head Hitbox",
+          "position": [
+            0,
+            2.38,
+            0
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "weapon_r",
+          "name": "Cutlass Slash",
+          "position": [
+            1.2,
+            1.7,
+            0.3
+          ],
+          "type": "interact"
+        },
+        {
+          "id": "light_lantern",
+          "name": "Ghost Fire Light",
+          "position": [
+            -0.6,
+            1.75,
+            0.4
+          ],
+          "type": "light"
+        }
+      ],
+      "stats": {
+        "vertices": 345,
+        "triangles": 202,
+        "parts": 12,
+        "height": 3.06,
+        "footprintRadius": 1.13
+      },
+      "lods": {
+        "lod0": 202,
+        "lod1": 101,
+        "lod2": 30
+      },
+      "groundOffsetY": 0.033,
+      "measured": {
+        "minY": -0.033,
+        "maxY": 3.032,
+        "height": 3.065
+      }
+    }
+  ]
+}
