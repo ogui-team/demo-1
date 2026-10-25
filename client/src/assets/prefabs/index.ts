@@ -67,12 +67,13 @@ import ceremonialGong from './prop_ceremonial_gong.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 import { TEMPLE_PREFABS } from './temple_prefabs';
 import { AURELIA_FRONTIER_PREFABS } from './aurelia_frontier_prefabs';
+import { BIOME_PROP_PREFABS } from './biome_props_prefabs';
 
 // Re-exported so the pack is addressable as a COLLECTION. The entries have to
 // reach `BUILTIN_PREFABS` to be registerable; re-exporting is what lets the
 // spawn library group them into their own folder and the generator offer them,
 // without either having to hard-code four ids.
-export { TROPICAL_HORROR_PREFABS, TEMPLE_PREFABS, AURELIA_FRONTIER_PREFABS };
+export { TROPICAL_HORROR_PREFABS, TEMPLE_PREFABS, AURELIA_FRONTIER_PREFABS, BIOME_PROP_PREFABS };
 
 // ── Downs weapon classes ──────────────────────────────────────────────────
 // Twelve pickups, one per weapon class, each pointing at the model the
@@ -170,6 +171,7 @@ export const BUILTIN_PREFABS = {
   ...TROPICAL_HORROR_PREFABS,
   ...TEMPLE_PREFABS,
   ...AURELIA_FRONTIER_PREFABS,
+  ...BIOME_PROP_PREFABS,
   universal_dummy: universalDummy,
   enemy_spawn_point: enemySpawnPoint,
   enemy_spawner_volume: enemySpawnerVolume,

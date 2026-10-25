@@ -1,9 +1,38 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { BUILTIN_PREFABS, TEMPLE_PREFABS, TROPICAL_HORROR_PREFABS } from '@engine/assets/prefabs';
 import { PrefabSystem } from '@engine/2-systems/gameplay/systems/spawning/PrefabSystem';
 import * as AssetRegistry from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import { registerBuiltinModelAssets } from '@engine/assets/models';
+
+const MODELS_DIR = path.resolve(import.meta.dirname, '../../../client/public/assets/models');
+
+/**
+ * Does this `assetKey` resolve to a body at spawn time?
+ *
+ * TWO LAYERS, and this guard has to know both or it reports a false "spawns
+ * nothing" for every authored drop-in:
+ *
+ *  1. `AssetRegistry` — a registered procedural template, or a GLTF registered
+ *     at runtime by the animation suite.
+ *  2. The drop-in `.glb` cache — `EntityRenderer`'s `custom` branch calls
+ *     `createBestAvailableInstance`, which prefers
+ *     `public/assets/models/<key>.glb` over any procedural fallback. That is the
+ *     documented way an author replaces a body (README: filename == key), and
+ *     it is how the 106-prop biome pack arrives.
+ *
+ * Checking only layer 1 was correct while every model in the repo was
+ * procedural. The assertion's INTENT was never "the registry knows this key", it
+ * was "this prefab does not point at nothing" — and a file on disk is not
+ * nothing. `BiomeAssetPack.test.ts` separately proves all 106 files parse
+ * through the real `GLTFLoader`, so this layer is not taken on trust.
+ */
+function resolvesToRealBody(assetKey: string): boolean {
+  if (AssetRegistry.hasAsset(assetKey)) return true;
+  return existsSync(path.join(MODELS_DIR, `${assetKey}.glb`));
+}
 
 /**
  * Prefab registry enumeration.
@@ -81,13 +110,13 @@ describe('All builtin prefabs register into the editor spawn library', () => {
     expect(failures).toEqual([]);
   });
 
-  it('resolves every assetKey to a registered model template', () => {
+  it('resolves every assetKey to a registered model template or a drop-in .glb', () => {
     const ids = Object.keys(BUILTIN_PREFABS);
     for (const id of ids) {
       const prefab = prefabSystem.getPrefab(id);
       if (!prefab?.assetKey) continue;
-      if (!AssetRegistry.hasAsset(prefab.assetKey)) {
-        failures.push(`${id}: assetKey "${prefab.assetKey}" is NOT registered (spawns nothing)`);
+      if (!resolvesToRealBody(prefab.assetKey)) {
+        failures.push(`${id}: assetKey "${prefab.assetKey}" resolves to nothing (not registered, and no /assets/models/${prefab.assetKey}.glb)`);
       }
     }
     expect(failures).toEqual([]);
@@ -112,7 +141,7 @@ describe('All builtin prefabs register into the editor spawn library', () => {
     const catalog = prefabSystem.getSpawnCatalog();
     const hidden = Object.keys(BUILTIN_PREFABS).filter((id) => !catalog.some((e) => e.id === id));
     const withAssetKey = Object.keys(BUILTIN_PREFABS).filter((id) => !!prefabSystem.getPrefab(id)?.assetKey);
-    const missingModels = withAssetKey.filter((id) => !AssetRegistry.hasAsset(prefabSystem.getPrefab(id)!.assetKey!));
+    const missingModels = withAssetKey.filter((id) => !resolvesToRealBody(prefabSystem.getPrefab(id)!.assetKey!));
 
     process.stdout.write('\nPREFAB INVENTORY:\n');
     process.stdout.write(`  total builtin prefabs: ${ids.length}\n`);

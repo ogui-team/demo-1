@@ -665,6 +665,17 @@ export class PrefabSystem {
 
   registerModelPrefab(assetKey: string): string {
     const name = assetKey;
+    // A CURATED PREFAB WINS. The Model Browser calls this unconditionally when
+    // a model card is picked, and this method used to overwrite whatever was
+    // registered under that key with a generic definition: no collider (the
+    // body would stop blocking), `category: 'Props'` (a tree would leave the
+    // Foliage folder) and `color: 0xffffff`.
+    //
+    // The guard belongs HERE rather than at the call site, because the call
+    // site is not the only one — the drag path already guards itself, which is
+    // how the difference stayed invisible: one caller was careful and the other
+    // silently replaced authored data. Two owners of one mapping, again.
+    if (this.prefabs.has(name)) return name;
     const definition: PrefabDefinition = {
       name,
       entityType: 'prop',

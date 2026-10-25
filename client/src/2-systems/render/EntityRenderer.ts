@@ -32,6 +32,7 @@ import {
   clearGltfModelCache,
   createBestAvailableInstance,
   hasLoadedGltfModel,
+  isAuthoredModelBody,
   loadGltfModel,
 } from '../gameplay/systems/assets/GltfModelCache';
 import {
@@ -605,6 +606,9 @@ let geometry!: THREE.BufferGeometry;
           sceneObject = data.authoredAssetKey
             ? createBestAvailableInstance(data.authoredAssetKey)
             : null;
+          if (sceneObject && data.authoredAssetKey && isAuthoredModelBody(data.authoredAssetKey)) {
+            sceneObject.userData.isAuthoredModel = true;
+          }
           if (!sceneObject) {
             if (data.authoredAssetKey) {
               // Queue a rebuild for when the file does arrive, otherwise the mob
@@ -636,6 +640,13 @@ let geometry!: THREE.BufferGeometry;
             // `createInstance` can never see an authored file at all — without
             // this the drop-in GLB path would be unreachable.
             sceneObject = createBestAvailableInstance(assetKey);
+            // Marked here, at the one moment we know which of the two bodies we
+            // actually got, so `applyMaterialSettings` (below, once per build)
+            // can leave an artist's materials alone. A procedural template is
+            // generated geometry and keeps the swatch behaviour.
+            if (sceneObject && isAuthoredModelBody(assetKey)) {
+              sceneObject.userData.isAuthoredModel = true;
+            }
           }
           if (!sceneObject) {
             if (assetKey) {
@@ -1143,26 +1154,47 @@ let geometry!: THREE.BufferGeometry;
     const isComposite = root.userData?.isCompositePrefab === true;
     if (isComposite) return;
 
+    // An authored `.glb` carries the artist's materials: `blighted_palm` ships
+    // five, and the pack's 106 props ship up to six each. `data.color` here is
+    // only the prefab's catalogue swatch (or the surface-family tint derived
+    // from its name), so stamping it would collapse every one of those
+    // materials to a single flat colour — the composite-colour bug from
+    // AGENTS.md §3, one payload later.
+    //
+    // Scalars are still applied: roughness, metalness and wireframe are
+    // inspector-level overrides on top of the artwork, not replacements for it.
+    // The BASE COLOUR is the artwork, and the answer to "is this body authored"
+    // comes from `isAuthoredModelBody` at build time (see `createMeshForEntity`),
+    // which set this marker on the instance.
+    //
+    // The comment that used to sit in the loop below said "Imported GLTF PBR
+    // materials are authoritative. Mutate only scalar properties" and then wrote
+    // `material.color` on the very next line. It read as a guarantee during
+    // review, which is why nobody checked it: a docblock that names a rule the
+    // code breaks is worse than no docblock.
+    const isAuthoredModel = root.userData?.isAuthoredModel === true;
+
     root.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       for (const material of materials) {
         if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhysicalMaterial) {
-          // Imported GLTF PBR materials are authoritative. Mutate only scalar
-          // properties and retain every existing texture map; never replace the
-          // loaded material with a bare untextured shader during inspector edits.
+          // Retain every existing texture map; never replace the loaded material
+          // with a bare untextured shader during inspector edits.
           const existingMap = material.map;
           const existingNormalMap = material.normalMap;
           material.roughness = data.roughness ?? material.roughness;
           material.metalness = data.metalness ?? material.metalness;
           material.wireframe = data.wireframe ?? material.wireframe;
-          if (data.color !== undefined) material.color.setHex(data.color);
+          if (data.color !== undefined && !isAuthoredModel) material.color.setHex(data.color);
           material.map = existingMap;
           material.normalMap = existingNormalMap;
           material.needsUpdate = true;
           continue;
         }
-        if (data.color !== undefined) (material as THREE.Material & { color?: THREE.Color }).color?.setHex(data.color);
+        if (data.color !== undefined && !isAuthoredModel) {
+          (material as THREE.Material & { color?: THREE.Color }).color?.setHex(data.color);
+        }
         material.needsUpdate = true;
       }
     });

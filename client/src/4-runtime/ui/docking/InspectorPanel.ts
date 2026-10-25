@@ -18,6 +18,15 @@ import {
   readSpawnTeamFromEntity,
   type SpawnTeam,
 } from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
+import { isAuthoredModelBody } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import {
+  NEUTRAL_PROP_VARIATION,
+  randomPropVariation,
+  variationFromTransform,
+  variationToScale,
+  variationToYawRadians,
+  type PropVariation,
+} from '../../../assets/props/propVariation';
 
 interface InspectorPanelOptions {
   selectionStore: EditorSelectionStore;
@@ -598,6 +607,15 @@ export class InspectorPanel {
     }
     if (payload.transform && this.isTransformEditable(payload)) {
       this.componentSection.appendChild(this.renderTransformSection(payload.entityId, payload.transform));
+    }
+
+    // Shape & Variations sits immediately under Transform on purpose: it is a
+    // second view of the SAME data (`transform.scale` / `transform.rotation.y`),
+    // not an extra component. Putting it elsewhere in the panel would invite the
+    // reading that it is separate state which could disagree with the Transform
+    // section above it.
+    if (payload.transform) {
+      this.componentSection.appendChild(this.renderVariationSection(payload));
     }
 
     for (const component of payload.components ?? []) {
@@ -1350,20 +1368,36 @@ export class InspectorPanel {
       return section;
     }
 
-    this.appendColorInput(section, 'Color', Number(data?.color ?? 0xffffff), (value) => {
-      this.emitComponentUpdate(entityId, 'render', ['color'], value);
-    });
-    // Surface finish: the texture-mode select is the per-object counterpart to
-    // the Texture Paint tool, which brushes the flag onto whatever is under the
-    // cursor. Picking it here re-projects the object so the user can see which
-    // surfaces are actually paintable before switching tools.
-    this.appendSelectInput(section, 'Surface Finish', String(data?.textureMode ?? 'none'), [
-      { value: 'none', label: 'Default' },
-      { value: 'prototypeGrid', label: 'Prototype Grid' },
-      { value: 'painter', label: 'Painted' },
-    ], (value) => {
-      this.emitComponentUpdate(entityId, 'render', ['textureMode'], value === 'none' ? undefined : value);
-    });
+    // An authored `.glb` is the other case where a single swatch is a lie, and
+    // for a stronger reason than a composite's: the renderer must not repaint
+    // those materials at all (see `applyMaterialSettings`), because the pack's
+    // props carry 1–6 authored materials each. Offering the swatch would be a
+    // control that visibly changes nothing.
+    //
+    // Surface Finish goes too: it names a generated surface pattern, and an
+    // authored body has no generated material to apply it to.
+    const authoredKey = data?.geometry?.assetKey ?? data?.authoredAssetKey;
+    if (isAuthoredModelBody(authoredKey)) {
+      const info = document.createElement('div');
+      info.textContent = `Authored model (${authoredKey}) — colours and maps come from the .glb. Roughness, metalness and wireframe still apply.`;
+      info.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;line-height:1.35;';
+      section.appendChild(info);
+    } else {
+      this.appendColorInput(section, 'Color', Number(data?.color ?? 0xffffff), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['color'], value);
+      });
+      // Surface finish: the texture-mode select is the per-object counterpart to
+      // the Texture Paint tool, which brushes the flag onto whatever is under the
+      // cursor. Picking it here re-projects the object so the user can see which
+      // surfaces are actually paintable before switching tools.
+      this.appendSelectInput(section, 'Surface Finish', String(data?.textureMode ?? 'none'), [
+        { value: 'none', label: 'Default' },
+        { value: 'prototypeGrid', label: 'Prototype Grid' },
+        { value: 'painter', label: 'Painted' },
+      ], (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['textureMode'], value === 'none' ? undefined : value);
+      });
+    }
     this.appendSliderInput(section, 'Roughness', Number(data?.roughness ?? 0.8), 0, 1, 0.01, (value) => {
       this.emitComponentUpdate(entityId, 'render', ['roughness'], value);
     });
@@ -1373,6 +1407,97 @@ export class InspectorPanel {
     this.appendCheckbox(section, 'Wireframe', data?.wireframe === true, (checked) => {
       this.emitComponentUpdate(entityId, 'render', ['wireframe'], checked);
     });
+    return section;
+  }
+
+  /**
+   * The `.glb` key behind this entity's body, or null when it is generated.
+   *
+   * Prefab-backed entities report their mesh as `renderMesh`, plain ones as
+   * `render`; composite prefabs have neither key and correctly answer null.
+   * Resolving through the cache (`isAuthoredModelBody`) rather than checking
+   * that a key is present matters: a declared-but-unbuilt key renders a
+   * procedural stand-in whose materials ARE ours to tint.
+   */
+  private authoredAssetKeyOf(payload: any): string | null {
+    const components = payload.components ?? [];
+    const renderData = components.find((component: { name: string }) => component.name === 'render')?.data
+      ?? components.find((component: { name: string }) => component.name === 'renderMesh')?.data;
+    const key = renderData?.geometry?.assetKey ?? renderData?.authoredAssetKey;
+    return isAuthoredModelBody(key) ? String(key) : null;
+  }
+
+  /**
+   * Shape and variation of one placed prop: girth, height, yaw — plus a
+   * deterministic re-roll.
+   *
+   * NO COLOUR CONTROL, deliberately. An authored `.glb` shares one material set
+   * per model key across every instance of that key, so a tint applied here
+   * would repaint every other copy of the same prop in the scene, and the
+   * prefab's own swatch must not overwrite the artist's palette either. Until
+   * per-instance material cloning exists, a colour slider would be a control
+   * that silently edits things the user is not looking at.
+   */
+  private renderVariationSection(payload: any): HTMLElement {
+    const section = this.createSection('Shape & Variations');
+    const entityId = String(payload.entityId);
+    const transform = payload.transform ?? {};
+    const rotation = transform.rotation ?? { x: 0, y: 0, z: 0 };
+    const startScale = {
+      x: Number(transform.scale?.x ?? 1),
+      y: Number(transform.scale?.y ?? 1),
+      z: Number(transform.scale?.z ?? 1),
+    };
+
+    // MUTABLE on purpose. The slider callbacks are built once and live for the
+    // life of this section; capturing the starting variation in a `const` would
+    // make the second slider write the FIRST slider's old value back (the
+    // inspector emits `source: 'editor_inspector'`, which does not re-render the
+    // panel, so the closure is never rebuilt). That reads as "the sliders fight
+    // each other" and is a one-line stale-closure bug.
+    let current: PropVariation = variationFromTransform(startScale, Number(rotation.y ?? 0));
+
+    const commit = (patch: Partial<PropVariation>): void => {
+      current = { ...current, ...patch };
+      this.emitComponentUpdate(entityId, 'transform', ['scale'], variationToScale(current));
+      this.emitComponentUpdate(entityId, 'transform', ['rotation'], {
+        x: Number(rotation.x ?? 0),
+        y: variationToYawRadians(current),
+        z: Number(rotation.z ?? 0),
+      });
+    };
+
+    this.appendSliderInput(section, 'Girth (X/Z)', current.girth, 0.2, 3, 0.01, (value) => {
+      commit({ girth: value });
+    });
+    this.appendSliderInput(section, 'Height (Y)', current.height, 0.2, 3, 0.01, (value) => {
+      commit({ height: value });
+    });
+    this.appendSliderInput(section, 'Yaw', current.yawDeg, 0, 360, 1, (value) => {
+      commit({ yawDeg: value });
+    });
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;margin-top:4px;';
+    actions.appendChild(this.createSmallButton('Randomise', () => {
+      // Wall clock as the seed source: this is authoring, not simulation, so
+      // each click must give a DIFFERENT prop. The variation itself is still a
+      // pure function of the seed, which is what makes it testable.
+      commit(randomPropVariation(Date.now() >>> 0));
+    }));
+    actions.appendChild(this.createSmallButton('Reset', () => {
+      commit(NEUTRAL_PROP_VARIATION);
+    }));
+    section.appendChild(actions);
+
+    const authoredKey = this.authoredAssetKeyOf(payload);
+    const hint = document.createElement('div');
+    hint.textContent = authoredKey
+      ? `Writes this object's transform. "${authoredKey}" owns its own colours — its materials are shared per model key, so a tint here would repaint every copy of it.`
+      : "Writes this object's transform, so the scene saves it.";
+    hint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-top:2px;line-height:1.35;';
+    section.appendChild(hint);
+
     return section;
   }
 

@@ -676,6 +676,27 @@ export function hasLoadedGltfModel(key: string): boolean {
 }
 
 /**
+ * THE ONE RULE for "does this body draw an authored `.glb`?".
+ *
+ * Two decisions hang off the answer, and they must agree:
+ *
+ *  1. `EntityRenderer.applyMaterialSettings` must not repaint the artist's
+ *     materials with the prefab's swatch (a `.glb` carries 1–6 authored
+ *     materials; stamping one colour collapses them all).
+ *  2. `InspectorPanel` must not OFFER that swatch, because a control that
+ *     visibly changes nothing is worse than no control.
+ *
+ * Written out at both call sites it would be a second owner of one mapping —
+ * the shape that put a detailed model in singleplayer and a box rig online. A
+ * key that RESOLVES is not the same question as a key that is PRESENT: a
+ * declared-but-unbuilt key falls back to a procedural template, which is
+ * generated geometry whose colour is ours to set.
+ */
+export function isAuthoredModelBody(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.length > 0 && cache.has(key);
+}
+
+/**
  * Synchronously builds an instance from a loaded authored model.
  *
  * Returns null when nothing is loaded yet — callers MUST then fall back to
