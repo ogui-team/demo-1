@@ -1687,6 +1687,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       (id) => Engine.getEntityManager()?.getEntity(id),
     ),
     setSceneRoot: (root) => Engine.setSceneRoot(root),
+    createDefaultGround: () => worldRuntime.createDefaultGroundGroup(),
     onWorldApplied: () => worldRuntime.onWorldBufferApplied(),
     onEditorWorldRestored: () => worldRuntime.onEditorWorldRestored(),
   });

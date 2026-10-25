@@ -115,9 +115,9 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
 
   if (includeGround) {
     // The displaced terrain replaces the old flat checkerboard outright rather
-    // than being added alongside it: two coplanar 160x160 grounds would z-fight
-    // across the whole surface and the placement raycast could hit either one.
-    addEditorTerrain(group);
+    // than being added alongside it: two coplanar grounds would z-fight across
+    // the whole surface and the placement raycast could hit either one.
+    group.add(createEditorGroundGroup());
   }
 
   const skybox = new THREE.Mesh(
@@ -183,54 +183,114 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
   //     never exercised against.
   //
   // Deterministic and seeded, so reopening the editor gives the same scene.
-  // Kept to the existing 160x160 extent so nothing about the spawn marker or
-  // the sample crate has to move.
-  // Terrain relief builds toward the edges; the props below sit on it.
+  //
+  // The fog reaches PAST the mountain ring on purpose. At the old 220 m far
+  // plane the ring the map is built around sat entirely inside the fog and was
+  // invisible — a 0.5 km map whose far half you cannot see is a 0.25 km map with
+  // extra steps.
   scene.background = new THREE.Color(0xa7cbe7);
-  (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0xa7cbe7, 90, 220);
+  (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0xa7cbe7, 320, 1200);
   scene.add(group);
   context.registerStaticLevelGeometryForCulling(group);
   return group;
 }
 
-/** Extent of the editor preview terrain, in metres. Matches the old plane. */
-const EDITOR_TERRAIN_SIZE = 160;
-/** Grid resolution. 48 gives ~3.3 m cells — enough relief to read, cheap to build. */
-const EDITOR_TERRAIN_SEGMENTS = 48;
-/** Peak relief in metres. Gentle: this is a reference surface, not a landscape. */
-const EDITOR_TERRAIN_RELIEF = 2.4;
+/**
+ * Extent of the default world terrain, in metres.
+ *
+ * 0.5 km square, because that is the working area a designer was asked for: a
+ * wide flat middle to build in, with the map's edge far enough away that the
+ * build never touches it. This is a WORKBENCH, not a playable arena — playable
+ * arenas stay their own size and their own builders.
+ */
+const EDITOR_TERRAIN_SIZE = 500;
+/**
+ * Grid resolution. 128 gives ~3.9 m cells: fine enough that the mountain ring
+ * reads as separate ridges rather than one extruded wall, cheap enough (16k
+ * quads) to build synchronously during boot.
+ */
+const EDITOR_TERRAIN_SEGMENTS = 128;
+/**
+ * Radius of the DEAD FLAT centre, in metres.
+ *
+ * Exactly zero is the contract, not "approximately level". The spawn marker, the
+ * sample crate and every walkable assumption in the editor sit on y = 0, and a
+ * designer placing a row of objects along a line must be able to trust that the
+ * ground under them is level. Relief only begins outside this radius.
+ */
+const EDITOR_FLAT_RADIUS = 110;
+/** Half-extent of the terrain, in metres. */
+const EDITOR_TERRAIN_RADIUS = EDITOR_TERRAIN_SIZE / 2;
+/**
+ * Height of the tallest ridge, in metres.
+ *
+ * Chosen against the camera's default height and the fog far plane: tall enough
+ * to read as a horizon from the middle of the flat area, short enough that it
+ * never escapes the fog and becomes a hard silhouette against the skybox.
+ */
+const EDITOR_RIDGE_HEIGHT = 62;
 
 /**
- * Deterministic value noise for the editor terrain.
+ * Deterministic height of the default world's ground, in metres.
+ *
+ * Two regions, and the boundary between them is the whole point:
+ *
+ * - inside {@link EDITOR_FLAT_RADIUS} the answer is exactly 0. This is the area
+ *   a designer builds in, and "the ground is at y = 0" has to be true there
+ *   without measuring.
+ * - outside it, a ring of hills rises toward the map edge, with angular
+ *   harmonics so the horizon is a ridge line rather than the rim of a bowl.
  *
  * Self-contained rather than reusing `ForestArenaTerrain`, because that module's
  * constants (`FOREST_HALF_EXTENT = 58`, a walkability rule that blocks the old
- * growth) describe a PLAYABLE MAP. Coupling the editor's reference surface to
+ * growth) describe a PLAYABLE MAP. Coupling the editor's working surface to
  * playable-map rules would mean an editor-only change silently altered where
  * things can be placed in a shipped level.
  */
-function editorTerrainHeight(localX: number, localZ: number): number {
-  // Two octaves is enough to break up the plane without making placement
-  // unpredictable — a designer clicking a spot should be able to see where the
-  // ground actually is.
-  const broad = Math.sin(localX * 0.055) * Math.cos(localZ * 0.048);
-  const fine = Math.sin((localX + localZ) * 0.13) * 0.35;
-  const centreFalloff = 1 - Math.min(1, Math.hypot(localX, localZ) / (EDITOR_TERRAIN_SIZE * 0.5));
-  // Flatten toward the middle so the spawn point stays at a walkable, level spot
-  // and the relief builds up toward the edges — where a designer is placing
-  // things and wants to see the ground.
-  return (broad + fine) * EDITOR_TERRAIN_RELIEF * centreFalloff;
+export function editorTerrainHeight(localX: number, localZ: number): number {
+  const radius = Math.hypot(localX, localZ);
+  if (radius <= EDITOR_FLAT_RADIUS) return 0;
+
+  const outward = Math.min(1, (radius - EDITOR_FLAT_RADIUS) / (EDITOR_TERRAIN_RADIUS - EDITOR_FLAT_RADIUS));
+  // Squared, so the foothills leave the flat area gently and the ridge line
+  // steepens toward the edge. A linear ramp reads as a bowl.
+  const rise = outward * outward;
+
+  const angle = Math.atan2(localZ, localX);
+  // Harmonics are the difference between "mountains" and "a cone". Three
+  // frequencies of coprime-ish period give peaks and passes all the way round;
+  // the amplitudes keep the lowest pass well above the flat area (0.32 of the
+  // peak) so there is never a gap you can see the skybox through at eye level.
+  const ridge = 0.66
+    + 0.19 * Math.sin(angle * 3 + 0.7)
+    + 0.12 * Math.sin(angle * 7 - 1.9)
+    + 0.03 * Math.sin(angle * 13 + 2.4);
+
+  // Surface detail, only ever multiplied into the ring (never into the flat
+  // centre, which returned above). Deliberately low amplitude: the terrain is a
+  // reference surface, and rocks that float 2 m over a slope read as a bug.
+  const detail = 1
+    + 0.10 * Math.sin(localX * 0.055) * Math.cos(localZ * 0.062)
+    + 0.06 * Math.sin((localX + localZ) * 0.14);
+
+  return rise * EDITOR_RIDGE_HEIGHT * ridge * detail;
 }
 
 /**
- * Adds a displaced ground plane plus a few reference props.
+ * Builds the default world's ground as a standalone group.
  *
- * The props are not decoration: they are raycast targets at KNOWN positions, so
- * a designer can drop something and check it lands where they aimed without
- * having to trust the ground alone.
+ * Standalone because it has TWO lives. The editor preview mounts it into its
+ * level group; play mode mounts it directly into the scene, because entering
+ * play detaches the editor's level group (`setActiveLevelGroup(null)` in the
+ * freeplay launch path) and the world buffer's raw scene snapshot is not
+ * guaranteed to carry a preview mesh that was never an entity. When that
+ * happened the ground vanished and the player fell into the void — the fix is
+ * one builder called from both places, not a second terrain.
  */
-function addEditorTerrain(group: THREE.Group): void {
-  const half = EDITOR_TERRAIN_SIZE / 2;
+export function createEditorGroundGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'editor_static_ground';
+
   const geometry = new THREE.PlaneGeometry(EDITOR_TERRAIN_SIZE, EDITOR_TERRAIN_SIZE, EDITOR_TERRAIN_SEGMENTS, EDITOR_TERRAIN_SEGMENTS);
   const positions = geometry.attributes.position as THREE.BufferAttribute;
   // A PlaneGeometry is authored in XY and rotated flat afterwards, so the
@@ -268,36 +328,7 @@ function addEditorTerrain(group: THREE.Group): void {
   setRaycastLayers(ground, ['world']);
   group.add(ground);
 
-  // Reference props, seated on the terrain so they double as height markers.
-  const rockMaterial = new THREE.MeshLambertMaterial({ color: 0x6f6a63, flatShading: true });
-  const treeTrunkMaterial = new THREE.MeshLambertMaterial({ color: 0x5f3a11, flatShading: true });
-  const treeLeafMaterial = new THREE.MeshLambertMaterial({ color: 0x1c6f2f, flatShading: true });
-
-  for (const [index, [offsetX, offsetZ, scale]] of ([[-18, -12, 1.6], [22, 8, 1.1], [-6, 26, 1.9]] as const).entries()) {
-    const baseY = editorTerrainHeight(offsetX, -offsetZ);
-
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2 * scale, 0), rockMaterial);
-    rock.name = `editor_reference_rock_${index}`;
-    rock.position.set(offsetX, baseY + 0.5 * scale, offsetZ);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    setRaycastLayers(rock, ['world']);
-    group.add(rock);
-
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 3.2, 8), treeTrunkMaterial);
-    trunk.name = `editor_reference_trunk_${index}`;
-    trunk.position.set(offsetX + 6, baseY + 1.6 * scale, offsetZ + 4);
-    trunk.castShadow = true;
-    setRaycastLayers(trunk, ['world']);
-    group.add(trunk);
-
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.6 * scale, 10, 8), treeLeafMaterial);
-    canopy.name = `editor_reference_canopy_${index}`;
-    canopy.position.set(trunk.position.x, baseY + 3.6 * scale, trunk.position.z);
-    canopy.castShadow = true;
-    setRaycastLayers(canopy, ['world']);
-    group.add(canopy);
-  }
+  return group;
 }
 
 export function buildRTSTestMap(context: LevelBuilderContext, sessionId: string): THREE.Group {

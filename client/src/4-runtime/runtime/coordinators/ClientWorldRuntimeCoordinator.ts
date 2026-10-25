@@ -108,6 +108,7 @@ import {
   buildHordeArena as buildHordeArenaHelper,
   buildForestArena as buildForestArenaHelper,
   buildDefaultArena as buildDefaultArenaHelper,
+  createEditorGroundGroup,
   type LevelBuilderContext,
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
@@ -931,6 +932,18 @@ export class ClientWorldRuntimeCoordinator {
       console.info('[ClientWorldRuntime] Registered placed spawn markers', { registered, activeMode: activeMode ?? null });
     }
     return registered;
+  }
+
+  /**
+   * The default world's ground surface, for callers that must rebuild it.
+   *
+   * One caller today: `WorldBuildService.restoreAuthoredGroundIfMissing`, which
+   * runs after the play-mode scene rebuild. The editor preview and play mode
+   * therefore render the SAME terrain, built by the same function — see
+   * `createEditorGroundGroup`'s docblock for why that matters.
+   */
+  createDefaultGroundGroup(): THREE.Group {
+    return createEditorGroundGroup();
   }
 
   setActiveLevelGroup(group: THREE.Group | null): void {

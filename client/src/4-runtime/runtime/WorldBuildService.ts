@@ -58,6 +58,23 @@ export interface ActiveWorldBuffer {
   scene: SerializedSceneMap;
   runtimeWorld: SavedWorldState;
   sceneRoot: Object3D | null;
+  /**
+   * Whether the authored world had a MESH ground (a level-builder surface, not
+   * an entity) at the moment the buffer was taken.
+   *
+   * A mesh ground is not an ECS entity, so `deserializeWorld` cannot recreate
+   * it, and the raw `sceneRoot` snapshot is not a guarantee either: on the
+   * editor -> play path the level group that owned it is detached
+   * (`setActiveLevelGroup(null)`), and the player enters a world with a sky and
+   * no floor. This flag is what lets {@link WorldBuildService.restoreAuthoredGroundIfMissing}
+   * tell "this world was authored on a surface" from "this world never had one",
+   * instead of guessing from an empty scene.
+   *
+   * Optional because buffers captured before this field existed are still valid
+   * worlds; they simply cannot be repaired, and `false` is the conservative
+   * reading (never add a ground the author did not have).
+   */
+  hasMeshGround?: boolean;
 }
 
 export interface WorldBuildOptions {
@@ -78,6 +95,26 @@ export interface WorldBuildServiceConfig {
    * is stable here, making it the correct point to materialize persistent
    * editor representations (e.g. the player start marker). */
   onEditorWorldRestored?: (() => void) | null;
+  /**
+   * Builds the world's default ground surface, for worlds authored over a MESH
+   * ground rather than over a ground entity.
+   *
+   * Injected rather than imported so this service stays a service: the terrain
+   * belongs to whichever level builder produced it, and there is one call site
+   * that can answer "what does the default ground look like". See
+   * {@link WorldBuildServiceConfig.restoreAuthoredGroundIfMissing}'s caller in
+   * `applyActiveWorldBuffer`.
+   */
+  createDefaultGround?: (() => Object3D | null) | null;
+  /**
+   * Reads the live engine scene. Defaults to `Engine.getEngineScene()`.
+   *
+   * Injected so the ground restore can be exercised without booting a renderer:
+   * the restore's whole contract is "look at the scene, and if the authored
+   * surface is not in it, put it back", which is only assertable against a scene
+   * you control.
+   */
+  getScene?: (() => Object3D | null) | null;
 }
 
 export interface WorldBuildResult {
@@ -97,6 +134,8 @@ export class WorldBuildService {
   private readonly setSceneRoot: ((root: Object3D) => void) | null;
   private readonly onWorldApplied: (() => void) | null;
   private readonly onEditorWorldRestored: (() => void) | null;
+  private readonly createDefaultGround: (() => Object3D | null) | null;
+  private readonly getScene: () => Object3D | null;
   private activeWorldBuffer: ActiveWorldBuffer | null = null;
 
   constructor(config: WorldBuildServiceConfig) {
@@ -110,6 +149,8 @@ export class WorldBuildService {
     this.setSceneRoot = config.setSceneRoot ?? null;
     this.onWorldApplied = config.onWorldApplied ?? null;
     this.onEditorWorldRestored = config.onEditorWorldRestored ?? null;
+    this.createDefaultGround = config.createDefaultGround ?? null;
+    this.getScene = config.getScene ?? (() => Engine.getEngineScene());
   }
 
   async buildActiveWorldBuffer(reason: string, options: WorldBuildOptions = {}): Promise<WorldBuildResult> {
@@ -151,6 +192,7 @@ export class WorldBuildService {
       scene,
       runtimeWorld,
       sceneRoot: this.captureSceneRoot({ includeLights }),
+      hasMeshGround: this.hasSceneMeshGround(),
     };
 
     this.activeWorldBuffer = buffer;
@@ -238,6 +280,7 @@ export class WorldBuildService {
     }
 
     const result = this.saveLoadManager.deserializeWorld(this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld));
+    this.restoreAuthoredGroundIfMissing();
     this.ensureEnvironmentEntities();
     await this.waitForWorldStabilization(this.activeWorldBuffer.runtimeWorld.entities.length);
     this.rebindWorldVisuals();
@@ -659,13 +702,56 @@ export class WorldBuildService {
   }
 
   /**
+   * Puts the authored ground surface back when the scene was rebuilt without it.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * The editor's default world is authored over a MESH ground: a displaced
+   * `static_level_ground` in the level group, deliberately not an entity, so it
+   * has a real surface to raycast, paint and place on. The editor -> play path
+   * then (a) rebuilds the scene from the entity world, which cannot carry a mesh
+   * that was never an entity, and (b) detaches the level group that owned it
+   * (`setActiveLevelGroup(null)`). The player entered a world with a sky, a
+   * spawn point and no floor — and fell.
+   *
+   * The buffer therefore records whether the world was authored on a mesh ground
+   * (`hasMeshGround`), and applying that buffer restores the surface. Rebuilding
+   * from the SAME builder is what makes this a repair rather than a second
+   * terrain: the play ground and the editor ground cannot drift, because there
+   * is only one function that makes either of them.
+   *
+   * Silent when: the world had no mesh ground (nothing to restore), a mesh
+   * ground is already present (the editor preview path mounts its own), or no
+   * builder was injected (a buffer from a host that does not own terrain).
+   */
+  private restoreAuthoredGroundIfMissing(): void {
+    if (this.activeWorldBuffer?.hasMeshGround !== true) return;
+    if (this.hasSceneMeshGround()) return;
+
+    const scene = this.getScene();
+    const ground = this.createDefaultGround?.() ?? null;
+    if (!scene || !ground) {
+      console.warn('[WorldBuildService] World was authored on a mesh ground that the applied scene no longer has, and no default ground builder is available', {
+        reason: this.activeWorldBuffer.reason,
+      });
+      return;
+    }
+
+    scene.add(ground);
+    console.info('[WorldBuildService] Restored the authored mesh ground after the scene rebuild', {
+      reason: this.activeWorldBuffer.reason,
+      ground: ground.name,
+    });
+  }
+
+  /**
    * Detect a mesh-based static ground (e.g. from buildFlatTestMap level
    * groups) in the live scene. The entity-type check alone misses these, and
    * creating the entity-based WorldGround on top of a mesh ground rendered
    * two coincident ground planes (z-fighting).
    */
   private hasSceneMeshGround(): boolean {
-    const scene = Engine.getEngineScene();
+    const scene = this.getScene();
     if (!scene) return false;
     let found = false;
     scene.traverse((object) => {
