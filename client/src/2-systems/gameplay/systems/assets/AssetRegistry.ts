@@ -301,7 +301,89 @@ export function clearRuntimeAssets(predicate?: (record: RuntimeAssetRecord) => b
 }
 
 export function hasAsset(key: string): boolean {
-  return templates.has(key) || AssetLoader.has(key);
+  return templates.has(key) || AssetLoader.has(key) || authoredModelAssets.has(key);
+}
+
+/**
+ * Model keys whose body is an authored `.glb` file rather than a template
+ * factory.
+ *
+ * WHY THIS SET EXISTS AT ALL
+ * --------------------------
+ * `hasAsset` answered `templates.has(key) || AssetLoader.has(key)`. Both are
+ * SYNCHRONOUS sources: a registered factory, or an object the loader already
+ * holds. An authored `.glb` is neither — it is fetched, so it cannot be in
+ * either until it lands. That left the third kind of model with no way to be
+ * declared, and the registry reported every one of them as missing:
+ *
+ *   `[AssetIntegrity] 106 of 285 model key(s) do not resolve.`
+ *
+ * Those 106 are the biome prop pack. Each one has a real `.glb` at
+ * `public/assets/models/<key>.glb` and loaded fine, but nothing had told the
+ * registry that, so:
+ *
+ *   - `AssetIntegrityValidator` reported 106 false alarms, which is worse than
+ *     no report: a console full of noise is a console nobody reads.
+ *   - `PrefabSystem.validate` reported every prefab as having a missing
+ *     `assetKey`.
+ *   - `resolvePrefabVisualSource` — the ONE rule for which body a prefab draws —
+ *     answered `primitive` for them and fell back to the caller's placeholder,
+ *     because a key that "has nothing behind it" must not draw a wireframe box.
+ *     It was right to be suspicious and wrong about the facts.
+ *
+ * WHAT THIS IS NOT
+ * ----------------
+ * It is not a promise that the file is on disk. A registry is a declaration,
+ * and the declaration is "this key is backed by an authored file". Whether the
+ * fetch succeeds is `GltfModelCache`'s question, and it already reports it
+ * (`GltfModelReport`, and a content-type check so an SPA's `index.html` 200 is
+ * not mistaken for a model).
+ *
+ * DELIBERATELY NOT CLEARED BY `invalidateAsset`
+ * ---------------------------------------------
+ * `invalidateAsset` drops a cached TEMPLATE so the next build re-runs the
+ * factory. There is no template here to drop, and deleting the registration
+ * would make a hot-reloaded prop prefab vanish from the catalogue.
+ */
+const authoredModelAssets = new Set<string>();
+
+/**
+ * Declare a model key whose body is an authored `.glb` file.
+ *
+ * `path` defaults to `/assets/models/<key>.glb`. It is NOT built with
+ * `getDefaultAssetPath(key, 'model')`, which returns `/assets/models/<key>` with
+ * no extension — a path that is wrong for every `.glb` this engine loads, and
+ * which `GltfModelCache` does not use.
+ */
+export function registerAuthoredModelAsset(key: string, path?: string): void {
+  if (templates.has(key) || AssetLoader.has(key)) return;
+  authoredModelAssets.add(key);
+  ensureRuntimeAssetEntry({
+    id: key,
+    type: 'model',
+    path: path ?? `/assets/models/${key}.glb`,
+    metadata: { source: 'authored_file', authored: true },
+  });
+}
+
+/** Whether `key` is declared as an authored file (as opposed to a template). */
+export function isAuthoredModelAsset(key: string): boolean {
+  return authoredModelAssets.has(key);
+}
+
+/**
+ * Whether a PROCEDURAL TEMPLATE is registered for `key`.
+ *
+ * Deliberately narrower than `hasAsset`. They answer different questions, and
+ * conflating them hid a real defect: `hasAsset` is "something will draw this",
+ * while this is "a builder will run and win over the `.glb`". A `.glb` pack key
+ * that also has a template is SHADOWED — the procedural body wins and the pack
+ * looks like it merely rendered differently. `hasAsset` returning true for an
+ * authored file is correct and says nothing about shadowing; `BiomeAssetPack`
+ * asked it anyway, so it could only ever catch shadowing by accident.
+ */
+export function hasModelTemplate(key: string): boolean {
+  return templates.has(key);
 }
 
 export function createInstance(key: string): THREE.Object3D | null {

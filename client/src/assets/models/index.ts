@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { registerModelTemplate } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { registerModelTemplate, registerAuthoredModelAsset } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
 import { mesh } from './shared';
 import { getTiledSurfaceTexture } from '../../2-systems/render/textures/SurfaceTextureLibrary';
 import { ALTAR_MODELS } from './altars';
@@ -7,6 +7,7 @@ import { FETISH_MODELS } from './fetish';
 import { FX_MODELS } from './fx';
 import { ENEMY_MODELS } from './enemies';
 import { registerAllTropicalDarkFantasyModels } from './tropical_dark_fantasy_bundle';
+import { BIOME_MANIFEST } from '../props';
 
 function createCrate(): THREE.Group {
   const group = new THREE.Group();
@@ -579,4 +580,31 @@ export function registerBuiltinModelAssets(): void {
   // registered above already; registerModelTemplate is first-wins, so
   // those keep the versions this file authored.
   registerAllTropicalDarkFantasyModels(registerModelTemplate);
+
+  // ── Authored `.glb` pack: 106 biome props ──
+  //
+  // These have NO template factory on purpose — the body is the file at
+  // `public/assets/models/<key>.glb`. But `hasAsset` only knew about registered
+  // factories and already-loaded objects, so the registry reported all 106 as
+  // missing:
+  //
+  //   `[AssetIntegrity] 106 of 285 model key(s) do not resolve.`
+  //
+  // Two consequences, and the second is the one that mattered:
+  //
+  //  1. 106 false alarms in the console. A warning list that is wrong 106 times
+  //     is not a warning list — it is the reason nobody reads the list.
+  //  2. `resolvePrefabVisualSource` correctly refused to declare a body it could
+  //     not verify, so `FrontierPackPresenter` fell through to "neither a
+  //     resolvable assetKey nor any compositeMesh parts" and drew NOTHING for
+  //     every biome prop in a pack spawn. The refusal was right; the facts it
+  //     was given were wrong.
+  //
+  // Table-driven from the pack's own manifest: `props[i].template` is the key and
+  // `props[i].file` the filename, which `BiomeAssetPack.test.ts` asserts are the
+  // same string plus `.glb`. Adding a prop to the pack therefore cannot leave a
+  // key unregistered here — there is no second list to update.
+  for (const prop of BIOME_MANIFEST.props) {
+    registerAuthoredModelAsset(prop.template, `/assets/models/${prop.file}`);
+  }
 }

@@ -112,25 +112,50 @@ describe('biome prop pack: the three-way key contract', () => {
 
   it('no key is shadowed by a procedural registration', async () => {
     // THE SILENT ONE. Per the models README, a key with a procedural template
-    // registered keeps the procedural body and never consults the .glb. The
+    // registered keeps the procedural body and never consults the `.glb`. The
     // pack would be present, loadable and invisible -- so this asserts against
     // the live registry rather than scanning source text.
     //
     // THE VACUITY TRAP, and this test fell into it on the first attempt: the
     // registry is EMPTY until `registerBuiltinModelAssets()` runs at bootstrap,
-    // so a bare `hasAsset(key)` check returned false for all 106 keys and the
-    // case passed no matter what. An empty registry cannot shadow anything.
-    // Three assertions therefore come first -- that the registry has content
-    // and that a known procedural key resolves -- and only then the absence.
+    // so a bare check returned false for all 106 keys and the case passed no
+    // matter what. An empty registry cannot shadow anything. Three assertions
+    // therefore come first -- that the registry has content and that a known
+    // procedural key resolves -- and only then the absence.
+    //
+    // AND THE SECOND TRAP, which this test sat in for longer: it asked
+    // `hasAsset(key)`, which is "something will draw this", not "a builder will
+    // win over the file". Once the pack's keys were registered as authored files
+    // that predicate became TRUE for all 106 -- correctly -- and the case failed
+    // while nothing had been shadowed. The question it means to ask is whether a
+    // TEMPLATE exists, so it now asks `hasModelTemplate`.
     const { registerBuiltinModelAssets } = await import('@engine/assets/models');
-    const { hasAsset, listRegisteredAssets } = await import('@engine/gameplay/systems/assets/AssetRegistry');
+    const { hasAsset, hasModelTemplate, isAuthoredModelAsset, listRegisteredAssets } =
+      await import('@engine/gameplay/systems/assets/AssetRegistry');
     registerBuiltinModelAssets();
 
     expect(listRegisteredAssets().length).toBeGreaterThan(100);
-    expect(hasAsset('model_pistol'), 'the registry is not live, so absence proves nothing').toBe(true);
+    expect(hasModelTemplate('model_pistol'), 'the registry is not live, so absence proves nothing').toBe(true);
 
-    const shadowed = registryKeys.filter((key) => hasAsset(key));
+    const shadowed = registryKeys.filter((key) => hasModelTemplate(key));
     expect(shadowed, `procedural registrations shadow these .glb files: ${shadowed.join(', ')}`).toEqual([]);
+
+    // The other half: every pack key must actually RESOLVE now. Without this,
+    // `resolvePrefabVisualSource` cannot see the body it is asked about and
+    // falls back to a primitive -- which is the state the pack shipped in.
+    const unresolved = registryKeys.filter((key) => !hasAsset(key));
+    expect(unresolved, `pack keys that do not resolve: ${unresolved.join(', ')}`).toEqual([]);
+    const notAuthored = registryKeys.filter((key) => !isAuthoredModelAsset(key));
+    expect(notAuthored, `pack keys not registered as authored files: ${notAuthored.join(', ')}`).toEqual([]);
+
+    // ... and the rule that consumes it must agree. A key that resolves to
+    // 'primitive' here is a prop the frontier pack draws nothing for.
+    const { resolvePrefabVisualSource } = await import('@engine/gameplay/systems/assets/PrefabVisualSource');
+    for (const key of registryKeys) {
+      const visual = resolvePrefabVisualSource({ assetKey: key });
+      expect(visual.kind, `${key} resolves to '${visual.kind}'`).toBe('model');
+      expect(visual.assetKey).toBe(key);
+    }
   });
 });
 
