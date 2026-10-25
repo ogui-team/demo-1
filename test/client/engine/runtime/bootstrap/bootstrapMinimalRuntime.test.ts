@@ -66,12 +66,21 @@ describe('bootstrapMinimalRuntime', () => {
     await expect(bootstrapMinimalRuntime(canvas)).resolves.toBeUndefined()
 
     expect(Engine.initCore).toHaveBeenCalledTimes(1)
-    expect(Engine.initCore).toHaveBeenCalledWith(canvas, expect.objectContaining({
-      fogDensity: 0.02,
-      fogColor: 0x334444,
-      ambientLightIntensity: 0.4,
-      directionalLightIntensity: 0.8,
-    }))
+    // NOTHING THAT OWNS THE ATMOSPHERE IS OVERRIDDEN HERE.
+    //
+    // This call used to pass `fogDensity: 0.02, fogColor: 0x334444` and the two
+    // light intensities. `Engine.initCore` spreads its options over
+    // `bootstrapCoreEngine`'s defaults, so the boot path silently beat every
+    // reader that had already been moved onto the shared fog constant — which is
+    // why the editor stayed black through a fix that had changed four owners
+    // correctly. The assertion is inverted on purpose: it pins the absence, so
+    // re-adding an override fails here instead of showing up as a dark editor.
+    expect(Engine.initCore).toHaveBeenCalledWith(canvas, {})
+    const overrides = (Engine.initCore as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as Record<string, unknown>
+    expect(overrides).not.toHaveProperty('fogDensity')
+    expect(overrides).not.toHaveProperty('fogColor')
+    expect(overrides).not.toHaveProperty('ambientLightIntensity')
+    expect(overrides).not.toHaveProperty('directionalLightIntensity')
     expect(Engine.getStateManagerInstance).toHaveBeenCalled()
     expect(Engine.getEngineController).toHaveBeenCalled()
     expect(Engine.getNetworkSyncSystem).toHaveBeenCalled()
