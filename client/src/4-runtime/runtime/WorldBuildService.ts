@@ -237,6 +237,14 @@ export class WorldBuildService {
       authority: 'local',
       skipAuthoritySync: true,
     });
+    // The editor restore has the SAME disposed-geometry problem as the play
+    // restore: it re-mounts a captured scene root whose meshes share the
+    // geometry `clearActiveLevel` released. Only the play path rebuilt the
+    // ground, so returning to the editor showed a world with a ground object
+    // that drew nothing and no collision floor under it — and pressing play
+    // again made the terrain "reappear", which made it look like a render bug
+    // rather than a missing rebuild.
+    this.restoreAuthoredGroundIfMissing();
     this.ensureEnvironmentEntities();
     await this.waitForWorldStabilization(this.activeWorldBuffer.scene.entityCount);
     this.rebindWorldVisuals();
@@ -703,6 +711,12 @@ export class WorldBuildService {
 
   /**
    * Puts a LIVE authored ground surface under the world after a scene rebuild.
+   *
+   * Two callers: `applyActiveWorldBuffer` (entering play) and
+   * `restoreEditorWorldFromBuffer` (coming back). Both mount the captured scene
+   * root, so both inherit the disposed geometry described below — the rebuild is
+   * the same answer to the same question, which is why neither path may own its
+   * own copy of it.
    *
    * WHY THIS EXISTS
    * ---------------

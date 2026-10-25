@@ -938,10 +938,17 @@ export class ClientWorldRuntimeCoordinator {
   /**
    * The default world's ground surface, for callers that must rebuild it.
    *
-   * One caller today: `WorldBuildService.restoreAuthoredGroundIfMissing`, which
-   * runs after the play-mode scene rebuild. The editor preview and play mode
-   * therefore render the SAME terrain, built by the same function — see
-   * `createEditorGroundGroup`'s docblock for why that matters.
+   * One function, two callers: `WorldBuildService.restoreAuthoredGroundIfMissing`,
+   * which runs after BOTH the play-mode scene rebuild and the editor restore.
+   * The editor preview and play mode therefore render the SAME terrain, built by
+   * the same function — see `createEditorGroundGroup`'s docblock for why that
+   * matters.
+   *
+   * Whoever builds the surface also publishes it as the collision floor. That is
+   * not a side effect bolted on: the play path installs a collision LAYOUT, and a
+   * layout is a table entry baked for a different map (28 m arena, walls at
+   * ±14 m) while this world is 500 m of authored ground. See
+   * `publishEditorGroundCollision` for what that did to the player.
    */
   createDefaultGroundGroup(): THREE.Group {
     const group = createEditorGroundGroup();

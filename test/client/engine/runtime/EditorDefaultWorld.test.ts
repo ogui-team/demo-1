@@ -192,3 +192,38 @@ describe('the surface the authored world stands on survives play mode', () => {
     expect(scene.children).toHaveLength(0)
   })
 })
+
+describe('the editor gets the same surface back after a play cycle', () => {
+  it('rebuilds the authored mesh ground when the editor world is restored', async () => {
+    const { scene } = meshGroundScene()
+    const createDefaultGround = vi.fn(() => createEditorGroundGroup())
+    const service = buildService({ scene, createDefaultGround })
+
+    await service.buildActiveWorldBuffer('play')
+    // Returning from play: `clearActiveLevel` released the level group's
+    // geometry and the captured snapshot is a CLONE sharing those same
+    // instances, so the ground object in the graph draws nothing. That is the
+    // state the editor reopened in — terrain gone, no collision floor under the
+    // props — while pressing play again made it "reappear", because only the
+    // play path rebuilt it.
+    scene.clear()
+
+    const restored = await service.restoreEditorWorldFromBuffer()
+
+    expect(restored.success).toBe(true)
+    expect(createDefaultGround).toHaveBeenCalledTimes(1)
+    expect(groundsIn(scene)).toHaveLength(1)
+    expect(scene.getObjectByName('static_level_ground')).toBeDefined()
+  })
+
+  it('does not rebuild a ground the editor world never had', async () => {
+    const scene = new THREE.Group()
+    const createDefaultGround = vi.fn(() => createEditorGroundGroup())
+    const service = buildService({ scene, createDefaultGround })
+
+    await service.buildActiveWorldBuffer('play')
+    await service.restoreEditorWorldFromBuffer()
+
+    expect(createDefaultGround).not.toHaveBeenCalled()
+  })
+})
