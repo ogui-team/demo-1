@@ -111,6 +111,7 @@ import {
   createEditorGroundGroup,
   type LevelBuilderContext,
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
+import { publishEditorGroundCollision } from './EditorGroundCollision';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
 import { WeatherSystem } from '@engine/2-systems/render/weather/WeatherSystem';
@@ -943,7 +944,9 @@ export class ClientWorldRuntimeCoordinator {
    * `createEditorGroundGroup`'s docblock for why that matters.
    */
   createDefaultGroundGroup(): THREE.Group {
-    return createEditorGroundGroup();
+    const group = createEditorGroundGroup();
+    publishEditorGroundCollision(this.collisionAuthoritySystem, group);
+    return group;
   }
 
   setActiveLevelGroup(group: THREE.Group | null): void {
