@@ -31,70 +31,12 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BIOME_MANIFEST, WORLD_PROP_REGISTRY } from '../../../client/src/assets/props';
 
 const MODELS_DIR = path.resolve(import.meta.dirname, '../../../client/public/assets/models');
 const KEY_SHAPE = /^[a-z0-9]+(_[a-z0-9]+)*$/;
-
-type Mat4 = number[];
-
-function identity(): Mat4 {
-  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-}
-
-function multiply(a: Mat4, b: Mat4): Mat4 {
-  const out = new Array<number>(16).fill(0);
-  for (let row = 0; row < 4; row += 1) {
-    for (let col = 0; col < 4; col += 1) {
-      let sum = 0;
-      for (let k = 0; k < 4; k += 1) sum += a[k * 4 + row] * b[col * 4 + k];
-      out[col * 4 + row] = sum;
-    }
-  }
-  return out;
-}
-
-interface GltfNode {
-  matrix?: number[];
-  translation?: number[];
-  rotation?: number[];
-  scale?: number[];
-  mesh?: number;
-  children?: number[];
-}
-
-function matrixFromNode(node: GltfNode): Mat4 {
-  if (node.matrix) return node.matrix.slice();
-  const [tx, ty, tz] = node.translation ?? [0, 0, 0];
-  const [x, y, z, w] = node.rotation ?? [0, 0, 0, 1];
-  const [sx, sy, sz] = node.scale ?? [1, 1, 1];
-  const x2 = x + x;
-  const y2 = y + y;
-  const z2 = z + z;
-  const xx = x * x2;
-  const xy = x * y2;
-  const xz = x * z2;
-  const yy = y * y2;
-  const yz = y * z2;
-  const zz = z * z2;
-  const wx = w * x2;
-  const wy = w * y2;
-  const wz = w * z2;
-  return [
-    (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
-    (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
-    (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
-    tx, ty, tz, 1,
-  ];
-}
-
-function transformPoint(m: Mat4, p: [number, number, number]): [number, number, number] {
-  return [
-    m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
-    m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
-    m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
-  ];
-}
 
 interface GlbProbe {
   minY: number;
@@ -103,46 +45,44 @@ interface GlbProbe {
   extensionsRequired: string[];
 }
 
-/** Parses a GLB's JSON chunk and measures the world-space Y extent. */
-function probeGlb(file: string): GlbProbe {
+/** Reads only the JSON chunk header — for extension declarations. */
+function readExtensions(file: string): { extensionsUsed: string[]; extensionsRequired: string[] } {
   const buffer = readFileSync(path.join(MODELS_DIR, file));
   expect(buffer.readUInt32LE(0), `${file}: not a GLB (bad magic)`).toBe(0x46546c67);
   const jsonLength = buffer.readUInt32LE(12);
   const gltf = JSON.parse(buffer.subarray(20, 20 + jsonLength).toString('utf8'));
+  return { extensionsUsed: gltf.extensionsUsed ?? [], extensionsRequired: gltf.extensionsRequired ?? [] };
+}
 
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  const walk = (index: number, parent: Mat4): void => {
-    const node = gltf.nodes[index] as GltfNode;
-    const world = multiply(parent, matrixFromNode(node));
-    if (node.mesh !== undefined) {
-      for (const primitive of gltf.meshes[node.mesh].primitives ?? []) {
-        const accessor = gltf.accessors[primitive.attributes.POSITION];
-        if (!accessor?.min || !accessor?.max) continue;
-        for (const x of [accessor.min[0], accessor.max[0]]) {
-          for (const y of [accessor.min[1], accessor.max[1]]) {
-            for (const z of [accessor.min[2], accessor.max[2]]) {
-              const world3 = transformPoint(world, [x, y, z]);
-              if (world3[1] < minY) minY = world3[1];
-              if (world3[1] > maxY) maxY = world3[1];
-            }
-          }
-        }
-      }
-    }
-    for (const child of node.children ?? []) walk(child, world);
-  };
-
-  const scene = gltf.scenes?.[gltf.scene ?? 0];
-  for (const root of scene?.nodes ?? []) walk(root, identity());
-
-  return {
-    minY,
-    maxY,
-    extensionsUsed: gltf.extensionsUsed ?? [],
-    extensionsRequired: gltf.extensionsRequired ?? [],
-  };
+/**
+ * Measures a prop with the engine's REAL loader, not a reimplementation.
+ *
+ * The first version of this file walked the glTF node hierarchy by hand to
+ * compute world-space bounds. It got the right answer, but it was a second
+ * implementation of something `GLTFLoader` already does, and a second
+ * implementation can disagree with the first without either being obviously
+ * wrong — the doctrine's "two builders of one mapping". Measuring through the
+ * same loader the game uses means this test cannot pass while the runtime
+ * fails.
+ */
+async function measureWithLoader(file: string): Promise<{ minY: number; maxY: number; meshes: number; materials: number }> {
+  const buffer = readFileSync(path.join(MODELS_DIR, file));
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+  const gltf = await new Promise<{ scene: THREE.Object3D }>((resolve, reject) => {
+    new GLTFLoader().parse(arrayBuffer, '', resolve as never, reject);
+  });
+  const box = new THREE.Box3().setFromObject(gltf.scene);
+  let meshes = 0;
+  const materials = new Set<THREE.Material>();
+  gltf.scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    meshes += 1;
+    const material = mesh.material;
+    if (Array.isArray(material)) material.forEach((entry) => materials.add(entry));
+    else if (material) materials.add(material);
+  });
+  return { minY: box.min.y, maxY: box.max.y, meshes, materials: materials.size };
 }
 
 const registryKeys = Object.keys(WORLD_PROP_REGISTRY).sort();
@@ -199,8 +139,8 @@ describe('biome prop pack: each file is loadable by this loader', () => {
     const unsupported = new Set<string>();
     const compressed: string[] = [];
     for (const key of diskKeys) {
-      const probe = probeGlb(`${key}.glb`);
-      const declared = [...probe.extensionsUsed, ...probe.extensionsRequired];
+      const { extensionsUsed, extensionsRequired } = readExtensions(`${key}.glb`);
+      const declared = [...extensionsUsed, ...extensionsRequired];
       for (const ext of declared) {
         // GLTFLoader in r0.152 handles these; Draco and Meshopt need decoders
         // this build does not install (README: "Export uncompressed").
@@ -217,23 +157,23 @@ describe('biome prop pack: each file is loadable by this loader', () => {
 });
 
 describe('biome prop pack: the origin contract', () => {
-  it('every prop reports a ground offset that actually lands it on the ground', () => {
+  it('every prop reports a ground offset that actually lands it on the ground', async () => {
     const wrong: string[] = [];
     for (const prop of BIOME_MANIFEST.props) {
-      const probe = probeGlb(prop.file);
+      const { minY } = await measureWithLoader(prop.file);
       // The correction must place the lowest vertex at y = 0, to within a
       // millimetre of the rounding the manifest stores.
-      const landed = probe.minY + prop.groundOffsetY;
-      if (Math.abs(landed) > 0.002) wrong.push(`${prop.template}: minY=${probe.minY.toFixed(3)} offset=${prop.groundOffsetY} landed=${landed.toFixed(3)}`);
+      const landed = minY + prop.groundOffsetY;
+      if (Math.abs(landed) > 0.002) wrong.push(`${prop.template}: minY=${minY.toFixed(3)} offset=${prop.groundOffsetY} landed=${landed.toFixed(3)}`);
     }
     expect(wrong, `props whose groundOffsetY does not land them on the ground:\n${wrong.join('\n')}`).toEqual([]);
   });
 
-  it('the manifest height agrees with the geometry, so its other numbers can be trusted', () => {
+  it('the manifest height agrees with the geometry, so its other numbers can be trusted', async () => {
     const wrong: string[] = [];
     for (const prop of BIOME_MANIFEST.props) {
-      const probe = probeGlb(prop.file);
-      const height = probe.maxY - probe.minY;
+      const { minY, maxY } = await measureWithLoader(prop.file);
+      const height = maxY - minY;
       if (Math.abs(height - prop.stats.height) > 0.05) {
         wrong.push(`${prop.template}: measured ${height.toFixed(2)} vs claimed ${prop.stats.height}`);
       }
