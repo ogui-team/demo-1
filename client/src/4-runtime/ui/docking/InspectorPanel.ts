@@ -83,6 +83,24 @@ export class InspectorPanel {
   private previewBoundsText: string | null = null;
   private previewEntityId: string | null = null;
   private previewSpinHandle: number | null = null;
+  /**
+   * What the component section currently shows, minus the transform.
+   *
+   * THE BUG THIS PREVENTS
+   * ---------------------
+   * `EDITOR_ENTITY_SELECTED` arrives from `EntityManager.onEntityUpdated`, which
+   * fires for every entity on every FRAME. Falling back to a full rebuild meant
+   * the inspector destroyed and recreated its DOM ~60 times a second while
+   * anything was selected: the number field lost the caret between two
+   * keystrokes (so an exact value could not be typed), and a slider was replaced
+   * mid-drag. Selecting an object and typing into it are the two things an
+   * inspector exists for, and both were impossible.
+   *
+   * The payload's `transform` is deliberately not part of the signature: it
+   * changes on every drag frame, and the live transform is tracked by
+   * `syncLiveTransformFields` — one entity read per frame, no DOM rebuild.
+   */
+  private renderedSignature: string | null = null;
   private currentEditorMode: string = 'OBJECT_SELECT';
   private currentEditorTool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE' = 'SELECT';
   private painterConfig = {
@@ -548,9 +566,42 @@ export class InspectorPanel {
     };
   }
 
+  /**
+   * Identity of what the component section would draw for this payload.
+   *
+   * Null means "cannot tell" and therefore means REBUILD, never "unchanged": an
+   * unserializable payload is a reason to refresh, and treating it as equal
+   * would freeze the panel on stale data.
+   */
+  private selectionRenderSignature(payload: any): string | null {
+    if (!payload || typeof payload.entityId !== 'string') return null;
+    try {
+      return JSON.stringify({
+        entityId: payload.entityId,
+        entityType: payload.entityType ?? null,
+        name: this.getEntityDisplayName(payload.entityId, payload.entityType),
+        // See `renderedSignature`: the transform is tracked live, not by rebuild.
+        components: (payload.components ?? []).filter((component: { name?: string }) => component?.name !== 'transform'),
+      });
+    } catch {
+      return null;
+    }
+  }
+
   private renderComponents(payload: any): void {
+    const signature = this.selectionRenderSignature(payload);
+    if (signature !== null && signature === this.renderedSignature) {
+      // Same entity, same authored data, already on screen. Only the transform
+      // can differ, and rebuilding for that would throw away the control the
+      // user has focus in.
+      this.lastEntitySelectionPayload = payload;
+      this.syncLiveTransformFields();
+      return;
+    }
+
     this.disposePreview();
     this.safeReplaceChildren(this.componentSection);
+    this.renderedSignature = signature;
     this.transformInputs.clear();
     this.transformSliders.clear();
 
@@ -847,6 +898,12 @@ export class InspectorPanel {
   }
 
   private safeReplaceChildren(target: HTMLElement, ...nodes: Node[]): void {
+    // `renderedSignature` describes what is IN the component section, so the one
+    // function that empties it is the one place that invalidates the
+    // description. Every escape hatch (world settings, multi-selection,
+    // unresolved id) goes through here, so none of them can leave a stale
+    // signature claiming the section still shows an entity.
+    if (target === this.componentSection) this.renderedSignature = null;
     try {
       target.replaceChildren(...nodes);
     } catch (error) {
@@ -1523,6 +1580,7 @@ export class InspectorPanel {
         axis,
         value: currentValue.toFixed(FIELD_DECIMALS.position),
         step: '0.1',
+        window: '25',
         onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
       };
       const { container: inputContainer, input, slider } = this.createTransformNumberInput(inputOptions);
@@ -1628,6 +1686,20 @@ export class InspectorPanel {
     step: string;
     min?: string;
     max?: string;
+    /**
+     * Half-width of a slider track centred on the current value, in the field's
+     * own units. Used by Position, whose range is unbounded.
+     *
+     * A fixed track cannot serve an unbounded field: the track was ±100 m, the
+     * default world is 500 m across, and every prop placed past 100 m pinned the
+     * thumb to the end of the slider and kept it there however far the object
+     * moved — a control that said "at the edge of the world" about objects in
+     * the middle of the map. Widening the track to the world instead is not a
+     * fix either: 500 m across a 100 px slider is 5 m per pixel, which is a
+     * guess, not a scrub. So the slider is a WINDOW that re-centres when the
+     * value walks out of it, and the number field stays the precision tool.
+     */
+    window?: string;
     onChange: (value: number) => void;
   }): { container: HTMLDivElement; input: HTMLInputElement; slider: HTMLInputElement } {
     const container = document.createElement('div');
@@ -1638,8 +1710,17 @@ export class InspectorPanel {
     // number field below keeps exact input. The two stay in sync.
     const slider = document.createElement('input');
     slider.type = 'range';
-    slider.min = options.min ?? '-100';
-    slider.max = options.max ?? '100';
+    const windowSize = options.window !== undefined ? Number(options.window) : Number.NaN;
+    if (Number.isFinite(windowSize) && windowSize > 0) {
+      const centre = Number.parseFloat(options.value);
+      const origin = Number.isFinite(centre) ? centre : 0;
+      slider.min = String(origin - windowSize);
+      slider.max = String(origin + windowSize);
+      slider.dataset.window = String(windowSize);
+    } else {
+      slider.min = options.min ?? '-100';
+      slider.max = options.max ?? '100';
+    }
     slider.step = options.step;
     slider.value = options.value;
     slider.style.cssText = 'width:100%;height:6px;-webkit-appearance:none;background:var(--suite-border);border-radius:3px;outline:none;';
@@ -1823,11 +1904,33 @@ export class InspectorPanel {
     }
     for (const [key, slider] of this.transformSliders) {
       const value = values[key];
-      if (value !== undefined && document.activeElement !== slider) slider.value = value;
+      if (value === undefined) continue;
+      const numeric = Number.parseFloat(value);
+      if (Number.isFinite(numeric)) this.ensureSliderCoversValue(slider, numeric);
+      if (document.activeElement !== slider) slider.value = value;
     }
     // Keep the dimensions readout in step with gizmo drags and typed scale
     // values, so W/H/D always describe the object as it currently stands.
     if (this.previewEntityId === entity.id) this.updateBoundsLabel(entity.id);
+  }
+
+  /**
+   * Re-centre a windowed slider when the value walks out of its track.
+   *
+   * Only sliders created with a `window` (Position) carry one; the fixed-range
+   * ones (rotation ±360°, scale 0.01..100) already span their domain and are
+   * left alone. Re-centring happens per frame BEFORE the value is written, and
+   * never while the user is dragging that slider (the write is skipped when the
+   * element holds focus), so a drag cannot be yanked sideways mid-gesture.
+   */
+  private ensureSliderCoversValue(slider: HTMLInputElement, value: number): void {
+    const windowSize = Number(slider.dataset.window);
+    if (!Number.isFinite(windowSize) || windowSize <= 0) return;
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    if (Number.isFinite(min) && Number.isFinite(max) && value >= min && value <= max) return;
+    slider.min = String(value - windowSize);
+    slider.max = String(value + windowSize);
   }
 
   private renderComponentSection(entityId: string, component: { name: string; data: any }): HTMLElement {

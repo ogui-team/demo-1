@@ -105,14 +105,86 @@ describe('InspectorPanel numeric transform editor', () => {
     panel.destroy();
   });
 
-  it('hides transform controls for immovable entities', () => {
-    state.entity!.addComponent({ name: 'locked', data: { immovable: true } });
+  it('hides transform controls for immovable entities', () => {    state.entity!.addComponent({ name: 'locked', data: { immovable: true } });
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
     gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
 
     expect(panel.getElement().textContent).not.toContain('Position (m)');
+    panel.destroy();
+  });
+
+  it('keeps the field the user is typing into alive when the same selection is republished', () => {
+    const selectionStore = new EditorSelectionStore();
+    const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
+    selectionStore.selectEntity('inspector-1', 'Object');
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+
+    // Stands in for ComponentInspector, which is what actually writes a typed
+    // value back into the entity. Without it the panel would correctly re-read
+    // the unchanged entity and rewrite the field.
+    const off = gameBus.on('EDITOR_UPDATE_COMPONENT', (update: any) => {
+      if (update.componentName !== 'transform' || update.path[0] !== 'rotation') return;
+      state.entity!.setRotation({ ...state.entity!.getRotation(), [update.path[1]]: update.value });
+    });
+
+    const first = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
+    document.body.appendChild(panel.getElement());
+    first.focus();
+    first.value = '12';
+    first.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // `EDITOR_ENTITY_SELECTED` is republished from EntityManager's per-frame
+    // update tick, so this is what the panel receives ~60 times a second while
+    // an object is selected. If it rebuilds, the caret and the half-typed value
+    // die with the element.
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+
+    const again = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
+    expect(again).toBe(first);
+    expect(Number(again.value)).toBe(12);
+    expect(document.activeElement).toBe(first);
+
+    off();
+    panel.destroy();
+  });
+
+  it('still rebuilds when a component actually changes', () => {
+    const selectionStore = new EditorSelectionStore();
+    const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
+    selectionStore.selectEntity('inspector-1', 'Object');
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    const before = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
+
+    state.entity!.addComponent({ name: 'stats', data: { speed: 4 } });
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+
+    const after = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
+    expect(after).not.toBe(before);
+    expect(panel.getElement().textContent).toContain('stats');
+
+    panel.destroy();
+  });
+
+  it('tracks the object past the old fixed track: the position slider re-centres on the value', () => {
+    const selectionStore = new EditorSelectionStore();
+    const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
+    selectionStore.selectEntity('inspector-1', 'Object');
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+
+    // The default world is 500 m across; the slider track was a fixed ±100 m, so
+    // anything beyond that pinned the thumb to the end and stayed pinned.
+    state.entity!.setPosition({ x: 181, y: -2.5, z: 128 });
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+
+    const sliders = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="range"]');
+    expect(Number(sliders[0]!.value)).toBe(181);
+    expect(Number(sliders[0]!.min)).toBe(156);
+    expect(Number(sliders[0]!.max)).toBe(206);
+    expect(Number(sliders[2]!.value)).toBe(128);
+
     panel.destroy();
   });
 });

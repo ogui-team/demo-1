@@ -86,4 +86,63 @@ describe('ComponentInspector', () => {
     offUpdated()
     inspector.destroy()
   })
+
+  it('does not republish for a transform-only tick, and does republish when a component changes', () => {
+    const entity = new Entity('entity_2', 'TestEntity')
+    entity.addComponent({ name: 'stats', data: { speed: 4 } })
+
+    const selectSubscribers: Array<(entityId: string) => void> = []
+    const entityUpdateListeners: Array<(entity: unknown) => void> = []
+    const selectedPayloads: any[] = []
+
+    const inspector = new ComponentInspector({
+      selectionSystem: {
+        onSelect(callback) {
+          selectSubscribers.push(callback)
+          return () => {}
+        },
+        onDeselect() {
+          return () => {}
+        },
+        getSelected() {
+          return null
+        },
+      },
+      entityManager: {
+        getEntity(entityId) {
+          return entityId === entity.id ? entity : null
+        },
+        onEntityUpdated(callback) {
+          entityUpdateListeners.push(callback)
+          return () => {}
+        },
+      },
+    })
+    const offSelected = gameBus.on('EDITOR_ENTITY_SELECTED', (payload) => selectedPayloads.push(payload))
+
+    selectSubscribers[0](entity.id)
+    expect(selectedPayloads).toHaveLength(1)
+
+    // THE REAL SHAPE OF THE TICK: EntityManager.update() notifies every
+    // listener for every entity, every frame (EntityManager.ts:462). Nothing
+    // about the authored data changed here — the object was dragged.
+    const tick = (): void => {
+      for (const listener of entityUpdateListeners) listener(entity)
+    }
+    entity.setPosition({ x: 12, y: 0, z: 0 })
+    entity.setRotation({ x: 0, y: Math.PI / 3, z: 0 })
+    tick()
+    tick()
+    tick()
+    expect(selectedPayloads).toHaveLength(1)
+
+    // A component edit is authored data, so it still has to reach the panel.
+    entity.getComponent('stats')!.data.speed = 11
+    tick()
+    expect(selectedPayloads).toHaveLength(2)
+    expect(selectedPayloads[1].components[0].data.speed).toBe(11)
+
+    offSelected()
+    inspector.destroy()
+  })
 })

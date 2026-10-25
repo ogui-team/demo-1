@@ -702,46 +702,104 @@ export class WorldBuildService {
   }
 
   /**
-   * Puts the authored ground surface back when the scene was rebuilt without it.
+   * Puts a LIVE authored ground surface under the world after a scene rebuild.
    *
    * WHY THIS EXISTS
    * ---------------
    * The editor's default world is authored over a MESH ground: a displaced
    * `static_level_ground` in the level group, deliberately not an entity, so it
-   * has a real surface to raycast, paint and place on. The editor -> play path
-   * then (a) rebuilds the scene from the entity world, which cannot carry a mesh
-   * that was never an entity, and (b) detaches the level group that owned it
-   * (`setActiveLevelGroup(null)`). The player entered a world with a sky, a
-   * spawn point and no floor — and fell.
+   * has a real surface to raycast, paint and place on. Entering play then does
+   * two things in a row:
    *
-   * The buffer therefore records whether the world was authored on a mesh ground
-   * (`hasMeshGround`), and applying that buffer restores the surface. Rebuilding
-   * from the SAME builder is what makes this a repair rather than a second
-   * terrain: the play ground and the editor ground cannot drift, because there
-   * is only one function that makes either of them.
+   *   1. `hardResetRuntimeState` -> `clearActiveLevel` traverses the level group
+   *      and **disposes every geometry and material** in it, and
+   *   2. `applyActiveWorldBuffer` restores the raw scene snapshot, whose meshes
+   *      are CLONES that share those same geometry and material instances
+   *      (`Object3D.clone()` copies references, not GPU buffers).
    *
-   * Silent when: the world had no mesh ground (nothing to restore), a mesh
-   * ground is already present (the editor preview path mounts its own), or no
-   * builder was injected (a buffer from a host that does not own terrain).
+   * So the restored ground was not missing from the scene graph — it was
+   * present, in the right place, with geometry whose buffers had been deleted.
+   * It rendered as nothing, and the player fell through a world that had "a
+   * ground" if you only counted objects.
+   *
+   * THAT is why this does not trust what it finds. When the buffer says the
+   * world was authored on a mesh ground, any inherited ground is removed and a
+   * fresh one is built from the same builder the editor uses. Two consequences,
+   * both deliberate:
+   *
+   *   - the play ground and the editor ground cannot drift, because there is one
+   *     function that makes either of them, and
+   *   - a stale ground is never left in the graph to z-fight with the new one.
+   *
+   * Silent when: the world had no mesh ground (nothing to restore), or no
+   * builder was injected (a host that does not own terrain).
    */
   private restoreAuthoredGroundIfMissing(): void {
     if (this.activeWorldBuffer?.hasMeshGround !== true) return;
-    if (this.hasSceneMeshGround()) return;
 
     const scene = this.getScene();
     const ground = this.createDefaultGround?.() ?? null;
     if (!scene || !ground) {
-      console.warn('[WorldBuildService] World was authored on a mesh ground that the applied scene no longer has, and no default ground builder is available', {
+      console.warn('[WorldBuildService] World was authored on a mesh ground and no default ground builder is available', {
         reason: this.activeWorldBuffer.reason,
       });
       return;
     }
 
+    const inherited = this.findMeshGroundObjects();
+    for (const stale of inherited) {
+      // Removed, never disposed: the geometry is the torn-down level group's,
+      // which `clearActiveLevel` has already released. Disposing it a second time
+      // would be harmless in three.js and wrong in principle — this service did
+      // not create it.
+      const parent = stale.parent;
+      parent?.remove(stale);
+      this.pruneEmptyAncestors(parent);
+    }
+
     scene.add(ground);
-    console.info('[WorldBuildService] Restored the authored mesh ground after the scene rebuild', {
+    console.info('[WorldBuildService] Rebuilt the authored mesh ground for the applied world', {
       reason: this.activeWorldBuffer.reason,
       ground: ground.name,
+      replaced: inherited.length,
     });
+  }
+
+  /**
+   * Every mesh ground currently mounted in the scene.
+   *
+   * Keyed on `isStaticLevelGround`, the same flag `hasSceneMeshGround` and the
+   * culling registry read, so "what counts as the ground" has one definition.
+   */
+  private findMeshGroundObjects(): Object3D[] {
+    const scene = this.getScene();
+    if (!scene) return [];
+    const found: Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.userData?.isStaticLevelGround === true) found.push(object);
+    });
+    return found;
+  }
+
+  /**
+   * Walks up from a node that has just been emptied and removes the empty
+   * groups it leaves behind, stopping at anything that still holds content (or
+   * at the scene, which is never removed).
+   *
+   * The stale ground lives inside the restored level group. Removing only the
+   * mesh would leave that whole group mounted with a dead skybox and nothing
+   * else — and the group name is what the hierarchy panel lists, so an empty
+   * "flat_test_map_editor_preview" row would read as a level that is still
+   * there.
+   */
+  private pruneEmptyAncestors(start: Object3D | null): void {
+    const scene = this.getScene();
+    let node = start;
+    while (node && node !== scene && node.parent && node.children.length === 0) {
+      const parent = node.parent;
+      parent.remove(node);
+      node = parent;
+    }
   }
 
   /**
@@ -751,16 +809,7 @@ export class WorldBuildService {
    * two coincident ground planes (z-fighting).
    */
   private hasSceneMeshGround(): boolean {
-    const scene = this.getScene();
-    if (!scene) return false;
-    let found = false;
-    scene.traverse((object) => {
-      if (found) return;
-      if (object.userData?.isStaticLevelGround === true) {
-        found = true;
-      }
-    });
-    return found;
+    return this.findMeshGroundObjects().length > 0;
   }
 
   private ensureEnvironmentEntities(): void {

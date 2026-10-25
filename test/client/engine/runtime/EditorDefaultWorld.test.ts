@@ -117,6 +117,14 @@ function buildService(options: {
   })
 }
 
+function groundsIn(root: THREE.Object3D): THREE.Object3D[] {
+  const found: THREE.Object3D[] = []
+  root.traverse((object) => {
+    if (object.userData?.isStaticLevelGround === true) found.push(object)
+  })
+  return found
+}
+
 function meshGroundScene(): { scene: THREE.Group; ground: THREE.Group } {
   const scene = new THREE.Group()
   const ground = createEditorGroundGroup()
@@ -149,7 +157,7 @@ describe('the surface the authored world stands on survives play mode', () => {
     expect(restored?.getObjectByName('static_level_ground')).toBeDefined()
   })
 
-  it('does not add a second ground when the scene still has one', async () => {
+  it('replaces an inherited ground instead of trusting it', async () => {
     const { scene } = meshGroundScene()
     const createDefaultGround = vi.fn(() => createEditorGroundGroup())
     const service = buildService({ scene, createDefaultGround })
@@ -157,9 +165,16 @@ describe('the surface the authored world stands on survives play mode', () => {
     await service.buildActiveWorldBuffer('play')
     await service.applyActiveWorldBuffer()
 
-    // A duplicate ground would z-fight across the whole map, which is worse
-    // than the missing floor it was meant to fix.
-    expect(createDefaultGround).not.toHaveBeenCalled()
+    // The snapshot's ground is a CLONE that shares geometry with the level group
+    // `clearActiveLevel` disposed on the way into play — present, correctly
+    // placed, and rendering nothing. Trusting it is what left the player falling
+    // through a world that "had a ground" if you only counted objects.
+    expect(createDefaultGround).toHaveBeenCalledTimes(1)
+    expect(groundsIn(scene)).toHaveLength(1)
+    // The dead group the stale mesh lived in is pruned, so the hierarchy does
+    // not list a level that has no content left in it.
+    expect(scene.children).toHaveLength(1)
+    expect(scene.children[0]?.getObjectByName('static_level_ground')).toBeDefined()
   })
 
   it('never invents a ground for a world that was authored without one', async () => {

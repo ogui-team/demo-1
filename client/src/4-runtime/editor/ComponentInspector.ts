@@ -54,6 +54,27 @@ export class ComponentInspector {
   private readonly lifecycleDisposers: Array<() => void> = [];
   private systemContext: SystemContext | null = null;
   private selectedEntityId: string | null = null;
+  /**
+   * Signature of the last payload actually published.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * `EntityManager.onEntityUpdated` is not an edit notification — it fires for
+   * EVERY active entity on EVERY frame, from `EntityManager.update()`. The
+   * subscription above therefore re-published the selection sixty times a
+   * second while anything was selected, and every consumer that treats
+   * `EDITOR_ENTITY_SELECTED` as "the inspector should refresh" rebuilt its DOM at
+   * that rate. The InspectorPanel's number field was destroyed and recreated
+   * between two keystrokes, so a value could never be typed; its sliders were
+   * recreated mid-drag.
+   *
+   * The transform deliberately does NOT take part in the signature: a gizmo drag
+   * changes it many times a second, and the inspector tracks the live transform
+   * from the entity itself (one Set read per frame) rather than by rebuilding.
+   * What is published is the AUTHORED state — the components — and that only
+   * changes when something actually edits them.
+   */
+  private lastPublishedSignature: string | null = null;
 
   constructor(config: ComponentInspectorConfig) {
     this.selectionSystem = config.selectionSystem;
@@ -138,6 +159,10 @@ export class ComponentInspector {
 
   publishCurrentSelection(): boolean {
     if (!this.selectedEntityId) return false;
+    // A forced republish: callers use this precisely because they want a fresh
+    // payload even though nothing observable changed. The dedupe below is for
+    // the per-frame firehose, not for an explicit request.
+    this.lastPublishedSignature = null;
     return this.handleSelection(this.selectedEntityId);
   }
 
@@ -150,15 +175,39 @@ export class ComponentInspector {
 
     this.selectedEntityId = entity.id;
     const payload = this.buildSelectionPayload(entity);
+    const signature = this.selectionSignature(payload);
+    if (signature !== null && signature === this.lastPublishedSignature) {
+      return true;
+    }
+    this.lastPublishedSignature = signature;
     getGlobalSelectionStore().setSelection(entity.id, payload);
     gameBus.emit('EDITOR_ENTITY_SELECTED', payload);
     this.log(`Published selection for ${entity.id}`);
     return true;
   }
 
+  /**
+   * Everything the panel draws EXCEPT the transform, or null when it cannot be
+   * serialized (a component holding a non-plain object). Returning null means
+   * "publish anyway": an unserializable payload is a reason to refresh, never a
+   * reason to stay silent.
+   */
+  private selectionSignature(payload: EditorEntitySelectionPayload): string | null {
+    try {
+      return JSON.stringify({
+        entityId: payload.entityId,
+        entityType: payload.entityType,
+        components: payload.components.filter((component) => component.name !== 'transform'),
+      });
+    } catch {
+      return null;
+    }
+  }
+
   private handleDeselection(): void {
     const previousSelection = this.selectedEntityId;
     this.selectedEntityId = null;
+    this.lastPublishedSignature = null;
     getGlobalSelectionStore().clear();
     gameBus.emit('EDITOR_ENTITY_DESELECTED', {
       entityId: previousSelection,
