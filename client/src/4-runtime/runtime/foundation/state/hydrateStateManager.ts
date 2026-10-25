@@ -17,6 +17,7 @@
 import * as Engine from '../Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { normalizeAvatarAppearance } from '@engine/2-systems/gameplay/game/AvatarBuilder';
+import { FOG_DEFAULTS } from '@engine/2-systems/render/fogDefaults';
 import {
   cloneTropicalHorrorArchetypeAppearance,
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -41,8 +42,8 @@ export const INITIAL_STATE_SCHEMA = {
   },
 
   fog: {
-    density: 0.02,
-    color: 0x334444,
+    density: FOG_DEFAULTS.density,
+    color: FOG_DEFAULTS.color,
     enabled: true,
   },
 
@@ -211,8 +212,12 @@ export const INITIAL_STATE_SCHEMA = {
   },
 
   rendering: {
-    fogDensity: 0.02,
-    fogColor: 0x334444,
+    // The legacy `rendering.fog*` paths are not what the environment service
+    // reads (`fog.*` is), but they were a second copy of the same two numbers.
+    // Kept in step with the one owner rather than left to drift into a third
+    // answer if a consumer ever picks them up.
+    fogDensity: FOG_DEFAULTS.density,
+    fogColor: FOG_DEFAULTS.color,
     ambientLight: 0.4,
     directionalLight: 0.8,
   },

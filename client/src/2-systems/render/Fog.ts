@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getScene } from './Scene';
+import { resolveFogAtmosphere } from './fogDefaults';
 
 /**
  * Fog module
@@ -18,17 +19,15 @@ interface FogConfigResult {
   density: number;
 }
 
-const defaultConfig: Required<FogConfig> = {
-  color: 0x7aaed6,
-  density: 0.004,
-};
-
+/**
+ * Defaults live in `fogDefaults.ts` so the state schema, the editor's
+ * environment service and the inspector cannot each carry their own copy. They
+ * did, and three of the four were left at the previous dark pair — which is how
+ * the editor ended up rendering the old atmosphere.
+ */
 export function initFog(config: FogConfig = {}): THREE.FogExp2 {
-  const settings = { ...defaultConfig, ...config };
-  if (!Number.isFinite(settings.density) || settings.density < 0) settings.density = defaultConfig.density;
-  if (!Number.isFinite(settings.color)) settings.color = defaultConfig.color;
-
-  fog = new THREE.FogExp2(settings.color, settings.density);
+  const resolved = resolveFogAtmosphere(true, config.color, config.density);
+  fog = new THREE.FogExp2(resolved.color, resolved.density);
 
   const scene = getScene();
   if (scene) {

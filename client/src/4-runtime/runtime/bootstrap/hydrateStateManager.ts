@@ -1,5 +1,6 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
+import { FOG_DEFAULTS } from '@engine/2-systems/render/fogDefaults';
 
 /**
  * PHASE 2: StateManager Hydration
@@ -66,8 +67,8 @@ export function hydrateStateManager(stateManager: StateManager): void {
     stateManager.set('physics.isSimulating', true);
 
     // Initialize rendering state defaults
-    stateManager.set('rendering.fogDensity', 0.02);
-    stateManager.set('rendering.fogColor', 0x334444);
+    stateManager.set('rendering.fogDensity', FOG_DEFAULTS.density);
+    stateManager.set('rendering.fogColor', FOG_DEFAULTS.color);
     stateManager.set('rendering.ambientLight', 0.4);
     stateManager.set('rendering.directionalLight', 0.8);
     stateManager.set('lighting.sunAzimuth', 45);

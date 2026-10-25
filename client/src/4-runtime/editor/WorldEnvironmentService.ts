@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import {
+  FOG_DEFAULTS,
+  resolveFogAtmosphere,
+  shouldAdoptFogColorAsSky,
+} from '@engine/2-systems/render/fogDefaults';
 import { CollisionVisualizer } from './CollisionVisualizer';
 
 interface ModeManagerAdapter {
@@ -98,11 +103,33 @@ export class WorldEnvironmentService {
 
   private bindState(): void {
     this.disposers.push(
-      Engine.subscribeToEngineState('fog', () => this.applyFog()),
-      Engine.subscribeToEngineState('lighting', () => this.applyLighting()),
+      Engine.subscribeToEngineState('fog', () => {
+        if (this.isEditorAtmosphereOwner()) this.applyFog();
+      }),
+      Engine.subscribeToEngineState('lighting', () => {
+        if (this.isEditorAtmosphereOwner()) this.applyLighting();
+      }),
       Engine.subscribeToEngineState('physics.gravity', (value) => this.applyGravity(value)),
       Engine.subscribeToEngineState('debug.showColliders', (value) => this.collisionVisualizer.setEnabled(value === true)),
     );
+  }
+
+  /**
+   * True when this service's atmosphere is the one that should be in the scene.
+   *
+   * These are EDITOR settings. While the game is being played the world builder
+   * owns `scene.fog` and `scene.background` — the arena authors its own linear
+   * fog, the frontier authors its own — and a state write during play used to
+   * reach straight through this service and replace the world's atmosphere with
+   * the editor's. That is a second owner writing a scene global in someone
+   * else's mode, and it is how a playtest came back dark.
+   *
+   * Only the SUBSCRIPTIONS are gated. `applyAll()` still runs on the mode
+   * transitions (`onExitPlay`, `onEnterEditor`), which is when the editor is
+   * entitled to take the atmosphere back.
+   */
+  private isEditorAtmosphereOwner(): boolean {
+    return this.modeManager?.isEditorMode?.() !== false;
   }
 
   private applyAll(): void {
@@ -119,23 +146,45 @@ export class WorldEnvironmentService {
     const scene = Engine.getEngineScene();
     if (!scene) return;
     const enabled = readStateBoolean('fog.enabled', true);
-    const color = readStateNumber('fog.color', 0x334444);
-    const density = readStateNumber('fog.density', 0.02);
     if (!enabled) {
       scene.fog = null;
       scene.background = new THREE.Color(0x909090);
       return;
     }
+
+    // ONE OWNER FOR THE DEFAULTS. These used to be a private `0x334444` /
+    // `0.02` fallback, which was the previous dark atmosphere: at density 0.02
+    // the level is 63 % opaque at 50 m and 98 % at 100 m, so disabling fog was
+    // the only way to see it. The schema said the same thing, so the reader and
+    // the default agreed with each other and with neither `Fog.ts` nor the
+    // adopted day sky.
+    const atmosphere = resolveFogAtmosphere(
+      enabled,
+      readStateNumber('fog.color', FOG_DEFAULTS.color),
+      readStateNumber('fog.density', FOG_DEFAULTS.density),
+    );
+
     if (!scene.fog) {
-      scene.fog = new THREE.FogExp2(color, THREE.MathUtils.clamp(density, 0, 0.05));
+      scene.fog = new THREE.FogExp2(atmosphere.color, atmosphere.density);
     } else {
-      scene.fog.color.set(color);
+      scene.fog.color.set(atmosphere.color);
       if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.density = THREE.MathUtils.clamp(density, 0, 0.05);
+        scene.fog.density = atmosphere.density;
       }
     }
-    Engine.setEngineFogColor(color);
-    Engine.setEngineFogDensity(THREE.MathUtils.clamp(density, 0, 0.05));
+
+    // A BACKDROP HAS THREE HALVES: geometry, light and sky. This method owned
+    // the fog and left the sky to whoever created the scene — `initScene()` sets
+    // it to `0x909090`, so a blue fog met a grey sky and painted a seam at the
+    // horizon. Adopt the fog colour ONLY when the background is a plain colour;
+    // a texture background is a skybox owned by a backdrop (the login vista),
+    // and recolouring it is not ours to do. See `shouldAdoptFogColorAsSky`.
+    if (shouldAdoptFogColorAsSky(scene.background)) {
+      scene.background = new THREE.Color(atmosphere.color);
+    }
+
+    Engine.setEngineFogColor(atmosphere.color);
+    Engine.setEngineFogDensity(atmosphere.density);
   }
 
   private applyLighting(): void {

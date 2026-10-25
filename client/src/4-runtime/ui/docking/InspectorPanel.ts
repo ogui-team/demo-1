@@ -19,6 +19,7 @@ import {
   type SpawnTeam,
 } from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
 import { isAuthoredModelBody } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import { FOG_DEFAULTS, FOG_DENSITY_MAX } from '../../../2-systems/render/fogDefaults';
 import {
   NEUTRAL_PROP_VARIATION,
   randomPropVariation,
@@ -435,10 +436,10 @@ export class InspectorPanel {
     this.appendCheckbox(section, 'Fog Enabled', getBoolean('fog.enabled', true), (checked) => {
       update({ 'fog.enabled': checked });
     });
-    this.appendColorInput(section, 'Fog Color', getNumber('fog.color', 0x334444), (value) => {
+    this.appendColorInput(section, 'Fog Color', getNumber('fog.color', FOG_DEFAULTS.color), (value) => {
       update({ 'fog.color': value });
     });
-    this.appendSliderInput(section, 'Fog Density', getNumber('fog.density', 0.02), 0, 0.05, 0.001, (value) => {
+    this.appendSliderInput(section, 'Fog Density', getNumber('fog.density', FOG_DEFAULTS.density), 0, FOG_DENSITY_MAX, 0.001, (value) => {
       update({ 'fog.density': value });
     });
     this.appendNumberInput(section, 'Gravity (m/s²)', getNumber('physics.gravity', -9.81), (value) => {
