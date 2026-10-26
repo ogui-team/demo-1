@@ -19,7 +19,6 @@ import { type StateManager } from '@engine/4-runtime/runtime/foundation/state/St
 import { type LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { type WorldBuildService } from '../WorldBuildService';
 import { AureliaCharacterSelect } from '../../ui/AureliaCharacterSelect';
-import { loadFrontierCharacterProfile } from '../../ui/AureliaAttributeAllocator';
 import { type MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import {
   FRONTIER_ARCHETYPES,
@@ -58,13 +57,13 @@ interface CreateGameLaunchCoordinatorOptions {
   menuIdentitySystem: MenuIdentitySystem | null;
   /**
    * The class in the persisted character sheet, or null when the player has
-   * never created one. Defaults to `loadFrontierCharacterProfile()`, the same
-   * source `applyProfileToSpawnLoadout` reads, so the inventory kit and the
-   * resolved weapon/stat kit cannot name different classes. The gate's
-   * in-memory selection remains a fallback for the no-sheet case. Callers may
-   * override it for a harness or a future profile source.
+   * never created one. The bootstrap wires this to
+   * `loadFrontierCharacterProfile()`, the same source `applyProfileToSpawnLoadout`
+   * reads, so the inventory kit and the resolved weapon/stat kit cannot name
+   * different classes. The gate's in-memory selection remains a fallback for the
+   * no-sheet case.
    */
-  getCharacterArchetypeId?: () => FrontierArchetypeId | null;
+  getCharacterArchetypeId: () => FrontierArchetypeId | null;
   /** Defaults to strict PIE rollback; use 'keep' only for an explicit editor action. */
   getPlayExitPolicy?: () => PlayExitPolicy;
 }
@@ -77,10 +76,6 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
   // same three classes under two names; the bridge lives in shared-contracts
   // so the server can ask the same question.
   let selectedArchetypeId: FrontierArchetypeId = 'vanguard';
-  // One reader for the class source. Production omits the option and reads the
-  // persisted sheet; a harness can inject the value without touching storage.
-  const getCharacterArchetypeId =
-    options.getCharacterArchetypeId ?? (() => loadFrontierCharacterProfile()?.archetypeId ?? null);
   return new GameLaunchCoordinator({
     getAvailableScriptedLevels: () => options.scriptedLevelSystem?.listLevels() ?? [],
     getCurrentPlayerId: () => options.mpClient.playerId || null,
@@ -191,7 +186,7 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       // in-memory fallback, and a returning player never opens that gate. Using
       // it unconditionally gave a returning Arcanist the Vanguard's shortsword
       // and fireball tome while the resolver armed the Arcanist's staff.
-      const profileArchetypeId = getCharacterArchetypeId();
+      const profileArchetypeId = options.getCharacterArchetypeId();
       const archetypeId = profileArchetypeId ?? selectedArchetypeId;
       const classItems = FRONTIER_ARCHETYPES[archetypeId].startItems.map((item) => item.itemId);
       return [...new Set([...weapons, ...classItems])];

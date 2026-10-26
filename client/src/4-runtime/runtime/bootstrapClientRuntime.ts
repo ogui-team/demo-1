@@ -3898,6 +3898,7 @@ const report = {
     lifecycleOrchestrator,
     worldBuildService,
     menuIdentitySystem,
+    getCharacterArchetypeId: () => loadFrontierCharacterProfile()?.archetypeId ?? null,
     getPlayExitPolicy: () => playExitPolicy,
   });
 
