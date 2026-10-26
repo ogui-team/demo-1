@@ -178,9 +178,15 @@ vi.mock('../../../client/src/3-network/network/CollisionAuthoritySystem', () => 
   CollisionAuthoritySystem: mockDisposableClass(),
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/HUDSystem', () => ({
+  // Same stale-mock shape as the two ports documented above: `phase5-ui.ts`
+  // calls `setToolbar` and `setSatchel` unguarded, so a mock with only
+  // `mount`/`dispose` fails as `gameHUD.setSatchel is not a function` and
+  // reads like a broken bootstrap phase rather than a lagging factory.
   HUDSystem: class {
     dispose = vi.fn();
     mount = vi.fn();
+    setToolbar = vi.fn();
+    setSatchel = vi.fn();
   },
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/inventory/InventorySystem', () => ({

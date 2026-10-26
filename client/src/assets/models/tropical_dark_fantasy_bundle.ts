@@ -5598,7 +5598,76 @@ function createCutlassSunkenGalleon(): THREE.Group {
   return group;
 }
 
+// Model: Tiki Bomb Idol (model_bomb_tiki)
+// Description: Carved wooden tiki idol packed with explosive powder, topped with
+// a sputtering fuse. Glowing eyes and mouth, powder-keg straps, tribal paint.
+// Small enough to carry (~1 m tall), used as the drift-bomb device.
+function createTikiBomb(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Main bomb body: carved tiki idol torso, sits on y = 0 at its base.
+  const body = enemyMesh(new THREE.BoxGeometry(0.7, 1.1, 0.7), 0x5a3e1a);
+  body.position.y = 0.55;
+  body.castShadow = true;
+  group.add(body);
+
+  // Carved tiki face: recessed mask plate on the front.
+  const facePlate = enemyMesh(new THREE.BoxGeometry(0.42, 0.5, 0.04), 0x3a2815);
+  facePlate.position.set(0, 0.62, 0.36);
+  group.add(facePlate);
+
+  // Glowing eyes.
+  const eyeL = glowMesh(new THREE.OctahedronGeometry(0.035, 0), 0x06b6d4, 3.0);
+  eyeL.position.set(-0.11, 0.68, 0.375);
+  group.add(eyeL);
+  const eyeR = glowMesh(new THREE.OctahedronGeometry(0.035, 0), 0x06b6d4, 3.0);
+  eyeR.position.set(0.11, 0.68, 0.375);
+  group.add(eyeR);
+
+  // Glowing mouth.
+  const mouth = glowMesh(new THREE.BoxGeometry(0.18, 0.04, 0.04), 0xff5a1f, 2.5);
+  mouth.position.set(0, 0.42, 0.375);
+  group.add(mouth);
+
+  // Nose bridge.
+  const nose = enemyMesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), 0x4a332d);
+  nose.position.set(0, 0.64, 0.41);
+  group.add(nose);
+
+  // Headdress / feather crest on top of head.
+  const crestBase = enemyMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 6), 0x3a2815);
+  crestBase.position.set(0, 1.12, 0);
+  group.add(crestBase);
+  const feather = enemyMesh(new THREE.ConeGeometry(0.12, 0.5, 4), 0x8b0000);
+  feather.position.set(0, 1.46, 0);
+  group.add(feather);
+
+  // Powder-keg straps around the body.
+  const strapTop = enemyMesh(new THREE.BoxGeometry(0.78, 0.05, 0.78), 0x2a2416);
+  strapTop.position.y = 1.0;
+  group.add(strapTop);
+  const strapBottom = enemyMesh(new THREE.BoxGeometry(0.78, 0.05, 0.78), 0x2a2416);
+  strapBottom.position.y = 0.1;
+  group.add(strapBottom);
+
+  // Fuse sticking out of the top.
+  const fuse = enemyMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 6), 0x6b4a2a);
+  fuse.position.set(0, 1.36, 0);
+  group.add(fuse);
+  const fuseTip = glowMesh(new THREE.SphereGeometry(0.05, 6, 6), 0xff5a1f, 2.0);
+  fuseTip.position.set(0, 1.58, 0);
+  group.add(fuseTip);
+
+  // Bottom base plate so it sits flat.
+  const base = enemyMesh(new THREE.BoxGeometry(0.8, 0.06, 0.8), 0x3a2815);
+  base.position.y = 0.03;
+  group.add(base);
+
+  return group;
+}
+
 export const WEAPON_MODELS: ReadonlyArray<readonly [string, () => THREE.Group]> = [
+  ['model_bomb_tiki', createTikiBomb],
   ['model_weapon_shotgun', createShotgun],
   ['model_axe_runic', createRunicAxe],
   ['model_sword_bastard', createBastardSword],

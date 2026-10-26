@@ -21,6 +21,7 @@ import { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
 import { WeatherVFXController } from '@engine/2-systems/render/weather/WeatherVFXController';
 import { proxy2DManager } from '@engine/2-systems/render/Proxy2DManager';
 import { runtimeFrameCostProfiler } from '@engine/4-runtime/diagnostics/debug/FrameCostProfiler';
+import { getGpuTimerReading, pollGpuTimer } from '@engine/2-systems/render/GpuTimer';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
 import { initGameConsole, getGameConsole, GameConsole } from '@engine/4-runtime/editor/Console';
 import { InputRouter } from '@engine/1-kernel/core/public-api';
@@ -657,6 +658,29 @@ export function onEngineUpdate(callback: (deltaTime: number) => void): () => voi
 
 export { getGameLoopStats };
 export { setEngineTimeScale, getEngineTimeScale, requestEngineFrameStep, getPendingStepFrames, clearPendingStepFrames };
+export { getGpuTimerReading, pollGpuTimer };
+
+/**
+ * Snapshot of the per-frame cost breakdown from the FrameCostProfiler.
+ *
+ * Returns the accumulated averages since the last consume (which resets
+ * the accumulators), so a caller that reads every N frames sees per-window
+ * averages rather than a running total.
+ */
+export function getFrameCostBreakdown(): {
+  frameWallAvgMs: number;
+  frameWallPeakMs: number;
+  cpuFrameAvgMs: number;
+  cpuFramePeakMs: number;
+  breakdown: { name: string; avgMs: number; peakMs: number; sharePct: number }[];
+} | null {
+  try {
+    const snapshot = runtimeFrameCostProfiler.consumeBreakdown();
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Handle window resize

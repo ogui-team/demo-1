@@ -1239,6 +1239,7 @@ export const CHARACTER_GENDER_LABELS: Readonly<Record<CharacterGender, string>> 
   masculine: 'Masculine',
   feminine: 'Feminine',
   neutral: 'Neutral',
+  undead: 'Undead',
 };
 
 /**
@@ -1254,6 +1255,7 @@ export const CHARACTER_GENDER_SILHOUETTE: Readonly<Record<CharacterGender, { sca
   masculine: { scaleX: 1.07, scaleY: 1.02 },
   feminine: { scaleX: 0.93, scaleY: 0.97 },
   neutral: { scaleX: 1, scaleY: 1 },
+  undead: { scaleX: 0.9, scaleY: 0.95 },
 };
 
 /**
@@ -1265,6 +1267,7 @@ export const CHARACTER_GENDER_SILHOUETTE: Readonly<Record<CharacterGender, { sca
  *  - vanguard   → rogue bandana (face cover, low on the brow)
  *  - ranger     → dreadlock-iroke (tall, narrow crest on the crown)
  *  - arcanist   → mage long-hair (shoulder-length, flows behind the head)
+ *  - graveborn  → bone circlet (dark, simple, sits low on the brow)
  *
  * Each entry names the head slot the appearance system consumes. A `.glb` or
  * procedural mesh dropped at `public/assets/models/<key>.glb` upgrades every
@@ -1274,6 +1277,7 @@ export const CHARACTER_ARCHETYPE_SILHOUETTE: Readonly<Record<FrontierArchetypeId
   vanguard: { face: 'model_head_rogue_bandana' },
   ranger: { headwear: 'model_head_ranger_dreadlock_iroke' },
   arcanist: { hair: 'model_head_mage_long_hair' },
+  graveborn: { headwear: 'model_head_bone_circlet' },
 };
 
 /**

@@ -36,6 +36,11 @@ const WEAPON_KEYS: readonly string[] = [
   // Generation 1.
   'pistol', 'shotgun', 'smg', 'rifle', 'burstRifle', 'grenadeLauncher',
   'debug_fireball', 'flareGun', 'macuahuitl', 'shortsword', 'longsword',
+  // The starter blades. Both ship in the registry and both have carried a
+  // profile in WeaponPresentationSystem.ts since the melee pass; they were
+  // simply absent from this literal, so the table looked two entries fuller
+  // than this file believed and the count check failed.
+  'dagger', 'club',
   'spiritSwarmStaff', 'poisonBlowgun',
   // Loot expansion.
   'revolver', 'machinePistol', 'repeater', 'marksmanRifle', 'scatterGun',

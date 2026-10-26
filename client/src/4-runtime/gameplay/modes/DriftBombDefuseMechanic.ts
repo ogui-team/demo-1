@@ -3,8 +3,11 @@
  * Tether validation, defuse progress tracking, interruption detection
  */
 
+import { validateDefusalStep, IN_USE, IN_ATTACK, type DefusalCollisionWorld } from './DriftBombDefusalValidation';
+
 export interface DefuseSession {
   defuserId: string;
+  activeDefuserId?: string;
   bombEntityId: string;
   startFrame: number;
   progress: number; // 0-1
@@ -12,7 +15,7 @@ export interface DefuseSession {
   tetherBroken: boolean;
   interrupted: boolean;
   interruptedFrame: number | null;
-  interruptReason: 'distance' | 'damage' | 'movement' | 'manual' | null;
+  interruptReason: 'distance' | 'damage' | 'movement' | 'manual' | 'los' | 'facing' | 'tether' | 'attack' | null;
 }
 
 export interface DefuseConfig {
@@ -27,16 +30,23 @@ export class DriftBombDefuseMechanic {
   private config: DefuseConfig;
   private defuserLastHealth: number = 100;
   private defuserLastPosition: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+  private collisionWorld: DefusalCollisionWorld | null = null;
+  private defuseKit: boolean = false;
 
   constructor(
     defuseTimeSec: number = 40,
     tetherRadiusMeters: number = 15,
     losRequired: boolean = true,
     damageInterruptThreshold: number = 10,
+    collisionWorld?: DefusalCollisionWorld,
+    defuseKit: boolean = false,
   ) {
+    this.defuseKit = defuseKit;
+    this.collisionWorld = collisionWorld ?? null;
+    const radius = tetherRadiusMeters * (defuseKit ? 1.5 : 1);
     this.config = {
       defuseTimeSec,
-      tetherRadiusMeters,
+      tetherRadiusMeters: radius,
       losRequired,
       damageInterruptThreshold,
     };
@@ -45,9 +55,14 @@ export class DriftBombDefuseMechanic {
   /**
    * Start defuse attempt
    */
-  startDefuse(defuserId: string, bombEntityId: string, frameIndex: number): void {
+  startDefuse(defuserId: string, bombEntityId: string, frameIndex: number): boolean {
+    // Mutex: only one defuser may hold the defuse at a time.
+    if (this.session && this.session.defuserId !== defuserId) {
+      return false;
+    }
     this.session = {
       defuserId,
+      activeDefuserId: defuserId,
       bombEntityId,
       startFrame: frameIndex,
       progress: 0,
@@ -57,6 +72,9 @@ export class DriftBombDefuseMechanic {
       interruptedFrame: null,
       interruptReason: null,
     };
+    this.defuserLastHealth = 100;
+    this.defuserLastPosition = { x: 0, y: 0, z: 0 };
+    return true;
   }
 
   /**
@@ -70,6 +88,9 @@ export class DriftBombDefuseMechanic {
     bombPos: { x: number; y: number; z: number },
     defuserHealth: number,
     defuserAlive: boolean,
+    inputs?: number,
+    playerForward?: { x: number; y: number; z: number },
+    playerEyePos?: { x: number; y: number; z: number },
   ): boolean {
     if (!this.session) {
       return false;
@@ -81,10 +102,60 @@ export class DriftBombDefuseMechanic {
       return false;
     }
 
-    // Check tether distance
+    const inputsVal = inputs ?? IN_USE;
+    const forwardVal = playerForward ?? {
+      x: bombPos.x - defuserPos.x,
+      y: bombPos.y - defuserPos.y,
+      z: bombPos.z - defuserPos.z,
+    };
+    const eyeVal = playerEyePos ?? { ...defuserPos };
+
+    // Tether distance
     const distance = this.calculateDistance(defuserPos, bombPos);
     this.session.tetherDistance = distance;
 
+    const hasValidationArgs =
+      inputs !== undefined || playerForward !== undefined || playerEyePos !== undefined;
+
+    // Validation step (only when trailing params provided)
+    if (hasValidationArgs) {
+      const world: DefusalCollisionWorld = this.collisionWorld ?? {
+        raycast: () => null,
+      };
+      const ctx = {
+        bombPos,
+        playerPos: defuserPos,
+        playerEyePos: eyeVal,
+        playerForward: forwardVal,
+        inputs: inputsVal,
+        maxTetherDist: this.config.tetherRadiusMeters,
+      };
+      if (!validateDefusalStep(ctx, world)) {
+        let reason: DefuseSession['interruptReason'] = 'los';
+        if (inputsVal & IN_ATTACK) reason = 'attack';
+        else if (!(inputsVal & IN_USE)) reason = 'tether';
+        else if (distance > this.config.tetherRadiusMeters) reason = 'tether';
+        else {
+          const toBomb = {
+            x: bombPos.x - defuserPos.x,
+            y: bombPos.y - defuserPos.y,
+            z: bombPos.z - defuserPos.z,
+          };
+          const fwdLen = Math.sqrt(forwardVal.x ** 2 + forwardVal.y ** 2 + forwardVal.z ** 2);
+          const toLen = Math.sqrt(toBomb.x ** 2 + toBomb.y ** 2 + toBomb.z ** 2);
+          const dot = (fwdLen > 0 && toLen > 0)
+            ? (forwardVal.x * toBomb.x + forwardVal.y * toBomb.y + forwardVal.z * toBomb.z) / (fwdLen * toLen)
+            : 0;
+          if (dot < 0.5) reason = 'facing';
+          else reason = 'los';
+        }
+        this.interruptDefuse(frameIndex, reason);
+        this.session.tetherBroken = distance > this.config.tetherRadiusMeters;
+        return false;
+      }
+    }
+
+    // Check tether distance (existing)
     if (distance > this.config.tetherRadiusMeters) {
       this.interruptDefuse(frameIndex, 'distance');
       this.session.tetherBroken = true;
@@ -132,6 +203,8 @@ export class DriftBombDefuseMechanic {
   interruptDefuse(frameIndex: number, reason: DefuseSession['interruptReason']): void {
     if (!this.session) return;
 
+    // Wipe progress on any interrupt so a resume starts from zero.
+    this.session.progress = 0;
     this.session.interrupted = true;
     this.session.interruptedFrame = frameIndex;
     this.session.interruptReason = reason;

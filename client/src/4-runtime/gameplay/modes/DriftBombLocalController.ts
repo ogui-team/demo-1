@@ -11,11 +11,11 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
+import { createInstance, hasAsset } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   getTropicalHorrorArchetype,
   listTropicalHorrorArchetypes,
-  resolveTropicalHorrorArchetypeId,
   type TropicalHorrorArchetypeId,
 } from '../../../2-systems/ArchetypeDefinitions';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
@@ -26,7 +26,11 @@ import { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelS
 import type { PhysicsBackendMode } from '../../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { DriftBombBombController, type BombWaypoint } from './DriftBombBombController';
 import { DriftBombHUDOverlay } from './DriftBombHUDOverlay';
+import { DriftBombBuyMenu } from '../../../2-systems/gameplay/modes/DriftBombBuyMenu';
 import { DriftBombObjectiveSystem, type MapObjectives, type SpawnZone } from './DriftBombObjectiveSystem';
+import { calculateTetherPull } from './DriftBombTether';
+import { BombAudioController } from './BombAudioController';
+import { computeBeamPoints } from './DriftBombTetherBeam';
 
 const DRIFT_BOMB_DEBUG_OUTPUT = false;
 function debugDriftBomb(...args: unknown[]): void {
@@ -63,11 +67,16 @@ export class DriftBombLocalController {
   private readonly localPlayerId: string;
 
   private overlay: DriftBombHUDOverlay | null = null;
+  private buyMenu: DriftBombBuyMenu | null = null;
   private teamPickerEl: HTMLElement | null = null;
   private active = false;
-  private selectedTeam: 'attacker' | 'defender' | null = null;
+  private selectedTeam: 'attacker' | 'defender' | 'spectator' | null = null;
   private bombController: DriftBombBombController | null = null;
   private bombMesh: THREE.Group | null = null;
+  private audioController: BombAudioController = new BombAudioController();
+  private beamLine: THREE.Line | null = null;
+  private beamGeometry: THREE.BufferGeometry | null = null;
+  private beamPositions: Float32Array | null = null;
   private routeDebugGroup: THREE.Group | null = null;
   private tetherDebugMesh: THREE.Mesh | null = null;
   private debugDriftRouteVisible = false;
@@ -76,6 +85,17 @@ export class DriftBombLocalController {
   private bombRouteInitialized = false;
   private lastObservedPhase: string | null = null;
   private lastRoundOutcomeKey: string | null = null;
+
+  /** Launch map id for this drift_bomb instance (set by GameLaunchCoordinator). */
+  private driftBombMapId = 'drift_bomb_debug_map';
+
+  public setDriftBombMapId(mapId: string): void {
+    this.driftBombMapId = mapId;
+  }
+
+  public getDriftBombMapId(): string {
+    return this.driftBombMapId;
+  }
   private objectiveSystem = new DriftBombObjectiveSystem(
     this.driftBombDebugSession
       ? DriftBombObjectiveSystem.createDebugMap()
@@ -147,6 +167,39 @@ export class DriftBombLocalController {
 
     const state = rm.getState();
 
+    // Phase C: tether pull during defuse
+    if (currentPhase === 'defusing' && state.defusingBy === this.localPlayerId) {
+      const physicsSystem = Engine.getSystemRegistry()?.getSystem<any>('physicsSystem');
+      const bombPos = state.bombPosition ? { x: state.bombPosition.x, y: state.bombPosition.y, z: state.bombPosition.z } : { x: 0, y: 0, z: 0 };
+      const playerEntity = Engine.getEntityManager()?.getEntity(this.localPlayerId);
+      const playerPos = playerEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+      const playerVel = physicsSystem?.getVelocity?.(this.localPlayerId) ?? { x: 0, y: 0, z: 0 };
+      const pull = calculateTetherPull(bombPos, playerPos, playerVel, 15 * 0.6);
+      physicsSystem?.applyForce?.(this.localPlayerId, pull);
+    }
+
+    // Phase F: tether beam visual
+    if (currentPhase === 'defusing') {
+      this.ensureBeam();
+      const bombPos = state.bombPosition ? { x: state.bombPosition.x, y: state.bombPosition.y, z: state.bombPosition.z } : { x: 0, y: 0, z: 0 };
+      const playerEntity = Engine.getEntityManager()?.getEntity(this.localPlayerId);
+      const playerPos = playerEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+      this.updateBeam(playerPos, bombPos, rm.getFrameCounter() / 60);
+    } else {
+      this.disposeBeam();
+    }
+
+    // Phase E: audio beep curve
+    if (currentPhase === 'planting' || currentPhase === 'drifting' || currentPhase === 'defusing') {
+      const blowTime = (rm.getFrameCounter() + 40 * 60) / 60; // rough
+      const now = rm.getFrameCounter() / 60;
+      const res = this.audioController.update(now, blowTime);
+      if (res.triggeredBeep) {
+        const audio = Engine.getSystemRegistry()?.getSystem<any>('audioEngine');
+        try { audio?.playAt?.('bomb_beep', { x: 0, y: 0, z: 0 }, { category: 'ui', pitch: res.pitch }); } catch { /* noop */ }
+      }
+    }
+
     const phaseTime = rm.getPhaseTimeRemaining();
     const defuseProgress = state.phase === 'defusing' && state.maxPhaseSeconds > 0
       ? Math.max(0, Math.min(1, 1 - (phaseTime / state.maxPhaseSeconds)))
@@ -198,6 +251,11 @@ export class DriftBombLocalController {
       });
     }
     this.overlay.update(modeState as any, phaseTime);
+
+    if (this.buyMenu) {
+      if (currentPhase === 'buy_phase') this.buyMenu.show();
+      else this.buyMenu.hide();
+    }
 
     // Reuse the generic round strip for a visible timer/round indicator in Drift Bomb.
     this.gameHUD.setRoundState(
@@ -260,8 +318,13 @@ export class DriftBombLocalController {
     this.lastObservedPhase = null;
     this.lastRoundOutcomeKey = null;
     this.refreshObjectiveSystem();
+    this.buyMenu = new DriftBombBuyMenu(this.localPlayerId, 2400, this.localPlayerId);
+    this.buyMenu.initialize('game-container');
+    this.buyMenu.hide();
     this.resetBombPresentation();
     Engine.getToolbarSystem()?.clearPhysGunSlot();
+    // Hide the toolbar until the player picks a team — no loadout chrome before commitment.
+    Engine.getToolbarSystem()?.setVisible(false);
     // Switch HUD to spectator while team picker is open
     Engine.getEngineController()?.setHudMode('spectator', 'drift-bomb:team-selection');
     this.gameHUD.setTeam('none');
@@ -289,6 +352,8 @@ export class DriftBombLocalController {
     this.resetBombPresentation();
     this.disposeRouteDebugVisuals();
     this.tearDownOverlay();
+    this.buyMenu?.destroy();
+    this.buyMenu = null;
     this.hideTeamPicker();
     this.stateManager.set('driftBomb.scoreboard', null);
   }
@@ -298,6 +363,7 @@ export class DriftBombLocalController {
   private showTeamPicker(): void {
     this.hideTeamPicker(); // Defensive cleanup
     this.setTeamPickerPointerCapture(true);
+    try { document.exitPointerLock?.(); } catch { /* noop */ }
 
     const el = document.createElement('div');
     el.id = 'drift-bomb-team-picker';
@@ -322,22 +388,29 @@ export class DriftBombLocalController {
       <div style="text-align:center;background:rgba(10,10,20,0.95);padding:40px 60px;border:2px solid #f80;border-radius:4px;">
         <div style="font-size:22px;font-weight:bold;letter-spacing:4px;color:#f80;margin-bottom:8px;">DRIFT BOMB</div>
         <div style="font-size:14px;color:#aaa;margin-bottom:32px;">Choose your role for this match</div>
-        <div style="display:flex;gap:24px;">
-          <button id="db-pick-attacker" style="
-            background:#c0392b;border:2px solid #e74c3c;color:#fff;
-            padding:18px 36px;font-size:16px;font-family:monospace;
-            cursor:pointer;border-radius:2px;letter-spacing:2px;
-            transition:background 0.15s;">
-            ⚔ ATTACKER
-          </button>
-          <button id="db-pick-defender" style="
-            background:#2980b9;border:2px solid #3498db;color:#fff;
-            padding:18px 36px;font-size:16px;font-family:monospace;
-            cursor:pointer;border-radius:2px;letter-spacing:2px;
-            transition:background 0.15s;">
-            🛡 DEFENDER
-          </button>
-        </div>
+         <div style="display:flex;gap:24px;">
+           <button id="db-pick-attacker" style="
+             background:#c0392b;border:2px solid #e74c3c;color:#fff;
+             padding:18px 36px;font-size:16px;font-family:monospace;
+             cursor:pointer;border-radius:2px;letter-spacing:2px;
+             transition:background 0.15s;">
+             ⚔ ATTACKER
+           </button>
+           <button id="db-pick-defender" style="
+             background:#2980b9;border:2px solid #3498db;color:#fff;
+             padding:18px 36px;font-size:16px;font-family:monospace;
+             cursor:pointer;border-radius:2px;letter-spacing:2px;
+             transition:background 0.15s;">
+             🛡 DEFENDER
+           </button>
+           <button id="db-pick-spectator" style="
+             background:#555;border:2px solid #888;color:#fff;
+             padding:18px 36px;font-size:16px;font-family:monospace;
+             cursor:pointer;border-radius:2px;letter-spacing:2px;
+             transition:background 0.15s;">
+             👁 SPECTATOR
+           </button>
+         </div>
         <div style="margin-top:20px;font-size:11px;color:#666;">
           Attackers plant the drift bomb · Defenders defuse it
         </div>
@@ -349,8 +422,10 @@ export class DriftBombLocalController {
 
     const atkBtn = el.querySelector<HTMLButtonElement>('#db-pick-attacker');
     const defBtn = el.querySelector<HTMLButtonElement>('#db-pick-defender');
+    const specBtn = el.querySelector<HTMLButtonElement>('#db-pick-spectator');
     atkBtn?.addEventListener('click', () => this.commitTeam('attacker'));
     defBtn?.addEventListener('click', () => this.commitTeam('defender'));
+    specBtn?.addEventListener('click', () => this.commitTeam('spectator'));
     atkBtn?.focus();
   }
 
@@ -361,7 +436,7 @@ export class DriftBombLocalController {
     }
   }
 
-  private async commitTeam(team: 'attacker' | 'defender'): Promise<void> {
+  private async commitTeam(team: 'attacker' | 'defender' | 'spectator'): Promise<void> {
     // Remove picker first so the click can't fire again
     this.hideTeamPicker();
     this.selectedTeam = team;
@@ -385,8 +460,23 @@ export class DriftBombLocalController {
     }
 
     // Switch InputRouter to GAMEPLAY ('play') mode and enable PlayController so cursor disappears & mouse-look activates
-    Engine.getInputRouter()?.forceMode('play');
-    Engine.getPlayController()?.enable();
+    if (team !== 'spectator') {
+      Engine.getInputRouter()?.forceMode('play');
+      Engine.getPlayController()?.enable();
+    }
+
+    if (team === 'spectator') {
+      this.selectedTeam = 'spectator';
+      this.gameHUD.setTeam('none');
+      this.gameHUD.showNotification('Spectating Drift Bomb', 4);
+      Engine.getEngineController()?.setHudMode('spectator', 'drift-bomb:spectator');
+      // Toolbar stays hidden for spectators.
+      Engine.getToolbarSystem()?.setVisible(false);
+      return;
+    }
+
+    // Reveal the toolbar once a real team is committed — loadout chrome only after team selection.
+    Engine.getToolbarSystem()?.setVisible(true);
 
     await this.beginLocalTeamMatch(team);
 
@@ -516,31 +606,15 @@ export class DriftBombLocalController {
       return;
     }
 
-    const rawArchetypeId = this.stateManager.getRaw('lobby.localPlayer.archetype')
-      ?? this.stateManager.getRaw('player.local.archetype');
-    const archetypeId = resolveTropicalHorrorArchetypeId(rawArchetypeId)
-      ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
-    const archetype = getTropicalHorrorArchetype(archetypeId);
-    const archetypeItems = archetype.spawn.weapons.map((weaponId) =>
-      weaponId === 'debug_fireball' ? weaponId : `weapon_${weaponId}`,
-    );
+    // Drift Bomb starting loadout: pistol + knife only. Always reset the
+    // inventory (initOffline replaces it wholesale) so items from a previous
+    // session / archetype never leak into this mode.
+    const startingWeapons = ['physgun_tool', 'pistol', 'weapon_knife'];
+    await inventoryManager.initOffline(this.localPlayerId, startingWeapons);
 
-    const existingInventory = inventoryManager.getInventory();
-    if (!existingInventory) {
-      await inventoryManager.initOffline(this.localPlayerId, ['physgun_tool', ...archetypeItems]);
-    }
-
-    let latestInventory = inventoryManager.getInventory();
+    const latestInventory = inventoryManager.getInventory();
     const existingIds = new Set((latestInventory?.items ?? []).map((item) => item.itemId));
 
-    for (const itemId of archetypeItems) {
-      if (!existingIds.has(itemId)) {
-        await inventoryManager.giveItem(itemId, 1);
-        existingIds.add(itemId);
-      }
-    }
-
-    latestInventory = inventoryManager.getInventory();
     const hasBomb = !!latestInventory?.items.some((item) => item.itemId === 'drift_bomb_device');
     if (team === 'attacker' && !hasBomb) {
       await inventoryManager.giveItem('drift_bomb_device', 1);
@@ -559,14 +633,14 @@ export class DriftBombLocalController {
         this.selectedTeam = currentTeam;
         this.gameHUD.setTeam(currentTeam === 'attacker' ? 'red' : 'blue');
       }
-      if (this.selectedTeam) {
-        await this.reconcileRoundInventory(this.selectedTeam);
+      if (this.selectedTeam && this.selectedTeam !== 'spectator') {
+        await this.reconcileRoundInventory(this.selectedTeam as 'attacker' | 'defender');
       }
       return;
     }
 
     if (currentPhase === 'action_phase' && previousPhase !== 'action_phase' && this.selectedTeam) {
-      this.syncToolbarSelectionForTeam(this.selectedTeam, {
+      this.syncToolbarSelectionForTeam(this.selectedTeam === 'spectator' ? null : this.selectedTeam, {
         preferBomb: this.selectedTeam === 'attacker',
       });
       this.queueGameplayPointerCapture();
@@ -614,12 +688,12 @@ export class DriftBombLocalController {
     try {
       const bombInstances = this.getBombInventoryInstances();
       if (bombInstances.length === 0) {
-        this.syncToolbarSelectionForTeam(this.selectedTeam, { preferBomb: false });
+        this.syncToolbarSelectionForTeam(this.selectedTeam as 'attacker' | 'defender', { preferBomb: false });
         return;
       }
 
       await this.removeBombInventoryInstances(bombInstances);
-      this.syncToolbarSelectionForTeam(this.selectedTeam, { preferBomb: false });
+      this.syncToolbarSelectionForTeam(this.selectedTeam === 'spectator' ? null : this.selectedTeam, { preferBomb: false });
     } finally {
       this.inventoryMutationInFlight = false;
     }
@@ -871,8 +945,31 @@ export class DriftBombLocalController {
       return;
     }
 
+    // Prefer the authored tiki bomb idol model; fall back to the procedural
+    // placeholder if the asset registry hasn't loaded it yet.
+    let model: THREE.Group | null = null;
+    if (hasAsset('model_bomb_tiki')) {
+      const inst = createInstance('model_bomb_tiki');
+      if (inst instanceof THREE.Group) {
+        model = inst;
+      } else if (inst) {
+        const wrap = new THREE.Group();
+        wrap.add(inst);
+        model = wrap;
+      }
+    }
+
+    if (!model) {
+      model = this.buildFallbackBombMesh();
+    }
+
+    model.name = 'DriftBombTiki';
+    scene.add(model);
+    this.bombMesh = model;
+  }
+
+  private buildFallbackBombMesh(): THREE.Group {
     const group = new THREE.Group();
-    group.name = 'DriftBombPlaceholder';
 
     const core = new THREE.Mesh(
       new THREE.BoxGeometry(0.9, 0.45, 1.2),
@@ -914,8 +1011,7 @@ export class DriftBombLocalController {
     bombLight.position.set(0, 1.5, 0);
     group.add(bombLight);
 
-    scene.add(group);
-    this.bombMesh = group;
+    return group;
   }
 
   private updateBombMesh(position: { x: number; y: number; z: number }): void {
@@ -976,13 +1072,19 @@ export class DriftBombLocalController {
     this.bombRouteInitialized = false;
     this.previousBombPosition = null;
     this.previousBombPositionTimeMs = 0;
+    this.disposeBeam();
+    this.audioController.reset();
   }
 
   private refreshObjectiveSystem(): void {
-    this.objectiveSystem = new DriftBombObjectiveSystem(this.resolveModeObjectives());
+    const mapId = (Engine.getEngineState('driftBomb.mapId') as unknown as string) ?? this.driftBombMapId;
+    this.objectiveSystem = new DriftBombObjectiveSystem(this.resolveModeObjectives(mapId));
   }
 
-  private resolveModeObjectives(): MapObjectives {
+  private resolveModeObjectives(mapId: string): MapObjectives {
+    if (mapId === 'drift_bomb_classic') {
+      return DriftBombObjectiveSystem.createClassicMap();
+    }
     const baseObjectives = this.driftBombDebugSession
       ? DriftBombObjectiveSystem.createDebugMap()
       : DriftBombObjectiveSystem.createDefaultMap();
@@ -1141,6 +1243,44 @@ export class DriftBombLocalController {
     if (this.routeDebugGroup) {
       this.routeDebugGroup.visible = visible;
     }
+  }
+
+  private ensureBeam(): void {
+    if (this.beamLine) return;
+    try {
+      const scene = (Engine as any).getEngineScene?.() ?? null;
+      this.beamGeometry = new THREE.BufferGeometry();
+      this.beamPositions = new Float32Array(16 * 3);
+      this.beamGeometry.setAttribute('position', new THREE.BufferAttribute(this.beamPositions, 3));
+      const material = new THREE.LineBasicMaterial({ color: 0x00ffff });
+      this.beamLine = new THREE.Line(this.beamGeometry, material);
+      if (scene) scene.add(this.beamLine);
+    } catch { /* noop */ }
+  }
+
+  private updateBeam(playerHand: { x: number; y: number; z: number }, bombPos: { x: number; y: number; z: number }, time: number): void {
+    if (!this.beamLine || !this.beamGeometry || !this.beamPositions) return;
+    const pts = computeBeamPoints(playerHand, bombPos, 15 * 0.6, time, 15);
+    for (let i = 0; i < pts.length && i < 16; i++) {
+      this.beamPositions[i * 3] = pts[i].x;
+      this.beamPositions[i * 3 + 1] = pts[i].y;
+      this.beamPositions[i * 3 + 2] = pts[i].z;
+    }
+    const attr = this.beamGeometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+  }
+
+  private disposeBeam(): void {
+    if (this.beamLine) {
+      try {
+        if (this.beamLine.parent) this.beamLine.parent.remove(this.beamLine);
+        this.beamLine.geometry?.dispose?.();
+        (this.beamLine.material as any)?.dispose?.();
+      } catch { /* noop */ }
+    }
+    this.beamLine = null;
+    this.beamGeometry = null;
+    this.beamPositions = null;
   }
 
   private computeTetherDistance(state: ReturnType<ReturnType<DriftBombMode['getRoundManager']>['getState']>): number {

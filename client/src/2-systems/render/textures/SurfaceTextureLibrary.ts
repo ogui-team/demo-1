@@ -290,7 +290,16 @@ function drawStone(ctx: CanvasRenderingContext2D, size: number, rand: () => numb
 }
 
 /** Flagstone path: large irregular slabs with cracks and moss in between. */
-function drawStonePath(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+function drawStonePath(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  rand: () => number,
+  variant?: string,
+): void {
+  if (variant === 'cobble') {
+    drawCobble(ctx, size, rand);
+    return;
+  }
   // Base: dusty grey stone.
   ctx.fillStyle = 'rgba(128, 124, 118, 0.45)';
   ctx.fillRect(0, 0, size, size);
@@ -332,6 +341,57 @@ function drawStonePath(ctx: CanvasRenderingContext2D, size: number, rand: () => 
     drawWrapped(ctx, size, () => {
       ctx.beginPath();
       ctx.arc(x, y, 1.2 + rand() * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+}
+
+/** Roman-style cobblestone: irregular rounded stones packed tight with mortar between. */
+function drawCobble(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+  // Mortar base that shows in the gaps between stones.
+  ctx.fillStyle = 'rgba(78, 74, 66, 0.45)';
+  ctx.fillRect(0, 0, size, size);
+
+  const rows = 11;
+  const rowH = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    const offset = (r % 2) * 12;
+    const cols = 12;
+    const colW = size / cols;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * colW + offset + (rand() - 0.5) * 5;
+      const rX = colW * (0.4 + rand() * 0.2);
+      const rY = rowH * (0.38 + rand() * 0.18);
+      const cx = x + colW * 0.5 + (rand() - 0.5) * 4;
+      const cy = y + rowH * 0.5 + (rand() - 0.5) * 4;
+      const shade = 0.5 + rand() * 0.4;
+      // Stone body.
+      ctx.fillStyle = `rgba(${Math.round(125 * shade)},${Math.round(118 * shade)},${Math.round(110 * shade)},0.72)`;
+      drawWrapped(ctx, size, () => {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rX, rY, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Mortar line: dark stroke just outside each stone, so touching stones
+      // still read as separate cobbles with a joint between them.
+      ctx.strokeStyle = 'rgba(24, 22, 18, 0.4)';
+      ctx.lineWidth = 1.5;
+      drawWrapped(ctx, size, () => {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rX + 0.8, rY + 0.8, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    }
+  }
+  // Wear highlights on raised stone tops, so the surface reads as trodden.
+  for (let i = 0; i < 40; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = 'rgba(180, 172, 160, 0.2)';
+    drawWrapped(ctx, size, () => {
+      ctx.beginPath();
+      ctx.arc(x, y, 1 + rand() * 1.3, 0, Math.PI * 2);
       ctx.fill();
     });
   }
@@ -555,7 +615,7 @@ function drawPlaster(ctx: CanvasRenderingContext2D, size: number, rand: () => nu
 interface FamilyRecipe {
   readonly base: string;
   readonly mottle: string;
-  readonly paint: (ctx: CanvasRenderingContext2D, size: number, rand: () => number) => void;
+  readonly paint: (ctx: CanvasRenderingContext2D, size: number, rand: () => number, variant?: string) => void;
 }
 
 /**
@@ -735,7 +795,7 @@ function paintSurface(options: SurfaceTextureOptions): HTMLCanvasElement {
   const rand = lcg(seed);
   const { canvas, ctx } = createCanvas(size);
   paintBase(ctx, size, recipe.base, recipe.mottle, rand);
-  recipe.paint(ctx, size, rand);
+  recipe.paint(ctx, size, rand, options.variant);
   if (options.detail) drawDetail(ctx, size, rand);
   return canvas;
 }

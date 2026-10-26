@@ -498,6 +498,9 @@ export interface DummyEnemy {
    * absence is the answer to "is it still a mob?".
    */
   deathFlight?: DeathFlight;
+  /** Vertical fall velocity, m/s. Positive = falling. Applied to ground mobs
+   *  so they drop when walking off ledges instead of hovering at spawn altitude. */
+  fallVelocity?: number;
   corpseBlockerTimer?: number;
   /**
    * Whether this corpse still reserves its ground against a new spawn.

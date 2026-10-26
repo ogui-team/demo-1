@@ -6,15 +6,15 @@
  * `packages/shared-contracts/src/gameplay/frontier-archetypes.ts` records the
  * history in its own header: there were two class systems that disagreed.
  *
- *   A. `TropicalHorrorArchetypeId` — 'obsidian-ravager' | 'tattered-shaman' |
- *      'jungle-stalker'. The class the player is PRESENTED with: an
+ *   A. `TropicalHorrorArchetypeId` — 'basalt-guardian' | 'bone-weaver' |
+ *      'shadow-stalker'. The class the player is PRESENTED with: an
  *      appearance, a HUD theme, a damage flash, a spawn loadout.
- *   B. `FrontierArchetypeId` — 'vanguard' | 'ranger' | 'arcanist'. The class
+ *   B. `FrontierArchetypeId` — 'vanguard' | 'ranger' | 'arcanist' | 'graveborn'. The class
  *      that carries the attribute allocation, the derived stats, and the
  *      STARTING KIT.
  *
  * B survives. But the character sheet still speaks A, and the launch looks the
- * kit up in B. Without a bridge, `FRONTIER_ARCHETYPES['tattered-shaman']` is
+ * kit up in B. Without a bridge, `FRONTIER_ARCHETYPES['bone-weaver']` is
  * `undefined`, `.startItems` throws, and the player spawns with NO CLASS KIT
  * AT ALL — no staff, no shotgun, no tome.
  *
@@ -38,9 +38,10 @@ import {
 } from '@shared/contracts';
 
 const ALL_TROPICAL: readonly TropicalHorrorArchetypeId[] = [
-  'obsidian-ravager',
-  'tattered-shaman',
-  'jungle-stalker',
+  'basalt-guardian',
+  'bone-weaver',
+  'shadow-stalker',
+  'grave-warden',
 ];
 
 describe('the character class bridge', () => {
@@ -67,13 +68,13 @@ describe('the character class bridge', () => {
     // module-private, and a test that reached into it would be asserting on a
     // shape the package does not promise.
     const presented = new Map(listTropicalHorrorArchetypes().map((entry) => [entry.id, entry]));
-    expect(presented.get('obsidian-ravager')?.subtitle).toMatch(/vanguard/i);
-    expect(presented.get('tattered-shaman')?.subtitle).toMatch(/hex-bearer/i);
-    expect(presented.get('jungle-stalker')?.subtitle).toMatch(/hunter/i);
+    expect(presented.get('basalt-guardian')?.subtitle).toMatch(/vanguard/i);
+    expect(presented.get('bone-weaver')?.subtitle).toMatch(/hex-bearer/i);
+    expect(presented.get('shadow-stalker')?.subtitle).toMatch(/hunter/i);
 
-    expect(frontierArchetypeForTropical('obsidian-ravager')).toBe('vanguard');
-    expect(frontierArchetypeForTropical('tattered-shaman')).toBe('arcanist');
-    expect(frontierArchetypeForTropical('jungle-stalker')).toBe('ranger');
+    expect(frontierArchetypeForTropical('basalt-guardian')).toBe('vanguard');
+    expect(frontierArchetypeForTropical('bone-weaver')).toBe('arcanist');
+    expect(frontierArchetypeForTropical('shadow-stalker')).toBe('ranger');
   });
 
   it('gives the caster the CASTER\'s kit — the staff and the tome of frost nova', () => {
@@ -87,7 +88,7 @@ describe('the character class bridge', () => {
     expect(itemIds).toContain('shotgun');
     expect(itemIds).toContain('tome_frost_nova');
 
-    expect(frontierArchetypeForTropical('tattered-shaman')).toBe('arcanist');
+    expect(frontierArchetypeForTropical('bone-weaver')).toBe('arcanist');
   });
 
   it('resolves every mapping to a REAL frontier class, with a kit', () => {
@@ -101,3 +102,4 @@ describe('the character class bridge', () => {
     }
   });
 });
+

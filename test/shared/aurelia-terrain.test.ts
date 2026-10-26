@@ -47,6 +47,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AURELIA_TERRAIN_CONFIG,
+  AURELIA_ROADS,
   getAureliaSurfaceHeight,
   getDeterministicForestDensityAtAurelia,
 } from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
@@ -160,5 +161,69 @@ describe('Aurelia terrain scale contract', () => {
     expect(sweep.samples).toBe(GRID * GRID)
     expect(Number.isFinite(sweep.maxDensity)).toBe(true)
     expect(Number.isFinite(sweep.relief)).toBe(true)
+  })
+})
+
+/**
+ * The road corridor is cut into the terrain, so the path sits IN the ground
+ * rather than on top of it. The same `groundAt` the path ribbon samples is
+ * this heightfield, so the drawn path and the terrain it sits in cannot
+ * disagree about where the channel bottom is.
+ */
+describe('Road corridor depth carve', () => {
+  // Citadel outward toward the lowlands: (0, 18) -> (190, -96), width 11,
+  // default depth 0.35 m. Sampling starts at t=0.5 to stay outside the
+  // citadel flat zone (radius 78, which the pad leveling would otherwise
+  // override the carve at).
+  const road = AURELIA_ROADS.find((r) => r.a.x === 0 && r.a.z === 18 && r.b.x === 190)
+
+  const dx = road.b.x - road.a.x
+  const dz = road.b.z - road.a.z
+  const length = Math.hypot(dx, dz)
+  // Unit perpendicular to the road centre line.
+  const px = -dz / length
+  const pz = dx / length
+
+  function sample(t: number): { x: number; z: number } {
+    return {
+      x: road.a.x + dx * t,
+      z: road.a.z + dz * t,
+    }
+  }
+
+  it('cuts the road centre below the surrounding ground', () => {
+    const diffs: number[] = []
+    for (let t = 0.5; t <= 0.95; t += 0.1) {
+      const { x: cx, z: cz } = sample(t)
+      const hCentre = getAureliaSurfaceHeight(cx, cz)
+      // 10 m perpendicular is beyond the 8 m carve feather, so no carve there.
+      const hOff = getAureliaSurfaceHeight(cx + px * 10, cz + pz * 10)
+      diffs.push(hOff - hCentre)
+    }
+    const ordered = diffs.slice().sort((a, b) => a - b)
+    const median = ordered[Math.floor(ordered.length / 2)]
+    // Default depth is 0.35 m; median difference should be close to it,
+    // allowing for terrain slope between the two samples.
+    expect(median).toBeGreaterThan(0.2)
+    expect(median).toBeLessThan(0.55)
+  })
+
+  it('feathers the carve to zero past the corridor edge', () => {
+    const diffs: number[] = []
+    for (let t = 0.5; t <= 0.95; t += 0.1) {
+      const { x: cx, z: cz } = sample(t)
+      // At the centre: full carve.
+      const hCentre = getAureliaSurfaceHeight(cx, cz)
+      // 4 m perpendicular: partial carve (weight 0.5 at 4 m).
+      const hMid = getAureliaSurfaceHeight(cx + px * 4, cz + pz * 4)
+      // 12 m perpendicular: no carve.
+      const hFar = getAureliaSurfaceHeight(cx + px * 12, cz + pz * 12)
+      diffs.push(hMid - hCentre, hFar - hMid)
+    }
+    const ordered = diffs.slice().sort((a, b) => a - b)
+    const median = ordered[Math.floor(ordered.length / 2)]
+    // Moving away from the centre, the carve eases off, so each step out
+    // should be higher than the last.
+    expect(median).toBeGreaterThan(0.05)
   })
 })

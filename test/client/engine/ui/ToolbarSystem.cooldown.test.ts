@@ -88,4 +88,20 @@ describe('M4 — toolbar per-slot cooldown', () => {
     expect(fills()[1].style.width).toBe('40%')
     expect(bars()[1].style.opacity).toBe('1')
   })
+
+  it('hides the meter when the active slot holds a tool instead of a weapon', () => {
+    // The gate that the per-frame suite's fixture depends on: a torch or a
+    // physgun has no ability cooldown, so a provider that returns a fraction
+    // for it must still draw nothing. Removing the gate makes this case fail
+    // with 70%, which is what an armed-looking torch bar would show.
+    const state = toolbar as unknown as { slots: Array<{ itemId: string | null; instanceId: string | null }> }
+    state.slots[0].itemId = 'torch'
+    state.slots[0].instanceId = 's_torch'
+
+    toolbar.setCooldownProvider(() => 0.7)
+    toolbar.update(0.016)
+
+    expect(fills()[0].style.width).toBe('0%')
+    expect(bars()[0].style.opacity).toBe('0')
+  })
 })

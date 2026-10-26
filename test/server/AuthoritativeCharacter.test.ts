@@ -120,9 +120,9 @@ describe('server-authoritative character derivation', () => {
   it('rejects a class it does not know instead of substituting one', () => {
     // A silent default here is how the two class systems drifted apart: each
     // side quietly substituted its own archetype for the other's.
-    expect(resolveAuthoritativeCharacter({ archetypeId: 'obsidian-ravager', allocation: VANGUARD_BASE }))
+    expect(resolveAuthoritativeCharacter({ archetypeId: 'basalt-guardian', allocation: VANGUARD_BASE }))
       .toBeNull()
-    expect(sanitizeFrontierArchetypeId('obsidian-ravager')).toBeNull()
+    expect(sanitizeFrontierArchetypeId('basalt-guardian')).toBeNull()
     expect(sanitizeFrontierArchetypeId('wizard')).toBeNull()
   })
 
@@ -210,3 +210,4 @@ describe('respawn keeps the character sheet', () => {
     expect(getRemainingAttributePoints({ strength: 99, dexterity: 99, vitality: 99, energy: 99 })).toBe(0)
   })
 })
+

@@ -961,7 +961,9 @@ export class MainMenu {
     return {
       mapId: modeId === 'aurelia_frontier'
         ? 'aurelia_frontier'
-        : maps.length > 0 ? maps[0] : 'default',
+        : modeId === 'drift_bomb'
+          ? 'drift_bomb_classic'
+          : maps.length > 0 ? maps[0] : 'default',
       roundLengthSeconds:
         modeId === 'rts' ? 240
           : modeId === 'horde' ? 180

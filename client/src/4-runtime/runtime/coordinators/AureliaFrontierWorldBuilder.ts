@@ -25,6 +25,12 @@ import {
   createUnitCrossQuadGeometry,
 } from '@engine/2-systems/render/world/FoliageCards3D';
 import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
+import {
+  ROAD_STYLES,
+  buildRoadStripGeometry,
+  mergeRoadStripGeometries,
+  type RoadSample,
+} from '../../../assets/models/road_kit';
 import { applyVertexAOToGroup } from '@engine/2-systems/render/VertexAO';
 import { createInteractableComponent } from '@engine/2-systems/gameplay/systems/components/InteractableComponent';
 import { createPickupComponent } from '@engine/2-systems/gameplay/systems/components/PickupComponent';
@@ -528,71 +534,90 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   await report('Laying the stone paths', 0.34);
   {
     const pathMaterial = new THREE.MeshLambertMaterial({
-      map: getTiledSurfaceTexture({ family: 'stone_path', variant: 'path' }, 4, 4),
+      map: getTiledSurfaceTexture({ family: 'stone_path', variant: 'cobble' }, 4, 4),
       color: 0xffffff,
+      // Vertex colours are the cross-section's own grade (crown, shoulders,
+      // verge) written by `buildRoadStripGeometry`. They multiply the tiled
+      // cobble map, so the rails dim the texture's edge instead of tinting it.
+      vertexColors: true,
       flatShading: true,
     });
 
-    const positions: number[] = [];
-    const indices: number[] = [];
-    let vertexOffset = 0;
+    // The roads used to be a two-vertex ribbon: one quad strip per straight
+    // segment, edges dipping into the ground, no shoulders and no crown — a
+    // painted line rather than a road. They are now built by the SAME
+    // five-rail cross-section that a placed `road_section_*` tile draws, so a
+    // road hand-laid in the editor and a road painted into this map have one
+    // shape, one width rule and one place to change either.
+    //
+    // The surface is Roman-style cobble (`ROAD_STYLES.cobble`), textured with
+    // the `stone_path`/`cobble` generated surface. Only the rail WIDTHS are
+    // overridden here (`halfWidth` from the authored road width, a wider
+    // shoulder) — the colours come from the cobble style itself so the drawn
+    // path reads as weathered street stone rather than a flat grey swatch.
+    //
+    // The terrain heightfield is carved under the road corridor
+    // (`roadDepthAt` in shared-contracts/aurelia-terrain.ts), so `groundAt`
+    // returns the channel bottom and the path sits IN the ground, not on top
+    // of it. The cross-section's `vergeDrop` then lets the shoulders dip
+    // slightly below the crown, which reads as a worn carriageway.
+    const ribbonParts: THREE.BufferGeometry[] = [];
+    const stones: Array<{ x: number; y: number; z: number; radius: number; height: number }> = [];
 
     for (const road of AURELIA_ROADS) {
       const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const steps = Math.max(8, Math.ceil(length / 6));
       const dx = (road.b.x - road.a.x) / length;
       const dz = (road.b.z - road.a.z) / length;
-      const px = -dz;
-      const pz = dx;
       const halfWidth = (road.width * 0.5) * 1.35; // wider than the old road
+      const heading = Math.atan2(dx, dz);
+      const steps = Math.max(8, Math.ceil(length / 2));
 
+      const style = {
+        ...ROAD_STYLES.cobble,
+        halfWidth,
+        shoulder: 0.55,
+      };
+      const samples = [];
       for (let step = 0; step <= steps; step += 1) {
         const t = step / steps;
-        const cx = road.a.x + (road.b.x - road.a.x) * t;
-        const cz = road.a.z + (road.b.z - road.a.z) * t;
-        // Terrain modulation: the path dips slightly into the ground at the
-        // edges so it reads as worn into the earth, not placed on top.
-        const edgeDip = Math.sin(t * Math.PI) * 0.18;
-        for (const side of [-1, 1]) {
-          const vx = cx + px * halfWidth * side;
-          const vz = cz + pz * halfWidth * side;
-          positions.push(vx, groundAt(vx, vz) - edgeDip, vz);
-        }
+        const x = road.a.x + (road.b.x - road.a.x) * t;
+        const z = road.a.z + (road.b.z - road.a.z) * t;
+        samples.push({ x, z, y: groundAt(x, z), heading });
       }
-      for (let step = 0; step < steps; step += 1) {
-        const base = vertexOffset + step * 2;
-        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-      }
-      vertexOffset += (steps + 1) * 2;
+      ribbonParts.push(buildRoadStripGeometry(samples, style, { groundAt }));
 
-      // Stepping stones that poke up from the path surface.
+      // Stepping stones that poke up from the path surface. Collected here and
+      // built below so the profile work and the decoration stay separate.
       const stoneCount = Math.max(2, Math.floor(length / 12));
       for (let s = 0; s < stoneCount; s += 1) {
         const st = (s + 0.5) / stoneCount;
         const sx = road.a.x + (road.b.x - road.a.x) * st;
         const sz = road.a.z + (road.b.z - road.a.z) * st;
-        const sy = groundAt(sx, sz) - 0.05;
-        const sRadius = 0.5 + Math.random() * 0.4;
-        const sHeight = 0.25 + Math.random() * 0.35;
-        const stepping = new THREE.Mesh(
-          new THREE.CylinderGeometry(sRadius, sRadius * 0.9, sHeight, 6),
-          stoneMaterial,
-        );
-        stepping.position.set(sx, sy + sHeight / 2, sz);
-        stepping.rotation.x = (Math.random() - 0.5) * 0.2;
-        stepping.rotation.z = (Math.random() - 0.5) * 0.2;
-        stepping.castShadow = true;
-        stepping.receiveShadow = true;
-        setRaycastLayers(stepping, ['world', 'noninteractive']);
-        root.add(stepping);
+        stones.push({
+          x: sx,
+          y: groundAt(sx, sz) - 0.05,
+          z: sz,
+          radius: 0.5 + Math.random() * 0.4,
+          height: 0.25 + Math.random() * 0.35,
+        });
       }
     }
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    const paths = new THREE.Mesh(geometry, pathMaterial);
+    for (const stone of stones) {
+      const stepping = new THREE.Mesh(
+        new THREE.CylinderGeometry(stone.radius, stone.radius * 0.9, stone.height, 6),
+        stoneMaterial,
+      );
+      stepping.position.set(stone.x, stone.y + stone.height / 2, stone.z);
+      stepping.rotation.x = (Math.random() - 0.5) * 0.2;
+      stepping.rotation.z = (Math.random() - 0.5) * 0.2;
+      stepping.castShadow = true;
+      stepping.receiveShadow = true;
+      setRaycastLayers(stepping, ['world', 'noninteractive']);
+      root.add(stepping);
+    }
+
+    const paths = new THREE.Mesh(mergeRoadStripGeometries(ribbonParts), pathMaterial);
     paths.name = 'stone_paths';
     tagStaticLevelCategory(paths, 'Roads');
     paths.receiveShadow = true;
@@ -3230,8 +3255,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     caravanSystem.startConvoy('convoy_1', localId, 'castle_gate');
   }
 
-  applyVertexAOToGroup(root);
-
+  // Vertex AO is already baked into each model at build time (mesh()/meshAO()
+  // in shared.ts call applyVertexAO per geometry). Applying it again here
+  // darkens everything a second time — trees, signs, and merchants turn pitch
+  // black. The terrain has its own vertex colours and must not be re-darkened
+  // either. Skip the double-apply; per-geometry AO is sufficient.
   return root;
 }
 

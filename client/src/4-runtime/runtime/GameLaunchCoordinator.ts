@@ -9,6 +9,7 @@ import {
   showLoadingScreen,
   yieldToFrame,
 } from '../ui/AureliaLoadingScreen';
+import { showSpawnFanfare } from '../ui/SpawnFanfare';
 import {
   AURELIA_SPAWN_CLEARANCE,
   getAureliaTerrainHeight,
@@ -988,7 +989,7 @@ export class GameLaunchCoordinator {
           if (!this.config.isInGame()) {
             this.config.transitionState('in_game', 'aurelia_frontier');
           }
-          await this.finishAureliaFrontierLaunch(launchOptions);
+          await this.finishAureliaFrontierLaunch(launchOptions, null);
           return;
         }
         console.warn('[GameLaunch] buffer resume failed; falling back to cold build', resumeResult);
@@ -1006,7 +1007,7 @@ export class GameLaunchCoordinator {
    * Shared tail of the the world launch: the player/state bring-up that does not
    * depend on whether the world was cold-built or restored from the buffer.
    */
-  private async finishAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
+  private async finishAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions, archetypeId?: string | null): Promise<void> {
     // Phase -1: the launch id used to be `getLocalFreeplayPlayerId()`, a
     // constant. In multiplayer that handed every client the same id, so the two
     // of them were indistinguishable to anything keyed on player id. Resolve
@@ -1064,6 +1065,12 @@ export class GameLaunchCoordinator {
       'freeplay',
       false,
     );
+    // Spawn fanfare: fly over the world with scrolling lore before the player
+    // arrives. The launch awaits it so the player spawns into the world the
+    // camera just flew over, rather than into a frame the fanfare still owns.
+    // Skipped for the editor-resume path (camera is already placed) and degrades
+    // to a plain spawn if the fly-through cannot start.
+    await showSpawnFanfare(archetypeId ?? null);
     this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
     this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     this.config.onSceneLoadComplete?.('aurelia_frontier');
@@ -1269,7 +1276,7 @@ export class GameLaunchCoordinator {
     }
 
     this.config.markLaunchStep?.('aurelia:tail:begin');
-    await this.finishAureliaFrontierLaunch(launchOptions);
+    await this.finishAureliaFrontierLaunch(launchOptions, character?.archetypeId ?? null);
     this.config.markLaunchStep?.('aurelia:tail:done');
   }
 
@@ -1309,7 +1316,6 @@ export class GameLaunchCoordinator {
       if (levelGroup) {
         this.config.registerStaticLevelGeometryForCulling(levelGroup);
       }
-      hideLoadingScreenAfterDelay();
       const playerId = this.resolveLaunchPlayerId('aurelia_hub');
       this.config.setRuntimePlayerId(playerId);
       this.config.setRuntimePlayerIdInState(playerId);
@@ -1330,7 +1336,11 @@ export class GameLaunchCoordinator {
         'freeplay',
         false,
       );
+      // Spawn fanfare: fly over the world with scrolling lore before the player
+      // arrives. Skipped if the fly-through cannot start.
+      await showSpawnFanfare(character?.archetypeId ?? null);
       this.syncOrPossessLocalPlayer(spawnPosition);
+      hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
     } catch (error) {
       hideLoadingScreen();
@@ -1652,7 +1662,12 @@ export class GameLaunchCoordinator {
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
     this.activateLocalGameplayInput('horde');
-    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
+    // The mode must be active BEFORE the loadout is read. `getSpawnLoadout`
+    // resolves through `GameModeSystem.active`, so seeding first reads the
+    // previous mode (or DEFAULT_SPAWN_LOADOUT) and Horde never receives its own
+    // debug_fireball/shotgun/pistol kit.
+    this.config.activateGameMode('horde');
+    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
     this.config.setHudMode('play');
     const toolbar = Engine.getToolbarSystem();
     toolbar?.enable();
@@ -1663,7 +1678,6 @@ export class GameLaunchCoordinator {
       inventoryReady: true,
     });
     this.config.requestGameplayPointerCapture?.();
-    this.config.activateGameMode('horde');
     this.config.showNotification(`Horde ready: ${launchLabel}`, 30);
     this.config.disablePhysGun();
 
@@ -1708,7 +1722,7 @@ export class GameLaunchCoordinator {
     // would then be orphaned inside the engine scene by a custom map.
     let levelGroup: Group | null = null;
     if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
-      levelGroup = this.config.buildMatchLevel('drift_bomb_debug_map', launchOptions.mapId);
+      levelGroup = this.config.buildMatchLevel(selectedMapId, launchOptions.mapId);
       if (!levelGroup) {
         console.error(`[GameLaunch] Custom drift bomb map "${launchOptions.mapId}" failed to build; falling back to flat test map`);
       }
@@ -1737,10 +1751,21 @@ export class GameLaunchCoordinator {
     console.log(`[GameLaunch] Syncing player to drift bomb spawn position:`, spawnPosition);
     this.syncOrPossessLocalPlayer(spawnPosition);
 
+    // Thread the launch map id into the mode BEFORE `onInit` broadcasts
+    // `load_driftbomb_map`; the handler resolves per-map objectives from this
+    // state (e.g. drift_bomb_classic → classic sites/circuits).
+    Engine.setEngineState('driftBomb.mapId', selectedMapId);
+
+    // The mode must be active BEFORE the loadout is read. Same rule as Horde:
+    // `getSpawnLoadout` resolves through `GameModeSystem.active`, so seeding
+    // first reads the previous mode's kit.
+    this.config.activateGameMode('drift_bomb');
+
     // Initialize offline inventory with role-appropriate loadout
-    await this.config.initOfflineInventoryGrid(playerId, this.getSpawnLoadoutItems(playerId));
+    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
 
     this.config.showNotification(`Drift Bomb ready. ${launchLabel}`, 30);
+
     this.config.onSceneLoadComplete?.('drift_bomb');
   }
 

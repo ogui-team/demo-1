@@ -12,7 +12,7 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Partial mocks via `importOriginal`.
 //
@@ -51,17 +51,59 @@ vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal
   }
 })
 
+// The assembly imports `@engine/4-runtime/runtime/foundation/Engine`, which is
+// a DIFFERENT resolved file from the `client/src/engine/...` mock above. It
+// reaches the toolbar, input router, camera and entity manager through this
+// module, so the stub has to carry them. The death flow deliberately reads the
+// state manager it was CONSTRUCTED with, not this global, so it needs no mock
+// here.
+vi.mock('../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../client/src/4-runtime/runtime/foundation/Engine')>()
+  return {
+    ...actual,
+    // The combat test below drives the same toolbar path; the correct-path
+    // mock has to carry the stub the old-path mock was written for, or the
+    // source's real `getToolbarSystem()` returns null and the press is
+    // silently dropped.
+    getToolbarSystem: vi.fn(() => ({
+      getActiveSlot: vi.fn(() => ({ index: 1, itemId: 'weapon_rifle' })),
+    })),
+    getInputRouter: vi.fn(() => ({ setCombatSystem: vi.fn() })),
+    getEngineCamera: vi.fn(() => ({
+      position: { x: 0, y: 0, z: 0 },
+      getWorldDirection: vi.fn(() => ({ x: 1, y: 0, z: 0, normalize: vi.fn(() => ({ x: 1, y: 0, z: 0 })) })),
+    })),
+    getEntityManager: vi.fn(() => ({ getEntities: vi.fn(() => []) })),
+    getGasEffectSystem: vi.fn(() => ({ getActiveEffects: vi.fn(() => []) })),
+    getPlayController: () => null,
+  }
+})
+
 import { RuntimeAuxiliaryAssembly } from '../../../../client/src/4-runtime/runtime/RuntimeAuxiliaryAssembly'
 
 describe('RuntimeAuxiliaryAssembly', () => {
   let assembly: RuntimeAuxiliaryAssembly
   let config: any
+  let deathHandler: ((event: { entityId: string; killedBy?: string }) => void) | null
 
   beforeEach(() => {
     vi.clearAllMocks()
+    deathHandler = null
+    const bootstrapCoordinator = {
+      isLocalPlayerDead: vi.fn(() => false),
+      setLocalPlayerDead: vi.fn(),
+    }
     config = {
       engineController: { registerSystems: vi.fn() },
-      stateManager: { set: vi.fn() },
+      stateManager: {
+        set: vi.fn(),
+        // Both keys are present so a regression back to `getRaw('mode')` reads
+        // the RUNTIME mode ('play'), not the game mode, and fails the Horde
+        // case instead of quietly passing.
+        getRaw: vi.fn((key: string) => (
+          key === 'game.mode' ? 'freeplay' : key === 'mode' ? 'play' : null
+        )),
+      },
       mpClient: { connected: false },
       networkSyncSystem: {
         getAllMovementAuthorityDebugStates: vi.fn(() => []),
@@ -85,6 +127,11 @@ describe('RuntimeAuxiliaryAssembly', () => {
         getPlayers: vi.fn(() => [{ name: 'Joe', health: 90 }]),
         activate: vi.fn(),
       },
+      engineGameModes: {
+        notifyPlayerDeath: vi.fn(),
+        getSpawnLoadout: vi.fn(() => ({ weapons: [] })),
+      },
+      hordeSystem: { restartFromWaveOne: vi.fn() },
       playerModelSystem: {
         update: vi.fn(),
         getPlayerIds: vi.fn(() => []),
@@ -96,7 +143,7 @@ describe('RuntimeAuxiliaryAssembly', () => {
       runtimeDiagnosticsCoordinator: { update: vi.fn() },
       worldRuntime: {
         getActiveRuntimePlayerId: vi.fn(() => 'player_1'),
-        getLocalPlayerBootstrapCoordinator: vi.fn(() => ({ isLocalPlayerDead: vi.fn(() => false) })),
+        getLocalPlayerBootstrapCoordinator: vi.fn(() => bootstrapCoordinator),
         syncActiveHealthChannels: vi.fn(),
         syncHealthChannelsFromGAS: vi.fn(),
         syncAdaptiveRuntime: vi.fn(),
@@ -106,6 +153,8 @@ describe('RuntimeAuxiliaryAssembly', () => {
       multiplayerRuntime: {
         isGameplaySessionActive: vi.fn(() => false),
         updateInput: vi.fn(),
+        stopInputSending: vi.fn(),
+        startInputSending: vi.fn(),
       },
       // `configureOfflineDeathFlow()` subscribes to this from the CONSTRUCTOR
       // (`RuntimeAuxiliaryAssembly.ts:401`), so a stub without it kills all four
@@ -114,7 +163,10 @@ describe('RuntimeAuxiliaryAssembly', () => {
       // the double's contract honest.
       healthSystem: {
         update: vi.fn(),
-        onDeath: vi.fn(() => () => {}),
+        onDeath: vi.fn((callback: (event: { entityId: string; killedBy?: string }) => void) => {
+          deathHandler = callback
+          return () => {}
+        }),
       },
       weaponSystem: {
         update: vi.fn(),
@@ -164,6 +216,8 @@ describe('RuntimeAuxiliaryAssembly', () => {
         showKillConfirm: vi.fn(),
         setDeathActions: vi.fn(),
         setDeathActionsSuppressed: vi.fn(),
+        showDeathScreen: vi.fn(),
+        hideDeathScreen: vi.fn(),
         destroy: vi.fn(),
       },
       runtimeIssueInspectorBridge: { update: vi.fn() },
@@ -172,6 +226,12 @@ describe('RuntimeAuxiliaryAssembly', () => {
       spriteSystems: {},
     }
     assembly = new RuntimeAuxiliaryAssembly(config)
+  })
+
+  afterEach(() => {
+    // A failed fake-timer case must not leave the clock installed for the next
+    // case; otherwise a mutation check reports the wrong failure.
+    vi.useRealTimers()
   })
 
   it('toggles auto health channel sync', () => {
@@ -235,5 +295,77 @@ describe('RuntimeAuxiliaryAssembly', () => {
     const wheelEvent = { deltaY: 100 } as WheelEvent
     expect(combatSystem.handleWheel(wheelEvent)).toBe(true)
     expect(config.inventorySystem.quickSwap).toHaveBeenCalledWith('player_1', 1)
+  })
+
+  describe('offline death flow', () => {
+    it('shows the Horde respawn actions and schedules no timer', () => {
+      vi.useFakeTimers()
+      // `mode` is the runtime mode the old code read. It is deliberately
+      // present and `'play'`: a regression back to `getRaw('mode')` reads that
+      // value, concludes "not a wave mode", and fails both assertions below.
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'horde' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1', killedBy: 'zombie' })
+
+      expect(config.hitFeedbackBridge.setDeathActionsSuppressed).toHaveBeenCalledWith(false)
+      expect(config.hitFeedbackBridge.showDeathScreen).toHaveBeenCalledWith('zombie')
+      expect(vi.getTimerCount()).toBe(0)
+      vi.useRealTimers()
+    })
+
+    it('auto-respawns freeplay once after two seconds', () => {
+      vi.useFakeTimers()
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'freeplay' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1' })
+
+      expect(config.hitFeedbackBridge.setDeathActionsSuppressed).toHaveBeenCalledWith(true)
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(1999)
+      expect(config.engineGameModes.notifyPlayerDeath).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(config.engineGameModes.notifyPlayerDeath).toHaveBeenCalledWith('player_1', 'THE HORDE')
+      expect(config.worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead).toHaveBeenCalledWith(false)
+      expect(config.hitFeedbackBridge.hideDeathScreen).toHaveBeenCalled()
+      expect(config.multiplayerRuntime.startInputSending).toHaveBeenCalled()
+      vi.useRealTimers()
+    })
+
+    it('eliminates the Drift Bomb player immediately and schedules no respawn', () => {
+      vi.useFakeTimers()
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'drift_bomb' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1', killedBy: 'drift_bomber' })
+
+      expect(config.engineGameModes.notifyPlayerDeath).toHaveBeenCalledTimes(1)
+      expect(config.engineGameModes.notifyPlayerDeath).toHaveBeenCalledWith('player_1', 'drift_bomber')
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(5000)
+      expect(config.engineGameModes.notifyPlayerDeath).toHaveBeenCalledTimes(1)
+      expect(config.multiplayerRuntime.startInputSending).not.toHaveBeenCalled()
+      vi.useRealTimers()
+    })
+
+    it('leaves Aurelia Frontier to its director and schedules no respawn', () => {
+      vi.useFakeTimers()
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'aurelia_frontier' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1' })
+
+      expect(config.hitFeedbackBridge.setDeathActionsSuppressed).toHaveBeenCalledWith(true)
+      expect(config.engineGameModes.notifyPlayerDeath).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(5000)
+      expect(config.engineGameModes.notifyPlayerDeath).not.toHaveBeenCalled()
+      vi.useRealTimers()
+    })
   })
 })

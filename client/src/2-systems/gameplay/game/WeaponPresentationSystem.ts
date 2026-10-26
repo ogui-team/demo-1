@@ -35,6 +35,22 @@ function wrapAngleDelta(delta: number): number {
   return delta;
 }
 
+/**
+ * Recursively dispose geometries and materials on every mesh under `root`.
+ * Three.js never frees GPU resources when a mesh is removed from the scene graph.
+ * Called on every weapon/tome swap so old procedural meshes don't leak VRAM.
+ */
+function disposeHierarchy(root: THREE.Object3D): void {
+  root.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = child as THREE.Mesh;
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+      else m.material?.dispose();
+    }
+  });
+}
+
 export class WeaponPresentationSystem {
   /**
    * `Object3D`, not `Scene`: the bootstrap parents held weapons into the
@@ -2027,6 +2043,7 @@ export class WeaponPresentationSystem {
       if (socketSystem) {
         socketSystem.detach(this.mountedTomeSocket);
       }
+      disposeHierarchy(this.mountedTome);
       this.mountedTome = null;
       this.mountedTomeSocket = null;
     }

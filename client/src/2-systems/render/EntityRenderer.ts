@@ -53,6 +53,10 @@ import type {
   InterpolationPort,
 } from './EntityRendererTypes';
 
+/** Reusable default scale so `updateMeshForEntity` does not allocate a new
+ * object on every entity, every frame, when the entity has no explicit scale. */
+const DEFAULT_SCALE = { x: 1, y: 1, z: 1 };
+
 /**
  * The material-affecting fields of a render component, as a comparable record.
  *
@@ -2316,16 +2320,20 @@ let geometry!: THREE.BufferGeometry;
     // Update rotation
     mesh.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
 
+    // Cache component lookups: each `getComponent` walks the entity's component
+    // map, and this method runs once per entity per frame, so a second lookup
+    // for the same component is a per-frame tax on every synced mesh.
     const renderComponent = entity.getComponent('render');
     const data = renderComponent?.data as RenderComponentData | undefined;
-    const baseScale = data?.scale ?? { x: 1, y: 1, z: 1 };
-    const entityScale = transform.scale ?? { x: 1, y: 1, z: 1 };
+    const baseScale = data?.scale ?? DEFAULT_SCALE;
+    const entityScale = transform.scale ?? DEFAULT_SCALE;
     mesh.scale.set(
       baseScale.x * entityScale.x,
       baseScale.y * entityScale.y,
       baseScale.z * entityScale.z,
     );
     if (data) this.applyMaterialSettingsIfChanged(mesh, data);
+
     const editorProperties = entity.getComponent('editorProperties')?.data as { visible?: boolean } | undefined;
     mesh.visible = editorProperties?.visible !== false && mesh.userData.forceHidden !== true;
     mesh.userData.editorHidden = editorProperties?.visible === false;

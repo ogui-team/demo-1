@@ -125,12 +125,13 @@ describe('playerSessionRuntime', () => {
     const player = createPlayerState({
       id: 'player-archetype',
       name: 'ArchetypeOnly',
-      archetypeId: 'obsidian-ravager',
+      archetypeId: 'basalt-guardian',
       spawn: { x: 0, y: 0, z: 0 },
       now: 3000,
       appearance: null,
     })
 
-    expect(player.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('obsidian-ravager'))
+    expect(player.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('basalt-guardian'))
   })
 })
+

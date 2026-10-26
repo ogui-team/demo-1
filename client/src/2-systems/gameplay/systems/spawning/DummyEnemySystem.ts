@@ -220,6 +220,7 @@ export function createDummyRecord(init: {
     // and `updateDeathFeedback` clears it. A record that never carried the field
     // would be indistinguishable from a permanently released one.
     corpseBlockerTimer: 0,
+    fallVelocity: 0,
     corpseReserved: false,
 
     // ?? Spawn-time inputs that are genuinely optional ????????????????????????
@@ -3271,8 +3272,28 @@ let fired = false;
       const clampedNextX = leashed.x;
       const clampedNextZ = leashed.z;
 
+      // ── Gravity for ground mobs ──
+      // A mob that is not supported by terrain or a collider falls. This is what
+      // makes mobs drop when walking off ledges instead of hovering at spawn
+      // altitude. Flying masks are excluded — they manage their own altitude.
+      let fallY = nextY;
+      if (dummy.enemyType === 'default') {
+        const fallVel = (dummy.fallVelocity ?? 0) + PHYSICS_CONSTANTS.PLAYER_GRAVITY * dt;
+        dummy.fallVelocity = fallVel;
+        fallY = nextY + fallVel * dt;
+
+        // Ground support probe: sample terrain at the mob's XZ. If the mob's
+        // feet would be at or above the ground, it is supported and sits on it.
+        const groundY = this.collisionAuthoritySystem?.getTerrainHeightAt?.(clampedNextX, clampedNextZ);
+        const feetY = fallY - 0.5; // mob half-height approx
+        if (typeof groundY === 'number' && Number.isFinite(groundY) && feetY <= groundY + 0.02) {
+          fallY = groundY + 0.5;
+          dummy.fallVelocity = 0;
+        }
+      }
+
       posBuffer[basePos] = clampedNextX;
-      posBuffer[basePos + 1] = nextY;
+      posBuffer[basePos + 1] = fallY;
       posBuffer[basePos + 2] = clampedNextZ;
 
       // Recompute velocity from the clamped delta. Reporting the *requested*
@@ -3280,11 +3301,11 @@ let fired = false;
       // from its physics body, which is what made separated enemies jitter
       // against a wall.
       velBuffer[baseVel] = leashed.clamped ? (clampedNextX - curX) / (dt || 1) : moveVelX;
-      velBuffer[baseVel + 1] = yVelocity;
+      velBuffer[baseVel + 1] = dummy.enemyType === 'default' ? (fallY - nextY) / dt : yVelocity;
       velBuffer[baseVel + 2] = leashed.clamped ? (clampedNextZ - curZ) / (dt || 1) : moveVelZ;
 
       dummy.position[0] = clampedNextX;
-      dummy.position[1] = nextY;
+      dummy.position[1] = fallY;
       dummy.position[2] = clampedNextZ;
       dummy.hitFlashTimer = Math.max(0, dummy.hitFlashTimer - dt);
       dummy.staggerTimer = Math.max(0, dummy.staggerTimer - dt);

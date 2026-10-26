@@ -7,6 +7,7 @@ import { FETISH_MODELS } from './fetish';
 import { FX_MODELS } from './fx';
 import { ENEMY_MODELS } from './enemies';
 import { registerAllTropicalDarkFantasyModels } from './tropical_dark_fantasy_bundle';
+import { createGroundPlate, createRoadSection, ROAD_SECTION_BEND } from './road_kit';
 import { BIOME_MANIFEST } from '../props';
 
 function createCrate(): THREE.Group {
@@ -544,6 +545,25 @@ export function registerBuiltinModelAssets(): void {
   registerModelTemplate('model_longsword', createLongsword);
   registerModelTemplate('model_macuahuitl', createMacuahuitl);
   registerModelTemplate('model_shortsword', createShortsword);
+
+  // ── Road and ground kit ───────────────────────────────────────────────────
+  // Four road surfaces and five ground plates, all built by `road_kit.ts` from
+  // ONE cross-section. A tile and the frontier's ribbon therefore draw the same
+  // road — the map's own roads are built by `buildRoadStripGeometry` in
+  // `AureliaFrontierWorldBuilder`, not by a second copy of this shape.
+  for (const roadStyle of ['dirt', 'cobble', 'flagstone', 'timber'] as const) {
+    registerModelTemplate(`model_road_section_${roadStyle}`, () => createRoadSection(roadStyle));
+    // The bend variants are the same section with a total turn, and the exit
+    // pose comes from `roadSectionExit` — a chain of them closes a corner
+    // without a wedge of missing ground.
+    registerModelTemplate(
+      `model_road_section_${roadStyle}_bend`,
+      () => createRoadSection(roadStyle, { bend: ROAD_SECTION_BEND }),
+    );
+  }
+  for (const plateStyle of ['packed_earth', 'cobble', 'flagstone', 'mossy_stone', 'timber_deck'] as const) {
+    registerModelTemplate(`model_ground_plate_${plateStyle}`, () => createGroundPlate(plateStyle));
+  }
 
   // Alias, not a rename. `DataRegistry` points two item templates at
   // `model_shotgun`, which has never existed — the registry has only ever

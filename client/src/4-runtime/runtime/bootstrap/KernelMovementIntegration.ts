@@ -11,6 +11,7 @@ import {
   initTransactionalKernel,
   type EntityHandle,
 } from '@engine/1-kernel/core/public-api';
+import { getEntityManager } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { MeshBindingTable } from '../../../2-systems/render/MeshBindingTable';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { runDOD_HealthBufferTest } from '../../tests/DOD_HealthBufferTest';
@@ -93,6 +94,11 @@ export class KernelMovementIntegration {
       resolveHandleByPlayerId: (playerId: string) => this.playerHandleById.get(playerId) ?? null,
       isReconciling: () => this.isReconciling,
       defaultSpeed: 6,
+      // In multiplayer, gravity and ground contact are owned by
+      // `applyInput` (network prediction). Kernel gravity is disabled here
+      // to avoid double-application and position divergence between the
+      // kernel buffer and the entity transform.
+      applyGravity: false,
     });
 
     this.inventorySystem = new InventorySystem({
@@ -140,7 +146,7 @@ export class KernelMovementIntegration {
     this.damageNumberUISystem = new DamageNumberUISystem(canvas);
 
     // [v0.1.6] Initialize dummy enemy system
-    this.dummyEnemySystem = new DummyEnemySystem(this.kernel);
+    this.dummyEnemySystem = new DummyEnemySystem(this.kernel, getEntityManager());
 
     // Listen for migration events
     gameBus.on('MIGRATE_COMPLETE', (payload: any) => {

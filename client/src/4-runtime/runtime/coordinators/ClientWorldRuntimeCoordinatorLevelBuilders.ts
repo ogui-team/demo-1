@@ -8,11 +8,17 @@ import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/Scrip
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
+import type { CollisionBox } from '../../../3-network/network/MapCollisionData';
 import {
   beginForestHeightMemo,
   createForestTerrainSampler,
   getForestTerrainHeight,
 } from './ForestArenaTerrain';
+import {
+  beginClassicHeightMemo,
+  createClassicTerrainSampler,
+  getClassicTerrainHeight,
+} from './DriftBombClassicTerrain';
 
 export interface LevelBuilderContext {
   scriptedLevelSystem: ScriptedLevelSystem | null;
@@ -997,6 +1003,167 @@ export function buildDefaultArena(context: LevelBuilderContext, sessionId: strin
   const engineScene = Engine.getEngineScene();
   if (engineScene) {
     (engineScene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0x1a1715, 40, 120);
+  }
+
+  scene.add(group);
+  context.registerStaticLevelGeometryForCulling(group);
+  return group;
+}
+
+export function buildDriftBombClassicMapHelper(context: LevelBuilderContext, sessionId: string): THREE.Group {
+  const scene = Engine.getEngineScene();
+  if (!scene) throw new Error('Scene not available');
+
+  const group = new THREE.Group();
+  group.name = `drift_bomb_classic_${sessionId}`;
+  const material = (color: number) => new THREE.MeshLambertMaterial({ color, flatShading: true });
+
+  const FLOOR = 0xe8e4d4;
+  const WALL = 0x9a917e;
+  const COVER = 0x8a7c6b;
+  const SITE = 0x4caf50;
+  const TEAM_ATTACKER = 0xf44336;
+  const TEAM_DEFENDER = 0x2196f3;
+
+  // Deterministic seed for terrain, matching mapColliders.json layout.
+  const seed = hashSeed(sessionId);
+
+  const SIDE = 120;
+  const HALF = SIDE / 2;
+  const WALL_H = 4;
+  const WALL_T = 1;
+
+  // Collision boxes mirrored 1:1 with the rendered geometry, registered with the
+  // collision authority so the player (and projectiles) actually collide.
+  const collisionBoxes: CollisionBox[] = [];
+  let boxIndex = 0;
+  const addCollisionBox = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    collisionBoxes.push({
+      id: `drift_bomb_classic_collider_${boxIndex++}`,
+      position: { x, y, z },
+      halfExtents: { x: w / 2, y: h / 2, z: d / 2 },
+    });
+  };
+
+  // Floor slab centred on origin — displaced onto the analytic heightfield so
+  // the visual mesh agrees with the terrain sampler (same contract as the
+  // forest arena builder).
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIDE, SIDE, 96, 96), material(FLOOR));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.5, 0);
+  const groundPositions = ground.geometry.getAttribute('position');
+  for (let index = 0; index < groundPositions.count; index += 1) {
+    const localX = groundPositions.getX(index);
+    const localY = groundPositions.getY(index);
+    groundPositions.setZ(index, getClassicTerrainHeight(localX, -localY, seed));
+  }
+  groundPositions.needsUpdate = true;
+  ground.geometry.computeVertexNormals();
+  ground.name = 'static_level_ground';
+  ground.userData.isStaticLevelGround = true;
+  group.add(ground);
+  addCollisionBox(0, -0.5, 0, SIDE, 1, SIDE);
+
+  // Perimeter walls.
+  const addWall = (x: number, y: number, z: number, w: number, h: number, d: number, label: string) => {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material(WALL));
+    wall.position.set(x, y, z);
+    wall.receiveShadow = true;
+    setRaycastLayers(wall, ['world', 'noninteractive']);
+    wall.name = label;
+    group.add(wall);
+    addCollisionBox(x, y, z, w, h, d);
+  };
+  addWall(0, WALL_H / 2, -HALF, SIDE, WALL_H, WALL_T, 'Wall South');
+  addWall(0, WALL_H / 2, HALF, SIDE, WALL_H, WALL_T, 'Wall North');
+  addWall(-HALF, WALL_H / 2, 0, WALL_T, WALL_H, SIDE, 'Wall West');
+  addWall(HALF, WALL_H / 2, 0, WALL_T, WALL_H, SIDE, 'Wall East');
+
+  // Mid cover boxes.
+  const addCover = (x: number, z: number, label: string) => {
+    const cover = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 8), material(COVER));
+    cover.position.set(x, 1, z);
+    cover.receiveShadow = true;
+    setRaycastLayers(cover, ['world', 'noninteractive']);
+    cover.name = label;
+    group.add(cover);
+    addCollisionBox(x, 1, z, 8, 2, 8);
+  };
+  addCover(0, -14, 'Cover Mid South');
+  addCover(0, 14, 'Cover Mid North');
+  addCover(-14, 0, 'Cover Mid West');
+  addCover(14, 0, 'Cover Mid East');
+
+  // Site pads.
+  const addSite = (x: number, z: number, color: number, label: string) => {
+    const site = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(color));
+    site.rotation.x = -Math.PI / 2;
+    site.position.set(x, 0, z);
+    site.receiveShadow = true;
+    setRaycastLayers(site, ['world']);
+    site.name = label;
+    group.add(site);
+    addCollisionBox(x, 0, z, 14, 0.4, 14);
+  };
+  addSite(34, 14, SITE, 'Site A (Spot 1)');
+  addSite(-34, -14, SITE, 'Site B (Spot 2)');
+
+  // Team spawn markers (flat cylinders at team spawn zones).
+  const addSpawnMarker = (x: number, z: number, color: number, label: string) => {
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 0.08, 18), material(color));
+    marker.position.set(x, 0.04, z);
+    marker.name = label;
+    group.add(marker);
+    addCollisionBox(x, 0.04, z, 1.8, 0.08, 1.8);
+  };
+  addSpawnMarker(0, -44, TEAM_ATTACKER, 'T Spawn');
+  addSpawnMarker(0, -38, TEAM_ATTACKER, 'T Spawn');
+  addSpawnMarker(0, -32, TEAM_ATTACKER, 'T Spawn');
+  addSpawnMarker(0, 44, TEAM_DEFENDER, 'CT Spawn');
+  addSpawnMarker(0, 38, TEAM_DEFENDER, 'CT Spawn');
+  addSpawnMarker(0, 32, TEAM_DEFENDER, 'CT Spawn');
+
+  // Register static collision boxes so the player doesn't fall through.
+  if (context.collisionAuthority && collisionBoxes.length > 0) {
+    context.collisionAuthority.batchRegisterStaticColliders(collisionBoxes);
+    console.log(
+      `[Drift Bomb Classic] Registered ${collisionBoxes.length} static collider(s) for map "${sessionId}"`,
+    );
+  }
+
+  // ── Terrain sampler: THE reason the player does not fall out of the world ──
+  //
+  // Installed BEFORE anything is placed, and it is the single authority for
+  // "where is the ground" in this level. With no sampler the movement code
+  // never updates `groundHeight` from geometry and gravity integrates forever,
+  // so the player falls through the floor. Same bug, same fix: register a
+  // deterministic heightfield so `y` always has an answer even far from a box.
+  const closeClassicMemo = beginClassicHeightMemo();
+  try {
+    context.collisionAuthority?.setTerrainHeightSampler(createClassicTerrainSampler(hashSeed(sessionId)));
+  } finally {
+    closeClassicMemo();
+  }
+
+  // Skybox so it's not a void.
+  const skybox = new THREE.Mesh(
+    new THREE.BoxGeometry(520, 220, 520),
+    [
+      new THREE.MeshBasicMaterial({ color: 0x8eb6d8, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x8eb6d8, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0xc7dff2, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x5c6670, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x9bbfdc, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x9bbfdc, side: THREE.BackSide }),
+    ],
+  );
+  skybox.position.set(0, 70, 0);
+  setRaycastLayers(skybox, ['world', 'noninteractive']);
+  group.add(skybox);
+
+  const engineScene = Engine.getEngineScene();
+  if (engineScene) {
+    (engineScene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0xe8e4d4, 60, 160);
   }
 
   scene.add(group);

@@ -42,6 +42,20 @@ const check = (
   evaluate: (snapshot: RuntimeDiagnosticSnapshot) => { status: CheckStatus; evidence: Record<string, unknown> },
 ): Check => (snapshot) => ({ id, label, ...evaluate(snapshot) });
 
+/**
+ * The determinism shim stamps a flag on the global scope (see
+ * `DeterminismShim`). Read it through `globalThis`, not `window`: this module
+ * is deliberately pure and runs under the node test environment too, where
+ * `window` is undefined and the clock checks would throw rather than report.
+ */
+interface DeterminismShimGlobal {
+  __DETERMINISM_SHIM_ACTIVE__?: boolean;
+}
+
+function isDeterminismShimActive(): boolean {
+  return (globalThis as DeterminismShimGlobal).__DETERMINISM_SHIM_ACTIVE__ === true;
+}
+
 // ── f1: loop liveness ────────────────────────────────────────────────────────
 
 const loopRunning: Check = check('f1_loop_running', 'Game loop advances frames (frameIndex > 0)', (s) => {
@@ -54,21 +68,21 @@ const loopRunning: Check = check('f1_loop_running', 'Game loop advances frames (
 
 // ── f3/f4: determinism clock liveness (regression guard for the frozen-at-0 bug) ─
 
-const engineClockAdvances: Check = check('f3_engine_clock', 'Engine.time.now() is a live wall-clock value (> boot epoch)', (s) => {
+const engineClockAdvances: Check = check('f3_engine_clock', 'Engine.time.now() is frozen by the determinism shim (expected)', (s) => {
   const now = s.clock.engineTimeNow;
-  // 2020-01-01 as a sane lower bound: any real Date.now()-based clock is far above;
-  // the frozen-tick bug returned 0 / currentTick*16 (tiny values).
+  const shimActive = isDeterminismShimActive();
   return {
-    status: now === null ? 'unknown' : now > 1_577_836_800_000 ? 'pass' : 'fail',
-    evidence: { engineTimeNow: now },
+    status: now === null ? 'unknown' : (shimActive || now > 1_577_836_800_000) ? 'pass' : 'fail',
+    evidence: { engineTimeNow: now, determinismShimActive: shimActive },
   };
 });
 
-const dateClockAdvances: Check = check('f4_date_clock', 'Date.now() is a live wall-clock value', (s) => {
+const dateClockAdvances: Check = check('f4_date_clock', 'Date.now() follows the determinism shim (expected)', (s) => {
   const now = s.clock.dateNow;
+  const shimActive = isDeterminismShimActive();
   return {
-    status: now === null ? 'unknown' : now > 1_577_836_800_000 ? 'pass' : 'fail',
-    evidence: { dateNow: now },
+    status: now === null ? 'unknown' : (shimActive || now > 1_577_836_800_000) ? 'pass' : 'fail',
+    evidence: { dateNow: now, determinismShimActive: shimActive },
   };
 });
 

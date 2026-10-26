@@ -103,7 +103,7 @@ describe('AureliaCharacterSelect - one class system', () => {
     // could never tell whether the character it was showing was the option the
     // player was looking at.
     const options = classOptions(root);
-    expect(options.map((option) => option.dataset.archetypeId)).toEqual(['vanguard', 'ranger', 'arcanist']);
+    expect(options.map((option) => option.dataset.archetypeId)).toEqual(['vanguard', 'ranger', 'arcanist', 'graveborn']);
 
     const vanguard = options.find((option) => option.dataset.archetypeId === 'vanguard');
     expect(vanguard?.disabled).toBe(false);
@@ -140,9 +140,9 @@ describe('AureliaCharacterSelect - one class system', () => {
     // A frontier id here resolves to nothing and falls back to the default class,
     // so the player's chosen class would be replaced by another class exactly
     // where it was supposed to take effect.
-    expect(harness.values.get('lobby.localPlayer.archetype')).toBe('obsidian-ravager');
-    expect(harness.values.get('player.local.archetype')).toBe('obsidian-ravager');
-    expect(harness.values.get('players.local.archetype')).toBe('obsidian-ravager');
+    expect(harness.values.get('lobby.localPlayer.archetype')).toBe('basalt-guardian');
+    expect(harness.values.get('player.local.archetype')).toBe('basalt-guardian');
+    expect(harness.values.get('players.local.archetype')).toBe('basalt-guardian');
 
     buttonWithText(screenRoot(), 'JOIN WORLD').click();
     await expect(completion).resolves.toMatchObject({ archetypeId: 'vanguard' });
@@ -158,10 +158,10 @@ describe('AureliaCharacterSelect - one class system', () => {
     expect(arcanist).toBeDefined();
     arcanist!.click();
 
-    // 'arcanist' is presented as 'tattered-shaman' - the class id must NOT reach
+    // 'arcanist' is presented as 'bone-weaver' - the class id must NOT reach
     // the state paths.
-    expect(harness.values.get('lobby.localPlayer.archetype')).toBe('tattered-shaman');
-    expect(harness.values.get('player.local.archetype')).toBe('tattered-shaman');
+    expect(harness.values.get('lobby.localPlayer.archetype')).toBe('bone-weaver');
+    expect(harness.values.get('player.local.archetype')).toBe('bone-weaver');
     expect(harness.values.get('player.local.archetype')).not.toBe('arcanist');
 
     buttonWithText(screenRoot(), 'CREATE CHARACTER').click();
@@ -185,7 +185,7 @@ describe('AureliaCharacterSelect - one class system', () => {
     screenRoot().querySelector<HTMLElement>('.aurelia-slot')!.click();
     const creatingRoot = screenRoot();
     expect(creatingRoot.textContent).toContain('CHOOSE YOUR PATH');
-    expect(classOptions(creatingRoot)).toHaveLength(3);
+    expect(classOptions(creatingRoot)).toHaveLength(4);
     expect(classOptions(creatingRoot).every((option) => option.disabled === false)).toBe(true);
 
     // Creating writes the sheet ONCE and shows the character.
@@ -197,10 +197,10 @@ describe('AureliaCharacterSelect - one class system', () => {
 
     // THE PERSISTED SHEET CARRIES THE FRONTIER ID.
     expect(readProfile()?.archetypeId).toBe('vanguard');
-    expect(readProfile()?.archetypeId).not.toBe('obsidian-ravager');
+    expect(readProfile()?.archetypeId).not.toBe('basalt-guardian');
 
     // ... and the state paths carry the presented one.
-    expect(harness.values.get('player.local.archetype')).toBe('obsidian-ravager');
+    expect(harness.values.get('player.local.archetype')).toBe('basalt-guardian');
 
     // A committed character is locked to its class.
     const options = classOptions(characterRoot);
@@ -231,8 +231,9 @@ describe('AureliaCharacterSelect - one class system', () => {
 
     // The readers still get a VALID presented id, and the result says the class
     // has no presentation - which is not the same thing as a different class.
-    expect(harness.values.get('player.local.archetype')).toBe('obsidian-ravager');
+    expect(harness.values.get('player.local.archetype')).toBe('basalt-guardian');
     buttonWithText(root, 'JOIN WORLD').click();
     await expect(completion).resolves.toMatchObject({ archetypeId: 'vanguard', presentationId: null });
   });
 });
+

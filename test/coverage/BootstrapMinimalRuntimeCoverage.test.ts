@@ -44,7 +44,21 @@ describe('bootstrapMinimalRuntime coverage', () => {
     const canvas = document.createElement('canvas')
 
     await expect(bootstrapMinimalRuntime(canvas)).resolves.toBeUndefined()
-    expect(initCoreMock).toHaveBeenCalledWith(canvas, expect.objectContaining({ fogDensity: 0.02 }))
+    // NO atmosphere override, asserted as an absence.
+    //
+    // This used to require `fogDensity: 0.02` — the exact number that made the
+    // minimal runtime disagree with every other reader of the shared fog
+    // constant (`0.004 / 0x7aaed6`) and kept the editor black after the rest of
+    // the tree had been fixed. `initCore` spreads these options OVER the
+    // bootstrap defaults, so the only correct value for this call site is
+    // "nothing". A `toHaveBeenCalledWith` pinning `{}` would pass today and say
+    // nothing about WHY; the keys are what the bug was.
+    expect(initCoreMock).toHaveBeenCalledWith(canvas, expect.any(Object))
+    const options = initCoreMock.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(options).not.toHaveProperty('fogDensity')
+    expect(options).not.toHaveProperty('fogColor')
+    expect(options).not.toHaveProperty('ambientLightIntensity')
+    expect(options).not.toHaveProperty('directionalLightIntensity')
     expect(getStateManagerInstanceMock).toHaveBeenCalled()
     expect(getEngineControllerMock).toHaveBeenCalled()
     expect(getNetworkSyncSystemMock).toHaveBeenCalled()

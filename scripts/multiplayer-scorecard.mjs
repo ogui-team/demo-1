@@ -437,7 +437,7 @@ function evaluate(hostProbe, joinProbe, hostBefore, joinBefore, serverProbe, cla
   // them is right:
   //
   //   (a) Hardcode `5.7`, read out of `TROPICAL_HORROR_ARCHETYPES
-  //       .obsidian-ravager.stats.moveSpeed`. That freezes TODAY'S number into
+  //       .basalt-guardian.stats.moveSpeed`. That freezes TODAY'S number into
   //       the harness, so the day the sheet is retuned the harness fails on a
   //       correct client — and it silently encodes that this harness only ever
   //       runs one archetype in one of the two class tables.

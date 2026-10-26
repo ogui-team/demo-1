@@ -2014,6 +2014,22 @@ metadata: {
               const result = await options.levelPersistenceService!.load(name);
               if (!result.success) {
                 console.warn(`[RuntimeUiCompositionCoordinator] Failed to load saved level: ${name}`, result.reason);
+                } else if (name === 'drift_bomb_classic') {
+                // The built-in classic slot ships empty; generate its ECS
+                // entities (floor, walls, cover, spawn markers) so the editor
+                // shows something the author can move with the gizmo.
+                const entityManager = Engine.getEntityManager();
+                const entityRenderer = Engine.getEntityRenderer();
+                if (entityManager && entityRenderer && entityManager.getEntities().length === 0) {
+                  const { buildDriftBombClassicMap } = await import('../../gameplay/modes/DriftBombClassicMapGenerator');
+                  buildDriftBombClassicMap({
+                    entityManager: {
+                      createEntity: (type: string, transform?: { position?: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number } }) => entityManager!.createEntity(type, transform as any),
+                    },
+                    entityRenderer,
+                  });
+                  console.log(`[Drift Bomb Classic] Generated editor geometry for slot "${name}".`);
+                }
               }
               return;
             }
@@ -2055,10 +2071,10 @@ metadata: {
         // primary save backend. Without them the main-menu list showed the
         // built-ins and the `world_` saves only.
         const persistedSlots = options.levelPersistenceService?.listSlotsSync() ?? [];
-        const builtInMaps = ['forest_arena', 'map_default', 'aurelia_frontier'];
+        const builtInMaps = ['forest_arena', 'map_default', 'aurelia_frontier', 'drift_bomb_debug_map', 'drift_bomb_classic'];
         const nonPlayableMap = /(^|[_\-\s])(test|recovery|debug|fallback)([_\-\s]|$)/i;
         return Array.from(new Set([...engineMaps, ...savedMaps, ...persistedSlots, ...builtInMaps]))
-          .filter((mapId) => !nonPlayableMap.test(mapId));
+          .filter((mapId) => mapId === 'drift_bomb_debug_map' || !nonPlayableMap.test(mapId));
       },
       getFeatures: () => {
         return (Object.keys(FEATURE_META) as FeatureKey[]).map((key) => ({

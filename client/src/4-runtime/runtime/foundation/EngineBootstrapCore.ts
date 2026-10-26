@@ -189,17 +189,17 @@ const engineScope = new ResourceScope();
 
   const renderingPipeline = new PS1RenderingPipeline(renderer, scene, camera, {
     enableResolutionScaling: true,
-    internalResolutionScale: 0.6,
+    internalResolutionScale: 0.4,
     enableColorQuantization: true,
-    colorBits: 5,
-    enableDithering: true,
-    ditheringIntensity: 0.25,
-    enableDepthFog: true,
-    fogIntensity: 0.3,
+    colorBits: 4,
+    enableDithering: false,
+    ditheringIntensity: 0,
+    enableDepthFog: false,
+    fogIntensity: 0,
     enableFilmGrain: false,
-    filmGrainIntensity: 0.0,
+    filmGrainIntensity: 0,
     enableVignette: false,
-    vignetteIntensity: 0.0,
+    vignetteIntensity: 0,
   });
 
   // Hand the live pipeline to the render module's registry so the cinematic

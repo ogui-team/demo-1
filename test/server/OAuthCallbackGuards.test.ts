@@ -161,6 +161,25 @@ vi.mock('node:net', () => {
   return { ...stub, default: stub };
 });
 
+// The auth stores are FILE-BACKED singletons: `user-identity-store` persists to
+// `server/data/user-identities.json` and `session-store` to
+// `server/data/auth-sessions.json`. `IdentityPropagation.test.ts` drives the
+// same two singletons through `completeOAuthSignIn`, and vitest runs the two
+// files in parallel workers — two `rename` calls onto one path on Windows race
+// and surface as `EPERM` inside an unrelated assertion (the suite failed 4
+// cases in a full run and passed 15/15 alone). These suites test the callback
+// guards, not durability — `DurableIdentity.test.ts` owns that — so a fresh
+// in-memory store per module is both the correct scope and the isolation.
+vi.mock('../../server/src/auth/user-identity-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../server/src/auth/user-identity-store')>();
+  return { ...actual, userIdentityStore: new actual.InMemoryUserIdentityStore() };
+});
+
+vi.mock('../../server/src/auth/session-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../server/src/auth/session-store')>();
+  return { ...actual, sessionStore: new actual.InMemorySessionStore() };
+});
+
 import { oauthRouter } from '../../server/src/auth/oauth-routes';
 
 interface FakeResponse {

@@ -3,24 +3,26 @@
  *
  * THE 16 GB DISK INCIDENT
  * -----------------------
- * `SnapshotBroadcast.ts` logs `[SERVER_SNAPSHOT_PREPARE] Local player entity
+ * `SnapshotBroadcast.ts` logged `[SERVER_SNAPSHOT_PREPARE] Local player entity
  * included in snapshot` once per tick per session, UNGATED. Its sibling in
  * `GameSession.ts` is behind `snapshotAuditEnabled()`. The ungated one is why
  * a persistent frontier — which outlives its population by design, and
  * therefore ticks forever — filled a disk in under two days.
  *
- * The real fix is ONE LINE in `SnapshotBroadcast.ts`, and that file is not
- * this task's, so it is filed as a REQUEST. The governor in
- * `DiagnosticsHelper.ts` is the belt-and-braces that makes this branch safe
- * WITHOUT that edit, and it is what the case below proves.
+ * TWO FIXES, and this suite asserts both rather than assuming one replaced the
+ * other:
  *
- * THE CASE IS WRITTEN AGAINST THE FLOOD, NOT AGAINST THE FIX, so it survives
- * the one-line change: it asserts that the marker is printed AT MOST the
- * governor's budget, which is true both when the governor collapses the
- * flood (today) and when the gate silences it entirely (after the lead's
- * edit). A test that asserted "printed exactly zero times" would FAIL the
- * moment the gate lands, and a test that asserted "printed exactly 20 times"
- * would fail the moment the gate lands too.
+ * 1. The line is now behind `DEBUG_SNAPSHOT=1`, so the deployed default is
+ *    silent. `prints nothing at all with the diagnostic switch off` is that
+ *    half, and it is the one that would have caught a regression of the gate.
+ * 2. The governor in `DiagnosticsHelper.ts` still collapses a flood if the
+ *    switch IS on, which is the belt-and-braces. That half was the original
+ *    point of this case: the marker is printed AT MOST the governor's budget.
+ *
+ * A test that only measured the governed path passed while the gate was absent,
+ * and a test that only asserted the gate would not notice the governor rotting.
+ * Both are here. (The gate landed 2026-10-23 with `6cc75388`, which is exactly
+ * when the old `printed > 0` assertion started failing.)
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -218,24 +220,14 @@ describe('the log volume governor', () => {
 describe('THE 16 GB INCIDENT: the per-tick snapshot log is bounded', () => {
   let governor: LogGovernorHandle | null = null;
 
-  beforeEach(() => {
-    process.env.SNAPSHOT_AUDIT = '';
-    delete process.env.SNAPSHOT_AUDIT;
-  });
-
-  afterEach(() => {
-    governor?.uninstall();
-    governor = null;
-    vi.restoreAllMocks();
-  });
-
-  it('does not print 60 copies of the per-tick snapshot line in one second', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    governor = installLogVolumeGovernor({ maxRepeatsPerWindow: 20, windowMs: 1000 });
-
-    // The shape that produced the disk fill: a local player entity, present
-    // in every snapshot, logged on every tick.
-    for (let tick = 1; tick <= 60; tick += 1) {
+  /**
+   * One second of ticks through the real broadcast path.
+   *
+   * The shape that produced the disk fill: a local player entity, present in
+   * every snapshot, logged on every tick.
+   */
+  const emitSnapshotTicks = (ticks: number): void => {
+    for (let tick = 1; tick <= ticks; tick += 1) {
       const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } };
       const entity = {
         id: 'player-1',
@@ -261,12 +253,48 @@ describe('THE 16 GB INCIDENT: the per-tick snapshot log is bounded', () => {
         statusMovementModifiersEqual: () => true,
       });
     }
+  };
 
-    const marker = '[SERVER_SNAPSHOT_PREPARE] Local player entity included in snapshot';
-    const printed = log.mock.calls.filter((call) => String(call[0]).includes(marker)).length;
+  const MARKER = '[SERVER_SNAPSHOT_PREPARE] Local player entity included in snapshot';
 
-    // The bound, not the exact count: the assertion survives the one-line
-    // gate landing in SnapshotBroadcast.ts, which would take this to zero.
+  beforeEach(() => {
+    // The ungated line WAS the incident; it now sits behind DEBUG_SNAPSHOT.
+    // Both halves are asserted below: the default is silent, and the diagnostic
+    // opt-in is governed rather than trusted.
+    delete process.env.SNAPSHOT_AUDIT;
+    delete process.env.DEBUG_SNAPSHOT;
+  });
+
+  afterEach(() => {
+    delete process.env.DEBUG_SNAPSHOT;
+    governor?.uninstall();
+    governor = null;
+    vi.restoreAllMocks();
+  });
+
+  it('prints nothing at all with the diagnostic switch off', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    governor = installLogVolumeGovernor({ maxRepeatsPerWindow: 20, windowMs: 1000 });
+
+    emitSnapshotTicks(60);
+
+    const printed = log.mock.calls.filter((call) => String(call[0]).includes(MARKER)).length;
+    // This is the deployed shape. A test that only measured the opt-in would
+    // pass while the default path re-flooded the disk.
+    expect(printed).toBe(0);
+  });
+
+  it('does not print 60 copies of the per-tick snapshot line in one second', () => {
+    process.env.DEBUG_SNAPSHOT = '1';
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    governor = installLogVolumeGovernor({ maxRepeatsPerWindow: 20, windowMs: 1000 });
+
+    emitSnapshotTicks(60);
+
+    const printed = log.mock.calls.filter((call) => String(call[0]).includes(MARKER)).length;
+
+    // The bound, not the exact count: the governor is what is under test here,
+    // not the diagnostic's decision to emit.
     expect(printed).toBeGreaterThan(0);
     expect(printed).toBeLessThanOrEqual(20);
     // And the fact that it was bounded is published, not hidden.

@@ -381,6 +381,16 @@ export class DriftBombRoundManager {
   }
 
   /**
+   * Live bomb position accessor — returns the position last set via
+   * `setBombPosition`, updated each frame while drifting. Detonation blast
+   * damage should read this at detonation tick rather than a stored plant
+   * coordinate, so the epicenter follows the bomb along its route.
+   */
+  getBombPosition(): DriftBombPosition | null {
+    return this._state.bombPosition ? { ...this._state.bombPosition } : null;
+  }
+
+  /**
    * Mark a player as eliminated for this round.
    */
   eliminatePlayer(playerId: string): void {
@@ -527,6 +537,15 @@ export class DriftBombRoundManager {
 
   getPhase(): DriftBombRoundPhase {
     return this._state.phase;
+  }
+
+  getRoundStateTag(): 'PRE_ROUND' | 'ACTIVE' | 'BOMB_ARMED' | 'ROUND_END' {
+    const phase = this._state.phase;
+    if (phase === 'buy_phase' || phase === 'idle') return 'PRE_ROUND';
+    if (phase === 'action_phase') return 'ACTIVE';
+    if (phase === 'planting' || phase === 'drifting' || phase === 'defusing') return 'BOMB_ARMED';
+    if (phase === 'round_end') return 'ROUND_END';
+    return 'PRE_ROUND';
   }
 
   getRoundNumber(): number {

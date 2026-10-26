@@ -209,19 +209,19 @@ describe('LobbyManager', () => {
 
   it('falls back to archetype appearance when join payload has no appearance', () => {
     const room = lobby.createRoom()
-    lobby.joinRoom(ws1, room.id, 'p1', 'Alice', null, 'jungle-stalker')
+    lobby.joinRoom(ws1, room.id, 'p1', 'Alice', null, 'shadow-stalker')
 
-    expect(room.players.get('p1')?.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('jungle-stalker'))
+    expect(room.players.get('p1')?.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('shadow-stalker'))
   })
 
   it('updates actor appearance when archetype changes in lobby', () => {
     const room = lobby.createRoom()
-    lobby.joinRoom(ws1, room.id, 'p1', 'Alice', { bodyColor: 0x123456 }, 'obsidian-ravager')
+    lobby.joinRoom(ws1, room.id, 'p1', 'Alice', { bodyColor: 0x123456 }, 'basalt-guardian')
 
-    lobby.handleLobbyAction(ws1, 'LOBBY_ARCHETYPE', { archetypeId: 'tattered-shaman' })
+    lobby.handleLobbyAction(ws1, 'LOBBY_ARCHETYPE', { archetypeId: 'bone-weaver' })
 
-    expect(room.players.get('p1')?.archetypeId).toBe('tattered-shaman')
-    expect(room.players.get('p1')?.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('tattered-shaman'))
+    expect(room.players.get('p1')?.archetypeId).toBe('bone-weaver')
+    expect(room.players.get('p1')?.appearance).toEqual(cloneTropicalHorrorArchetypeAppearance('bone-weaver'))
   })
 
   it('rebroadcasts current room state when requested', () => {

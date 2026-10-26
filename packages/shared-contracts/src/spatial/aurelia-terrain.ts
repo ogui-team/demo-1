@@ -59,6 +59,10 @@ export interface AureliaRoadSegment {
   a: { x: number; z: number };
   b: { x: number; z: number };
   width: number;
+  /** How far the road corridor is cut below the surrounding terrain, in metres.
+   *  Deepest at the centre line, feathering to zero at the corridor edge.
+   *  Optional: defaults to 0.35 m when omitted. */
+  readonly depth?: number;
 }
 
 /**
@@ -629,6 +633,29 @@ function roadDistance(config: TerrainFormulaConfig, x: number, z: number): numbe
 }
 
 /**
+ * The depth of the nearest road corridor at (x, z), and the raw centre-line
+ * distance to it. The depth is deepest at the centre line and feathers to
+ * zero past the corridor edge, so the road reads as a channel cut into the
+ * ground rather than a ribbon laid on top of it.
+ */
+function roadDepthAt(
+  config: TerrainFormulaConfig,
+  x: number,
+  z: number,
+): { distance: number; depth: number } {
+  let nearest = Number.POSITIVE_INFINITY;
+  let depth = 0;
+  for (const road of config.roads) {
+    const distance = Math.sqrt(pointSegmentDistanceSquared(x, z, road.a.x, road.a.z, road.b.x, road.b.z));
+    if (distance < nearest) {
+      nearest = distance;
+      depth = road.depth ?? 0.35;
+    }
+  }
+  return { distance: nearest, depth };
+}
+
+/**
  * How far the base landform sits above the water line, and where the dry floor
  * takes over. See the base-lift comment in `naturalHeight`.
  *
@@ -935,6 +962,22 @@ export function getDeterministicSurfaceHeight(
       naturalHeight(config, x * 0.16, z * 0.16) * 0.5
       + naturalHeight(config, x, z) * 0.5;
     height = lerp(height, smoothed, weight * 0.72);
+  }
+
+  // Carve the road corridor into the terrain so the path sits IN the ground,
+  // deepest at the centre line and feathering to zero at the corridor edge.
+  // The same `groundAt` the path ribbon samples is this heightfield, so the
+  // drawn path and the terrain it sits in cannot disagree about where the
+  // channel bottom is.
+  const { distance: roadCentreDistance, depth: roadDepth } = roadDepthAt(config, x, z);
+  if (roadDepth > 0 && roadCentreDistance < 8) {
+    const weight = 1 - smoothstep(0, 8, roadCentreDistance);
+    height -= roadDepth * weight;
+    // The channel bottom is floored at the water line so a carved road never
+    // dips into the ocean plane. Only gated on the carve — an ungached clamp
+    // would lift the whole ocean basin, exactly the river-carve bug this
+    // pass exists to avoid repeating.
+    height = Math.max(height, config.seaLevel + 0.5);
   }
 
   // Level the settlement footprints.

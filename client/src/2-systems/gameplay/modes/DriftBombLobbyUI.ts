@@ -120,7 +120,7 @@ export class DriftBombLobbyUI {
       .join('');
 
     const localTeam = local?.team ?? 'attacker';
-    const localArchetype = local?.archetype ?? 'obsidian-ravager';
+    const localArchetype = local?.archetype ?? 'basalt-guardian';
 
     const teamButtons = ['attacker', 'defender', 'spectator'] as LobbyTeam[];
     const teamHtml = teamButtons

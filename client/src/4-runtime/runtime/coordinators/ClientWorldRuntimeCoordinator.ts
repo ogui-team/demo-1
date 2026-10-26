@@ -108,6 +108,7 @@ import {
   buildHordeArena as buildHordeArenaHelper,
   buildForestArena as buildForestArenaHelper,
   buildDefaultArena as buildDefaultArenaHelper,
+  buildDriftBombClassicMapHelper,
   createEditorGroundGroup,
   type LevelBuilderContext,
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
@@ -2058,6 +2059,7 @@ export class ClientWorldRuntimeCoordinator {
       buildForestArena: (id) => this.buildForestArena(id),
       buildFlatTestMap: (id) => this.buildFlatTestMap(id),
       buildRTSTestMap: (id) => this.buildRTSTestMap(id),
+      buildDriftBombClassicMap: (id) => this.buildDriftBombClassicMap(id),
     }, sessionId, map);
     return this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
   }
@@ -2264,6 +2266,11 @@ export class ClientWorldRuntimeCoordinator {
   private buildRTSTestMap(sessionId: string): THREE.Group {
     const level = buildRTSTestMapHelper(this.getLevelBuilderContext(), sessionId);
     return this.ensureLevelMountedToEngineScene(level, 'build_rts_test_map');
+  }
+
+  buildDriftBombClassicMap(sessionId: string): THREE.Group {
+    const level = buildDriftBombClassicMapHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_drift_bomb_classic');
   }
 
   buildHordeArena(sessionId: string): THREE.Group {

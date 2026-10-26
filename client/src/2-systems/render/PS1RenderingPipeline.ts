@@ -545,23 +545,17 @@ export class PS1RenderingPipeline {
     // Set defaults
     this.config = {
       enableResolutionScaling: config.enableResolutionScaling !== false,
-      internalResolutionScale: config.internalResolutionScale ?? (stableOrRelease ? 0.35 : 0.5),
+      internalResolutionScale: config.internalResolutionScale ?? 0.4,
       enableColorQuantization: config.enableColorQuantization !== false,
-      colorBits: config.colorBits ?? 5,
-      enableDithering: config.enableDithering !== false,
-      ditheringIntensity: config.ditheringIntensity ?? (stableOrRelease ? 0.12 : 0.3),
-      enableDepthFog: config.enableDepthFog !== false,
-      fogIntensity: config.fogIntensity ?? 0.8,
-      // The base's `??`, restored: this worktree arrived with the line
-      // inverted to `!== !stableOrRelease`, which turns the film grain ON in a
-      // release build — the opposite of every other mode-dependent default in
-      // this object (`ditheringIntensity`, `vignetteIntensity` are all
-      // quieter in a stable build). A stray local edit in a worktree is not
-      // authoritative; the base and `main` both say `??`.
-      enableFilmGrain: config.enableFilmGrain ?? !stableOrRelease,
-      filmGrainIntensity: config.filmGrainIntensity ?? 0.08,
-      enableVignette: config.enableVignette !== false,
-      vignetteIntensity: config.vignetteIntensity ?? (stableOrRelease ? 0.25 : 0.6),
+      colorBits: config.colorBits ?? 4,
+      enableDithering: false,
+      ditheringIntensity: 0,
+      enableDepthFog: false,
+      fogIntensity: 0,
+      enableFilmGrain: false,
+      filmGrainIntensity: 0,
+      enableVignette: false,
+      vignetteIntensity: 0,
     };
 
     // The loop starts at the scale the pipeline was configured with, and the

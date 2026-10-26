@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "timestamp": 0,
+  "entities": [],
+  "engineState": {},
+  "hierarchy": {},
+  "systemData": {},
+  "settings": {
+    "fog": {
+      "density": 0.02,
+      "color": 16777215,
+      "enabled": true
+    },
+    "lighting": {
+      "ambientIntensity": 0.6,
+      "directionalIntensity": 1,
+      "sunAzimuth": 0,
+      "sunElevation": 45,
+      "sunColor": 16777215
+    },
+    "world": {
+      "gravity": -9.81,
+      "showColliders": false
+    },
+    "camera": {
+      "position": { "x": 0, "y": 8, "z": -16 },
+      "rotation": { "x": -0.2, "y": 0, "z": 0 },
+      "fov": 60
+    },
+    "atmosphericEffects": {
+      "fogPulsing": false,
+      "lightingFlicker": false,
+      "postProcessing": false,
+      "cameraEffects": false
+    },
+    "mode": "drift_bomb"
+  }
+}

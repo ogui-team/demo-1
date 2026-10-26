@@ -35,14 +35,32 @@ import { GameEngineSDKImpl } from '../../client/src/4-runtime/runtime/GameEngine
 /** A service id, duplicated on purpose: the SDK throws on the SECOND registration. */
 const MIXER_SERVICE_ID = 'runtime.mixer';
 
+/** `RegistryAdminPort`: the surface `PublicSystemRegistry` actually calls. */
 class MockInternalSystemRegistry {
   private readonly systems = new Map<string, unknown>();
-  registerSystem(id: string, system: unknown): void { this.systems.set(id, system); }
-  unregisterSystem(id: string): void { this.systems.delete(id); }
-  getSystem(id: string): unknown { return this.systems.get(id); }
-  getAllSystems(): Record<string, unknown> { return Object.fromEntries(this.systems.entries()); }
+  private readonly phaseOwners = new Map<string, string>();
+  add(name: string): void { if (!this.systems.has(name)) this.systems.set(name, {}); }
+  list(): string[] { return Array.from(this.systems.keys()); }
+  register(name: string, system: unknown, phaseId?: string | null): void {
+    this.systems.set(name, system);
+    if (phaseId != null) this.phaseOwners.set(name, phaseId);
+  }
+  unregister(name: string): boolean { this.phaseOwners.delete(name); return this.systems.delete(name); }
+  removePhase(phaseId: string): void {
+    for (const [id, owner] of this.phaseOwners) {
+      if (owner === phaseId) { this.phaseOwners.delete(id); this.systems.delete(id); }
+    }
+  }
+  getAllSystems(): Map<string, unknown> { return new Map(this.systems); }
   hasSystem(id: string): boolean { return this.systems.has(id); }
-  listSystems(): string[] { return Array.from(this.systems.keys()); }
+  get<T = unknown>(id: string): T | undefined { return this.systems.get(id) as T | undefined; }
+  getSystem<T = unknown>(id: string): T | null { return (this.systems.get(id) as T | undefined) ?? null; }
+  getSystemIds(): string[] { return this.list(); }
+  getPhaseOwner(id: string): string | null { return this.phaseOwners.get(id) ?? null; }
+  getDiagnostics(): Record<string, unknown> { return { systems: this.systems.size }; }
+  registerSystem(id: string, system: unknown): void { this.register(id, system); }
+  unregisterSystem(id: string): void { this.unregister(id); }
+  listSystems(): string[] { return this.list(); }
 }
 
 class MockInternalEventBus implements IEventBus {

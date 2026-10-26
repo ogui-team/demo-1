@@ -371,6 +371,17 @@ export function updateDebugMenuContent(): void {
   const loopStats = (window as any).__Engine?.getGameLoopStats?.() ?? null;
   const fpsEstimate = loopStats?.fps != null ? Math.round(loopStats.fps) : '—';
 
+  // GPU timer + frame cost breakdown (optional diagnostics). These reads are
+  // cheap and guarded, so a missing renderer or an unsupported timer just
+  // shows "n/a" instead of breaking the panel.
+  const gpuReading = (window as any).__Engine?.getGpuTimerReading?.() ?? null;
+  const gpuMs = gpuReading?.supported === true ? Number(gpuReading.gpuMs.toFixed(2)) : 'n/a';
+  const gpuFps = gpuReading?.supported === true && gpuReading.impliedFps > 0 ? Math.round(gpuReading.impliedFps) : 'n/a';
+
+  const frameCost = (window as any).__Engine?.getFrameCostBreakdown?.() ?? null;
+  const topCost = frameCost?.breakdown?.[0];
+  const topCostLabel = topCost ? `${topCost.name} ${topCost.avgMs.toFixed(2)}ms` : '—';
+
   debugMenuElement.innerHTML = `
     <div style="margin-bottom: 10px; border-bottom: 1px solid #555; padding-bottom: 8px;">
       <strong style="color: #fff;">DEBUG MENU (F6)</strong>
@@ -457,6 +468,7 @@ export function updateDebugMenuContent(): void {
 
     <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid #555; font-size: 11px; color: #999;">
       <div>FPS: <span style="color: #aaa;">${fpsEstimate}</span> · frame: <span style="color: #aaa;">${loopStats?.lastFrameMs != null ? loopStats.lastFrameMs.toFixed(1) + 'ms' : '—'}</span> · dropped: <span style="color: #aaa;">${loopStats?.droppedFrameCount ?? '—'}</span></div>
+      <div>GPU: <span style="color: #aaa;">${gpuMs}ms</span> · implied: <span style="color: #aaa;">${gpuFps}fps</span> · top: <span style="color: #aaa;">${topCostLabel}</span></div>
     </div>
 
     <!-- Log output: the only place failures are reported in the interface. -->

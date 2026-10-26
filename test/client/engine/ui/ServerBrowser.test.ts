@@ -17,7 +17,17 @@ import { ServerBrowser } from '../../../../client/src/4-runtime/ui/ServerBrowser
 import type { ServerInfo, LobbyState } from '../../../../client/src/3-network/network/MultiplayerClient'
 import { NetworkConnectionResolver } from '../../../../client/src/3-network/network/NetworkConnectionResolver'
 import { createDefaultCharacterProfile } from '../../../../client/src/2-systems/gameplay/systems/frontier/FrontierContracts'
+import {
+  DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+  getTropicalHorrorArchetype,
+} from '../../../../client/src/2-systems/ArchetypeDefinitions'
 import { saveFrontierCharacterProfile } from '../../../../client/src/4-runtime/ui/AureliaAttributeAllocator'
+
+// The altar default's label is a contract value, not a literal: the class
+// roster was renamed once already, and a test that pins the old spelling
+// fails for a rename instead of for the behaviour it guards.
+const defaultAltarClassLabel = getTropicalHorrorArchetype(DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID)
+  .stats.classLabel.toUpperCase()
 
 describe('ServerBrowser', () => {
   beforeEach(() => {
@@ -577,7 +587,7 @@ describe('ServerBrowser frontier lobby', () => {
     const text = document.body.textContent ?? ''
     expect(text).toContain('RANGER')
     expect(text).toContain('NO SHEET')
-    expect(text).not.toContain('RAVAGER')
+    expect(text).not.toContain(defaultAltarClassLabel)
     // The header names the axis it shows: a frontier lobby has classes, not rituals.
     expect(text).toContain('Class')
     expect(text).not.toContain('Ritual')
@@ -596,7 +606,7 @@ describe('ServerBrowser frontier lobby', () => {
     })
 
     const text = document.body.textContent ?? ''
-    expect(text).toContain('RAVAGER')
+    expect(text).toContain(defaultAltarClassLabel)
     expect(text).toContain('Ritual')
     browser.destroy()
   })

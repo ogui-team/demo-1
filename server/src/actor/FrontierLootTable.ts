@@ -84,13 +84,14 @@ export const LOOT_TABLES: readonly LootTable[] = [
     entries: [
       { itemId: 'gold_medium', weight: 45, minQuantity: 8, maxQuantity: 30 },
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
-      // ── The light band, twelve weapons at 1 each ──────────────────────────
-      // REDISTRIBUTED, NOT ADDED. The weapon budget in this table is 12 — the
-      // single `weapon_scimitar` row that used to hold all of it — and it is now
-      // spread across twelve weapons at 1 apiece. The total weight, and with it
-      // every other row's drop rate, is unchanged to the integer: gold medium is
-      // exactly as common as it was, the gear share is still 12%, and only the
-      // answer to "which weapon" changed.
+      // ── The light band, fourteen weapons at 1 each ────────────────────────
+      // REDISTRIBUTED, THEN EXTENDED. The weapon budget in this table was 12 —
+      // the single `weapon_scimitar` row that used to hold all of it — and it
+      // was first spread across twelve weapons at 1 apiece. The 2026-10-26
+      // additions are `weapon_dagger` and `weapon_club`, the lightest melee
+      // pair; their two points are paid for out of the 9mm row below, so the
+      // total weight stays 118 and every other row keeps its absolute weight.
+      // Only the gear share changes: 12/118 → 14/118.
       //
       // What changed for a player: the mid band used to roll a scimitar and
       // nothing else. It now rolls the light end of the roster — the starter
@@ -99,15 +100,18 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'weapon_shotgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_karambit', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_jadeDagger', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_dagger', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_shortsword', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_shortswordDawn', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_macuahuitl', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_club', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_machinePistol', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_revolver', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_poisonBlowgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_spiritSwarmStaff', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_spiritLantern', weight: 1, minQuantity: 1, maxQuantity: 1 },
-      { itemId: 'ammo_9mm', weight: 18, minQuantity: 10, maxQuantity: 40 },
+      // 18 → 16: the two points that pay for the new melee rows.
+      { itemId: 'ammo_9mm', weight: 16, minQuantity: 10, maxQuantity: 40 },
       { itemId: 'material_tempering_shard', weight: 12, minQuantity: 1, maxQuantity: 3 },
       // The first small charms. Low weight against the gold row,
       // because a charm that drops every third kill is not a

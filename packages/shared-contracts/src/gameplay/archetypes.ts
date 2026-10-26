@@ -1,4 +1,4 @@
-export type TropicalHorrorArchetypeId = 'obsidian-ravager' | 'tattered-shaman' | 'jungle-stalker';
+export type TropicalHorrorArchetypeId = 'basalt-guardian' | 'bone-weaver' | 'shadow-stalker' | 'grave-warden';
 
 export interface TropicalHorrorHUDTheme {
   healthFull: string;
@@ -69,18 +69,19 @@ export interface TropicalHorrorArchetypeDefinition {
 }
 
 export const TROPICAL_HORROR_ARCHETYPE_IDS: TropicalHorrorArchetypeId[] = [
-  'obsidian-ravager',
-  'tattered-shaman',
-  'jungle-stalker',
+  'basalt-guardian',
+  'bone-weaver',
+  'shadow-stalker',
+  'grave-warden',
 ];
 
-export const DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID: TropicalHorrorArchetypeId = 'obsidian-ravager';
+export const DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID: TropicalHorrorArchetypeId = 'basalt-guardian';
 export const TROPICAL_HORROR_ARCHETYPE_STORAGE_KEY = 'tropical-horror.selected-archetype';
 
 const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorrorArchetypeDefinition> = {
-  'obsidian-ravager': {
-    id: 'obsidian-ravager',
-    displayName: 'Obsidian Ravager',
+  'basalt-guardian': {
+    id: 'basalt-guardian',
+    displayName: 'Basalt Guardian',
     title: 'The Ember Maw',
     subtitle: 'Ritual vanguard of basalt and blood',
     description: 'A close-range breaker clad in volcanic lacquer, fed by impact and fear.',
@@ -92,14 +93,14 @@ const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorr
       moveSpeed: 5.7,
       damageMultiplier: 1.22,
       attackSpeed: 0.96,
-      classLabel: 'Ravager',
+      classLabel: 'Guardian',
     },
     spawn: {
       weapons: ['macuahuitl', 'flareGun'],
       startAmmo: {
         flareGun: { current: 1, reserve: 6 },
       },
-      conditionTags: ['archetype_ravager', 'ritual_frenzy', 'obsidian_guard'],
+      conditionTags: ['archetype_guardian', 'ritual_frenzy', 'basalt_guard'],
     },
     appearance: {
       modelVariant: 'heavy',
@@ -135,9 +136,9 @@ const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorr
       fontSize: 26,
     },
   },
-  'tattered-shaman': {
-    id: 'tattered-shaman',
-    displayName: 'Tattered Shaman',
+  'bone-weaver': {
+    id: 'bone-weaver',
+    displayName: 'Bone Weaver',
     title: 'The Bone Choir',
     subtitle: 'A hex-bearer draped in reeds and ash',
     description: 'A spectral channeler whose staff wakes swarms of spiteful spirits from the canopy.',
@@ -149,11 +150,11 @@ const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorr
       moveSpeed: 6.1,
       damageMultiplier: 1.14,
       attackSpeed: 0.92,
-      classLabel: 'Shaman',
+      classLabel: 'Weaver',
     },
     spawn: {
       weapons: ['spiritSwarmStaff'],
-      conditionTags: ['archetype_shaman', 'spirit_attunement', 'ritual_ward'],
+      conditionTags: ['archetype_weaver', 'spirit_attunement', 'ritual_ward'],
     },
     appearance: {
       modelVariant: 'operator',
@@ -189,9 +190,9 @@ const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorr
       fontSize: 25,
     },
   },
-  'jungle-stalker': {
-    id: 'jungle-stalker',
-    displayName: 'Jungle Stalker',
+  'shadow-stalker': {
+    id: 'shadow-stalker',
+    displayName: 'Shadow Stalker',
     title: 'The Venom Reed',
     subtitle: 'A hunter moving between roots and rot',
     description: 'A fast poison skirmisher that turns the canopy into a blind of needles and whispers.',
@@ -246,6 +247,60 @@ const TROPICAL_HORROR_ARCHETYPES: Record<TropicalHorrorArchetypeId, TropicalHorr
       fontSize: 24,
     },
   },
+  'grave-warden': {
+    id: 'grave-warden',
+    displayName: 'Grave Warden',
+    title: 'The Bone Lord',
+    subtitle: 'A necromancer risen from ruin and spoil',
+    description: 'A dark summoner who calls skeletons from the grave, bound by the Tome of Necromancy.',
+    stats: {
+      maxHealth: 120,
+      maxMana: 100,
+      maxShield: 15,
+      armor: 0.10,
+      moveSpeed: 6.0,
+      damageMultiplier: 1.0,
+      attackSpeed: 1.0,
+      classLabel: 'Graveborn',
+    },
+    spawn: {
+      weapons: ['tome_necromancy'],
+      conditionTags: ['archetype_graveborn', 'necromancy', 'summon_skeleton'],
+    },
+    appearance: {
+      modelVariant: 'operator',
+      textureStyle: 'checker',
+      bodyColor: 0x1a1a1a,
+      accentColor: 0x4a4a4a,
+      skinColor: 0x6b5b4b,
+      legColor: 0x0d0d0d,
+      scaleX: 1.0,
+      scaleY: 1.0,
+      scaleZ: 1.0,
+    },
+    hudTheme: {
+      healthFull: '#8a8a8a',
+      healthMid: '#5a5a5a',
+      healthLow: '#3a3a3a',
+      text: '#d4d4d4',
+      background: 'rgba(8, 8, 10, 0.88)',
+      accent: '#6b5b4b',
+      panel: 'rgba(12, 12, 14, 0.84)',
+      border: 'rgba(107, 91, 75, 0.72)',
+      shadow: 'rgba(107, 91, 75, 0.26)',
+      damageFlash: 'rgba(107, 91, 75, 0.52)',
+      crosshair: '#b8a898',
+      notification: '#c8b8a8',
+      atmosphere: 'radial-gradient(circle at 50% 50%, rgba(40, 30, 25, 0.2) 0%, rgba(40, 30, 25, 0) 40%), linear-gradient(180deg, rgba(20, 15, 12, 0.12) 0%, rgba(0, 0, 0, 0) 40%)',
+    },
+    damageTheme: {
+      fill: '#a89888',
+      stroke: '#2a221a',
+      shadow: 'rgba(107, 91, 75, 0.42)',
+      fontFamily: 'Georgia, serif',
+      fontSize: 25,
+    },
+  },
 };
 
 export function cloneTropicalHorrorArchetypeAppearance(archetypeId: TropicalHorrorArchetypeId): TropicalHorrorAvatarAppearance {
@@ -263,21 +318,27 @@ export function resolveTropicalHorrorArchetypeId(raw: unknown): TropicalHorrorAr
 
   const normalized = raw.trim().toLowerCase();
   switch (normalized) {
-    case 'obsidian-ravager':
-    case 'obsidian_ravager':
-    case 'obsidianravager':
-    case 'ravager':
-      return 'obsidian-ravager';
-    case 'tattered-shaman':
-    case 'tattered_shaman':
-    case 'tatteredshaman':
-    case 'shaman':
-      return 'tattered-shaman';
-    case 'jungle-stalker':
-    case 'jungle_stalker':
-    case 'junglestalker':
+    case 'basalt-guardian':
+    case 'basalt_guardian':
+    case 'basaltguardian':
+    case 'guardian':
+      return 'basalt-guardian';
+    case 'bone-weaver':
+    case 'bone_weaver':
+    case 'boneweaver':
+    case 'weaver':
+      return 'bone-weaver';
+    case 'shadow-stalker':
+    case 'shadow_stalker':
+    case 'shadowstalker':
     case 'stalker':
-      return 'jungle-stalker';
+      return 'shadow-stalker';
+    case 'grave-warden':
+    case 'grave_warden':
+    case 'gravewarden':
+    case 'graveborn':
+    case 'warden':
+      return 'grave-warden';
     default:
       return null;
   }

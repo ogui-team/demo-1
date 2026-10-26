@@ -34,22 +34,22 @@ export const LOBBY_ARCHETYPES: ReadonlyArray<{
   desc: string;
 }> = [
   {
-    id: 'obsidian-ravager',
-    name: 'Obsidian Ravager',
+    id: 'basalt-guardian',
+    name: 'Basalt Guardian',
     desc: 'Heavy hitter. High health, slow.',
   },
   {
-    id: 'tattered-shaman',
-    name: 'Tattered Shaman',
+    id: 'bone-weaver',
+    name: 'Bone Weaver',
     desc: 'Balanced. Spirit ward, ritual frenzy.',
   },
   {
-    id: 'jungle-stalker',
-    name: 'Jungle Stalker',
+    id: 'shadow-stalker',
+    name: 'Shadow Stalker',
     desc: 'Fast. Venom drawn, canopy step.',
   },
   {
-    id: 'obsidian-ravager',
+    id: 'basalt-guardian',
     name: 'Default Operator',
     desc: 'All-rounder. Standard stats.',
   },
@@ -112,7 +112,7 @@ export class DriftBombLobby {
       playerId,
       name,
       team: 'attacker',
-      archetype: 'obsidian-ravager',
+      archetype: 'basalt-guardian',
       ready: false,
       isHost,
     });
@@ -201,7 +201,7 @@ export class DriftBombLobby {
   getSpawnLoadout(playerId: string): { team: LobbyTeam; archetype: TropicalHorrorArchetypeId; weapons: string[] } {
     const player = this.state.players.find((p) => p.playerId === playerId);
     if (!player) {
-      return { team: 'attacker', archetype: 'obsidian-ravager', weapons: ['pistol'] };
+      return { team: 'attacker', archetype: 'basalt-guardian', weapons: ['pistol'] };
     }
 
     const weapons = player.team === 'spectator' ? [] : ['pistol'];

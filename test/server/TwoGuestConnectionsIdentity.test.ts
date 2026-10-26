@@ -293,16 +293,19 @@ describe('two guest connections, one account id (NET-001)', () => {
 
     const deadline = Date.now() + 90000
     for (;;) {
-      const up = await new Promise<boolean>((resolve) => {
-        const probe = new WebSocket(`ws://${HOST}:${PORT}/`)
-        const done = (ok: boolean) => {
-          probe.removeAllListeners()
-          try { probe.close() } catch { /* already closing */ }
-          resolve(ok)
-        }
-        probe.once('open', () => done(true))
-        probe.once('error', () => done(false))
-      })
+      // Probe with HTTP `/status`, not a WebSocket. A WS probe is itself a
+      // client: the readiness loop opens and closes one, and on a busy worker
+      // the close can still be in flight when `/status` is read, so a freshly
+      // started server reports `clients: 1` and the fresh-start assertion fails
+      // on the probe's own connection. `/status` is served by the same listener
+      // and creates no client.
+      let up = false
+      try {
+        const response = await fetch(`http://${HOST}:${PORT}/status`)
+        up = response.ok
+      } catch {
+        up = false
+      }
       if (up) break
       if (Date.now() > deadline) {
         throw new Error(`server never listened on ${HOST}:${PORT}\n--- server output ---\n${serverOutput.slice(-4000) || '(none)'}`)

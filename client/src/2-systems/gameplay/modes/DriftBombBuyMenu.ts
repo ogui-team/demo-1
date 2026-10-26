@@ -9,6 +9,7 @@
  */
 
 import { getWeaponDefinition, type WeaponDefinition, WEAPON_PRESETS } from '@shared/contracts';
+import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 
 export interface BuyableItem {
   id: string;
@@ -17,6 +18,8 @@ export interface BuyableItem {
   category: 'primary' | 'secondary' | 'utility';
   cost: number;
   canMultiPurchase: boolean;
+  /** ItemIconAtlas frame id used for the CS 1.6-style buy icon. */
+  iconId: string;
 }
 
 /**
@@ -37,6 +40,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'secondary',
     cost: 500,
     canMultiPurchase: false,
+    iconId: 'weapon_pistol',
   },
   revolver: {
     id: 'revolver',
@@ -45,6 +49,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'secondary',
     cost: 700,
     canMultiPurchase: false,
+    iconId: 'weapon_pistol',
   },
   machinePistol: {
     id: 'machinePistol',
@@ -53,6 +58,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'secondary',
     cost: 1200,
     canMultiPurchase: false,
+    iconId: 'weapon_smg',
   },
 
   // ── Primary (rifles / SMGs / shotguns) ─────────────────────────────
@@ -63,6 +69,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 1900,
     canMultiPurchase: false,
+    iconId: 'weapon_smg',
   },
   scatterGun: {
     id: 'scatterGun',
@@ -71,6 +78,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 2050,
     canMultiPurchase: false,
+    iconId: 'weapon_shotgun',
   },
   rifle: {
     id: 'rifle',
@@ -79,6 +87,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 2900,
     canMultiPurchase: false,
+    iconId: 'weapon_rifle',
   },
   autoShotgun: {
     id: 'autoShotgun',
@@ -87,6 +96,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 3200,
     canMultiPurchase: false,
+    iconId: 'weapon_shotgun',
   },
   burstRifle: {
     id: 'burstRifle',
@@ -95,6 +105,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 3200,
     canMultiPurchase: false,
+    iconId: 'weapon_rifle',
   },
   repeater: {
     id: 'repeater',
@@ -103,9 +114,10 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'primary',
     cost: 3500,
     canMultiPurchase: false,
+    iconId: 'weapon_repeater',
   },
 
-  // ── Utility (spells / explosives) ──────────────────────────────────
+  // ── Utility (spells / explosives) ──────────────────────────────
   debug_fireball: {
     id: 'debug_fireball',
     presetKey: 'debug_fireball',
@@ -113,6 +125,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'utility',
     cost: 300,
     canMultiPurchase: true,
+    iconId: 'debug_fireball',
   },
   spiritLantern: {
     id: 'spiritLantern',
@@ -121,6 +134,7 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'utility',
     cost: 400,
     canMultiPurchase: true,
+    iconId: 'weapon_spiritLantern',
   },
   grenadeLauncher: {
     id: 'grenadeLauncher',
@@ -129,6 +143,16 @@ export const DRIFT_BOMB_BUY_ITEMS: Record<string, BuyableItem> = {
     category: 'utility',
     cost: 500,
     canMultiPurchase: true,
+    iconId: 'weapon_grenadeLauncher',
+  },
+  defuse_kit: {
+    id: 'defuse_kit',
+    presetKey: 'defuse_kit',
+    name: 'Defuse Kit',
+    category: 'utility',
+    cost: 200,
+    canMultiPurchase: false,
+    iconId: 'drift_bomb_device',
   },
 };
 
@@ -268,7 +292,7 @@ export class DriftBombBuyMenu {
     if (!item) return false;
 
     const def = resolveWeaponDefinition(item.presetKey);
-    if (!def) {
+    if ((item.category === 'primary' || item.category === 'secondary') && !def) {
       console.warn(`[BuyMenu] No weapon definition for preset ${item.presetKey}`);
       return false;
     }
@@ -357,65 +381,58 @@ export class DriftBombBuyMenu {
     const secondaryItems = Object.values(DRIFT_BOMB_BUY_ITEMS).filter((item) => item.category === 'secondary');
     const utilityItems = Object.values(DRIFT_BOMB_BUY_ITEMS).filter((item) => item.category === 'utility');
 
-    let html = `
-      <div style="border-bottom: 1px solid #00ff00; padding-bottom: 8px; margin-bottom: 8px;">
-        <div><strong>BUY MENU</strong></div>
-        <div>Budget: $${this.state.availableBudget} / $${this.state.budget}</div>
-        <div>Spent: $${this.state.currentLoadout.totalSpent}</div>
+    const itemRow = (item: BuyableItem): string => {
+      const equipped =
+        item.category === 'primary' || item.category === 'secondary'
+          ? this.state.currentLoadout.weapons.includes(item.id)
+          : this.state.currentLoadout.utility.includes(item.id);
+      const count = item.canMultiPurchase
+        ? this.state.currentLoadout.utility.filter((u) => u === item.id).length
+        : 0;
+      const canBuy = this.state.availableBudget >= item.cost;
+      const iconUrl = getGeneratedItemIconUrl(item.iconId);
+      const multi = count > 0 ? ` ×${count}` : '';
+      const equippedBadge = equipped ? ' <span style="color:#0f0;font-weight:bold;">✓</span>' : '';
+      const opacity = canBuy ? '1' : '0.45';
+      const cursor = canBuy ? 'pointer' : 'not-allowed';
+      return `
+        <div class="buy-item" style="opacity:${opacity};cursor:${cursor};display:flex;align-items:center;gap:6px;padding:4px 6px;border:1px solid ${canBuy ? '#3a3a3a' : '#1a1a1a'};border-radius:4px;margin:2px 0;background:${equipped ? '#0d2a0d' : '#0a0a0a'};" 
+          onclick="window.driftBombBuyMenu?.purchaseItem('${item.id}')">
+          <img src="${iconUrl}" class="buy-icon" style="width:32px;height:32px;image-rendering:pixelated;flex-shrink:0;" alt="${item.name}" />
+          <div class="buy-info" style="flex:1;min-width:0;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;">
+              <span style="color:#cfcfcf;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.name}${multi}</span>
+              <span style="color:${canBuy ? '#ffd700' : '#666'};">$${item.cost}</span>
+            </div>
+            <div style="font-size:9px;color:#666;">${item.category.toUpperCase()}${equippedBadge}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    const categoryBlock = (label: string, items: BuyableItem[]): string => {
+      if (items.length === 0) return '';
+      return `
+        <div style="margin:10px 0 4px 0;padding-top:6px;border-top:1px solid #222;font-size:10px;letter-spacing:1px;color:#888;text-transform:uppercase;">${label}</div>
+        ${items.map(itemRow).join('')}
+      `;
+    };
+
+    this.container.innerHTML = `
+      <div style="padding:8px;border-bottom:1px solid #222;margin-bottom:6px;">
+        <div style="font-size:13px;font-weight:bold;color:#0f0;letter-spacing:1px;">BUY MENU</div>
+        <div style="font-size:11px;color:#cfcfcf;">Budget: <span style="color:#ffd700;">$${this.state.availableBudget}</span> / $${this.state.budget}</div>
+        <div style="font-size:11px;color:#888;">Spent: $${this.state.currentLoadout.totalSpent}</div>
       </div>
-    `;
-
-    if (primaryItems.length > 0) {
-      html += '<div style="margin-bottom: 8px;"><strong>PRIMARY:</strong></div>';
-      for (const item of primaryItems) {
-        const equipped = this.state.currentLoadout.weapons.includes(item.id) ? ' ✓' : '';
-        const canBuy = this.state.availableBudget >= item.cost ? '' : ' [NO FUNDS]';
-        html += `<div style="cursor: pointer; padding: 2px 4px; ${this.state.availableBudget >= item.cost ? '' : 'opacity: 0.5;'}" 
-          onclick="window.driftBombBuyMenu?.purchaseItem('${item.id}')">
-          ${item.name} $${item.cost}${equipped}${canBuy}
-        </div>`;
-      }
-    }
-
-    if (secondaryItems.length > 0) {
-      html += '<div style="margin-top: 8px; margin-bottom: 8px;"><strong>SECONDARY:</strong></div>';
-      for (const item of secondaryItems) {
-        const equipped = this.state.currentLoadout.weapons.includes(item.id) ? ' ✓' : '';
-        const canBuy = this.state.availableBudget >= item.cost ? '' : ' [NO FUNDS]';
-        html += `<div style="cursor: pointer; padding: 2px 4px; ${this.state.availableBudget >= item.cost ? '' : 'opacity: 0.5;'}" 
-          onclick="window.driftBombBuyMenu?.purchaseItem('${item.id}')">
-          ${item.name} $${item.cost}${equipped}${canBuy}
-        </div>`;
-      }
-    }
-
-    if (utilityItems.length > 0) {
-      html += '<div style="margin-top: 8px; margin-bottom: 8px;"><strong>UTILITY:</strong></div>';
-      for (const item of utilityItems) {
-        const count = this.state.currentLoadout.utility.filter((u) => u === item.id).length;
-        const equipped = count > 0 ? ` (${count})` : '';
-        const canBuy = this.state.availableBudget >= item.cost ? '' : ' [NO FUNDS]';
-        html += `<div style="cursor: pointer; padding: 2px 4px; ${this.state.availableBudget >= item.cost ? '' : 'opacity: 0.5;'}" 
-          onclick="window.driftBombBuyMenu?.purchaseItem('${item.id}')">
-          ${item.name} $${item.cost}${equipped}${canBuy}
-        </div>`;
-      }
-    }
-
-    html += `
-      <div style="margin-top: 12px; border-top: 1px solid #00ff00; padding-top: 8px; display: flex; gap: 4px;">
-        <button style="flex: 1; padding: 4px; background: #00ff00; color: #000; cursor: pointer; font-family: monospace; font-size: 11px;"
-          onclick="window.driftBombBuyMenu?.confirmPurchase(); this.textContent='✓ LOCKED'">
-          CONFIRM
-        </button>
-        <button style="flex: 1; padding: 4px; background: #ff0000; color: #fff; cursor: pointer; font-family: monospace; font-size: 11px;"
-          onclick="window.driftBombBuyMenu?.resetPurchase()">
-          RESET
-        </button>
+      ${categoryBlock('Primary', primaryItems)}
+      ${categoryBlock('Secondary', secondaryItems)}
+      ${categoryBlock('Utility', utilityItems)}
+      <div style="margin-top:12px;padding-top:8px;border-top:1px solid #222;display:flex;gap:6px;">
+        <button style="flex:1;padding:5px;background:#0d2a0d;border:1px solid #0f0;color:#0f0;cursor:pointer;font-family:monospace;font-size:11px;font-weight:bold;" onclick="window.driftBombBuyMenu?.confirmPurchase();this.textContent='✓ LOCKED';this.disabled=true;">CONFIRM</button>
+        <button style="flex:1;padding:5px;background:#2a0d0d;border:1px solid #f44;color:#f44;cursor:pointer;font-family:monospace;font-size:11px;font-weight:bold;" onclick="window.driftBombBuyMenu?.resetPurchase()">RESET</button>
       </div>
+      <div style="margin-top:6px;font-size:9px;color:#666;">Click an item to buy • Click equipped to swap</div>
     `;
-
-    this.container.innerHTML = html;
     (window as any).driftBombBuyMenu = this;
   }
 

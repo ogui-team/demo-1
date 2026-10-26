@@ -44,6 +44,7 @@ export class Entity implements IPoolable {
 
   private transform: Transform;
   private components: Map<string, Component>;
+  private transformDirty = false;
 
   constructor(id: string, type: string, transform: Partial<Transform> = {}) {
     this.components = new Map();
@@ -89,6 +90,7 @@ export class Entity implements IPoolable {
       z: transform.scale?.z ?? 1,
     };
     this.components.clear();
+    this.transformDirty = true;
   }
 
   reset(): void {
@@ -126,6 +128,7 @@ export class Entity implements IPoolable {
     if (transform.scale) {
       this.transform.scale = { ...transform.scale };
     }
+    this.transformDirty = true;
     this.touch();
   }
 
@@ -141,6 +144,7 @@ export class Entity implements IPoolable {
    */
   setPosition(position: Vector3): void {
     this.transform.position = { ...position };
+    this.transformDirty = true;
     this.touch();
   }
 
@@ -156,6 +160,7 @@ export class Entity implements IPoolable {
    */
   setRotation(rotation: Vector3): void {
     this.transform.rotation = { ...rotation };
+    this.transformDirty = true;
     this.touch();
   }
 
@@ -175,6 +180,7 @@ export class Entity implements IPoolable {
    */
   setScale(scale: Vector3): void {
     this.transform.scale = { ...scale };
+    this.transformDirty = true;
     this.touch();
   }
 

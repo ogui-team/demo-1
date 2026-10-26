@@ -339,7 +339,10 @@ export class RuntimeAuxiliaryAssembly {
           getDebugState: () => this.runtimeDeterminismTrace.getDebugState(),
         },
         // ─ v0.1.5: DOD Kernel integration - advance kernel simulation each frame ─
-        kernelTick: { update: (dt: number) => kernelMovementIntegration.tick(dt) },
+        kernelTick: { update: (dt: number) => {
+          kernelMovementIntegration.tick(dt);
+          kernelMovementIntegration.syncMeshes();
+        } },
         // NetworkSyncSystem owns the fixed-step tick (prediction, reconciliation,
         // authoritative input application). The minimal kernel bootstrap never
         // registers it with EngineController, so its update() never ran: tick stayed
@@ -536,9 +539,9 @@ export class RuntimeAuxiliaryAssembly {
 
     // "RESPAWN WAVE 1" is horde-mode vocabulary. Aurelia Frontier is a
     // persistent open world with no waves, so the overlay must not offer it
-    // there; those modes auto-respawn instead. Resolved per death, because the
-    // active game mode is only known once a session is running.
-    const activeMode = Engine.getStateManagerInstance()?.getRaw('mode') ?? null;
+    // there. Resolved per death, because the active game mode is only known
+    // once a session is running.
+    const activeMode = this.stateManager.getRaw('game.mode') ?? null;
     const isWaveMode = activeMode === 'horde' || activeMode === null;
     this.hitFeedbackBridge.setDeathActionsSuppressed(!isWaveMode);
     // Likewise, "THE HORDE" is the horde killer label. In Aurelia the player is
@@ -546,6 +549,26 @@ export class RuntimeAuxiliaryAssembly {
     // rather than credit a mode the player is not in.
     const fallbackKiller = activeMode === 'aurelia_frontier' ? 'THE FRONTIER' : 'THE HORDE';
     this.hitFeedbackBridge.showDeathScreen(event.killedBy ?? fallbackKiller);
+
+    // Drift Bomb's death rule is elimination for the round, and its mode owns
+    // that state. Tell it immediately: the freeplay-only timer below is no
+    // longer the caller, and Drift must not be respawned by the auxiliary.
+    if (activeMode === 'drift_bomb') {
+      this.engineGameModes.notifyPlayerDeath(runtimePlayerId, event.killedBy ?? fallbackKiller);
+    }
+
+    // Only freeplay has no respawn owner. Horde owns the wave-1 button, Drift
+    // Bomb owns round elimination, and the Frontier world owns its director
+    // revive. A timer for those would clear `localPlayerDead` and re-enable
+    // input without restoring HP (Frontier) or undo the round elimination
+    // (Drift). The overlay still fades for them; the owner does the respawn.
+    const autoRespawnsOffline = activeMode === 'freeplay';
+    if (autoRespawnsOffline) {
+      this.offlineRespawnTimeoutId = window.setTimeout(() => {
+        this.offlineRespawnTimeoutId = null;
+        this.handleOfflineRespawnWaveOneRequest();
+      }, 2000);
+    }
   }
   private handleOfflineRespawnWaveOneRequest(): void {
     if (this.mpClient.connected) {

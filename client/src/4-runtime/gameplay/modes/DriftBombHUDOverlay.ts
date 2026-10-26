@@ -60,7 +60,7 @@ export class DriftBombHUDOverlay {
       driftVelocity: 0,
       listenerCount: 0,
       queuePressure: 0,
-      currentArchetype: 'obsidian-ravager',
+      currentArchetype: 'basalt-guardian',
     };
   }
 
@@ -112,7 +112,7 @@ export class DriftBombHUDOverlay {
       driftVelocity: Number((state as any).debugMetrics?.driftVelocity ?? 0),
       listenerCount: Number((state as any).debugMetrics?.listeners ?? 0),
       queuePressure: Number((state as any).debugMetrics?.queuePressure ?? 0),
-      currentArchetype: String((state as any).debugMetrics?.currentArchetype ?? 'obsidian-ravager'),
+      currentArchetype: String((state as any).debugMetrics?.currentArchetype ?? 'basalt-guardian'),
     };
 
     this.render();

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PublicSystemRegistry, adaptUnifiedSystemRegistry } from '../../client/src/1-kernel/core/PublicSystemRegistry';
+import { PublicSystemRegistry } from '../../client/src/1-kernel/core/PublicSystemRegistry';
 import { SystemRegistry as UnifiedSystemRegistry } from '../../client/src/1-kernel/kernel/SystemRegistry';
 
 function makeDisposable(overrides: Record<string, unknown> = {}) {
@@ -61,20 +61,24 @@ describe('PublicSystemRegistry over UnifiedSystemRegistry (Seam 3 adapter)', () 
     expect(unified.hasSystem('engine_core')).toBe(true);
   });
 
-  it('adaptUnifiedSystemRegistry produces a standalone InternalSystemRegistry', () => {
+  it('the canonical registry IS the RegistryAdminPort, so no adapter is required', () => {
+    // `adaptUnifiedSystemRegistry` used to wrap the kernel registry into the
+    // port shape. The canonical `SystemRegistry` now implements the port
+    // itself; this case pins that contract so the adapter cannot quietly come
+    // back as a second mapping of the same surface.
     const unified = new UnifiedSystemRegistry({ now: () => 1 });
-    const adapted = adaptUnifiedSystemRegistry(unified);
     const sys = makeDisposable();
 
-    adapted.registerSystem('adapter_sys', sys);
-    expect(adapted.hasSystem('adapter_sys')).toBe(true);
-    expect(adapted.getSystem('adapter_sys')).toBe(sys);
-    expect(Object.keys(adapted.getAllSystems())).toEqual(['adapter_sys']);
+    unified.register('adapter_sys', sys);
+    expect(unified.hasSystem('adapter_sys')).toBe(true);
+    expect(unified.getSystem('adapter_sys')).toBe(sys);
+    expect(unified.list()).toEqual(['adapter_sys']);
+    expect(unified.getAllSystems().get('adapter_sys')).toBe(sys);
 
-    adapted.unregisterSystem('adapter_sys');
-    expect(adapted.hasSystem('adapter_sys')).toBe(false);
-    // Adapter delegates disposal responsibility to the caller contract:
-    // unregister does not dispose through the adapter.
+    unified.unregister('adapter_sys');
+    expect(unified.hasSystem('adapter_sys')).toBe(false);
+    // `unregister` is the admin port's removal, not the SDK's disposal path:
+    // PublicSystemRegistry.unregisterSystem() is what calls dispose().
     expect(sys.dispose as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
   });
 });

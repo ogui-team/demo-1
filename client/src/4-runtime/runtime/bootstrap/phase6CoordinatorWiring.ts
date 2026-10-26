@@ -17,13 +17,13 @@ import type { WorldObjectAuthorityService } from '../../../2-systems/gameplay/ga
 import type { KernelMovementIntegration } from './KernelMovementIntegration';
 import { getBoundFeelCoordinator } from './phase3-gameplay';
 import { wireRuntimeAssemblies } from './wireRuntimeAssemblies';
-import {
-  type BootstrapPhaseContext,
-  type PhaseResult,
-  Phase3_GameplayRuntime,
-  Phase4_NetworkingRuntime,
-  Phase5_UIRuntime,
-} from './phases';
+// Import the phase implementations directly rather than through `./phases`:
+// that barrel re-exports THIS module, so going through it closes a
+// phase6 → phases → phase6 value cycle (the cycle report's group 2).
+import type { BootstrapPhaseContext } from './phase1-core';
+import { type PhaseResult, Phase3_GameplayRuntime } from './phase3-gameplay';
+import { Phase4_NetworkingRuntime } from './phase4-networking';
+import { Phase5_UIRuntime } from './phase5-ui';
 
 interface Phase6CoordinatorWiringOptions {
   gameLaunchCoordinator: GameLaunchCoordinator;

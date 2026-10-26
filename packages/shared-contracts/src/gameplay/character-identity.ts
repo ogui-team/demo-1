@@ -42,7 +42,7 @@
  * (`resolveAuthoritativeCharacter`) rather than trusting anything on this object. What lives
  * here is identity: what the character is called and what it looks like.
  */
-export type CharacterGender = 'masculine' | 'feminine' | 'neutral';
+export type CharacterGender = 'masculine' | 'feminine' | 'neutral' | 'undead';
 
 /**
  * The members, as DATA.
@@ -52,7 +52,7 @@ export type CharacterGender = 'masculine' | 'feminine' | 'neutral';
  * test: adding a member to the union without adding it here makes `CHARACTER_GENDER_LABELS`
  * incomplete, which the compiler reports — so the two cannot drift without a red build.
  */
-export const CHARACTER_GENDERS: readonly CharacterGender[] = ['masculine', 'feminine', 'neutral'];
+export const CHARACTER_GENDERS: readonly CharacterGender[] = ['masculine', 'feminine', 'neutral', 'undead'];
 
 /**
  * Coerce anything to a gender. Unknown, absent and garbage all become `neutral`.

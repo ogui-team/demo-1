@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 // Phase 5: quests are server-authoritative in multiplayer and client-authoritative
 // in singleplayer, using the SAME runtime — one implementation of the rules, so
 // the two modes cannot drift. The shapes are types only; the runtime and the quest
@@ -1704,6 +1705,18 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
         ensureEnvironmentEntities: () => worldBuildService.ensureEditorEnvironment(),
       })
     : null;
+
+// Seed the built-in classic drift-bomb map slot on first boot so it appears in
+// the map list and loads in fresh checkouts/CI without an editor round trip.
+void (async () => {
+  if (levelPersistenceService && !(await levelPersistenceService.hasSlot('drift_bomb_classic'))) {
+    try {
+      await levelPersistenceService.importJson(JSON.stringify(driftBombClassicMap), 'drift_bomb_classic');
+    } catch {
+      // Seed is best-effort; the map still loads via editor save/load.
+    }
+  }
+})();
 
   runtimePrefabPlacementSystem.setRuntimeServices({
     prefabSystem,

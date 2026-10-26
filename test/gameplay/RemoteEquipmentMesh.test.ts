@@ -156,6 +156,7 @@ describe('A remote avatar shows what the server says it is holding', () => {
 
   it('teardown does not destroy the shared weapon geometry or material', () => {
     const source = stripComments(read(AVATAR_BUILDER));
+    const anchorBody = methodBody(source, 'function createEquipmentAnchor(');
 
     // The mesh marks itself `sharedEquipment`, because the geometry and the
     // material are cached and reused by EVERY avatar in the scene. `dispose` on
@@ -163,7 +164,15 @@ describe('A remote avatar shows what the server says it is holding', () => {
     // hands the dead material to the next player, who renders an invisible
     // weapon with no error anywhere. So one player leaving the relevance radius
     // would blank every other player's weapon.
-    expect(source).toMatch(/mesh\.userData\.sharedEquipment = true;/);
+    //
+    // Every branch that actually draws equipment has to carry the mark. The
+    // class-coloured schematic fallback that used to be a third branch was
+    // removed (it read as a floating violet brick); its `mesh.` literal was the
+    // only thing this assertion used to find, so it is checked per branch now
+    // rather than by one shape-specific spelling.
+    expect(anchorBody).toMatch(/stick\.userData\.sharedEquipment = true;/);
+    expect(anchorBody).toMatch(/flame\.userData\.sharedEquipment = true;/);
+    expect(anchorBody).toMatch(/object\.userData\.sharedEquipment = true;/);
     expect(methodBody(source, 'export function disposeAvatarGroup('))
       .toMatch(/if \(obj\.userData\.sharedEquipment\) return;/);
   });

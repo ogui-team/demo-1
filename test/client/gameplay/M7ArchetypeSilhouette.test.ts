@@ -13,14 +13,19 @@ describe('M7 archetype silhouettes', () => {
   const makeProfile = (archetypeId: FrontierArchetypeId) => ({ archetypeId });
 
   it('has a silhouette for every archetype', () => {
-    const ids: FrontierArchetypeId[] = ['vanguard', 'ranger', 'arcanist'];
+    const ids: FrontierArchetypeId[] = ['vanguard', 'ranger', 'arcanist', 'graveborn'];
     for (const id of ids) {
       expect(CHARACTER_ARCHETYPE_SILHOUETTE[id]).toBeDefined();
     }
   });
 
-  it('covers exactly the three archetypes, no more and no less', () => {
-    expect(Object.keys(CHARACTER_ARCHETYPE_SILHOUETTE).sort()).toEqual(['arcanist', 'ranger', 'vanguard']);
+  it('covers exactly the four archetypes, no more and no less', () => {
+    expect(Object.keys(CHARACTER_ARCHETYPE_SILHOUETTE).sort()).toEqual([
+      'arcanist',
+      'graveborn',
+      'ranger',
+      'vanguard',
+    ]);
   });
 
   it('vanguard wears a rogue bandana on the face', () => {
@@ -35,8 +40,12 @@ describe('M7 archetype silhouettes', () => {
     expect(CHARACTER_ARCHETYPE_SILHOUETTE.arcanist.hair).toBe('model_head_mage_long_hair');
   });
 
+  it('graveborn wears a bone circlet', () => {
+    expect(CHARACTER_ARCHETYPE_SILHOUETTE.graveborn.headwear).toBe('model_head_bone_circlet');
+  });
+
   it('every silhouette names exactly one frontal tell', () => {
-    for (const id of ['vanguard', 'ranger', 'arcanist'] as const) {
+    for (const id of ['vanguard', 'ranger', 'arcanist', 'graveborn'] as const) {
       const sil = CHARACTER_ARCHETYPE_SILHOUETTE[id];
       const keys = Object.keys(sil);
       expect(keys).toHaveLength(1);
@@ -47,8 +56,8 @@ describe('M7 archetype silhouettes', () => {
     }
   });
 
-  it('the three archetypes use three distinct frontal tells', () => {
-    const values = (['vanguard', 'ranger', 'arcanist'] as const).map((id) => {
+  it('the four archetypes use four distinct frontal tells', () => {
+    const values = (['vanguard', 'ranger', 'arcanist', 'graveborn'] as const).map((id) => {
       const sil = CHARACTER_ARCHETYPE_SILHOUETTE[id];
       return Object.values(sil)[0];
     });

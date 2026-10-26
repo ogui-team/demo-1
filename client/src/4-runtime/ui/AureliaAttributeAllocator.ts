@@ -75,7 +75,7 @@ const STYLE = {
     'border-radius:4px', 'color:#b3a68c', 'font-family:Georgia,serif', 'font-size:12px',
   ].join(';'),
   archetypeActive: 'border-color:#f2d06b;background:rgba(242,208,107,0.12);color:#f2d06b;',
-  genderRow: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;',
+  genderRow: 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;',
   gender: [
     'padding:7px 6px', 'text-align:center', 'cursor:pointer',
     'background:rgba(255,255,255,0.03)', 'border:1px solid #4a3a20',

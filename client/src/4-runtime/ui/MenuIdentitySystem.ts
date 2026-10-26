@@ -11,6 +11,11 @@ import {
   type TropicalHorrorArchetypeId,
 } from '../../2-systems/ArchetypeDefinitions';
 import {
+  FRONTIER_ARCHETYPES,
+  FRONTIER_ATTRIBUTE_POINTS,
+  type FrontierArchetypeId,
+} from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import {
   AVATAR_MODEL_VARIANTS,
   AVATAR_SCALE_MIN,
   AVATAR_SCALE_XZ_MAX,
@@ -513,11 +518,20 @@ export class MenuIdentitySystem {
     }
 
     if (this.previewAvatar) {
-      const primaryWeapon = getTropicalHorrorArchetype(this.archetypeId)?.spawn?.weapons?.[0];
+      const primaryWeapon = this.readPrimaryWeaponId();
       if (primaryWeapon) setAvatarEquippedItem(this.previewAvatar, primaryWeapon);
       this.previewAvatar.position.set(0, -0.1, 0);
     }
     this.renderer.render(this.previewScene, this.previewCamera);
+  }
+
+  /** The held weapon the preview avatar shows, chosen from whichever archetype
+   *  table the player's current class lives in (frontier or tropical horror). */
+  private readPrimaryWeaponId(): string | null {
+    const tropical = getTropicalHorrorArchetype(this.archetypeId);
+    if (tropical?.spawn?.weapons?.[0]) return tropical.spawn.weapons[0];
+    const frontier = FRONTIER_ARCHETYPES[this.archetypeId as FrontierArchetypeId];
+    return frontier?.startItems?.[0]?.itemId ?? null;
   }
 
   private startPreviewLoop(): void {

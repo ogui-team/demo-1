@@ -80,6 +80,7 @@ export interface BuildMatchLevelContext {
   buildForestArena: (sessionId: string) => THREE.Group;
   buildFlatTestMap: (sessionId: string) => THREE.Group;
   buildRTSTestMap: (sessionId: string) => THREE.Group;
+  buildDriftBombClassicMap: (sessionId: string) => THREE.Group;
 }
 
 export function buildMatchLevelHelper(
@@ -97,9 +98,14 @@ export function buildMatchLevelHelper(
     return context.buildForestArena(sessionId);
   }
 
-  if (map === 'map_default') {
+  if (map === 'map_default' || map === 'drift_bomb_debug_map') {
     context.setActiveMapCollisionLayout(map, sessionId);
     return context.buildFlatTestMap(sessionId);
+  }
+
+  if (map === 'drift_bomb_classic') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildDriftBombClassicMap(sessionId);
   }
 
   if (map === 'rts_test_arena') {

@@ -64,7 +64,8 @@
     "coverage:all": "vitest run --config test/vitest.config.ts --coverage",
     "test:watch": "vitest --config test/vitest.config.ts",
     "test:frontier-server": "vitest run --config test/vitest.config.ts test/server/FrontierPackRuntime.test.ts test/server/FrontierQuestRuntime.test.ts test/server/GoldBalance.test.ts test/server/ItemCatalog.test.ts test/server/InventoryManager.test.ts test/server/AureliaNpcProximity.test.ts test/client/QuestSystem.test.ts test/client/AureliaEconomyGold.test.ts",
-    "audit:engine": "ts-node --transpile-only --compiler-options \"{\\\"module\\\":\\\"commonjs\\\",\\\"moduleResolution\\\":\\\"node\\\"}\" engine/audit/runEngineAudit.ts"
+    "audit:engine": "ts-node --transpile-only --compiler-options \"{\\\"module\\\":\\\"commonjs\\\",\\\"moduleResolution\\\":\\\"node\\\"}\" engine/audit/runEngineAudit.ts",
+    "audit:cycles": "node scripts/audit-import-cycles.mjs"
   },
   "devDependencies": {
     "@vitest/coverage-istanbul": "^4.1.4",

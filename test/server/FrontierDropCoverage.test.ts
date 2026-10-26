@@ -10,13 +10,17 @@
  * scimitar no matter what died or where. The two legacy ids did not even resolve
  * to presets, so both were inert — the drop existed and the weapon did not.
  *
- * The fix redistributes rather than adds: each table's WEAPON BUDGET — the total
- * weight its weapon rows carry — is spread across that band's weapons at 1 each.
- * `loot_mid`'s 12 was the scimitar's weight and is now twelve light weapons;
- * `loot_high`'s 15 and `loot_elite`'s 14 were two bow rows. Every table's TOTAL
- * weight and the gear share of it are bit-identical to before, which is what
- * keeps gold, armour and consumable rates where they were tuned: the change is
- * only the answer to "which weapon", never "how often gear at all".
+ * The original fix redistributed rather than added: each table's WEAPON BUDGET
+ * — the total weight its weapon rows carry — was spread across that band's
+ * weapons at 1 each. `loot_mid`'s 12 was the scimitar's weight, `loot_high`'s 15
+ * and `loot_elite`'s 14 were two bow rows, and all four table totals stayed
+ * bit-identical to before.
+ *
+ * The 2026-10-26 addition is the first deliberate exception: two new melee rows
+ * (`weapon_dagger`, `weapon_club`) join `loot_mid`, paid for by two points of
+ * 9mm ammo. The total stays 118; the mid gear budget moves 12 → 14 because two
+ * more droppable weapons cannot share a budget that was already one point per
+ * weapon. That is the one intentional share change, and it is pinned below.
  *
  * THE PINNED CONSTANTS ARE THE POINT. A table whose total weight drifts is a
  * table whose gold rate drifted, and nothing in the engine says so — the
@@ -40,7 +44,7 @@ const NOT_CONTENT = new Set(['debug_fireball']);
  */
 const TABLE_ECONOMY: Readonly<Record<string, { weaponWeight: number; total: number }>> = {
   loot_low: { weaponWeight: 1, total: 118 },
-  loot_mid: { weaponWeight: 12, total: 118 },
+  loot_mid: { weaponWeight: 14, total: 118 },
   loot_high: { weaponWeight: 34, total: 125 },
   loot_elite: { weaponWeight: 32, total: 142 },
 };

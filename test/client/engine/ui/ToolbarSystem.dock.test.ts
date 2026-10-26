@@ -34,10 +34,28 @@ describe('ToolbarSystem per-frame path', () => {
   const fill = (i: number) => document.querySelectorAll<HTMLDivElement>('.toolbar-cooldown-fill')[i]
   const track = (i: number) => document.querySelectorAll<HTMLElement>('.toolbar-cooldown-bar')[i]
 
+  /**
+   * Put a weapon in slot 0.
+   *
+   * The meter is scoped to weapons: `_writeCooldown` hides it when the active
+   * slot holds a tool or nothing at all, because a torch has no ability
+   * cooldown. These cases were written against an empty bar and passed until
+   * that gate landed; the fixture has held a weapon ever since the gate is the
+   * thing being measured, not an empty slot.
+   */
+  const armWeapon = () => {
+    const state = toolbar as unknown as {
+      slots: Array<{ index: number; instanceId: string | null; itemId: string | null }>
+    }
+    state.slots[0].itemId = 'weapon_pistol'
+    state.slots[0].instanceId = 's_pistol'
+  }
+
   beforeEach(() => {
     document.body.innerHTML = ''
     manager = new InventoryGridManager()
     toolbar = new ToolbarSystem(manager)
+    armWeapon()
   })
 
   afterEach(() => {
@@ -156,6 +174,9 @@ describe('ToolbarSystem per-frame path', () => {
 
     toolbar.disable()
     toolbar.enable()
+    // `disable()` is the teardown and empties every slot, so the rebuilt bar
+    // starts weaponless — the gate would hide the meter this case is about.
+    armWeapon()
 
     toolbar.setCooldownProvider(() => 0.3)
     toolbar.update(0.016)

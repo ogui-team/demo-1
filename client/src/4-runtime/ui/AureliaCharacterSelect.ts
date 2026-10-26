@@ -19,6 +19,7 @@ import {
   type FrontierArchetypeId,
   type ICharacterProfile,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import type { AvatarAppearance } from '../../2-systems/gameplay/game/AvatarBuilder';
 
 /**
  * The character gate for the Frontier.
@@ -31,10 +32,10 @@ import {
  * ----------------------------------------
  * There were two, and they were never connected:
  *
- *   A. `TropicalHorrorArchetypeId` ('obsidian-ravager' | 'tattered-shaman' |
- *      'jungle-stalker') - the PRESENTATION. Appearance, HUD theme, damage
+ *   A. `TropicalHorrorArchetypeId` ('basalt-guardian' | 'bone-weaver' |
+ *      'shadow-stalker' | 'grave-warden') - the PRESENTATION. Appearance, HUD theme, damage
  *      flash, class title.
- *   B. `FrontierArchetypeId` ('vanguard' | 'ranger' | 'arcanist') - the CLASS.
+ *   B. `FrontierArchetypeId` ('vanguard' | 'ranger' | 'arcanist' | 'graveborn') - the CLASS.
  *      The attribute allocation, the derived stats, the starting kit, and what
  *      the server validates.
  *
@@ -137,39 +138,45 @@ const STYLE = {
   // the sheet was visible but no button responded.
   overlay: [
     'position:fixed', 'inset:0', 'z-index:13000',
-    'display:none', 'align-items:center', 'justify-content:center',
+    'display:none', 'align-items:flex-start', 'justify-content:flex-start',
     'background:radial-gradient(circle at 50% 35%,#1b1610 0%,#070605 72%)',
     'font-family:Georgia,serif', 'color:#e8dcc2',
-    // `cursor` is inherited, and `PlayController` writes an inline `cursor: none` on
-    // <body> while the pointer is locked. Declaring it here means the sheet never depends
-    // on that having been cleaned up - the gate is a modal DOM screen, so it always shows
-    // a pointer.
+    // The creator is taller than the viewport on small windows. Anchoring it at the
+    // top and letting the panel overflow instead of centering it means the browser
+    // scrolls the page to reveal everything below the fold - no inner scrollbar the
+    // player has to hunt for.
+    'padding-top:40px', 'overflow-y:auto',
     'cursor:default',
   ].join(';'),
   panel: [
-    'display:flex', 'gap:20px', 'padding:24px 28px',
+    'display:flex', 'flex-direction:column', 'gap:20px', 'padding:24px 28px',
     'background:linear-gradient(180deg,rgba(20,16,11,0.97),rgba(10,8,6,0.97))',
     'border:1px solid #7a5c2e', 'border-radius:8px',
     'box-shadow:0 30px 90px rgba(0,0,0,0.8)',
-    'max-width:min(1020px,94vw)', 'max-height:92vh',
-    // The right column carries the D2 character sheet, so the panel is always taller than
-    // the viewport. Without `overflow:hidden` the columns grew to their content height,
-    // `margin-top:auto` had no free space to consume, and the confirm button was pushed
-    // hundreds of pixels below the fold - unreachable by mouse. Bounding the panel here is
-    // what makes the internal scroll regions (and therefore the pinned action bar) work.
-    'overflow:hidden',
+    'max-width:min(1020px,94vw)', 'max-height:none',
+    // Don't stretch to the viewport height: let the panel grow with its content so
+    // everything is directly visible and the overlay scrolls the page instead.
+    'align-self:flex-start', 'overflow:visible',
   ].join(';'),
   left: [
     'display:flex', 'flex-direction:column', 'gap:10px',
-    'min-width:300px', 'width:44%', 'min-height:0', 'overflow-y:auto',
+    'min-width:300px', 'width:44%',
+    // No internal scroll here either: the left column (preview, build, attributes,
+    // name) must not stretch to match the right column and grow its own scrollbar.
+    // The whole creator grows as one column instead.
   ].join(';'),
   right: 'display:flex;flex-direction:column;gap:0;flex:1;min-width:0;min-height:0;',
   /**
    * The scrolling half of the right column. Everything that can grow lives in here -
-   * description, weapon chips, the class list and the D2 character sheet - so the sheet
-   * can be as long as it likes without pushing the confirm button off screen.
+   * description, weapon chips, the class list and the D2 character sheet.
+   *
+   * NO INTERNAL SCROLL. `overflow-y:auto` and `flex:1`/`min-height:0` collapsed this
+   * into a fixed-size pane that hid the character sheet behind a scrollbar - the player
+   * had to scroll inside the creator to see their own character. It now grows with its
+   * content so every control is directly visible; the page scrolls if the whole creator
+   * exceeds the viewport.
    */
-  rightScroll: 'display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;padding-right:6px;',
+  rightScroll: 'display:flex;flex-direction:column;gap:12px;padding-right:6px;overflow:visible;',
   title: 'font-size:24px;letter-spacing:6px;color:#f2d06b;',
   subtitle: 'font-size:12px;color:#9c8f74;letter-spacing:2px;',
   className: 'font-size:30px;color:#f2d06b;letter-spacing:1px;',
@@ -255,6 +262,14 @@ export class AureliaCharacterSelect {
   private selected: FrontierArchetypeId;
   /** THE PRESENTATION of the selected class, or null when it has none. */
   private presentationId: TropicalHorrorArchetypeId | null = null;
+  /** Body color chosen by the player, synced to the appearance state paths. */
+  private bodyColor: number;
+  /** Accent color chosen by the player, synced to the appearance state paths. */
+  private accentColor: number;
+  /** Skin color chosen by the player, synced to the appearance state paths. */
+  private skinColor: number;
+  /** Leg color chosen by the player, synced to the appearance state paths. */
+  private legColor: number;
   private mode: CharacterScreenMode = 'empty';
   private flow: CharacterGateFlow = 'frontier';
   private resolved = false;
@@ -279,6 +294,12 @@ export class AureliaCharacterSelect {
     private readonly identity: MenuIdentitySystem | null,
   ) {
     this.selected = this.readPersistedSelection();
+    const storedAppearance = this.stateManager.get(STATE_APPEARANCE_PATH);
+    const base = storedAppearance && typeof storedAppearance === 'object' ? (storedAppearance as Record<string, unknown>) : {};
+    this.bodyColor = typeof base.bodyColor === 'number' ? base.bodyColor : 0x1a1a1a;
+    this.accentColor = typeof base.accentColor === 'number' ? base.accentColor : 0x1f1f1f;
+    this.skinColor = typeof base.skinColor === 'number' ? base.skinColor : 0xf5c89a;
+    this.legColor = typeof base.legColor === 'number' ? base.legColor : 0x2a3a5a;
     this.previewHost = document.createElement('div');
     this.nameEl = document.createElement('div');
     this.titleEl = document.createElement('div');
@@ -557,13 +578,35 @@ export class AureliaCharacterSelect {
     const frontier = frontierFor(classId);
     const presentation = getTropicalHorrorArchetype(presentationId);
     const appearance = cloneTropicalHorrorArchetypeAppearance(effectivePresentationId);
+    this.bodyColor = appearance.bodyColor;
+
+    // Preserve the gender the player picked in the sheet. `cloneTropicalHorrorArchetypeAppearance`
+    // returns a `TropicalHorrorAvatarAppearance` that carries no `gender`, so writing it raw would
+    // erase the choice the allocator just made. The allocator's profile is the source of truth for
+    // gender while the sheet is being built.
+    const allocatorGender = this.allocator.getProfile().gender;
 
     this.stateManager.set(STATE_ARCHETYPE_PATH, effectivePresentationId);
     this.stateManager.set(STATE_PLAYER_ARCHETYPE_PATH, effectivePresentationId);
     this.stateManager.set(STATE_PLAYERS_ARCHETYPE_PATH, effectivePresentationId);
-    this.stateManager.set(STATE_APPEARANCE_PATH, { ...appearance });
-    this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, { ...appearance });
+    this.stateManager.set(STATE_APPEARANCE_PATH, { ...appearance, gender: allocatorGender });
+    this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, { ...appearance, gender: allocatorGender });
     this.applyCommittedSilhouette();
+    // Re-assert the allocator's gender: `applyCommittedSilhouette` can overwrite it
+    // from a committed sheet, and the player's live choice in this screen wins.
+    // MERGE, do not replace: `StateManager.set` swaps the whole value at the path, so
+    // writing `{ gender }` here erased the appearance the class's presentation had just
+    // authored - the exact "a later pass undid the builder" shape.
+    const committedAppearance = this.stateManager.get(STATE_APPEARANCE_PATH);
+    const committedBase = committedAppearance && typeof committedAppearance === 'object'
+      ? (committedAppearance as Partial<AvatarAppearance>)
+      : {};
+    this.stateManager.set(STATE_APPEARANCE_PATH, { ...committedBase, gender: allocatorGender });
+    const committedPlayerAppearance = this.stateManager.get(STATE_PLAYER_APPEARANCE_PATH);
+    const committedPlayerBase = committedPlayerAppearance && typeof committedPlayerAppearance === 'object'
+      ? (committedPlayerAppearance as Partial<AvatarAppearance>)
+      : {};
+    this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, { ...committedPlayerBase, gender: allocatorGender });
     persistTropicalHorrorArchetypeSelection(
       typeof window !== 'undefined' ? window.localStorage : null,
       effectivePresentationId,
@@ -592,6 +635,31 @@ export class AureliaCharacterSelect {
     if (options.syncAllocator === true) {
       this.syncAllocatorClass(classId);
     }
+  }
+
+  /**
+   * Writes the player's chosen body color to the appearance state paths, keeping the
+   * rest of the appearance (from the class's presentation) intact.
+   */
+  private writeAppearance(): void {
+    const current = this.stateManager.get(STATE_APPEARANCE_PATH);
+    const base = current && typeof current === 'object' ? (current as Partial<AvatarAppearance>) : {};
+    this.stateManager.set(STATE_APPEARANCE_PATH, {
+      ...base,
+      bodyColor: this.bodyColor,
+      accentColor: this.accentColor,
+      skinColor: this.skinColor,
+      legColor: this.legColor,
+    });
+    const playerCurrent = this.stateManager.get(STATE_PLAYER_APPEARANCE_PATH);
+    const playerBase = playerCurrent && typeof playerCurrent === 'object' ? (playerCurrent as Partial<AvatarAppearance>) : {};
+    this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, {
+      ...playerBase,
+      bodyColor: this.bodyColor,
+      accentColor: this.accentColor,
+      skinColor: this.skinColor,
+      legColor: this.legColor,
+    });
   }
 
   /**
@@ -943,6 +1011,55 @@ export class AureliaCharacterSelect {
       rightScroll.appendChild(this.nameEl);
       rightScroll.appendChild(this.titleEl);
       rightScroll.appendChild(this.descEl);
+
+      // Body color picker - the player's chosen tint, synced to the appearance paths.
+      const colorHeading = document.createElement('div');
+      colorHeading.textContent = 'BODY COLOR';
+      colorHeading.style.cssText = `${STYLE.subtitle};margin-top:12px;`;
+      rightScroll.appendChild(colorHeading);
+
+      const colorWrap = document.createElement('div');
+      colorWrap.style.cssText = 'display:flex;gap:8px;align-items:center;';
+      const colorLabel = document.createElement('span');
+      colorLabel.textContent = 'Body';
+      colorLabel.style.cssText = 'font-size:12px;color:#9c8f74;min-width:44px;';
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.value = `#${this.bodyColor.toString(16).padStart(6, '0')}`;
+      colorInput.style.cssText = 'width:44px;height:32px;padding:0;border:none;background:none;cursor:pointer;';
+      colorInput.addEventListener('input', () => {
+        this.bodyColor = Number.parseInt(String(colorInput.value).replace('#', ''), 16);
+        this.writeAppearance();
+      });
+      colorWrap.appendChild(colorLabel);
+      colorWrap.appendChild(colorInput);
+      rightScroll.appendChild(colorWrap);
+
+      // Wardrobe color pickers — accent, skin and leg, so the player can dress
+      // the avatar rather than being stuck with the class default.
+      const wardrobeColors: Array<{ label: string; key: 'accentColor' | 'skinColor' | 'legColor'; value: number }> = [
+        { label: 'Accent', key: 'accentColor', value: this.accentColor },
+        { label: 'Skin', key: 'skinColor', value: this.skinColor },
+        { label: 'Legs', key: 'legColor', value: this.legColor },
+      ];
+      for (const { label, key, value } of wardrobeColors) {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;gap:8px;align-items:center;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = 'font-size:12px;color:#9c8f74;min-width:44px;';
+        const input = document.createElement('input');
+        input.type = 'color';
+        input.value = `#${value.toString(16).padStart(6, '0')}`;
+        input.style.cssText = 'width:44px;height:32px;padding:0;border:none;background:none;cursor:pointer;';
+        input.addEventListener('input', () => {
+          this[key] = Number.parseInt(String(input.value).replace('#', ''), 16);
+          this.writeAppearance();
+        });
+        wrap.appendChild(lbl);
+        wrap.appendChild(input);
+        rightScroll.appendChild(wrap);
+      }
 
       this.noticeEl.style.cssText = STYLE.notice;
       rightScroll.appendChild(this.noticeEl);

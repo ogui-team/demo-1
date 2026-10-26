@@ -29,7 +29,7 @@ import {
   type MovementTechnique,
 } from '@engine/2-systems/gameplay/systems/movement';
 import { SkillCastInputTrigger, getSkillProgression } from '@engine/2-systems/gameplay/systems/progression';
-import { resolveSkillDefinition, resolveEvolutionGraph, TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
+import { resolveSkillDefinition, resolveEvolutionGraph } from '@shared/contracts';
 import {
   getBinding,
   isActionBindingActive,
@@ -853,14 +853,10 @@ export class PlayController {
     //              visibly behind the arrow and the split is doing its job.
     if (this.scene) {
       const decal = getGroundCursorDecal(this.scene, this.camera);
-      // The ground cursor is a skill-targeting aid: it only makes sense while a
-      // skill tome is the active toolbar slot. Hide it otherwise so it does not
-      // sit on the ground during ordinary play.
-      const activeSlot = Engine.getToolbarSystem?.()?.getActiveSlot?.() ?? null;
-      const activeSkillId = activeSlot?.itemId ? (TOME_TAG_TO_SKILL_ID as any)[activeSlot.itemId] : null;
-      if (!activeSkillId) {
-        decal.hide();
-      } else if (this.mouseLocked || !this.lastPointerPosition) {
+      // The ground cursor shows during ordinary play so the player always knows
+      // where their aim meets the ground. Under pointer lock it centres on screen;
+      // with an unlocked pointer it follows the drag-look position.
+      if (this.mouseLocked || !this.lastPointerPosition) {
         decal.update(0, 0);
       } else {
         const rect = this.getCursorTarget()?.getBoundingClientRect?.();

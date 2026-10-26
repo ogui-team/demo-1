@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FOG_DEFAULTS } from '../../../../client/src/0-foundation/foundation/fogAtmosphereDefaults'
 
 const engineImportPath = '../../../../client/src/engine/foundation/Engine'
 
@@ -44,8 +45,12 @@ describe('Engine foundation helpers', () => {
     const Engine = await import(engineImportPath)
 
     const original = Engine.getConfig()
-    expect(original.fogDensity).toBe(0.08)
-    expect(original.fogColor).toBe(0x1a1a1a)
+    // The atmosphere default has ONE owner — `fogAtmosphereDefaults` — and these
+    // expectations derive from it rather than restating it. They used to be the
+    // literals `0.08 / 0x1a1a1a`, which is a black screen at 25 m; the engine
+    // moved to the shared value and this test kept asserting the old one.
+    expect(original.fogDensity).toBe(FOG_DEFAULTS.density)
+    expect(original.fogColor).toBe(FOG_DEFAULTS.color)
 
     Engine.setConfig({ fogDensity: 0.25, ambientLightIntensity: 0.8 })
     const updated = Engine.getConfig()

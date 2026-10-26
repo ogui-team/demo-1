@@ -408,7 +408,7 @@ export class DriftBombMode extends BaseGameMode {
     }
 
     // Apply archetype-based appearance + stats from lobby selection.
-    const archetype = lobbyLoadout?.archetype ?? 'obsidian-ravager';
+    const archetype = lobbyLoadout?.archetype ?? 'basalt-guardian';
     const def = getWeaponDefinition('pistol'); // fallback for health baseline
 
     // Archetype-based health override (CS:GO style: different models have different base stats)
@@ -416,17 +416,17 @@ export class DriftBombMode extends BaseGameMode {
     let moveSpeed: number | undefined;
     let damageMultiplier: number | undefined;
     switch (archetype) {
-      case 'obsidian-ravager':
+      case 'basalt-guardian':
         maxHealth = 125;
         moveSpeed = 0.9;
         damageMultiplier = 1.0;
         break;
-      case 'tattered-shaman':
+      case 'bone-weaver':
         maxHealth = 100;
         moveSpeed = 1.0;
         damageMultiplier = 1.0;
         break;
-      case 'jungle-stalker':
+      case 'shadow-stalker':
         maxHealth = 85;
         moveSpeed = 1.15;
         damageMultiplier = 0.95;

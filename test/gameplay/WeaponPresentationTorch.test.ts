@@ -4,7 +4,7 @@ import { WeaponPresentationSystem } from '../../client/src/2-systems/gameplay/ga
 import { VFXMaker } from '../../client/src/2-systems/gameplay/systems/rendering/VFXMaker';
 
 describe('toolbar torch presentation', () => {
-  it('draws the selected torch and enables a warm world light only while held', () => {
+  it('draws the selected torch and grows the always-on body light while held', () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(75, 1.6, 0.1, 500);
     scene.add(camera);
@@ -24,15 +24,26 @@ describe('toolbar torch presentation', () => {
 
     system.update(1 / 60);
 
-    const light = scene.children.find((child) => child instanceof THREE.PointLight) as THREE.PointLight | undefined;
-    expect(light).toBeDefined();
-    expect(light?.color.getHex()).toBe(0xffbd72);
-    expect(light?.castShadow).toBe(false);
+    const lights = scene.children.filter((child) => child instanceof THREE.PointLight) as THREE.PointLight[];
+    expect(lights).toHaveLength(1);
+    const light = lights[0];
+    expect(light.color.getHex()).toBe(0xffbd72);
+    expect(light.castShadow).toBe(false);
+    // The torch is the large setting: 24 m reach at 20 intensity.
+    expect(light.distance).toBe(24);
+    expect(light.intensity).toBe(20);
     expect(system.getDiagnostics().viewModelVisible).toBe(true);
 
     activeItemId = 'weapon_pistol';
     system.update(1 / 60);
-    expect(scene.children.some((child) => child instanceof THREE.PointLight)).toBe(false);
+    // The body light is deliberately permanent — every held item carries a
+    // small one — and switching away only shrinks it back. It must not be
+    // removed, and it must not accumulate a second light.
+    const afterSwap = scene.children.filter((child) => child instanceof THREE.PointLight) as THREE.PointLight[];
+    expect(afterSwap).toHaveLength(1);
+    expect(afterSwap[0]).toBe(light);
+    expect(light.distance).toBe(6);
+    expect(light.intensity).toBe(4);
 
     system.dispose();
   });

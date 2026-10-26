@@ -291,6 +291,128 @@ export class DriftBombObjectiveSystem {
   }
 
   /**
+   * Classic bomb-defusal map preset (Sites Spot 1 / Spot 2, CT/T spawns, Mid,
+   * Clash). Drift circuits use ping-pong lanes so the bomb stays on plateaus
+   * and enclosures instead of bee-lining through walls back to site.
+   */
+  static createClassicMap(): MapObjectives {
+    return {
+      bombSites: [
+        {
+          id: 'site_a',
+          name: 'Spot 1 (Site A)',
+          position: { x: 28, y: 2, z: 18 },
+          radius: 10,
+          epoch: 0,
+        },
+        {
+          id: 'site_b',
+          name: 'Spot 2 (Site B)',
+          position: { x: -28, y: 0, z: -18 },
+          radius: 10,
+          epoch: 0,
+        },
+      ],
+      driftRoutes: [
+        {
+          id: 'route_a_goose',
+          name: 'Site A → Goose → Barrels → Ramp → Site',
+          startSite: 'site_a',
+          waypoints: [
+            { x: 28, y: 2, z: 18, order: 0 },
+            { x: 18, y: 2, z: 8, order: 1 },
+            { x: 8, y: 2, z: 12, order: 2 },
+            { x: 18, y: 0, z: 22, order: 3 },
+            { x: 28, y: 2, z: 18, order: 4 },
+          ],
+          durationSec: 30,
+          epoch: 0,
+        },
+        {
+          id: 'route_a_ramp',
+          name: 'Site A → Ramp → Barrels → Goose → Site',
+          startSite: 'site_a',
+          waypoints: [
+            { x: 28, y: 2, z: 18, order: 0 },
+            { x: 38, y: 0, z: 12, order: 1 },
+            { x: 38, y: 0, z: 2, order: 2 },
+            { x: 28, y: 2, z: 8, order: 3 },
+            { x: 28, y: 2, z: 18, order: 4 },
+          ],
+          durationSec: 30,
+          epoch: 0,
+        },
+        {
+          id: 'route_b_backplat',
+          name: 'Site B → Back Plat → Big Box → Close Doors → Window → Site',
+          startSite: 'site_b',
+          waypoints: [
+            { x: -28, y: 0, z: -18, order: 0 },
+            { x: -38, y: 0, z: -28, order: 1 },
+            { x: -38, y: 0, z: -8, order: 2 },
+            { x: -28, y: 0, z: -8, order: 3 },
+            { x: -18, y: 0, z: -18, order: 4 },
+            { x: -28, y: 0, z: -18, order: 5 },
+          ],
+          durationSec: 30,
+          epoch: 0,
+        },
+        {
+          id: 'route_b_window',
+          name: 'Site B → Window → Close Doors → Big Box → Back Plat → Site',
+          startSite: 'site_b',
+          waypoints: [
+            { x: -28, y: 0, z: -18, order: 0 },
+            { x: -18, y: 0, z: -28, order: 1 },
+            { x: -8, y: 0, z: -28, order: 2 },
+            { x: -8, y: 0, z: -8, order: 3 },
+            { x: -18, y: 0, z: -8, order: 4 },
+            { x: -28, y: 0, z: -18, order: 5 },
+          ],
+          durationSec: 30,
+          epoch: 0,
+        },
+      ],
+      spawnZones: [
+        {
+          id: 'spawn_attackers',
+          name: 'T Spawn',
+          team: 'attackers',
+          position: { x: 0, y: 0, z: -38 },
+          radius: 10,
+          epoch: 0,
+        },
+        {
+          id: 'spawn_defenders',
+          name: 'CT Spawn',
+          team: 'defenders',
+          position: { x: 0, y: 0, z: 38 },
+          radius: 10,
+          epoch: 0,
+        },
+      ],
+      buyZones: [
+        {
+          id: 'buy_attackers',
+          name: 'T Buy Zone',
+          team: 'attackers',
+          position: { x: 0, y: 0, z: -38 },
+          radius: 14,
+          epoch: 0,
+        },
+        {
+          id: 'buy_defenders',
+          name: 'CT Buy Zone',
+          team: 'defenders',
+          position: { x: 0, y: 0, z: 38 },
+          radius: 14,
+          epoch: 0,
+        },
+      ],
+    };
+  }
+
+  /**
    * Compact verification map tuned for rapid offline gameplay validation.
    */
   static createDebugMap(): MapObjectives {

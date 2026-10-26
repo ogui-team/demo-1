@@ -117,6 +117,21 @@ describe('createGameLaunchCoordinator', () => {
     'tome_fireball',
   ]
 
+  // The mode is a live value, not a constant: `GameLaunchCoordinator` calls
+  // `activateGameMode` before it reads the spawn loadout, and the real
+  // `GameModeSystem` resolves `getSpawnLoadout` through its ACTIVE mode. A
+  // constant `getGameMode: () => 'freeplay'` cannot tell the previous mode from
+  // the active one, which is exactly how the Horde test passed on the old
+  // seed-before-activate order.
+  let currentMode = 'freeplay'
+  let modeWhenSeeded: string | null = null
+  const SPAWN_WEAPONS_BY_MODE: Record<string, string[]> = {
+    freeplay: ['weapon_1'],
+    horde: ['debug_fireball', 'shotgun', 'pistol'],
+    drift_bomb: ['pistol'],
+    aurelia_frontier: ['pistol', 'shotgun', 'weapon_shortsword'],
+  }
+
   const options = {
     engineController: {
       is: vi.fn(() => false),
@@ -128,13 +143,13 @@ describe('createGameLaunchCoordinator', () => {
     // off. The stub did not have this method at all, which failed as a TypeError at
     // the call site rather than as an assertion about the pair.
     setHudVisible: vi.fn(),
-      setGameMode: vi.fn(),
+      setGameMode: vi.fn((mode: string) => { currentMode = mode }),
       suppressNextMenuShow: vi.fn(),
       getRuntimeMode: vi.fn(() => 'play'),
       // Read through `getCurrentGameMode` on every launch — once for the
       // editor-toggle game mode, once for the active-mode id handed to the
       // placed-spawn-marker registration.
-      getGameMode: vi.fn(() => 'freeplay'),
+      getGameMode: vi.fn(() => currentMode),
     },
     mpClient: { playerId: 'player_1', connected: false, disconnect: vi.fn(), getLastLobbyState: vi.fn(() => ({ roundDurationSec: 120, killLimit: 5 })), getLastRoundState: vi.fn(() => null) } as any,
     stateManager: { getRaw: vi.fn(() => null), set: vi.fn() } as any,
@@ -188,7 +203,13 @@ describe('createGameLaunchCoordinator', () => {
     worldObjectAuthorityService: { clear: vi.fn() } as any,
     spawnSystem: { findSpawnPosition: vi.fn(() => ({ x: 0, y: 0, z: 0 })) } as any,
     gameHUD: { show: vi.fn(), showNotification: vi.fn(), setPlayerMode: vi.fn() } as any,
-    engineGameModes: { getSpawnLoadout: vi.fn(() => ({ weapons: ['weapon_1'] })), activate: vi.fn() } as any,
+    engineGameModes: {
+      // The real `GameModeSystem` resolves this through its ACTIVE mode. The
+      // per-mode table is what makes a seed-before-activate order fail instead
+      // of silently reading the fallback.
+      getSpawnLoadout: vi.fn(() => ({ weapons: SPAWN_WEAPONS_BY_MODE[currentMode] ?? ['pistol'] })),
+      activate: vi.fn(),
+    } as any,
     gameModeManager: { getRound: vi.fn(() => ({ roundNumber: 1 })), startRound: vi.fn() } as any,
     sessionLifecycleCoordinator: { setRuntimeMetricsSession: vi.fn(), prepareRoundInitialization: vi.fn() } as any,
     scriptedLevelSystem: null,
@@ -214,6 +235,14 @@ describe('createGameLaunchCoordinator', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    currentMode = 'freeplay'
+    modeWhenSeeded = null
+    inventoryGridManager.initOffline.mockImplementation(() => {
+      // Read the mode at the moment the inventory is actually seeded. This is
+      // the fact the old test could not see: the loadout was correct for the
+      // PREVIOUS mode, because activation ran after this call.
+      modeWhenSeeded = options.engineController.getGameMode()
+    })
     window.location.search = '?metricsSessionId=metric123'
   })
 
@@ -280,6 +309,7 @@ describe('createGameLaunchCoordinator', () => {
     await coordinator.startLocalFreeplay()
 
     expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', EXPECTED_SPAWN_LOADOUT)
+    expect(modeWhenSeeded).toBe('freeplay')
     expect(options.worldObjectAuthorityService.syncRemoteWorldState).toHaveBeenCalledWith([
       expect.objectContaining({
         id: 'box1',
@@ -346,13 +376,35 @@ describe('createGameLaunchCoordinator', () => {
 
     expect(playController.enable).toHaveBeenCalled()
     expect(inputRouter.forceMode).toHaveBeenCalledWith('play')
-    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', EXPECTED_SPAWN_LOADOUT)
+    // Horde's OWN kit, not `DEFAULT_SPAWN_LOADOUT` and not the Frontier class
+    // kit. The exact list is only reachable if `activateGameMode('horde')` ran
+    // before the seed.
+    // `initOfflineInventoryGrid` normalizes bare ids to `weapon_*`; the
+    // point is the three Horde weapons, not the storage prefix.
+    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith(
+      'player_1',
+      ['debug_fireball', 'weapon_shotgun', 'weapon_pistol'],
+    )
+    expect(modeWhenSeeded).toBe('horde')
+    expect(options.engineController.setGameMode).toHaveBeenCalledWith('horde', 'game-launch')
     expect(options.engineController.setHudMode).toHaveBeenCalledWith('play', 'game-launch')
     // Visibility is a second, independent state and the HUD needs BOTH: it starts
     // `visible = false` and hides its entire root on `(playerMode !== 'hidden') &&
     // visible`. Writing only the mode left the crosshair's own `display` set inside a
     // `display: none` root, which is what "the crosshair is missing" actually was.
     expect(options.engineController.setHudVisible).toHaveBeenCalledWith(true, 'game-launch')
+  })
+
+  it('activates Drift Bomb before seeding its weapons-only loadout', async () => {
+    const coordinator = createGameLaunchCoordinator(options as any)
+
+    await coordinator.startDriftBomb()
+
+    // Drift's buy menu owns the item list, so the full Frontier kit must not
+    // leak in. The mode's own weapons are only readable after activation.
+    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', ['weapon_pistol'])
+    expect(modeWhenSeeded).toBe('drift_bomb')
+    expect(options.engineController.setGameMode).toHaveBeenCalledWith('drift_bomb', 'game-launch')
   })
 
   it('rejects empty active-world snapshots so freeplay falls back to the runtime arena', async () => {

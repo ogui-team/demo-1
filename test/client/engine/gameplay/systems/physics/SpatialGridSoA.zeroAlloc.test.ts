@@ -44,7 +44,13 @@ function bytesPerQuery(run: () => void, queries: number): number {
     const after = process.memoryUsage().heapUsed
     best = Math.min(best, (after - before) / queries)
   }
-  return best
+  // A negative sample means the GC freed more than the loop allocated. That is
+  // noise, not a credit: subtracting a negative control from a near-zero grid
+  // margin inflated 0.13 B/cycle into 102.9 and failed a zero-allocation test
+  // in the 2026-10-26 parallel run. Clamp at zero; a measurement that saw the
+  // heap shrink cannot vouch for allocation, but it cannot accuse the code of
+  // allocating either.
+  return Math.max(0, best)
 }
 
 describe.skipIf(typeof (globalThis as { gc?: unknown }).gc !== 'function')(

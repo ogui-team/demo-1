@@ -5,8 +5,8 @@
  * --------------------
  * There were two class systems, and they disagreed:
  *
- *   A. `TropicalHorrorArchetypeId` ('obsidian-ravager' | 'tattered-shaman' |
- *      'jungle-stalker') in `gameplay/archetypes.ts`, CLIENT AND SERVER, but
+ *   A. `TropicalHorrorArchetypeId` ('basalt-guardian' | 'bone-weaver' |
+ *      'shadow-stalker' | 'grave-warden') in `gameplay/archetypes.ts`, CLIENT AND SERVER, but
  *      stats only — no attribute points, no derivation, no starting kit logic.
  *   B. `FrontierArchetypeId` ('vanguard' | 'ranger' | 'arcanist') in
  *      `client/src/2-systems/gameplay/systems/frontier/FrontierContracts.ts`,
@@ -60,7 +60,7 @@ export type FrontierEquipSlot = 'Primary' | 'Secondary' | 'Spellbook' | 'None';
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** The three archetypes from the brief. */
-export type FrontierArchetypeId = 'vanguard' | 'ranger' | 'arcanist';
+export type FrontierArchetypeId = 'vanguard' | 'ranger' | 'arcanist' | 'graveborn';
 
 /**
  * TYPE-ONLY import, deliberately.
@@ -142,7 +142,7 @@ export interface FrontierArchetypeVitals {
  * first name; the kit table speaks the second.
  *
  * Without this bridge, a player picks "Tattered Shaman" and the launch looks
- * `FRONTIER_ARCHETYPES['tattered-shaman']` up — which is `undefined`, so
+ * `FRONTIER_ARCHETYPES['bone-weaver']` up — which is `undefined`, so
  * `.startItems` throws and the player spawns with NO CLASS KIT AT ALL. That
  * is not a cosmetic bug: the kit is the spirit-swarm staff, the shotgun and
  * the tome of frost nova.
@@ -162,11 +162,13 @@ export const FRONTIER_ARCHETYPE_FOR_TROPICAL: Readonly<
   Record<TropicalHorrorArchetypeId, FrontierArchetypeId>
 > = {
   // "Ritual vanguard of basalt and blood" - a close-range breaker.
-  'obsidian-ravager': 'vanguard',
+  'basalt-guardian': 'vanguard',
   // "A hex-bearer draped in reeds and ash" - the caster, with the tome.
-  'tattered-shaman': 'arcanist',
+  'bone-weaver': 'arcanist',
   // "A hunter moving between roots and rot" - the scout.
-  'jungle-stalker': 'ranger',
+  'shadow-stalker': 'ranger',
+  // "A necromancer risen from ruin and spoil" - the summoner.
+  'grave-warden': 'graveborn',
 };
 
 /**
@@ -191,9 +193,10 @@ export const FRONTIER_ARCHETYPE_FOR_TROPICAL: Readonly<
 export const TROPICAL_ARCHETYPE_FOR_FRONTIER: Readonly<
   Record<FrontierArchetypeId, TropicalHorrorArchetypeId>
 > = {
-  vanguard: 'obsidian-ravager',
-  arcanist: 'tattered-shaman',
-  ranger: 'jungle-stalker',
+  vanguard: 'basalt-guardian',
+  arcanist: 'bone-weaver',
+  ranger: 'shadow-stalker',
+  graveborn: 'grave-warden',
 };
 
 /**
@@ -332,9 +335,38 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
       damageMultiplier: 0.95,
     },
   },
+  graveborn: {
+    id: 'graveborn',
+    label: 'Graveborn',
+    blurb: 'Necromancer. Summons skeletons from the Tome of Necromancy.',
+    baseAllocation: { strength: 10, dexterity: 10, vitality: 14, energy: 16 },
+    derivation: {
+      healthPerVitality: 7,
+      manaPerEnergy: 4,
+      moveSpeedPerDexterity: 0.02,
+      critChancePerDexterity: 0.0005,
+      meleeBonusPerStrength: 0.006,
+      rangedBonusPerDexterity: 0.004,
+      maxManaFlat: 30,
+    },
+    startItems: [
+      { itemId: 'shortsword', equipSlot: 'Primary', label: 'Frontier Shortsword', autoEquip: false, grantsTag: null },
+      { itemId: 'tome_necromancy', equipSlot: 'Spellbook', label: 'Tome of Necromancy', autoEquip: true, grantsTag: 'CanSummonSkeleton' },
+    ],
+    signatureAbilityId: 'ability_summon_skeleton',
+    signatureAbilityLabel: 'Summon Skeleton',
+    vitals: {
+      maxHealth: 145,
+      maxMana: 90,
+      maxShield: 15,
+      moveSpeed: 6.0,
+      armor: 0.14,
+      damageMultiplier: 0.98,
+    },
+  },
 };
 
-export const FRONTIER_ARCHETYPE_IDS: readonly FrontierArchetypeId[] = ['vanguard', 'ranger', 'arcanist'];
+export const FRONTIER_ARCHETYPE_IDS: readonly FrontierArchetypeId[] = ['vanguard', 'ranger', 'arcanist', 'graveborn'];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. DERIVED STATS

@@ -659,6 +659,157 @@
           }
         }
       ]
+    },
+    "drift_bomb_classic": {
+      "bounds": {
+        "halfWidth": 60,
+        "halfDepth": 60
+      },
+      "boxes": [
+        {
+          "id": "ground_floor",
+          "position": {
+            "x": 0,
+            "y": -0.5,
+            "z": 0
+          },
+          "size": {
+            "x": 120,
+            "y": 1,
+            "z": 120
+          }
+        },
+        {
+          "id": "wall_south",
+          "position": {
+            "x": 0,
+            "y": 2,
+            "z": -60
+          },
+          "size": {
+            "x": 120,
+            "y": 4,
+            "z": 1
+          }
+        },
+        {
+          "id": "wall_north",
+          "position": {
+            "x": 0,
+            "y": 2,
+            "z": 60
+          },
+          "size": {
+            "x": 120,
+            "y": 4,
+            "z": 1
+          }
+        },
+        {
+          "id": "wall_west",
+          "position": {
+            "x": -60,
+            "y": 2,
+            "z": 0
+          },
+          "size": {
+            "x": 1,
+            "y": 4,
+            "z": 120
+          }
+        },
+        {
+          "id": "wall_east",
+          "position": {
+            "x": 60,
+            "y": 2,
+            "z": 0
+          },
+          "size": {
+            "x": 1,
+            "y": 4,
+            "z": 120
+          }
+        },
+        {
+          "id": "cover_mid_south",
+          "position": {
+            "x": 0,
+            "y": 1,
+            "z": -14
+          },
+          "size": {
+            "x": 8,
+            "y": 2,
+            "z": 8
+          }
+        },
+        {
+          "id": "cover_mid_north",
+          "position": {
+            "x": 0,
+            "y": 1,
+            "z": 14
+          },
+          "size": {
+            "x": 8,
+            "y": 2,
+            "z": 8
+          }
+        },
+        {
+          "id": "cover_mid_west",
+          "position": {
+            "x": -14,
+            "y": 1,
+            "z": 0
+          },
+          "size": {
+            "x": 8,
+            "y": 2,
+            "z": 8
+          }
+        },
+        {
+          "id": "cover_mid_east",
+          "position": {
+            "x": 14,
+            "y": 1,
+            "z": 0
+          },
+          "size": {
+            "x": 8,
+            "y": 2,
+            "z": 8
+          }
+        },
+        {
+          "id": "site_a",
+          "position": {
+            "x": 34,
+            "y": 0,
+            "z": 14
+          },
+          "size": {
+            "x": 14,
+            "y": 0.4,
+            "z": 14
+          }
+        },
+        {
+          "id": "site_b",
+          "position": {
+            "x": -34,
+            "y": 0,
+            "z": -14
+          },
+          "size": {
+            "x": 14,
+            "y": 0.4,
+            "z": 14
+          }
+        }
+      ]
     }
   }
 }
