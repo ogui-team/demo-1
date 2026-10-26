@@ -125,6 +125,14 @@ export class PickupSystem implements RoutedInputHandler {
   private em: EntityManagerAdapter;
   private im: InteractionManagerAdapter;
   private systemContext: SystemContext | null = null;
+  /**
+   * Clock for `availableAt`.
+   *
+   * The server stamps that number with ITS wall clock. The live bootstrap
+   * supplies the network-synchronized clock, so the comparison is server time
+   * against server time; tests and offline runs fall back to the engine shim.
+   */
+  private _now: () => number;
 
   private _enabled = false;
 
@@ -213,11 +221,18 @@ export class PickupSystem implements RoutedInputHandler {
     scene?:           THREE.Scene | null;
     /** Resolved per frame; null while the P-editor is orthographic. */
     getCamera?:       CameraResolver;
+    /**
+     * Clock for the server-stamped pickup cooldown. Defaults to the engine
+     * shim; the live bootstrap injects the network-synchronized clock so a
+     * server timestamp is never compared against a skewed local one.
+     */
+    now?:             () => number;
   }) {
     this.em = deps.entityManager;
     this.im = deps.interactionManager;
     this._scene = deps.scene ?? null;
     this._getCamera = deps.getCamera ?? null;
+    this._now = deps.now ?? (() => engineTime.now());
     this._buildPromptEl();
   }
 
@@ -424,8 +439,11 @@ export class PickupSystem implements RoutedInputHandler {
    * it would have been cheaper to write: this is a per-frame question, and a
    * snapshot of it cannot be refreshed.
    *
-   * Clock comes from the engine shim, not `Date.now()`, so a test or a
-   * deterministic replay drives it the same way it drives the rest of the engine.
+   * Clock comes from the injected `now` provider. The live bootstrap supplies
+   * the network-synchronized clock, because `availableAt` is stamped with the
+   * SERVER's wall clock: subtracting the client's clock rejects a valid cooldown
+   * whenever the two machines disagree. Tests and offline runs default to the
+   * engine shim, so a deterministic replay still drives the same path.
    *
    * The result is clamped at 0 rather than allowed to go negative, so a caller can
    * compare it with `> 0` without also having to reason about sign.
@@ -435,7 +453,7 @@ export class PickupSystem implements RoutedInputHandler {
     // `typeof … === 'number'` rather than a truthiness test: `0` is a legal
     // timestamp and means "immediately", and `NaN` must not slip through a `??`.
     if (typeof availableAt !== 'number' || !Number.isFinite(availableAt)) return 0;
-    return Math.max(0, availableAt - engineTime.now());
+    return Math.max(0, availableAt - this._now());
   }
 
   private _updatePrompt(): void {

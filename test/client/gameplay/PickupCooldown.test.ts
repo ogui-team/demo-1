@@ -59,7 +59,11 @@ interface Wired {
   promptEl: HTMLElement | null
 }
 
-function wireUp(extra: Record<string, unknown> = {}, nowMs: number = NOW): Wired {
+function wireUp(
+  extra: Record<string, unknown> = {},
+  nowMs: number = NOW,
+  now?: () => number,
+): Wired {
   pinnedNow = nowMs
 
   const scene = new THREE.Scene()
@@ -103,6 +107,7 @@ function wireUp(extra: Record<string, unknown> = {}, nowMs: number = NOW): Wired
     },
     scene,
     getCamera: () => camera,
+    now,
   })
   pickup.enable()
 
@@ -164,6 +169,26 @@ describe('PickupSystem — the server cool-down gate', () => {
     expect(w.pickup.cooldownRemainingMs({ availableAt: NOW + 1500 } as never)).toBe(0)
     w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)
 
+    expect(w.granted()).toBe(true)
+  })
+
+  it('compares a server-stamped cooldown against the injected synchronized clock', () => {
+    // `availableAt` is stamped with the SERVER's wall clock. The engine clock is
+    // deliberately left at 0 here: if the system regresses to `engineTime.now()`,
+    // the remaining time reads as ~1.7e12 ms instead of 2500, and the drop is
+    // locked for decades.
+    let serverNow = NOW
+    const availableAt = serverNow + 2500
+    const w = wireUp({ availableAt }, 0, () => serverNow)
+    const target = { availableAt } as never
+
+    expect(w.pickup.cooldownRemainingMs(target)).toBe(2500)
+    w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)
+    expect(w.granted()).toBe(false)
+
+    serverNow += 2500
+    expect(w.pickup.cooldownRemainingMs(target)).toBe(0)
+    w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)
     expect(w.granted()).toBe(true)
   })
 

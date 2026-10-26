@@ -74,9 +74,10 @@ const MAX_DROP_QUANTITY = 999;
  *
  * The only thing the client can honestly verify is that the number is not a
  * denial-of-service payload: `1e15` would lock the item for ~31700 years.
- * Anything below this ceiling is accepted; the cooldown timing at pickup time
- * (`PickupSystem.cooldownRemainingMs`) already degrades gracefully under clock
- * skew, because it is a `Math.max(0, …)` against the client clock.
+ * Anything below this ceiling is accepted. At pickup time,
+ * `PickupSystem.cooldownRemainingMs` uses the network-synchronized clock when
+ * one is available, so it compares a server stamp with server time rather than
+ * with a skewed local clock; offline it falls back to the engine shim.
  */
 const MAX_ABSOLUTE_AVAILABLE_AT = 1e13;
 

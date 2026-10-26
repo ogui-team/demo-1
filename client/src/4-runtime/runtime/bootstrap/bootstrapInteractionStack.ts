@@ -127,6 +127,10 @@ export function bootstrapGameplayInteractionStack(
     // it and the camera to billboard it. Both are resolved per frame.
     scene,
     getCamera,
+    // `availableAt` is a SERVER wall-clock timestamp. Compare it with the
+    // network-synchronized clock, not the client's local one; without a network
+    // sync (offline), fall back to the engine shim.
+    now: () => Engine.getNetworkSyncSystem()?.getSynchronizedTimeMs() ?? Engine.time.now(),
   });
 
   bindEngineInteractionStack({ interactionManager, pickupSystem });

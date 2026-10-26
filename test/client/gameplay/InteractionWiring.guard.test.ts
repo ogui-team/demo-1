@@ -179,6 +179,20 @@ describe('interaction stack — the pickup system is ENABLED, not merely constru
     expect(/pickupSystem\.enable\(\)/.test(source)).toBe(true)
   })
 
+  it('feeds PickupSystem the network-synchronized clock, not the local one', () => {
+    // `availableAt` is a SERVER wall-clock stamp. Comparing it with the local
+    // clock rejects a valid cooldown whenever the two machines disagree — and
+    // the pickup gate is the one place that comparison is allowed to happen.
+    // The bootstrap must inject the synchronized clock; the engine-time fallback
+    // covers offline play, where there is no network sync to ask.
+    const source = read(BOOTSTRAP)
+    expect(source.length).toBeGreaterThan(1000)
+    expect(/getSynchronizedTimeMs\(\)/.test(source)).toBe(true)
+    expect(
+      /now:\s*\(\)\s*=>\s*Engine\.getNetworkSyncSystem\(\)\?\.getSynchronizedTimeMs\(\)/.test(source),
+    ).toBe(true)
+  })
+
   it('enables it before handing the instance back', () => {
     // Order inside the bootstrap: the caller must receive the ENABLED instance. A
     // reordering compiles silently and reintroduces the exact bug.

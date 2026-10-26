@@ -313,7 +313,7 @@ are the real simulation clock.
 
 | Consumer | Code | Symptom |
 |---|---|---|
-| `PickupSystem` | `availableAt - engineTime.now()` where `availableAt` is a server epoch | `1234919s`-class prompt; pickup gate is meaningless. **Separate defect:** even with a live client clock, `availableAt` is server wall time; `WorldObjectAuthorityService.ts:65–74` explicitly says a client cannot compare it against its own clock. Use a server-relative remaining time or a measured offset. |
+| `PickupSystem` | `availableAt - this._now()` where `availableAt` is a server epoch | Offline fallback is still frozen (`1234919s`-class prompt). **Separate defect fixed 2026-10-26:** the live bootstrap injects `NetworkSyncSystem.getSynchronizedTimeMs()`, so a server stamp is compared with the measured server offset, not the local wall clock. See the validation below. |
 | `DummyEnemySpawnerEvaluator` | cadence/retry guards compare `engineTime.now()` (`:446`, `:466`, `:513–514`) | cooldowns and retry windows never advance; spawner cadence is wrong. |
 | `DriftBombMode` | `(Engine.time.now() - roundStartTime) / 1000 > 5` (`:246`) | `round_end` never advances to the next round. |
 | `DamageNumberUISystem` | `createdAt: Engine.time.now()` (`:86`), expiry compares to now (`:104`, `:133`) | every number has `createdAt = 0`; nothing expires. |
@@ -341,10 +341,12 @@ interpolation because this exact shim froze every avatar; that note is
 3. Install the proxy explicitly (a small `setEngineProxy(proxy)` API in
    `shared-contracts`), rather than going through the ambient host patch.
 4. Split the consumers: simulation cooldowns use simulation time; server
-   `availableAt` epoch deadlines use real `Date.now()` or a server-relative
-   remaining time. Do not make one hybrid number answer both questions. Request
-   IDs (`ClientItemDropCoordinator`) should use a monotonic counter, not a
-   clock at all.
+   `availableAt` epoch deadlines use a server-relative remaining time or the
+   measured offset. The pickup path now uses
+   `NetworkSyncSystem.getSynchronizedTimeMs()` (see below); the other consumers
+   still need the split. Do not make one hybrid number answer both questions.
+   Request IDs (`ClientItemDropCoordinator`) should use a monotonic counter, not
+   a clock at all.
 5. Add regressions for pickup, spawner cadence, Drift round end, damage-number
    expiry, the reconciliation window, and two drops of the same item keeping
    distinct request IDs. Mutation check: restoring
@@ -646,6 +648,29 @@ fallback remains Vanguard and asserts the seeded kit is
 `weapon_spiritSwarmStaff`/`weapon_shotgun`/`tome_frost_nova`. Mutation check:
 restoring `selectedArchetypeId` as the source failed that case with the Vanguard
 kit (`weapon_shortsword`/`weapon_pistol`/`tome_fireball`).
+
+### Pickup cooldown clock (separate defect, closed)
+
+`PickupSystem` now takes an injectable `now` provider. The live interaction
+stack passes
+`Engine.getNetworkSyncSystem()?.getSynchronizedTimeMs() ?? Engine.time.now()`,
+so a server-stamped `availableAt` is compared with server-adjusted time when a
+network sync exists; offline it keeps the deterministic engine shim.
+
+Run 2026-10-26:
+
+```
+npx vitest run --config test/vitest.config.ts \
+  test/client/gameplay/PickupCooldown.test.ts \
+  test/client/gameplay/InteractionWiring.guard.test.ts
+```
+
+Result: **29 passed** (13 pickup, 16 wiring). The new skew case leaves the
+engine clock at 0 and the server clock at `NOW`, asserts a 2500 ms cooldown,
+then advances only the server clock and asserts 0. Mutation check: restoring
+`engineTime.now()` failed with `1700000002500` vs `2500`. The wiring guard pins
+the bootstrap's synchronized-clock expression, so the seam cannot be dropped
+silently.
 
 Then re-run Sessions C and D from
 `.kilo/plans/1793034879393-aurelia-hub-playtest.md` and record the result in
