@@ -11,8 +11,9 @@ P0. The hub itself is playable, but the mode lifecycle around it is not.
 preserved here so old references still resolve.
 
 **Working-tree note (updated 2026-10-26, Pass A + the vertex-colour path):**
-Pass A's P0-A (offline death flow) and P0-B (mode loadout activation order) are
-fixed and verified by tests. The black-foliage/black-geometry path (P0-E) is
+Pass A's P0-A (offline death flow) and P0-B (mode loadout activation order,
+including the persisted-profile class-kit source) are fixed and verified by
+tests. The black-foliage/black-geometry path (P0-E) is
 fixed at the code level and pinned by tests — the missing `color` attribute was
 the root condition — but its before/after visual check is still pending. P0-D's
 reveal-order reorder is present but still unprobed; the frozen clock (P0-C) is
@@ -174,9 +175,19 @@ cases (timer count 1).
 > before reading the loadout, so `getSpawnLoadout()` resolves through the mode
 > that is about to run. The test mock tracks the active mode; moving either
 > activation back after the seed fails the Horde/Drift case with the exact wrong
-> kit (`['weapon_1']`). Remaining follow-up: the full class kit still comes from
-> `selectedArchetypeId` in the character gate while the resolver uses
-> `loadFrontierCharacterProfile()`. That is a different, non-blocking owner.
+> kit (`['weapon_1']`).
+>
+> **Follow-up fixed 2026-10-26:** the full class kit no longer comes from
+> `selectedArchetypeId` when a persisted sheet exists. `getSpawnLoadoutItems`
+> reads the same `loadFrontierCharacterProfile()` source as
+> `applyProfileToSpawnLoadout`; the gate selection is only the no-sheet fallback.
+> A returning player never opens the gate, so the old path gave an Arcanist the
+> Vanguard's shortsword and fireball tome while the resolver armed the Arcanist's
+> staff. Guard:
+> `createGameLaunchCoordinator.test.ts` sets a persisted Arcanist and asserts the
+> seeded kit is `weapon_spiritSwarmStaff`/`weapon_shotgun`/`tome_frost_nova`.
+> Mutation check: restoring `selectedArchetypeId` as the source fails that case
+> with the Vanguard kit.
 
 **The bug (historical).** The Horde and Drift launches seeded the inventory
 before activating the mode:
@@ -211,9 +222,10 @@ class auto-equip), and Drift read the same — still not its own kit.
 `archetypeAwareModes`:**
 
 - `getSpawnLoadoutWeapons` = the mode's weapons only (Horde, Drift).
-- `getSpawnLoadoutItems` = the mode's weapons **plus** the full
-  `FRONTIER_ARCHETYPES[selectedArchetypeId].startItems` kit (freeplay, Frontier,
-  Hub).
+- `getSpawnLoadoutItems` = the mode's weapons **plus** the full class kit for the
+  persisted sheet (`FRONTIER_ARCHETYPES[profile.archetypeId].startItems`) on
+  freeplay, Frontier and Hub. The gate's `selectedArchetypeId` is only the
+  no-sheet fallback.
 
 Horde and Drift deliberately do not receive the full Frontier kit; Drift's buy
 menu owns its item list, and Horde has its own kit. Freeplay keeps the full kit
@@ -534,10 +546,9 @@ Both defects are fixed in the tree and pinned by tests:
   keeps the class kit, and the test fails if either activation moves back after
   the seed.
 
-The only remaining Pass A follow-up is non-blocking: the full class kit still
-comes from `selectedArchetypeId` while the resolver uses the persisted profile
-(see P0-B). Stop here and re-run Sessions C and D; do not start the clock work
-in this worktree.
+The Pass A follow-up is now closed: the full class kit reads the persisted
+profile, the same source as the resolver (see P0-B). Stop here and re-run
+Sessions C and D; do not start the clock work in this worktree.
 
 ### Pass B — live determinism boundary (lead-owned, separate)
 
@@ -620,6 +631,21 @@ the full list of geometries drawn by `vertexColors: true` materials with no
 cylinders, vendor props, and others). After the one call was added, the same
 test passes. The helper suite also pins that an existing AO-baked attribute is
 not overwritten, so the neutral fill cannot quietly flatten a model's colours.
+
+### Class-kit source follow-up (Pass A, closed)
+
+Run 2026-10-26:
+
+```
+npx vitest run --config test/vitest.config.ts \
+  test/client/engine/runtime/bootstrap/createGameLaunchCoordinator.test.ts
+```
+
+Result: **11 passed**. The new case sets a persisted Arcanist while the gate
+fallback remains Vanguard and asserts the seeded kit is
+`weapon_spiritSwarmStaff`/`weapon_shotgun`/`tome_frost_nova`. Mutation check:
+restoring `selectedArchetypeId` as the source failed that case with the Vanguard
+kit (`weapon_shortsword`/`weapon_pistol`/`tome_fireball`).
 
 Then re-run Sessions C and D from
 `.kilo/plans/1793034879393-aurelia-hub-playtest.md` and record the result in

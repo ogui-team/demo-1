@@ -125,6 +125,7 @@ describe('createGameLaunchCoordinator', () => {
   // seed-before-activate order.
   let currentMode = 'freeplay'
   let modeWhenSeeded: string | null = null
+  let currentProfileArchetypeId: 'vanguard' | 'ranger' | 'arcanist' | 'graveborn' | null = null
   const SPAWN_WEAPONS_BY_MODE: Record<string, string[]> = {
     freeplay: ['weapon_1'],
     horde: ['debug_fireball', 'shotgun', 'pistol'],
@@ -211,6 +212,7 @@ describe('createGameLaunchCoordinator', () => {
       activate: vi.fn(),
     } as any,
     gameModeManager: { getRound: vi.fn(() => ({ roundNumber: 1 })), startRound: vi.fn() } as any,
+    getCharacterArchetypeId: vi.fn(() => currentProfileArchetypeId),
     sessionLifecycleCoordinator: { setRuntimeMetricsSession: vi.fn(), prepareRoundInitialization: vi.fn() } as any,
     scriptedLevelSystem: null,
     multiplayerRuntime: { transitionEngineState: vi.fn(), stopInputSending: vi.fn(), resetSessionTimestamps: vi.fn(), markRoundStart: vi.fn(), getRuntimeAppStateLabel: vi.fn(), isGameplaySessionActive: vi.fn(), getServerHttpUrl: vi.fn(() => ''), getServerWsUrl: vi.fn(() => ''), handleGameStart: vi.fn(), hostAutostartMultiplayer: vi.fn(), joinAutostartMultiplayer: vi.fn(), prepareMultiplayerLobby: vi.fn() } as any,
@@ -237,6 +239,7 @@ describe('createGameLaunchCoordinator', () => {
     vi.clearAllMocks()
     currentMode = 'freeplay'
     modeWhenSeeded = null
+    currentProfileArchetypeId = null
     inventoryGridManager.initOffline.mockImplementation(() => {
       // Read the mode at the moment the inventory is actually seeded. This is
       // the fact the old test could not see: the loadout was correct for the
@@ -316,6 +319,28 @@ describe('createGameLaunchCoordinator', () => {
         entityType: 'static_collider',
         position: { x: 0, y: 1, z: 2 },
       }),
+    ])
+  })
+
+  it('uses the persisted character sheet for the class kit, not the gate fallback', async () => {
+    // A returning player never opens the character gate, so `selectedArchetypeId`
+    // stays at its Vanguard default. The resolver, however, reads the persisted
+    // sheet and arms the Arcanist's staff. The inventory seeder must read the
+    // same sheet, or the two halves of one loadout name different classes.
+    currentProfileArchetypeId = 'arcanist'
+    options.worldRuntime.getCollisionAuthoritySystem = vi.fn(() => ({
+      getStaticLayout: vi.fn(() => ({ boxes: [] })),
+      getStaticBoxesForNavigation: vi.fn(() => []),
+    }))
+    options.worldObjectAuthorityService.syncRemoteWorldState = vi.fn()
+
+    await createGameLaunchCoordinator(options as any).startLocalFreeplay()
+
+    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', [
+      'weapon_1',
+      'weapon_spiritSwarmStaff',
+      'weapon_shotgun',
+      'tome_frost_nova',
     ])
   })
 
