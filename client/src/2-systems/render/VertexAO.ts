@@ -45,6 +45,37 @@ const DEFAULTS: Required<VertexAOOptions> = {
 };
 
 /**
+ * Guarantee `geometry` carries a `color` attribute.
+ *
+ * A `vertexColors: true` material on a geometry with no `color` attribute is
+ * not "uncoloured" at draw time: WebGL supplies the generic vertex attribute
+ * `(0, 0, 0, 1)`, so the mesh renders black. This creates a neutral base
+ * (white by default) and leaves an existing attribute untouched, which makes
+ * it safe to call after an AO bake.
+ */
+export function ensureVertexColorAttribute(
+  geometry: THREE.BufferGeometry,
+  red = 1,
+  green = 1,
+  blue = 1,
+): THREE.BufferAttribute | null {
+  const existing = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+  if (existing) return existing;
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!pos) return null;
+
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    colors[i * 3] = red;
+    colors[i * 3 + 1] = green;
+    colors[i * 3 + 2] = blue;
+  }
+  const color = new THREE.BufferAttribute(colors, 3);
+  geometry.setAttribute('color', color);
+  return color;
+}
+
+/**
  * Bake vertex AO into `geometry.attributes.color`.
  *
  * If the geometry has no color attribute, one is created (white base) so the
@@ -56,13 +87,8 @@ export function applyVertexAO(geometry: THREE.BufferGeometry, options: VertexAOO
   const pos = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (!pos) return;
 
-  let color = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
-  if (!color) {
-    const arr = new Float32Array(pos.count * 3);
-    arr.fill(1);
-    color = new THREE.BufferAttribute(arr, 3);
-    geometry.setAttribute('color', color);
-  }
+  const color = ensureVertexColorAttribute(geometry);
+  if (!color) return;
 
   // Precompute per-vertex nearest ground distance factor.
   const groundFactors = new Float32Array(pos.count);
@@ -124,6 +150,38 @@ export function applyVertexAOToGroup(root: THREE.Object3D, options: VertexAOOpti
     if (!geo || done.has(geo)) return;
     done.add(geo);
     applyVertexAO(geo, options);
+    count++;
+  });
+  return count;
+}
+
+/**
+ * Give every geometry drawn by a `vertexColors: true` material a neutral
+ * `color` attribute if it has none.
+ *
+ * This is the complement of {@link applyVertexAOToGroup}, not a variant of it:
+ * it bakes nothing. Instanced meshes are INCLUDED deliberately. Their shared
+ * unit geometry must not receive a local-space AO gradient (the instance
+ * matrix supplies the real scale and ground height), but without a `color`
+ * attribute WebGL reads `(0, 0, 0, 1)` and draws the whole batch black.
+ *
+ * Returns the number of distinct geometries inspected.
+ */
+export function ensureVertexColorsForGroup(root: THREE.Object3D): number {
+  const done = new Set<THREE.BufferGeometry>();
+  let count = 0;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const materials = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).filter(Boolean);
+    const usesVertexColors = materials.some(
+      (material) => (material as THREE.Material & { vertexColors?: boolean }).vertexColors === true,
+    );
+    if (!usesVertexColors) return;
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    if (done.has(geo)) return;
+    done.add(geo);
+    ensureVertexColorAttribute(geo);
     count++;
   });
   return count;

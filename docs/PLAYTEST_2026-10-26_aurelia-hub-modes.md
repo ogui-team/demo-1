@@ -10,13 +10,16 @@ P0. The hub itself is playable, but the mode lifecycle around it is not.
 `.kilo/plans/1793034879393-client-gameplay-input-fixes.md`. Its routing IDs are
 preserved here so old references still resolve.
 
-**Working-tree note (updated 2026-10-26, Pass A):** Pass A's P0-A (offline
-death flow) and P0-B (mode loadout activation order) are fixed and verified by
-tests. P0-D's reveal-order reorder is present but still unprobed; the frozen
-clock (P0-C) is untouched and remains the separate lead-owned pass. No clock
-work has started. The status sections below record exactly which parts are in
-the tree and which are still open — do not read the original “code-confirmed”
-wording as “still unfixed”.
+**Working-tree note (updated 2026-10-26, Pass A + the vertex-colour path):**
+Pass A's P0-A (offline death flow) and P0-B (mode loadout activation order) are
+fixed and verified by tests. The black-foliage/black-geometry path (P0-E) is
+fixed at the code level and pinned by tests — the missing `color` attribute was
+the root condition — but its before/after visual check is still pending. P0-D's
+reveal-order reorder is present but still unprobed; the frozen clock (P0-C) is
+untouched and remains the separate lead-owned pass. No clock work has started.
+The status sections below record exactly which parts are in the tree and which
+are still open — do not read the original “code-confirmed” wording as “still
+unfixed”.
 
 Everything below is either marked *code-confirmed* (the cited code does what
 the row says), *reported* (the player saw it; the cause is not yet proven), or
@@ -434,20 +437,42 @@ The old “local-space AO on instanced trees” hypothesis is **partially stale*
   dark, but not the clean black of the rock/cylinder batches. That is why the
   report is “black foliage and rocks” rather than “everything black”.
 
-**This is a code-backed hypothesis, not a live-confirmed fix.** The acceptance
-check is a material/geometry inspection of the high-quality instanced batches
-plus a before/after screenshot. The fix is not “remove `vertexColors`” (shared
-materials are used by non-instanced AO consumers); it is to ensure a neutral
-white `color` attribute on every geometry a `vertexColors: true` material draws,
-without baking per-instance ground AO. The clean shape is to **split** the
-shared geometries: one white-attribute copy for instanced use, one AO-baked copy
-for the non-instanced landmark meshes. Add a test that every instanced batch
-geometry has a `color` attribute and that its material's `vertexColors` is true,
-and a test that the instanced copy was not AO-baked.
+**Code fix (2026-10-26).** The missing attribute is the root condition, so the
+fix is a neutral fill, not an AO bake and not “remove `vertexColors`” (shared
+materials are used by non-instanced consumers). `VertexAO.ts` now owns two
+helpers:
 
-The black signboard/merchant is likely the same family but a different owner
-(prefab path / late-added mesh outside the AO root); audit before folding it
-into this fix.
+- `ensureVertexColorAttribute(geometry)` creates a white `color` attribute when
+  the geometry has none and leaves an existing one untouched. `applyVertexAO`
+  now calls it instead of carrying its own copy of the same creation.
+- `ensureVertexColorsForGroup(root)` traverses every `Mesh` **including**
+  `InstancedMesh`, and gives each geometry drawn by a `vertexColors: true`
+  material the neutral attribute if it has none. It bakes nothing: the shared
+  unit primitive is used at every instance scale, so a local-space ground
+  gradient would be the wrong shade for a 0.4 m trunk and a 10 m rampart rock.
+
+`buildAureliaFrontierWorld` calls `ensureVertexColorsForGroup(root)` once, after
+the instanced batches are built and before the root is added to the scene. That
+covers the instanced-only rock/cylinder geometries **and** the raw landmark
+meshes, which were also missing the attribute (the group AO call was removed
+earlier, so the old “cone/box get baked by the landmark path” assumption was
+stale).
+
+Guards:
+
+- `test/client/engine/render/AureliaFoliageDensity.test.ts` builds the real
+  world and asserts every geometry drawn with `vertexColors: true` has a
+  `color` attribute, and that every instanced batch's attribute is neutral
+  (min ≥ 0.99). Before the fix the first assertion failed with the full list of
+  black geometries; after the fix both pass.
+- `test/client/engine/render/VertexAO.test.ts` pins the helper contract: it
+  creates the attribute, preserves an existing baked one, includes instanced
+  meshes, and skips materials without `vertexColors`.
+
+The before/after visual check is still pending; this is a code-level proof of
+the draw-time condition, not a screenshot. The black signboard/merchant is
+likely the same family but a different owner (prefab path / late-added mesh
+outside the world root); audit before folding it into this fix.
 
 ### Fog stale until weather reselect
 
@@ -465,7 +490,7 @@ writer; do not add a “force fog update” timer.
 | P1-4 | Two cooldown bars per slot; black weapon slot | client-ui-ux | reported |
 | P1-5 | Tooltip `+12` does not update damage; no hover overlay | client-ui-ux | reported |
 | P1-6 | Escape needs two presses | client-ui-ux | reported |
-| P1-7 | High-quality black foliage; bright cards | client-render | code hypothesis for instanced rocks/bushes/trunks; rest reported |
+| P1-7 | High-quality black foliage; bright cards | client-render | vertex-colour path code-fixed and tested; visual check and black signboard/merchant still open |
 | P1-8 | Mobs invisible after walking; healthbars misaligned | client-render | reported; culling-space suspect |
 | P1-9 | Fog stale until weather reselect | client-render | reported |
 | P1-10 | Gold HUD always visible | client-ui-ux | reported |
@@ -523,10 +548,13 @@ consumers. It needs its own design review and mutation-checked consumer tests.
 ### Pass C — reproduce before patching
 
 The hub flash, editor P-toggle cluster, freeplay cluster, Drift buy-menu input,
-black foliage, and fog second owner are **not** ready for code. They need a
-live scene/pointer/console probe first. Reproduce cold boot vs after-editor,
-capture the scene group and player transform at overlay-hide time, and only then
-route.
+and fog second owner are **not** ready for code. They need a live
+scene/pointer/console probe first. Reproduce cold boot vs after-editor, capture
+the scene group and player transform at overlay-hide time, and only then route.
+
+Black foliage was the exception: the draw-time condition was provable without a
+live probe. The vertex-colour invariant is now fixed and tested; the
+before/after visual check and the separate black signboard/merchant remain.
 
 **Do not start:** the 19-file SCC inversion, the wholesale port refactor, or the
 `validate:test-types` re-baseline.
@@ -566,11 +594,39 @@ Mutation checks were run and observed, not assumed:
 The fixed tests are not “green because the mock is constant”: the mode mock
 mutates through `setGameMode`, and `initOffline` records the mode at seed time.
 
+### Black-foliage vertex-colour fix (same tree, separate code path)
+
+Run 2026-10-26, all green after the fix:
+
+```
+npx vitest run --config test/vitest.config.ts \
+  test/client/engine/render/VertexAO.test.ts \
+  test/client/engine/render/AureliaFoliageDensity.test.ts
+npm run type-check
+npm run validate:architecture
+```
+
+Results:
+
+- The two Vitest files — **12 passed** (5 VertexAO, 7 foliage/density).
+- `npm run type-check` — server and client clean.
+- `npm run validate:architecture` — layers 0, leakage 1,148 / 1,149, template
+  literals, doctrine and zero-allocation clean.
+
+Mutation check, observed rather than assumed: before
+`ensureVertexColorsForGroup(root)` was added, the real-world test failed with
+the full list of geometries drawn by `vertexColors: true` materials with no
+`color` attribute (instanced rocks/bushes/trunks, landmark boxes/caps, waypoint
+cylinders, vendor props, and others). After the one call was added, the same
+test passes. The helper suite also pins that an existing AO-baked attribute is
+not overwritten, so the neutral fill cannot quietly flatten a model's colours.
+
 Then re-run Sessions C and D from
 `.kilo/plans/1793034879393-aurelia-hub-playtest.md` and record the result in
 this document. A type-check alone is not evidence; the death-flow cases and the
 exact-kit assertions are the evidence.
 
-Pre-commit: `server/data/characters.json` is dirty with 320 deletions from the
-test suite; `AvatarBuilder.ts` is agent-owned. Inspect both, stage only this
-pass's files, never `git add -A`.
+Pre-commit: the tree is shared. `SpawnFanfare.ts`,
+`GameLaunchCoordinator.ts` and `server/data/characters.json` may be another
+agent's in-flight work; `AvatarBuilder.ts` is agent-owned. Inspect every dirty
+file, stage only this fix's four files, never `git add -A`.

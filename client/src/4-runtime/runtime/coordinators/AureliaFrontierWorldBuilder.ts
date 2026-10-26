@@ -31,7 +31,7 @@ import {
   mergeRoadStripGeometries,
   type RoadSample,
 } from '../../../assets/models/road_kit';
-import { applyVertexAOToGroup } from '@engine/2-systems/render/VertexAO';
+import { ensureVertexColorsForGroup } from '@engine/2-systems/render/VertexAO';
 import { createInteractableComponent } from '@engine/2-systems/gameplay/systems/components/InteractableComponent';
 import { createPickupComponent } from '@engine/2-systems/gameplay/systems/components/PickupComponent';
 import { HealthSystem, DamageType } from '@engine/2-systems/gameplay/systems/HealthSystem';
@@ -3236,6 +3236,18 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // default visibility), so a session that never moves a slider sees exactly the
   // distance the number says.
    (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x9fd0e8, 0.009);
+
+  // `material()` above sets `vertexColors: true` on the procedural materials.
+  // A geometry with no `color` attribute is not "uncoloured" at draw time:
+  // WebGL supplies the generic attribute (0, 0, 0, 1), so it renders black.
+  // That is the instanced rocks/bushes/trunks path and the raw landmark meshes
+  // alike. This pass fills the missing attribute with a neutral base.
+  //
+  // It deliberately does NOT bake AO: the unit primitives are shared by every
+  // instance, so a local-space ground gradient is the wrong shade for a 0.4 m
+  // trunk and a 10 m rampart rock. Per-geometry AO belongs to the models that
+  // are built through `shared.ts`, not to the instanced batches.
+  ensureVertexColorsForGroup(root);
 
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);

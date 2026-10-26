@@ -66,6 +66,18 @@ interface BuiltWorld {
   /** Every prop batch's instance count and name. */
   batches: Array<{ name: string; instances: number }>;
   totalInstances: number;
+  /**
+   * Geometries drawn by a `vertexColors: true` material with no `color`
+   * attribute. WebGL reads its generic vertex attribute for a missing one,
+   * which is (0, 0, 0, 1) — black.
+   */
+  missingVertexColors: Array<{ name: string; geometry: string }>;
+  /**
+   * Instanced batch geometries whose `color` attribute is not neutral. The
+   * unit primitive is shared by every instance, so a non-neutral attribute is
+   * a local-space AO bake leaking into every scaled copy.
+   */
+  nonNeutralInstancedColors: Array<{ name: string; min: number }>;
 }
 
 async function buildFrontierWorld(): Promise<BuiltWorld> {
@@ -97,6 +109,52 @@ async function buildFrontierWorld(): Promise<BuiltWorld> {
   root.updateMatrixWorld(true);
   const batches: Array<{ name: string; instances: number }> = [];
   let totalInstances = 0;
+  const geometryChecks = new Map<string, {
+    name: string;
+    geometry: string;
+    hasColor: boolean;
+    instanced: boolean;
+    min: number;
+  }>();
+  root.traverse((object) => {
+    const mesh = object as THREE.InstancedMesh;
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const usesVertexColors = materials.some(
+      (material) => (material as THREE.Material & { vertexColors?: boolean }).vertexColors === true,
+    );
+    if (!usesVertexColors) return;
+
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    let check = geometryChecks.get(geometry.uuid);
+    if (!check) {
+      check = {
+        name: mesh.name || '(unnamed)',
+        geometry: geometry.type,
+        hasColor: false,
+        instanced: false,
+        min: 1,
+      };
+      geometryChecks.set(geometry.uuid, check);
+    }
+    if (mesh.isInstancedMesh) check.instanced = true;
+
+    const color = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!color) return;
+    check.hasColor = true;
+    if (mesh.isInstancedMesh) {
+      for (let vertex = 0; vertex < color.count; vertex += 1) {
+        check.min = Math.min(check.min, color.getX(vertex), color.getY(vertex), color.getZ(vertex));
+      }
+    }
+  });
+  const missingVertexColors = [...geometryChecks.values()]
+    .filter((check) => !check.hasColor)
+    .map((check) => ({ name: check.name, geometry: check.geometry }));
+  const nonNeutralInstancedColors = [...geometryChecks.values()]
+    .filter((check) => check.instanced && check.hasColor && check.min < 0.99)
+    .map((check) => ({ name: check.name, min: check.min }));
+
   root.traverse((object) => {
     const mesh = object as THREE.InstancedMesh;
     if (!mesh.isInstancedMesh) return;
@@ -106,7 +164,7 @@ async function buildFrontierWorld(): Promise<BuiltWorld> {
     batches.push({ name, instances: mesh.count });
     totalInstances += mesh.count;
   });
-  return { root, batches, totalInstances };
+  return { root, batches, totalInstances, missingVertexColors, nonNeutralInstancedColors };
 }
 
 /** The builder's candidate count, scanned once so the cases share one read. */
@@ -228,6 +286,38 @@ describe('ground foliage density is raised AND inside the render budgets (ENV-00
       expect(largestRadius, `${label}: a batch sphere is sector-sized`).toBeLessThan(600);
     }
   }, 120_000);
+
+  it('gives every vertex-coloured geometry a color attribute so nothing renders black', () => {
+    // `AureliaFrontierWorldBuilder`'s `material()` helper sets
+    // `vertexColors: true` on the procedural materials. A geometry with no
+    // `color` attribute is not "uncoloured" at draw time: WebGL supplies the
+    // generic attribute (0, 0, 0, 1), so the mesh renders black. This is the
+    // black-foliage/black-landmark path, and it is invisible to a type-check.
+    const sample = world!.missingVertexColors
+      .slice(0, 15)
+      .map((entry) => `${entry.name} (${entry.geometry})`)
+      .join('\n  ');
+    expect(
+      world!.missingVertexColors,
+      `geometries drawn with vertexColors: true but no color attribute (black):\n  ${sample}`,
+    ).toEqual([]);
+  });
+
+  it('keeps instanced unit geometries neutral, not AO-baked in unit space', () => {
+    // The unit primitive is shared by every instance and scaled by the
+    // instance matrix. A local-space AO bake is therefore the same gradient on
+    // a 0.4 m trunk and a 10 m rampart rock — and it is not the ground
+    // contact of either. The neutral check is what stops a future
+    // `applyVertexAOToGroup(root)` from silently reintroducing that bake.
+    const sample = world!.nonNeutralInstancedColors
+      .slice(0, 15)
+      .map((entry) => `${entry.name} (min ${entry.min.toFixed(3)})`)
+      .join('\n  ');
+    expect(
+      world!.nonNeutralInstancedColors,
+      `instanced geometries carry a non-neutral color attribute (unit-space AO):\n  ${sample}`,
+    ).toEqual([]);
+  });
 
   it('pins the candidate count the density was measured at', () => {
     // The literal the density was raised TO, read from the builder rather
