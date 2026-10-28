@@ -771,3 +771,152 @@ The frozen JSON view, the validation rows and artifact A must all come from
 ONE object, never re-serialized separately.
 <<<APP2-REFINE-END>>>
 ````
+
+### <a id="r3"></a>7c. Refinement prompt — PROP & FX FORGE round 2: part editing + real colliders
+
+Requested after round 1: existing props must be re-editable part by part
+(position/scale per component), and colliders must fit the model instead of
+being one big box. Contract facts below are verified against the engine
+source 2026-10-28 (`CompositeMeshPart`, `PrefabColliderDefinition`,
+`ObjectCreatorSystem`, `CollisionVisualizer`, `PrefabPlacementSystem`).
+
+````
+<<<APP1-REFINE2-BEGIN>>>
+CORRECTION/FEATURE ROUND 2 for the existing "Prop & FX Forge" app — apply
+ONLY the changes below; every panel, preview behaviour, validator row and
+the three-artifact export from round 1 stay exactly as built. Contract
+source: the engine repo, verified 2026-10-28. Keep the designer-first tone.
+
+## 0. The engine contract facts this round is built on (embed, authoritative)
+A composite part is EXACTLY this object — no other field exists:
+  { "type": "box"|"sphere"|"cylinder"|"cone",
+    "color": "<css hex>",
+    "scale":  [x, y, z],      // meters
+    "position": [x, y, z],    // meters
+    "animation"?: "wiggle"|"float"|"none" }
+There is NO per-part rotation field, and NO per-part pivot.
+
+A prefab has at most ONE collider, and it is EXACTLY:
+  "collider": { "shape": "box"|"sphere"|"capsule",
+                "size": { width, height, depth }        // box
+                       | { radius }                     // sphere
+                       | { capsuleRadius, capsuleHeight }, // capsule
+                "isStatic"?: boolean }
+Engine conventions (verified — mirror them, never fight them):
+- The physics body is built from the ENTITY POSITION and the collider SIZE
+  only. There is NO offset field in the prefab contract, and the engine
+  never reads one — emitting an offset would only make the debug
+  visualizer draw a volume that is not the real physics volume. NEVER emit
+  an offset.
+- The collider is CENTERED on the entity origin. The editor normalizes a
+  placed prop so its visual BOTTOM sits on the ground pivot, so a centered
+  collider dips half its height below ground. That is the engine-wide
+  convention (every library prefab works this way) — the app must SHOW it
+  honestly in the wireframe, not hide it.
+
+## 1. LOAD & RE-EDIT an existing prop (new "Load prop" button)
+- Accept ANY of the three forms the export produces: the complete .ts file
+  (import line + const + record), a bare entry ('prop_x': { ... }), or raw
+  JSON of one object. Paste into a load textarea, click Load.
+- The parser fills the viewport, the parts list, the collider section, the
+  name/entityType/color fields and every validator row from the parsed
+  object. The key becomes editable; collision rules from round 1 apply to
+  the edited key.
+- UNKNOWN FIELDS ARE NEVER SILENTLY DROPPED (hard rule): any field outside
+  the contract above is kept in a "_designNotes" object inside the loaded
+  state, listed in a visible row per field ("unknown field 'rotation' — not
+  in the engine contract; preserved in _designNotes"), and re-emitted in
+  the export as a _designNotes comment block so nothing the designer wrote
+  is lost. Silent deletion = the app is lying about what it holds.
+- ROUND-TRIP ROW: after loading, compute a deep compare of the loaded
+  object vs an immediate re-export (ignoring _designNotes). Show one row:
+  "round-trip: identical" (green) or the exact list of differences (red).
+  Load → export without touching anything must be identical.
+
+## 2. PART EDITING (per-component position/scale, the core of this round)
+- Parts list panel beside/below the viewport: one row per part — type icon,
+  color swatch, short label ("box · #4c2f1c · 1.8×0.4×2.4"). Click the row
+  OR the mesh in the viewport to select; selected part gets a highlight.
+- Part editor (opens on selection), all fields live-bound to the viewport:
+  - type dropdown (box/sphere/cylinder/cone — hard union)
+  - color picker (css hex, existing validator row stays)
+  - position X/Y/Z number inputs in METERS with +/- 0.05 nudge buttons
+  - scale X/Y/Z number inputs in METERS with +/- 0.05 nudge buttons,
+    clamped by the existing scale sanity rules (0.02..8.0 m, warn > 4.0)
+  - animation dropdown: none / wiggle / float
+  - ROTATION X/Y/Z: allowed ONLY as a viewport visual helper (three.js
+    meshes can rotate locally). Permanent small note on the inputs:
+    "rotation is a design wish — the engine contract has no per-part
+    rotation and ignores it." Any part with a non-zero rotation shows a
+    validator row: "rotation not engine data — kept in _designNotes; ask
+    your agent if the angled mesh must really ship." The prefab object
+    itself NEVER receives a rotation field.
+- Row actions: duplicate part, delete part, move up/down (array order =
+  authoring order; keep it stable).
+- Prop-level bounds row, updating live: "model bounds: W × H × D m ·
+  bottom at y …" computed from all parts (each part's half extent is
+  scale/2 per axis for all four shapes).
+
+## 3. COLLIDER — shape picker + FIT TO MODEL (no more one giant box)
+- Collider section: shape dropdown (box / sphere / capsule — the hard
+  union), the matching size fields for the chosen shape, isStatic toggle
+  (default off, matching the library), live wireframe overlay in the
+  viewport using the SAME geometry conventions as the engine's own
+  collision visualizer (BoxGeometry / SphereGeometry /
+  CapsuleGeometry(radius, capsuleHeight) where capsuleHeight is the middle
+  cylinder length), drawn CENTERED ON THE ORIGIN exactly like physics does
+  — if half of it dips below the ground line, the designer sees that, and
+  a caption explains the convention (see §0).
+- "FIT TO MODEL" button: computes the tight part-union bounds (half extent
+  = scale/2 per axis) and fills the chosen shape:
+  - box: width = tight X extent, depth = tight Z extent, height = full
+    visual height × 2 — because the collider is centered on a ground
+    pivot, height 2H is what covers the whole visual (top at H, bottom
+    at -H). Show a second one-click variant "fit half height" (height = H,
+    top at H/2) with the note "matches how most library props do it".
+  - sphere: radius = max distance from the origin to any part corner;
+    center stays at the origin (no offset exists — see §0).
+  - capsule: capsuleRadius = max horizontal distance of any part corner
+    from the Y axis; capsuleHeight = full visual height - 2×capsuleRadius
+    (clamped to >= 0.01; the app must explain that CapsuleGeometry's
+    height is the MIDDLE SECTION, so radius caps add on top).
+- Fit quality rows, always visible after a fit:
+  - "collider width vs visual width: 104%" (green within 90–125%),
+    WARN outside: ">125% — players hit an invisible wall 0.6 m before the
+    visual" / "<90% — players can walk 0.3 m into the visual".
+  - "collider top vs visual top: … m" same treatment.
+  - Capsule/sphere on a strongly box-like prop (aspect ratio > 2.5): info
+    row "a box fits this shape better".
+  - Collider bottom below the ground line: one info row explaining the
+    centered-on-pivot convention with a "show me" highlight of the
+    underground half — never a silent accept, never a fake fix (no offset
+    exists to fix it with).
+
+## 4. Everything else stays
+Round-1 behaviour unchanged: three-artifact export (the .ts file keeps its
+shape; _designNotes travels as a trailing comment block, never inside the
+prefab object), prefix-as-hint, entityType dropdown, 1.7 m mannequin,
+ground rule + Snap to Ground, transparent auto-repair list, scale sanity,
+BURST/STREAM effect classification, opt-in flickering lights, part
+animations, wireframe/collider overlays (the collider overlay is REPLACED
+by the shape-aware one from §3).
+<<<APP1-REFINE2-END>>>
+````
+
+### <a id="r3-engine"></a>7d. Optional engine wishes surfaced by round 2 (docs only — not part of the app)
+
+Two gaps the app now carries as `_designNotes` wishes; each becomes a small
+engine work order only if real content needs them:
+
+1. **Per-part rotation.** `CompositeMeshPart` (`PrefabSystem.ts:94`) has no
+   rotation; the composite builder would need `rotation?: readonly
+   [number, number, number]` applied where parts become meshes. Until then:
+   compose angled looks from position/scale, or ship the wish as a note.
+2. **Collider offset.** The component layer's debug visualizer reads
+   `collider.offset` (`CollisionVisualizer.ts:115`), but
+   `ObjectCreatorSystem` builds the physics body from position + size only
+   and never reads it — and `biome_props_prefabs.ts:39-47` documents that
+   emitting the offset makes the debug box LIE about the physics volume.
+   A real offset feature therefore has to teach `ObjectCreatorSystem` to
+   read it FIRST, then add `offset?` to `PrefabColliderDefinition`. Order
+   matters: visualizer-only offset = the silent-shape bug in §3 of AGENTS.md.
