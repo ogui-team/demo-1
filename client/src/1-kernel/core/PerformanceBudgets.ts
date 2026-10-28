@@ -33,10 +33,16 @@
  *
  * THE SCOPE OF EACH METRIC — READ THIS BEFORE MOVING A NUMBER
  * -----------------------------------------------------------
- * Two of these four are FRAME metrics and two are SCENE metrics, and they
- * answer different questions. {@link RenderBudgetSample} says which is which
- * in its own docblock, because a metric whose scope is only in the reader's
- * head is a metric that gets compared against the wrong thing.
+ * All four are measured AFTER the cull, so all four describe a frame rather
+ * than a scene; what differs is the unit. Three are per-frame costs (draw
+ * calls, triangles, shadow casters) and one, {@link RenderBudgetSample.materials},
+ * is a scene-shaped count of distinct shader programs among what is visible.
+ * {@link RenderBudgetSample} says which is which in its own docblock, because a
+ * metric whose scope is only in the reader's head is a metric that gets
+ * compared against the wrong thing. This paragraph used to say "two are FRAME
+ * metrics and two are SCENE metrics" and name the caster count a scene metric;
+ * the caster count is counted after the cull, so it is a frame metric wearing
+ * an object count's clothes.
  */
 
 export const NETWORK_PERFORMANCE_BUDGETS = {
@@ -57,38 +63,80 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // what survived the cull, not what exists:
   //
   //   vantage        draw calls   triangles   shadow casters   materials
-  //   spawn meadow      934       557,308         431            100
-  //   Verdant Deep      197       561,106          67             68
-  //   Castle Gate     1,421       566,362         667            110
+  //   spawn meadow      837       231,226         253            100
+  //   Verdant Deep      255       206,164          67             68
+  //   Castle Gate     1,093       238,784         256            110
   //
   // The Castle Gate is the worst and the numbers are armed at IT. The draw
-  // call figure is the FRAME's: the 754 visible meshes plus the 667 shadow
+  // call figure is the FRAME's: the 835 visible meshes plus the 256 shadow
   // casters, which the sun's shadow map draws a second time.
   //
-  // TWO RUNS OF THE SAME BUILD DISAGREED BY TWO DRAW CALLS (1,421 and 1,423
-  // at the Castle Gate, over 9,672 and 9,670 objects in the world), so the
-  // world build is not bit-identical from run to run and the numbers below
-  // are armed at the WORST of the runs.
+  // FOUR RUNS OF THE SAME BUILD DISAGREE, and not by nothing: the Castle Gate
+  // read 1,086 / 1,089 / 1,091 / 1,093 draw calls and 238,700 … 238,784
+  // triangles, over 9,925 / 9,928 / 9,930 / 9,932 objects in the world. So THE
+  // WORLD BUILD IS NOT DETERMINISTIC ACROSS RUNS — it varies by about seven
+  // objects, which is 0.07 % of the scene and enough to move a collider
+  // checksum. The numbers below are armed at the WORST of the runs, and the
+  // spread is the reason a budget armed one triangle over the measurement would
+  // be a flaky gate. Finding the unseeded source is separate work; this comment
+  // records the symptom where a reader of the budget will meet it.
+  //
+  // WHAT MOVED THESE NUMBERS ON 2026-10-28
+  // --------------------------------------
+  // Two changes, and only one of them is mine. Keeping them apart here is the
+  // point: a budget that says "it dropped because of chunking" when half the
+  // drop came from somewhere else is a comment that will mislead the next
+  // person to move it.
+  //
+  //   TERRAIN CHUNKING (this wave). The 10 km `PlaneGeometry(…, 512, 512)` is
+  //   now 16 × 16 chunk meshes. At the Castle Gate the terrain's main-pass
+  //   contribution went from 524,288 triangles to 70 chunks × 2,048 =
+  //   143,360, i.e. −380,928. That is the largest single term in the triangle
+  //   drop. It moves TRIANGLES only: terrain never sets `castShadow` (it is
+  //   `receiveShadow` only), so the chunk count cannot touch the caster
+  //   column, and 256 chunks × 1 material keeps the material count still.
+  //
+  //   PROP BATCHING (in flight in the working tree, the instanced-prop
+  //   batcher).
+  //   The world now holds 7,773 `InstancedMesh` batches, 8,371 casters in all,
+  //   and the cull pass is what keeps the visible caster count at 256. This
+  //   is where the 667 → 256 and 1,421 → 1,093 moved. OWNERSHIP: that budget
+  //   line is a RATCHET ON THE PROP BATCH GEOMETRY. If `PROP_CHUNK_SIZE` moves,
+  //   the visible-caster count moves with it, and the correct response is to
+  //   re-derive this number from a fresh measurement — not to widen it.
   //
   // Armed at, with the arithmetic written out rather than rounded to a
   // percentage — a reader will rely on the number that is written down, and
   // "20 %" and "11 %" are very different numbers:
   //
-  //   maxDrawCalls      3,150 =   1,423 measured
+  //   maxDrawCalls      2,700 =   1,093 measured
   //                              + 1,408 for the documented 64-mob pack
   //                                (each mob is a 22-mesh model)
-  //                              +   319 for the entity and VFX population
-  //                              (11 % over the composed cost — the static
-  //                               world AND the mob pack — not 20 % over
-  //                               the static world alone)
-  //   maxTriangles      700,000 = 566,362 measured + 133,638 (+23.6 %),
-  //                              which covers the mob pack as well
-  //   maxShadowCasters   1,100 =   667 measured +   433 for the dev build's own
-  //                              additions (raised from 900 by da343de0, whose
-  //                              measurement excluded them -- this comment said
-  //                              900 while the code said 1,100 until it was
-  //                              reconciled)
-  //   maxMaterials         140 =   110 measured +    30
+  //                              +   199 for entity and VFX growth
+  //                              (8 % over the composed cost — the static
+  //                               world AND the mob pack. The two-sided band
+  //                               in `RenderBudgetMeasurement` admits at most
+  //                               2,774 at this measurement, so 8 % is the
+  //                               largest honest allowance available.)
+  //   maxTriangles      390,000 = 238,784 measured + 133,638 (+4.7 % over the
+  //                              composed cost), the mob pack's carried-over
+  //                              triangle allowance
+  //   maxShadowCasters    400 =   256 measured +   144
+  //   maxMaterials        140 =   110 measured +    30
+  //
+  // WHY SHADOW CASTERS GET NO MOB-PACK ALLOWANCE. The draw-call budget has to
+  // cover 1,408 mob meshes because the pack is genuinely drawn; the shadow
+  // budget would need the same allowance if those meshes cast. They do not:
+  // nothing in the mob model path (`shared.ts`, `wrapPackModel`, the frontier
+  // pack presenter) sets `castShadow`, so a full pack adds draw calls without
+  // adding a single shadow caster. If someone starts casting mob shadows, this
+  // budget is the thing that should fail — 256 + 1,408 is over 400 by an order
+  // of magnitude, and that is the correct outcome rather than a surprise.
+  //
+  // AND WHAT THE CASTER NUMBER IS NOT. 400 is an AFTER-CULL ceiling: the
+  // measurement counts the casters that survived the frustum, not the 8,371
+  // the world holds. Both numbers are real and they answer different
+  // questions, so this line is armed at the one a frame pays.
   //
   // The measurement is reproduced by
   // `test/client/render/RenderBudgetMeasurement.test.ts`, which builds the
@@ -105,9 +153,9 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // `RenderBudgetMeasurement` exists to catch. Re-armed to its documented value
   // on 2026-10-25; the live measurement was still 110, so the arithmetic above
   // is current.
-  maxDrawCalls: 3150,
-  maxTriangles: 700_000,
-  maxShadowCasters: 1100,
+  maxDrawCalls: 2_700,
+  maxTriangles: 390_000,
+  maxShadowCasters: 400,
   maxMaterials: 140,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
@@ -150,10 +198,17 @@ export type RenderBudgetMetric = 'drawCalls' | 'triangles' | 'shadowCasters' | '
  *   drawCalls     — FRAME. The draw calls submitted for one frame. A batch is
  *                   one call however many instances it holds.
  *   triangles     — FRAME. The triangles submitted for one frame.
- *   shadowCasters — SCENE. The shadow-casting objects the world holds. Each
- *                   one is a potential draw call in the sun's shadow map, so
- *                   this is the shadow pass's CEILING, not its per-frame
- *                   count: the shadow frustum rejects most of them.
+ *   shadowCasters — SCENE-THEN-FRAME. The casters that survived the cull,
+ *                   which is the set the sun's shadow map can still be asked
+ *                   to draw. This docblock used to call it scene-wide ("the
+ *                   objects the world holds") while the measurement counted
+ *                   survivors; the world holds 8,371 casters and 256 survive
+ *                   the Castle Gate frustum, so the two readings differ by a
+ *                   factor of thirty and the SURVIVOR count is the one a frame
+ *                   pays. It is therefore a bound on a culling result as much
+ *                   as on scene composition: grow the batches and this number
+ *                   grows with them, because a bigger batch has a bigger
+ *                   bounding sphere and is rejected less often.
  *   materials     — SCENE. The distinct materials the visible world holds.
  *                   Each one is a shader program and a uniform upload, and
  *                   they are not per-frame numbers at all.

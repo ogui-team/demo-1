@@ -18,6 +18,14 @@
 5. [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) — Camera authority model (functional) and movement
 6. [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) — DriftBomb lifecycle, class selection, team assignment
 
+**Audits and measurement (read the newest first — each supersedes part of the one before):**
+
+- [SESSION_HANDOFF_2026-10-28.md](SESSION_HANDOFF_2026-10-28.md) — 2026-10-28, the delta from the scrutiny pass: terrain chunked and measured, budgets re-armed, five foreign failures named, and the draw-call instrument found bound to `null`.
+- [REFERENCE_ENGINE_SCRUTINY.md](REFERENCE_ENGINE_SCRUTINY.md) — 2026-10-28, how this engine compares to the AAA class, what is a real gap and what is not, and the three instruments needed before any optimisation. **Start here for "where do we stand".**
+- [SCALE_AUDIT_30_POINTS.md](SCALE_AUDIT_30_POINTS.md) — 2026-10-03 + dated addenda, the capability audit (German). Rows have closed since; re-verify against the tree, not the text.
+- [UNWIRED_PRIMITIVES.md](UNWIRED_PRIMITIVES.md) — built, tested, deliberately not wired, with the tripwire that keeps it honest.
+- [BASELINE_FLYTHROUGH_TRIANGLES.md](BASELINE_FLYTHROUGH_TRIANGLES.md) — the measured frame baseline, including which numbers are software-rasteriser numbers and must not be compared to hardware.
+
 ---
 
 ## 🗓️ ACTIVE ROADMAP

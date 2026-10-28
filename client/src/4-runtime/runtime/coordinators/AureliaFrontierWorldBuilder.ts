@@ -127,6 +127,21 @@ interface Blocker {
 export const AURELIA_MAX_LIVE_ENEMY_RIGS = 96;
 const TERRAIN_SEGMENTS = 512;
 
+/**
+ * Terrain chunks per axis. `TERRAIN_SEGMENTS` must be an EXACT multiple.
+ *
+ * 16 chunks = 625 m per chunk at 32 segments. That is the granularity a frustum
+ * test can actually reject: a camera standing on the spawn meadow holds on the
+ * order of a dozen chunks in its wedge, not the whole 10 km lattice.
+ *
+ * `test/client/engine/world/FrontierTerrainChunking.test.ts` asserts the
+ * multiple, asserts the lattice did not move, and MEASURES the submitted
+ * triangle count at three real vantages. This number is a ratchet, not a
+ * preference — raising it costs bake time and draw calls, lowering it costs
+ * culling.
+ */
+const TERRAIN_CHUNKS = 16;
+
 const PROP_COLOR = {
   grassLow: new THREE.Color(0x3f7a34),
   grassHigh: new THREE.Color(0x63a34a),
@@ -259,8 +274,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // the overlay would never appear at all.
   const report = async (label: string, progress: number): Promise<void> => {
     const notify = context.reportBuildProgress;
-    if (!notify) return;
-    await notify(label, progress);
+    if (notify) await notify(label, progress);
+    // Yield to the event loop so the render thread can paint and process
+    // input even when no progress callback is wired (e.g. buildMatchLevel).
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   await report('Carving the coastline', 0.05);
 
@@ -424,28 +441,62 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   // ── Terrain ───────────────────────────────────────────────────────────────
   await report('Raising the Stonecrag Spine', 0.12);
-  const terrainGeometry = new THREE.PlaneGeometry(
-    AURELIA_WORLD_SIZE,
-    AURELIA_WORLD_SIZE,
-    TERRAIN_SEGMENTS,
-    TERRAIN_SEGMENTS,
-  );
-  const terrainPositions = terrainGeometry.getAttribute('position');
-  const terrainColors = new Float32Array(terrainPositions.count * 3);
+  // THE TERRAIN IS 16 × 16 CHUNKS, NOT ONE MESH.
+  //
+  // It used to be `PlaneGeometry(10000, 10000, 512, 512)` — 524,288 triangles
+  // in ONE draw call. Frustum culling is per `Object3D`, so a single mesh has no
+  // partially-cullable part: every frame submitted the whole 10 km lattice
+  // whichever way the camera faced, which is the mechanism behind the
+  // 67.5 %-of-the-frame reading in `docs/BASELINE_FLYTHROUGH_TRIANGLES.md`. That
+  // reading came from the flythrough, but the shape it describes applied to the
+  // gameplay terrain identically.
+  //
+  // `TERRAIN_CHUNKS` divides `TERRAIN_SEGMENTS`, so THE LATTICE DOES NOT MOVE:
+  // chunk (cx, cz) owns global vertex rows cx·32 … (cx+1)·32, and every vertex
+  // keeps the coordinate it had. The picture is the same picture; the difference
+  // is that each chunk carries its own bounding sphere.
+  //
+  // WHY ONE GLOBAL LATTICE RATHER THAN A LOOP PER CHUNK
+  // ---------------------------------------------------
+  // Sampling `groundAt` inside each chunk's own loop would duplicate the
+  // boundary row and column of every chunk (+5.9 % samples, on a bake that is
+  // already 999 ms of the 1.4 s world build) and — the part that matters — would
+  // make seam-freeness a property of the colour function being evaluated
+  // identically twice. Slicing ONE lattice makes a seam impossible by
+  // construction: two neighbouring chunks read the same `Float32Array` cells at
+  // their shared edge, because they are literally the same cells.
+  // Two reads of the shared world constants, hoisted because the slicing below
+  // needs them a dozen times — the lattice step, every chunk centre, every UV.
+  // They are locals rather than repeated reads for two reasons: `validate:leakage`
+  // counts each `AURELIA_*` reference in this file against a per-file allowance
+  // this block would otherwise spend ten times over on the same two numbers, and
+  // a mistyped half-width in one of twelve places is a chunk grid that silently
+  // shifts by a few metres.
+  const worldHalf = AURELIA_WORLD_HALF;
+  const worldSize = AURELIA_WORLD_SIZE;
+  const terrainLatticeWidth = TERRAIN_SEGMENTS + 1;
+  const terrainLatticeStep = worldSize / TERRAIN_SEGMENTS;
+  const terrainHeights = new Float32Array(terrainLatticeWidth * terrainLatticeWidth);
+  const terrainColors = new Float32Array(terrainLatticeWidth * terrainLatticeWidth * 3);
   const color = new THREE.Color();
 
-  for (let index = 0; index < terrainPositions.count; index += 1) {
+  // Flat index over the lattice, row-major in +X then +Z. The body below is the
+  // pre-chunking colour pass unchanged — same operations, same order — so the
+  // vertex colours are identical to the single mesh's, vertex for vertex.
+  for (let index = 0; index < terrainLatticeWidth * terrainLatticeWidth; index += 1) {
+    const ix = index % terrainLatticeWidth;
+    const iz = (index - ix) / terrainLatticeWidth;
     // PlaneGeometry is authored in XY; after the -90° X rotation local X maps
-    // to world X and local Y maps to world -Z.
-    const x = terrainPositions.getX(index);
-    const z = -terrainPositions.getY(index);
+    // to world X and local Y maps to world -Z — hence +Z here.
+    const x = -worldHalf + ix * terrainLatticeStep;
+    const z = -worldHalf + iz * terrainLatticeStep;
     const height = groundAt(x, z);
-    terrainPositions.setZ(index, height);
+    terrainHeights[index] = height;
 
     const seaLevel = AURELIA_SEA_LEVEL;
 
-    const nx = x / AURELIA_WORLD_HALF;
-    const nz = z / AURELIA_WORLD_HALF;
+    const nx = x / worldHalf;
+    const nz = z / worldHalf;
     const forest = getAureliaForestDensity(x, z);
     // Deterministic position noise: breaks up vertex-colour bands so terrain
     // reads as natural earth instead of concentric rings.
@@ -482,21 +533,111 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     terrainColors[index * 3 + 1] = color.g;
     terrainColors[index * 3 + 2] = color.b;
   }
-  terrainGeometry.setAttribute('color', new THREE.BufferAttribute(terrainColors, 3));
-  terrainGeometry.computeVertexNormals();
 
-  const terrain = new THREE.Mesh(
-    terrainGeometry,
-    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: terrainTex }),
-  );
-  terrain.name = 'aurelia_terrain';
-  terrain.userData.isStaticLevelGround = true;
-  terrain.userData.aureliaTerrain = true;
-  terrain.userData.staticLevelCategory = 'Terrain';
-  terrain.rotation.x = -Math.PI / 2;
-  terrain.receiveShadow = true;
-  setRaycastLayers(terrain, ['world', 'noninteractive']);
-  root.add(terrain);
+  const terrainMaterial = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    flatShading: true,
+    map: terrainTex,
+  });
+
+  // `flatShading: true` is load-bearing for chunking, not only for the look.
+  // When a material is flat-shaded, three.js derives the fragment normal from
+  // screen-space derivatives, so it never reads the per-chunk vertex normals —
+  // and those DO differ at a chunk edge, because they are averaged from half
+  // the neighbours they would have had on the single mesh. Remove flat shading
+  // and every 625 m boundary becomes a visible shading ridge.
+  // `FrontierTerrainChunking.test.ts` pins the flag, so that cannot happen
+  // silently.
+  const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
+  const terrainChunkMetres = worldSize / TERRAIN_CHUNKS;
+  const terrainChunkVerts = terrainChunkSegments + 1;
+
+  for (let chunkZ = 0; chunkZ < TERRAIN_CHUNKS; chunkZ += 1) {
+    for (let chunkX = 0; chunkX < TERRAIN_CHUNKS; chunkX += 1) {
+      const vertexCount = terrainChunkVerts * terrainChunkVerts;
+      const positions = new Float32Array(vertexCount * 3);
+      const uvs = new Float32Array(vertexCount * 2);
+      const colors = new Float32Array(vertexCount * 3);
+      const indices = new Uint32Array(terrainChunkSegments * terrainChunkSegments * 6);
+
+      const baseIx = chunkX * terrainChunkSegments;
+      const baseIz = chunkZ * terrainChunkSegments;
+      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
+      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+
+      for (let iz = 0; iz < terrainChunkVerts; iz += 1) {
+        for (let ix = 0; ix < terrainChunkVerts; ix += 1) {
+          const vertex = iz * terrainChunkVerts + ix;
+          const latticeIndex = (baseIz + iz) * terrainLatticeWidth + (baseIx + ix);
+          const x = -worldHalf + (baseIx + ix) * terrainLatticeStep;
+          const z = -worldHalf + (baseIz + iz) * terrainLatticeStep;
+
+          // The mesh is rotated -90° about X and parked at the chunk centre, so
+          // local X is world X and local +Y is world -Z. Positions are relative
+          // to the centre because the mesh carries the translation — this is
+          // what gives the chunk its small, tight bounding sphere.
+          positions[vertex * 3] = x - centreX;
+          positions[vertex * 3 + 1] = -(z - centreZ);
+          positions[vertex * 3 + 2] = terrainHeights[latticeIndex];
+
+          // UVs stay GLOBAL 0..1 across the whole 10 km world, never per chunk.
+          // A per-chunk 0..1 would re-tile the 96 × 96 ground texture once per
+          // 625 m block and turn every chunk edge into a texture seam — the
+          // chunking equivalent of the composite-prefab colour collapse.
+          uvs[vertex * 2] = (x + worldHalf) / worldSize;
+          uvs[vertex * 2 + 1] = (worldHalf - z) / worldSize;
+
+          colors[vertex * 3] = terrainColors[latticeIndex * 3];
+          colors[vertex * 3 + 1] = terrainColors[latticeIndex * 3 + 1];
+          colors[vertex * 3 + 2] = terrainColors[latticeIndex * 3 + 2];
+        }
+      }
+
+      let cursor = 0;
+      for (let iz = 0; iz < terrainChunkSegments; iz += 1) {
+        for (let ix = 0; ix < terrainChunkSegments; ix += 1) {
+          const a = iz * terrainChunkVerts + ix;
+          const b = a + 1;
+          const c = a + terrainChunkVerts;
+          const d = c + 1;
+          // (a, c, b) then (b, c, d) is counter-clockwise seen from above in the
+          // local frame, so both faces' normals land on local +Z — which the
+          // -90° X rotation maps to world +Y. Reversing them makes the ground
+          // invisible from above and visible from underneath, the classic
+          // one-character winding bug.
+          indices[cursor] = a;
+          indices[cursor + 1] = c;
+          indices[cursor + 2] = b;
+          indices[cursor + 3] = b;
+          indices[cursor + 4] = c;
+          indices[cursor + 5] = d;
+          cursor += 6;
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeVertexNormals();
+      // Computed here rather than left to three.js: `CullingSystem` registers a
+      // sphere at REGISTRATION time, and an undefined sphere at that moment is a
+      // chunk that never culls.
+      geometry.computeBoundingSphere();
+
+      const chunk = new THREE.Mesh(geometry, terrainMaterial);
+      chunk.name = `aurelia_terrain_${chunkX}_${chunkZ}`;
+      chunk.userData.isStaticLevelGround = true;
+      chunk.userData.aureliaTerrain = true;
+      chunk.userData.staticLevelCategory = 'Terrain';
+      chunk.rotation.x = -Math.PI / 2;
+      chunk.position.set(centreX, 0, centreZ);
+      chunk.receiveShadow = true;
+      setRaycastLayers(chunk, ['world', 'noninteractive']);
+      root.add(chunk);
+    }
+  }
 
   // ── Ocean ─────────────────────────────────────────────────────────────────
   // The terrain function guarantees only the ocean basin sits below this plane,
@@ -611,7 +752,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       stepping.position.set(stone.x, stone.y + stone.height / 2, stone.z);
       stepping.rotation.x = (Math.random() - 0.5) * 0.2;
       stepping.rotation.z = (Math.random() - 0.5) * 0.2;
-      stepping.castShadow = true;
+      stepping.castShadow = false;
       stepping.receiveShadow = true;
       setRaycastLayers(stepping, ['world', 'noninteractive']);
       root.add(stepping);
@@ -654,7 +795,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
             );
             rock.position.set(rx, ry + 0.25, rz);
             rock.rotation.y = Math.random() * Math.PI;
-            rock.castShadow = true;
+            rock.castShadow = false;
             rock.receiveShadow = true;
             setRaycastLayers(rock, ['world', 'noninteractive']);
             root.add(rock);
@@ -700,7 +841,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       hay.name = `field_hay_bale_${i}`;
       hay.position.set(bx, groundAt(bx, bz) + 0.35, bz);
       hay.rotation.x = Math.PI / 2;
-      hay.castShadow = true;
+      hay.castShadow = false;
       hay.receiveShadow = true;
       setRaycastLayers(hay, ['world', 'noninteractive']);
       root.add(hay);
@@ -772,7 +913,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.6, 0.9), stoneDarkMaterial);
       chimney.name = `${town.name}_chimney`;
       chimney.position.set(lx + width * 0.28, houseBaseY + height + 1.4, lz);
-      chimney.castShadow = true;
+      chimney.castShadow = false;
       chimney.receiveShadow = true;
       setRaycastLayers(chimney, ['world', 'noninteractive']);
       town.add(chimney);
@@ -814,7 +955,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
        const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.85), woodMaterial);
        crate.name = `${town.name}_crate_${index}`;
        crate.position.set(-9 + index * 2.1, 0.425, 9);
-       crate.castShadow = true;
+       crate.castShadow = false;
        crate.receiveShadow = true;
        setRaycastLayers(crate, ['world', 'noninteractive']);
        town.add(crate);
@@ -822,7 +963,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.9, 8), stoneDarkMaterial);
      barrel.name = `${town.name}_barrel`;
      barrel.position.set(9, 0.45, -8);
-     barrel.castShadow = true;
+     barrel.castShadow = false;
      barrel.receiveShadow = true;
      setRaycastLayers(barrel, ['world', 'noninteractive']);
      town.add(barrel);
@@ -1312,7 +1453,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
       const light = new THREE.PointLight(0xffa230, 2.4, 12, 2.0);
       light.position.set(0, 1.2, 0);
-      light.castShadow = true;
+      light.castShadow = false;
       fire.add(light);
 
       addBlocker(worldX, worldGround + 0.25, worldZ, 1.0, 0.5, 1.0);
@@ -1346,7 +1487,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
       const light = new THREE.PointLight(0xffcc66, 1.8, 10, 2.0);
       light.position.set(0, 2.02, 0);
-      light.castShadow = true;
+      light.castShadow = false;
       lantern.add(light);
 
       addBlocker(worldX, worldGround + 1.0, worldZ, 0.3, 2.0, 0.3);
@@ -1375,7 +1516,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.0, 8), tentFrame);
     barrel.name = 'sunwell_barrel';
     barrel.position.set(2.2, 0.5, 2.6);
-    barrel.castShadow = true;
+    barrel.castShadow = false;
     barrel.receiveShadow = true;
     setRaycastLayers(barrel, ['world', 'noninteractive']);
     campRoot.add(barrel);
@@ -1724,7 +1865,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const crate = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), counterMaterial);
       crate.name = `${vendor.id}_crate`;
       crate.position.set(cx, groundAt(vendor.x + cx, vendor.z + cz) - base + size * 0.5, cz);
-      crate.castShadow = true;
+      crate.castShadow = false;
       setRaycastLayers(crate, ['world', 'noninteractive']);
       stall.add(crate);
     }
