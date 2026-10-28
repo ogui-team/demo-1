@@ -920,3 +920,68 @@ engine work order only if real content needs them:
    A real offset feature therefore has to teach `ObjectCreatorSystem` to
    read it FIRST, then add `offset?` to `PrefabColliderDefinition`. Order
    matters: visualizer-only offset = the silent-shape bug in §3 of AGENTS.md.
+
+### <a id="r4"></a>7e. Checkpoint review round — 2026-10-28, all three apps built
+
+All three checkpoints were compared against the specs and the engine
+source. App 1 matches round 1 in full (three artifacts, prefix-hint,
+entityType dropdown, single-object guarantee) — next for it is round 2
+(§7c). App 2 matches every correction (tier 0, opaque id, 4 refusal rows,
+15 commands, design-draft re-scope, roster severities, three artifacts).
+App 3 matches the fixed roster rule (48 keys, NEW KEY flag, no auto
+suffix). Two findings remain, one per app — both from OUR prompts rather
+than the builds:
+
+1. **App 3 bakes a fragile import path** (our §2b): artifact A emits
+   `from '../../packages/shared-contracts/src/gameplay/weapons'`, which
+   only resolves if the file sits exactly one level under `client/src`.
+   The engine's own client import is the alias — `WeaponContracts.ts:7`
+   re-exports from `'@shared/contracts'`.
+2. **App 3 invented an HP class table** (beyond our spec): Scout 75 /
+   Standard 100 / Armored 150 / Juggernaut 250 / Boss 600. The engine has
+   NO HP-class vocabulary; measured prefab HPs run **30–300** across the
+   library (2026-10-28). Fine as tuning targets, a lie if shown as engine
+   data.
+3. **App 2: verify one line before trusting artifact A** — the checkpoint
+   describes the export but never mentions the `import type` line our spec
+   requires. Check the copied file's line 2; if missing, paste 7e-B.
+
+#### 7e-A. Refinement prompt — WEAPON FORGE (paste now)
+
+````
+<<<APP3-REFINE-BEGIN>>>
+TWO SMALL CORRECTIONS to the existing "Weapon Forge" app — apply ONLY these
+two changes; everything else stays exactly as built.
+
+## 1. Artifact A import — use the engine alias, not a relative path
+Change the generated import line in the data file to EXACTLY:
+    import type { WeaponDefinition } from '@shared/contracts';
+This is the engine's own import (the client's WeaponContracts shell
+re-exports the type from '@shared/contracts'). The previous relative path
+('../../packages/shared-contracts/src/gameplay/weapons') only resolves from
+one specific folder depth and breaks the moment the file lands in
+client/src/assets/ — the alias works from anywhere in the client.
+
+## 2. The HP class table must say what it is
+The Feel Chart's enemy classes (Scout/Standard/Armored/Juggernaut/Boss)
+are designer-made reference targets, NOT engine data — the engine has no
+HP-class vocabulary. Label the table: "reference targets — designer-made;
+real engine enemies run roughly 30–250 HP (measured from the prefab
+library, 2026-10-28)". Do not present the classes as archetypes, and keep
+the adjustable custom-health input as the primary Shots-to-kill control.
+<<<APP3-REFINE-END>>>
+````
+
+#### 7e-B. Conditional snippet — QUEST FORGE (only if artifact A lacks the import)
+
+Check the copied `forge_quests_01.ts`: if line 2 is NOT the import, paste
+this one line into the app chat:
+
+````
+<<<APP2-IMPORT-FIX>>>
+Artifact A of forge_quests_01.ts must begin with this import as line 2
+(after the generated-by header), so the file compiles standalone:
+    import type { QuestDefinition } from '@shared/contracts/gameplay/quest-contracts';
+Apply ONLY this addition; everything else stays as built.
+<<<APP2-IMPORT-FIX-END>>>
+````
