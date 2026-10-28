@@ -58,8 +58,8 @@ correct for every call site, present and future.
 npx vitest run --config test/vitest.config.ts \
   test/client/foundation/EngineGlobals.test.ts \
   test/client/engine/foundation/PlayController.ads.test.ts
-# before the fix: 8 failed | 4 passed   (right-click never reaches setAds)
-# after:          12 passed
+# before the fix: 9 failed | 5 passed   (right-click never reaches setAds)
+# after:          14 passed
 ```
 
 ```
@@ -69,14 +69,14 @@ npx vitest run --config test/vitest.config.ts \
   test/client/engine/foundation/PlayController.ads.test.ts \
   test/client/engine/foundation/PlayController.mouseSettings.test.ts \
   test/engine/CameraStateAdapter.test.ts test/core/EngineController.test.ts
-# 7 files, 42 tests passed
+# 7 files, 44 tests passed
 ```
 
 Mutation-checked, each one restored afterwards:
 
 | mutation | result |
 |---|---|
-| restore the 14-name allow-list in the proxy | 7 of 12 fail, including both real right-click cases |
+| restore the 14-name allow-list in the proxy | 8 of 14 fail (5 of 9 in `EngineGlobals`, 3 of 5 in `PlayController.ads` — including the real `InputRouter` case) |
 | absent member collapses to `null` | 1 fail (the typo-vs-uninitialised case) |
 | forwarders not cached | 1 fail (identity case) |
 | `captureCameraBase` stops subtracting fov offsets | 1 fail, "difference is 14" |
@@ -89,6 +89,14 @@ fov before / during / after setAds           -> 75 / 61 / 75   (delta exactly -1
 isAdsActive                                  -> true, then false
 pageerrors                                   -> none
 ```
+
+What is NOT measured live: a physical right-button press inside a running
+match. The headless page boots into the editor, and the `ui:toggle-editor-play`
+event did not move it to play mode without a loaded session, so the browser
+event itself could not be delivered to a live match. That last hop is pinned
+instead by the `InputRouter` case in `PlayController.ads.test.ts`, which drives
+a real router in game context with a real `PlayController` (and asserts the
+same press does NOT reach ADS from editor context).
 
 ## 4. Deliberately out of scope
 

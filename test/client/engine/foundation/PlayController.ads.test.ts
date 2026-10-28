@@ -22,6 +22,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 import { PlayController } from '@engine/4-runtime/runtime/foundation/PlayController'
+import { InputRouter } from '@engine/1-kernel/core/InputRouter'
+import { setContext } from '@engine/1-kernel/core/InputContext'
 import {
   mountEngineGlobalProxy,
   unmountEngineGlobalProxy,
@@ -92,6 +94,61 @@ describe('PlayController — aim down sights is wired to the presentation system
     controller.enable()
 
     controller.handlePointerDown(pointerEvent('mousedown', 0))
+
+    expect(weaponPresentation.setAds).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * THE ROUTING LINK BETWEEN THE HANDLER AND THE WINDOW
+ * ===================================================
+ * `handlePointerDown` being correct is only half of "the button works": the
+ * browser event has to reach it. `InputRouter.handlePointerDown` walks
+ *        gameModeHandler -> playController -> combatSystem
+ * in game context and never reaches `playController` at all in editor context,
+ * so a right-click that looks wired in the class can still be swallowed by a
+ * mode handler. This drives a real `InputRouter` with a real `PlayController`.
+ */
+describe('InputRouter — a right button in game context reaches ADS', () => {
+  afterEach(() => {
+    setContext('editor')
+  })
+
+  it('routes pointerdown/pointerup for button 2 through to setAds', () => {
+    setContext('game')
+    const canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+
+    const controller = new PlayController()
+    controller.enable()
+    const router = new InputRouter({ canvas, playController: controller, enableDebugOverlay: false })
+
+    router.handlePointerDown(pointerEvent('mousedown', 2))
+    expect(weaponPresentation.setAds).toHaveBeenCalledWith(true)
+
+    weaponPresentation.setAds.mockClear()
+    router.handlePointerUp(pointerEvent('mouseup', 2))
+    expect(weaponPresentation.setAds).toHaveBeenCalledWith(false)
+  })
+
+  it('does not reach ADS from editor context', () => {
+    setContext('editor')
+    const canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+
+    const controller = new PlayController()
+    controller.enable()
+    const router = new InputRouter({
+      canvas,
+      playController: controller,
+      editorController: {
+        handlePointerDown: () => true,
+        handlePointerUp: () => true,
+      },
+      enableDebugOverlay: false,
+    })
+
+    router.handlePointerDown(pointerEvent('mousedown', 2))
 
     expect(weaponPresentation.setAds).not.toHaveBeenCalled()
   })
