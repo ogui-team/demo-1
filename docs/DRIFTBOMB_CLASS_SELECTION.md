@@ -1,6 +1,6 @@
 # DriftBomb Mode: Class Selection Before Team Choice
 
-**Document Status:** v0.3.1 — the proposed class-selection flow is IMPLEMENTED in `DriftBombMode.ts` (this document originally proposed it; the code now follows this design).
+**Document Status:** v0.3.2 — the proposed class-selection flow is IMPLEMENTED in `DriftBombMode.ts` (this document originally proposed it; the code now follows this design).
 
 ## Design Summary
 

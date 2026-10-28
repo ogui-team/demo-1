@@ -56,7 +56,7 @@ import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type Equi
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { InventoryCharacterView } from './InventoryCharacterView';
 import type { WeaponInventoryState } from '../../2-systems/gameplay/systems/combat/WeaponSystemTypes';
 import {

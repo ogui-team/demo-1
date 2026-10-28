@@ -124,6 +124,8 @@ import {
   getAureliaWalkableSurfaceHeight,
   isAureliaWalkable,
   resolveAureliaAnchorPositions,
+  enableRuntimeForestDensityCache,
+  enableRuntimeTerrainHeightCache,
 } from './AureliaFrontierTerrain';
 import { AURELIA_STARTING_SPAWN } from '../../content/AureliaSpawnZones';
 import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/FoliageCards3D';
@@ -199,6 +201,7 @@ interface ClientWorldRuntimeCoordinatorConfig {
   kernelBridge: KernelBridgeAdapter | null;
   dummyEnemySystem: DummyEnemySystem;
   pathfindingSystem: PathfindingSystem;
+  showLoadingScreen?: () => void;
 }
 
 export class ClientWorldRuntimeCoordinator {
@@ -288,6 +291,7 @@ export class ClientWorldRuntimeCoordinator {
   private readonly kernelBridge: KernelBridgeAdapter | null;
   private readonly dummyEnemySystem: DummyEnemySystem;
   private readonly pathfindingSystem: PathfindingSystem;
+  private readonly showLoadingScreenFn: (() => void) | undefined;
 
   private activeLevelGroup: THREE.Group | null = null;
   /**
@@ -449,6 +453,7 @@ export class ClientWorldRuntimeCoordinator {
     this.kernelBridge = config.kernelBridge;
     this.dummyEnemySystem = config.dummyEnemySystem;
     this.pathfindingSystem = config.pathfindingSystem;
+    this.showLoadingScreenFn = config.showLoadingScreen;
     this.playerPossessionService = new PlayerPossessionService({
       networkSyncSystem: this.networkSyncSystem,
       getMapRootNode: () => this.activeLevelGroup,
@@ -577,19 +582,26 @@ export class ClientWorldRuntimeCoordinator {
     }));
 
     // ── MULTIPLAYER MATCH HOOK: Automatic Level Building & Lighting ─
-    const handleMultiplayerGameStart = (data: { map?: string; sessionId?: string; mode?: string }) => {
-      const mapName = data.map || 'forest_arena';
-      const sessionId = data.sessionId || 'mp_session';
-      console.log('[ClientWorldRuntimeCoordinator] Multiplayer GAME_START received — Building Level:', { mapName, sessionId });
-
+    const handleMultiplayerGameStart = async (_data: { map?: string; sessionId?: string; mode?: string }) => {
+      // Multiplayer launches are owned by runMultiplayerMatchLaunch (loading
+      // screen, staged build, spawn fanfare, player placement). Clear the
+      // previous level immediately so the player never sees its blue
+      // background, sword or pill while the sync gate and the staged build
+      // get underway. runMultiplayerMatchLaunch paints the overlay from here.
+      // Leaving the persistent hub: allow the level and player state to be
+      // torn down. Without this, clearActiveLevel and hardResetRuntimeState
+      // return early and the previous hub's blue background, sword and pill
+      // stay on screen through the multiplayer build.
+      this.persistentHubActive = false;
+      // Paint the loading overlay immediately so the player never sees the
+      // empty scene (blue background, sword, pill) during the sync-gate/build gap.
+      this.showLoadingScreenFn?.();
       this.clearActiveLevel();
-      const levelGroup = this.buildMatchLevel(sessionId, mapName);
-      if (levelGroup) {
-        this.setActiveLevelGroup(levelGroup);
-      }
-      this.onSceneLoadComplete('multiplayer_game_start');
-      this.mpClient.markGameplayReady();
-      this.ensureLocalPlayerEntity();
+      // Player models (sword, pill, avatar) are NOT part of the level group, so
+      // clearActiveLevel leaves them on screen. Drop them now so the player never
+      // sees the previous session's held items during the sync-gate/build gap.
+      this.playerModelSystem.clearAll();
+      return;
     };
 
     this.mpClient.on('game_start', handleMultiplayerGameStart);
@@ -2100,6 +2112,8 @@ export class ClientWorldRuntimeCoordinator {
     } finally {
       endHeightMemo();
     }
+    enableRuntimeForestDensityCache();
+    enableRuntimeTerrainHeightCache();
     const buildElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - buildStart;
     console.log(`[WorldBuild] generation took ${buildElapsed.toFixed(1)} ms`);
     // the world is a discovery game, so there is exactly ONE place the player
@@ -2110,21 +2124,25 @@ export class ClientWorldRuntimeCoordinator {
     this.markLaunchStep('aurelia:build:generated');
     this.registerAureliaSpawnPoints();
     this.markLaunchStep('aurelia:build:spawnPointsRegistered');
+    const navStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     this.pathfindingSystem.rebuildNavMesh();
+    const navElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - navStart;
+    console.log(`[WorldBuild] nav mesh rebuild ${navElapsed.toFixed(1)} ms`);
     this.markLaunchStep('aurelia:build:navMeshRebuilt');
     // The world builder just installed a fresh set of lights and a fresh
     // FogExp2 with authored daytime values. Re-apply the operator's current
     // environment settings on top, otherwise building or restoring the world
     // silently resets darkness and visibility back to noon.
     this.environmentController.reapply();
-    // Viewport precipitation: snow above the snow line, rain below. Region is
-    // derived from the terrain height under the player, so the high ridges
-    // snow while the lowlands rain. Installed after the environment so fog and
-    // precipitation are configured together; torn down with the level.
-    this.installWeatherSystem();
+    // Viewport precipitation: snow above the snow line, rain below. Defer
+    // installation so the first frame paints before weather emitters are built.
+    setTimeout(() => {
+      try { this.installWeatherSystem(); } catch { /* best-effort */ }
+    }, 0);
     // Project the authored zones into the ECS so they are visible and editable
     // in the editor. Done after the level is mounted so the rings can be
     // parented under it and torn down with it.
+    const mountStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const mounted = this.ensureLevelMountedToEngineScene(level, 'build_aurelia_frontier');
     this.zoneEditor.sync(mounted);
     // The world builder and `sync()` have both just created FRESH overlay
@@ -2134,6 +2152,8 @@ export class ClientWorldRuntimeCoordinator {
     // the session. See `resyncAureliaZoneEditor` for the same reasoning on the
     // resume path.
     this.editorOverlayVisibility.apply();
+    const mountElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - mountStart;
+    console.log(`[WorldBuild] mount+overlays ${mountElapsed.toFixed(1)} ms`);
     this.markLaunchStep('aurelia:build:editorOverlaysApplied');
     // The async build resolves after whoever kicked it off already called
     // setActiveLevelGroup with a placeholder. Claim ownership of the real
@@ -2217,14 +2237,25 @@ export class ClientWorldRuntimeCoordinator {
     this.markLaunchStep('hub:build:generated');
     this.registerAureliaSpawnPoints();
     this.markLaunchStep('hub:build:spawnPointsRegistered');
+    const navStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     this.pathfindingSystem.rebuildNavMesh();
+    const navElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - navStart;
+    console.log(`[WorldBuild] (hub) nav mesh rebuild ${navElapsed.toFixed(1)} ms`);
     this.markLaunchStep('hub:build:navMeshRebuilt');
     this.environmentController.reapply();
+    setTimeout(() => {
+      try { this.installWeatherSystem(); } catch { /* best-effort */ }
+    }, 0);
+    const mountStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const mounted = this.ensureLevelMountedToEngineScene(level, 'build_aurelia_hub');
     this.zoneEditor.sync(mounted);
     this.editorOverlayVisibility.apply();
+    const mountElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - mountStart;
+    console.log(`[WorldBuild] (hub) mount+overlays ${mountElapsed.toFixed(1)} ms`);
     this.markLaunchStep('hub:build:editorOverlaysApplied');
-    this.installWeatherSystem();
+    setTimeout(() => {
+      try { this.installWeatherSystem(); } catch { /* best-effort */ }
+    }, 0);
     this.persistentHubActive = true;
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('hub:build:mounted');

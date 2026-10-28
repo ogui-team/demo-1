@@ -88,95 +88,7 @@
     "skills": {}
   },
   {
-    "characterId": "chr_949cd8ad93a349baac53a955963cf774",
-    "ownerUserId": "guest_w2Qug_3Rw0jgdYqkjpFWkg",
-    "name": "Ranger",
-    "archetypeId": "graveborn",
-    "allocation": {
-      "strength": 14,
-      "dexterity": 14,
-      "vitality": 18,
-      "energy": 19
-    },
-    "hardcore": false,
-    "jobId": "neutral",
-    "gender": "undead",
-    "playedAt": 1793030977880,
-    "createdAt": 1793030976216,
-    "updatedAt": 1793030976216,
-    "exp": 0,
-    "level": 1,
-    "skillCredits": 0,
-    "skills": {}
-  },
-  {
-    "characterId": "chr_98584be5e43342bd9d902f7eef7de7cd",
-    "ownerUserId": "guest_w2Qug_3Rw0jgdYqkjpFWkg",
-    "name": "Ranger",
-    "archetypeId": "graveborn",
-    "allocation": {
-      "strength": 10,
-      "dexterity": 10,
-      "vitality": 14,
-      "energy": 16
-    },
-    "hardcore": false,
-    "jobId": "neutral",
-    "gender": "undead",
-    "playedAt": 1793033353710,
-    "createdAt": 1793033352072,
-    "updatedAt": 1793033352072,
-    "exp": 0,
-    "level": 1,
-    "skillCredits": 0,
-    "skills": {}
-  },
-  {
-    "characterId": "chr_577d9e18a86c4d4fb08b6dba15c8bdff",
-    "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
-    "name": "gaga",
-    "archetypeId": "arcanist",
-    "allocation": {
-      "strength": 10,
-      "dexterity": 16,
-      "vitality": 14,
-      "energy": 27
-    },
-    "hardcore": false,
-    "jobId": "neutral",
-    "gender": "undead",
-    "playedAt": 1793036979785,
-    "createdAt": 1793036979758,
-    "updatedAt": 1793037416102,
-    "exp": 20,
-    "level": 1,
-    "skillCredits": 0,
-    "skills": {}
-  },
-  {
-    "characterId": "chr_69193854a9304628839747a61b43a9fe",
-    "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
-    "name": "skeett",
-    "archetypeId": "arcanist",
-    "allocation": {
-      "strength": 10,
-      "dexterity": 16,
-      "vitality": 14,
-      "energy": 27
-    },
-    "hardcore": false,
-    "jobId": "neutral",
-    "gender": "undead",
-    "playedAt": 1793037859178,
-    "createdAt": 1793037859125,
-    "updatedAt": 1793037859125,
-    "exp": 0,
-    "level": 1,
-    "skillCredits": 0,
-    "skills": {}
-  },
-  {
-    "characterId": "chr_0add272d4aac422785cd042fcf186557",
+    "characterId": "chr_3f508a1d95ea479a9663d25e7ad149d6",
     "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
     "name": "Ranger",
     "archetypeId": "arcanist",
@@ -189,12 +101,34 @@
     "hardcore": false,
     "jobId": "neutral",
     "gender": "undead",
-    "playedAt": 1793044908090,
-    "createdAt": 1793044907027,
-    "updatedAt": 1793044907027,
-    "exp": 0,
-    "level": 1,
-    "skillCredits": 0,
+    "playedAt": 1793046740249,
+    "createdAt": 1793046740184,
+    "updatedAt": 1793083294846,
+    "exp": 380,
+    "level": 3,
+    "skillCredits": 2,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_423f28b457ef49f490541b4999feb441",
+    "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
+    "name": "Ranger",
+    "archetypeId": "vanguard",
+    "allocation": {
+      "strength": 20,
+      "dexterity": 10,
+      "vitality": 22,
+      "energy": 8
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793047453550,
+    "createdAt": 1793047453484,
+    "updatedAt": 1793052313849,
+    "exp": 120,
+    "level": 2,
+    "skillCredits": 1,
     "skills": {}
   }
 ]

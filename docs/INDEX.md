@@ -5,7 +5,7 @@
 
 ---
 
-## 🏆 CURRENT RELEASE - v0.3.1 ✅
+## 🏆 CURRENT RELEASE - v0.3.2 ✅
 
 **Status:** Production ready — kernel baseline 88/88 tests green, SystemContract architecture live  
 **Highlights:** SystemContract replaces SystemHealthCorridor; EngineBootstrapCore.createSystemContext() is the single source of truth for context creation; registry-owned SystemContractStore (multi-instance + teardown isolation); no system-access globals; camera authority functional (editor ↔ game)

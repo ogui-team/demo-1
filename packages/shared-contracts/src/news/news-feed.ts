@@ -27,7 +27,7 @@
 
 /** One release entry — the header line plus its bullets. */
 export interface NewsEntry {
-  /** Release label, e.g. `v0.3.1`. Rendered in the entry header. */
+  /** Release label, e.g. `v0.3.2`. Rendered in the entry header. */
   version: string;
   /** `YYYY-MM-DD`, displayed verbatim. Deliberately not a timestamp: the menu shows a date, not a log line. */
   date: string;
@@ -50,7 +50,7 @@ export interface NewsEntry {
 export interface NewsFeed {
   /** Panel heading. */
   title: string;
-  /** Build label for the panel header, e.g. `v0.3.1`. */
+  /** Build label for the panel header, e.g. `v0.3.2`. */
   build?: string;
   /** `YYYY-MM-DD` the feed file was last edited, if the operator set it. */
   updatedAt?: string;
@@ -179,7 +179,7 @@ export function parseNewsFeed(raw: unknown): NewsFeedParseResult {
  */
 export const DEFAULT_NEWS_FEED: NewsFeed = {
   title: 'Latest Updates',
-  build: 'v0.3.1',
+  build: 'v0.3.2',
   updatedAt: '2026-10-16',
   entries: [
     {

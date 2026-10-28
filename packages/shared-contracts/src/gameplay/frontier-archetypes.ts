@@ -369,6 +369,210 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
 export const FRONTIER_ARCHETYPE_IDS: readonly FrontierArchetypeId[] = ['vanguard', 'ranger', 'arcanist', 'graveborn'];
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Unified character appearance & class registry
+//
+// A single `CharacterAppearance` is the source of truth for what an avatar
+// looks like, read by both client presentation and server state. The class id
+// is `FrontierArchetypeId` (the existing Frontier gameplay ids: vanguard,
+// ranger, arcanist, graveborn), so adding a class is one registry entry plus one
+// default appearance. `CharacterClassDefinition` pairs the gameplay table with a
+// default appearance.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import type { CharacterGender, FrontierJobId } from './character-identity';
+import { sanitizeCharacterGender } from './character-identity';
+
+export type CharacterModelVariant = 'operator' | 'scout' | 'heavy';
+export type CharacterTextureStyle = 'flat' | 'checker' | 'stripes' | 'digital';
+
+export interface CharacterAppearance {
+  modelVariant: CharacterModelVariant;
+  textureStyle: CharacterTextureStyle;
+  bodyColor: number;
+  accentColor: number;
+  skinColor: number;
+  legColor: number;
+  boneColor: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  gender?: CharacterGender;
+  chestSize?: number;
+  shoulderWidth?: number;
+  armLength?: number;
+}
+
+export interface CharacterClassDefinition {
+  readonly id: FrontierArchetypeId;
+  readonly label: string;
+  readonly blurb: string;
+  readonly baseAllocation: Readonly<FrontierAttributeAllocation>;
+  readonly derivation: Readonly<FrontierArchetypeDerivation>;
+  readonly startItems: readonly FrontierStartItem[];
+  readonly signatureAbilityId: string;
+  readonly signatureAbilityLabel: string;
+  readonly vitals: Readonly<FrontierArchetypeVitals>;
+  readonly appearance: Readonly<CharacterAppearance>;
+}
+
+export const CHARACTER_CLASS_IDS: readonly FrontierArchetypeId[] = FRONTIER_ARCHETYPE_IDS;
+
+const DEFAULT_APPEARANCE_FOR: Readonly<Record<FrontierArchetypeId, CharacterAppearance>> = {
+  vanguard: {
+    modelVariant: 'operator',
+    textureStyle: 'flat',
+    bodyColor: 0xffff00,
+    accentColor: 0x1f1f1f,
+    skinColor: 0xf5c89a,
+    legColor: 0x2a3a5a,
+    boneColor: 0xe8e0d0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+  },
+  ranger: {
+    modelVariant: 'scout',
+    textureStyle: 'stripes',
+    bodyColor: 0x2c5b37,
+    accentColor: 0x77d69c,
+    skinColor: 0x8e6c48,
+    legColor: 0x162d1d,
+    boneColor: 0xe8e0d0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+  },
+  arcanist: {
+    modelVariant: 'operator',
+    textureStyle: 'checker',
+    bodyColor: 0x36452c,
+    accentColor: 0xd6b96b,
+    skinColor: 0xa37c58,
+    legColor: 0x182018,
+    boneColor: 0xe8e0d0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+  },
+  graveborn: {
+    modelVariant: 'operator',
+    textureStyle: 'checker',
+    bodyColor: 0x1a1a1a,
+    accentColor: 0x4a4a4a,
+    skinColor: 0x6b5b4b,
+    legColor: 0x0d0d0d,
+    boneColor: 0xe8e0d0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+  },
+};
+
+export const CHARACTER_CLASSES: Readonly<Record<FrontierArchetypeId, CharacterClassDefinition>> = {
+  vanguard: {
+    id: 'vanguard',
+    label: 'Vanguard',
+    blurb: 'Shield bearer. High vitality and strength, holds the line.',
+    baseAllocation: FRONTIER_ARCHETYPES.vanguard.baseAllocation,
+    derivation: FRONTIER_ARCHETYPES.vanguard.derivation,
+    startItems: FRONTIER_ARCHETYPES.vanguard.startItems,
+    signatureAbilityId: FRONTIER_ARCHETYPES.vanguard.signatureAbilityId,
+    signatureAbilityLabel: FRONTIER_ARCHETYPES.vanguard.signatureAbilityLabel,
+    vitals: FRONTIER_ARCHETYPES.vanguard.vitals,
+    appearance: DEFAULT_APPEARANCE_FOR.vanguard,
+  },
+  ranger: {
+    id: 'ranger',
+    label: 'Ranger',
+    blurb: 'Frontier scout. High dexterity, kites at range.',
+    baseAllocation: FRONTIER_ARCHETYPES.ranger.baseAllocation,
+    derivation: FRONTIER_ARCHETYPES.ranger.derivation,
+    startItems: FRONTIER_ARCHETYPES.ranger.startItems,
+    signatureAbilityId: FRONTIER_ARCHETYPES.ranger.signatureAbilityId,
+    signatureAbilityLabel: FRONTIER_ARCHETYPES.ranger.signatureAbilityLabel,
+    vitals: FRONTIER_ARCHETYPES.ranger.vitals,
+    appearance: DEFAULT_APPEARANCE_FOR.ranger,
+  },
+  arcanist: {
+    id: 'arcanist',
+    label: 'Arcanist',
+    blurb: 'Battle-mage. High energy, burns and freezes at range.',
+    baseAllocation: FRONTIER_ARCHETYPES.arcanist.baseAllocation,
+    derivation: FRONTIER_ARCHETYPES.arcanist.derivation,
+    startItems: FRONTIER_ARCHETYPES.arcanist.startItems,
+    signatureAbilityId: FRONTIER_ARCHETYPES.arcanist.signatureAbilityId,
+    signatureAbilityLabel: FRONTIER_ARCHETYPES.arcanist.signatureAbilityLabel,
+    vitals: FRONTIER_ARCHETYPES.arcanist.vitals,
+    appearance: DEFAULT_APPEARANCE_FOR.arcanist,
+  },
+  graveborn: {
+    id: 'graveborn',
+    label: 'Graveborn',
+    blurb: 'Necromancer. Summons skeletons from the Tome of Necromancy.',
+    baseAllocation: FRONTIER_ARCHETYPES.graveborn.baseAllocation,
+    derivation: FRONTIER_ARCHETYPES.graveborn.derivation,
+    startItems: FRONTIER_ARCHETYPES.graveborn.startItems,
+    signatureAbilityId: FRONTIER_ARCHETYPES.graveborn.signatureAbilityId,
+    signatureAbilityLabel: FRONTIER_ARCHETYPES.graveborn.signatureAbilityLabel,
+    vitals: FRONTIER_ARCHETYPES.graveborn.vitals,
+    appearance: DEFAULT_APPEARANCE_FOR.graveborn,
+  },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Character profile v3 — single source of truth for a character sheet.
+//
+// `version: 3` pairs with the `aurelia.character.v3` storage key. The v1/v2
+// keys (`aurelia.frontier.characterProfile.v1` / `.v2`) are deliberately NOT
+// read: this is a clean slate, no migration. Old characters are discarded on
+// first launch under v3.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type CharacterProfileVersion = 3;
+
+export interface CharacterProfile {
+  readonly version: CharacterProfileVersion;
+  readonly classId: FrontierArchetypeId;
+  readonly allocation: Readonly<FrontierAttributeAllocation>;
+  readonly gender: CharacterGender;
+  readonly hardcore: boolean;
+  readonly jobId: FrontierJobId;
+  readonly name: string;
+  /** Epoch millis, from the engine time shim — never `Date.now()`. */
+  readonly createdAtMs: number;
+  /** Engine session id that authored the sheet, for diagnostics. */
+  readonly sessionId: string;
+  readonly appearance: Readonly<CharacterAppearance>;
+}
+
+/** Storage key for the v3 character sheet. Old v1/v2 keys are ignored. */
+export const CHARACTER_PROFILE_STORAGE_KEY_V3 = 'aurelia.character.v3';
+
+/** A fresh, valid v3 profile for the given class. */
+export function createDefaultCharacterProfile(
+  classId: FrontierArchetypeId,
+  hardcore: boolean,
+  createdAtMs: number,
+  sessionId: string,
+  gender: CharacterGender = 'neutral',
+  jobId: FrontierJobId = 'neutral',
+): CharacterProfile {
+  const definition = CHARACTER_CLASSES[classId];
+  return {
+    version: 3,
+    classId,
+    allocation: { ...definition.baseAllocation },
+    gender: sanitizeCharacterGender(gender),
+    hardcore,
+    jobId,
+    name: definition.label,
+    createdAtMs,
+    sessionId,
+    appearance: { ...definition.appearance },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 2. DERIVED STATS
 // ─────────────────────────────────────────────────────────────────────────────
 

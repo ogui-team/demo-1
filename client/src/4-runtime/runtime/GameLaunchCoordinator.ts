@@ -399,7 +399,7 @@ export class GameLaunchCoordinator {
     // unlocked meadow and uncover the rest by walking.
     //
     // This check has to come FIRST, and it has to exist at all. `buildMatchLevel`
-    // already called `registerAureliaSpawnPoints()` a few lines earlier, and
+    // already called `registerSpawnPoints()` a few lines earlier, and
     // without this guard the next line would register the procedural ARENA ring
     // on top of it — silently replacing the meadow with an 8-point circle
     // centred on the origin, which is the middle of the Crownspire citadel.
@@ -1043,7 +1043,7 @@ export class GameLaunchCoordinator {
       return;
     }
     // Spawn at Sunwell Meadow — the authored starting zone, and the SAME point
-    // `ClientWorldRuntimeCoordinator.registerAureliaSpawnPoints` hands to the
+    // `ClientWorldRuntimeCoordinator.registerSpawnPoints` hands to the
     // SpawnSystem. Two authorities for "where does the player start" is how
     // these drifted apart in the first place.
     //
@@ -1084,7 +1084,7 @@ export class GameLaunchCoordinator {
    *
    * the world gets the authored starting zone — the SAME `WORLD_STARTING_SPAWN` the
    * singleplayer frontier launch uses, and the same point
-   * `registerAureliaSpawnPoints` hands to the SpawnSystem. Deliberately the same
+   * `registerSpawnPoints` hands to the SpawnSystem. Deliberately the same
    * constant rather than a second opinion: two authorities for "where does the player
    * start on the world" is how the castle spawn and the meadow spawn drifted apart in
    * the first place.
@@ -1264,12 +1264,12 @@ export class GameLaunchCoordinator {
     // Snapshot the generated frontier into the active world buffer so a later
     // P-toggle back into the editor has something to restore, then run the
     // shared bring-up tail.
-    this.config.markLaunchStep?.('aurelia:buffer:start');
-    const aureliaBufferResult = await this.config.buildActiveWorldBuffer('aurelia_frontier');
-    this.config.markLaunchStep?.('aurelia:buffer:done');
-    if (!aureliaBufferResult.success) {
-      console.warn('[GameLaunch] Failed to snapshot Aurelia world buffer', {
-        reason: aureliaBufferResult.reason ?? 'unknown',
+    this.config.markLaunchStep?.('buffer:start');
+    const bufferResult = await this.config.buildActiveWorldBuffer('aurelia_frontier');
+    this.config.markLaunchStep?.('buffer:done');
+    if (!bufferResult.success) {
+      console.warn('[GameLaunch] Failed to snapshot world buffer', {
+        reason: bufferResult.reason ?? 'unknown',
       });
     } else {
       console.log('[GameLaunch] Aurelia world buffer snapshotted');
@@ -1329,6 +1329,9 @@ export class GameLaunchCoordinator {
       await this.initializeInventoryForLaunch(playerId, 'aurelia_hub');
       this.config.setHudMode('play');
       this.config.disablePhysGun();
+      // Resolve the spawn position and sync the player to it BEFORE the fanfare
+      // runs, so the player never flashes at {0,1,0} inside the crownspire
+      // citadel while the fly-through plays.
       const startX = AURELIA_STARTING_SPAWN.x;
       const startZ = AURELIA_STARTING_SPAWN.z;
       const spawnPosition = this.selectSpawnPosition(
@@ -1336,10 +1339,10 @@ export class GameLaunchCoordinator {
         'freeplay',
         false,
       );
+      this.syncOrPossessLocalPlayer(spawnPosition);
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
       await showSpawnFanfare(character?.archetypeId ?? null);
-      this.syncOrPossessLocalPlayer(spawnPosition);
       hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
     } catch (error) {
@@ -1937,6 +1940,7 @@ export class GameLaunchCoordinator {
     // identical from the outside. These lines are the only thing that tells
     // them apart without a debugger.
     const isFrontierLaunch = isAureliaFrontierMap(data.map);
+    let character: { archetypeId: string } | null = null;
     if (isFrontierLaunch) {
       console.log('[GameLaunch] Frontier MP launch trace', {
         map: data.map,
@@ -1967,7 +1971,12 @@ export class GameLaunchCoordinator {
       // player declined to enter. The server has already started the match by
       // the time GAME_START arrives, so a cancel here is a local decision not to
       // play it — which is what a cancel button means anywhere else in the game.
-      const character = await this.config.openCharacterSelect?.() ?? null;
+      // The loading overlay was already painted by the world runtime when
+      // GAME_START landed, so hide it for the character gate (the bar would
+      // cover the sheet at z-index 12000 vs the gate's 11500). Re-shown below
+      // once the gate closes and the staged build begins.
+      hideLoadingScreen();
+      character = await this.config.openCharacterSelect?.() ?? null;
       if (character === null && this.config.openCharacterSelect) {
         console.log('[GameLaunch] Frontier MP character select cancelled — staying in the lobby');
         this.config.transitionState('lobby', 'frontier_character_cancelled');
@@ -2056,9 +2065,6 @@ export class GameLaunchCoordinator {
     }
 
     if (isFrontier) {
-      // Delayed, so the first rendered frame is not hidden behind a black
-      // flash — same reason the singleplayer frontier launch does it here.
-      hideLoadingScreenAfterDelay();
       console.log('[GameLaunch] Frontier MP world ready', {
         children: levelGroup?.children.length ?? 0,
       });
@@ -2158,6 +2164,15 @@ export class GameLaunchCoordinator {
       this.syncOrPossessLocalPlayer(spawnSeed.position, { x: 0, y: 0, z: 0 });
 
       this.config.bindNetworkSyncLocalPlayer(playerId, 'remote');
+    }
+
+    if (isFrontier) {
+      // Spawn fanfare: drift the camera over Sunwell Meadow while lore scrolls,
+      // then restore the camera and let the player arrive. Keeps the loading
+      // overlay up so the player never sees the world snap in at {0,1,0}.
+      await showSpawnFanfare(character?.archetypeId ?? null);
+      hideLoadingScreenAfterDelay();
+      this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     }
 
     this.config.onSceneLoadComplete?.(`multiplayer:${data.map}`);

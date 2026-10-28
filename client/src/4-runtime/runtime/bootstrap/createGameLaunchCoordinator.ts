@@ -53,7 +53,7 @@ interface CreateGameLaunchCoordinatorOptions {
   setPendingMatchResetMode: (mode: 'soft' | 'full') => void;
   lifecycleOrchestrator: LifecycleOrchestrator;
   worldBuildService: WorldBuildService | null;
-  /** Live avatar preview reused by the Aurelia character gate. */
+  /** Live avatar preview reused by the character gate. */
   menuIdentitySystem: MenuIdentitySystem | null;
   /**
    * The class in the persisted character sheet, or null when the player has
@@ -181,6 +181,14 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     getSpawnLoadoutWeapons: (playerId) => options.engineGameModes.getSpawnLoadout(playerId).weapons,
     getSpawnLoadoutItems: (playerId) => {
       const weapons = options.engineGameModes.getSpawnLoadout(playerId).weapons;
+      // Only archetype-aware modes (drift_bomb, frontier) merge class items.
+      // Other modes (horde, freeplay, etc.) should use their own loadout without
+      // frontier archetype items leaking in.
+      const activeMode = options.engineController.getGameMode();
+      const archetypeAwareModes = ['drift_bomb', 'aurelia_frontier'];
+      if (!archetypeAwareModes.includes(String(activeMode))) {
+        return weapons;
+      }
       // The resolver (`applyProfileToSpawnLoadout`) reads the persisted sheet.
       // Read the SAME class here: `selectedArchetypeId` is only the gate's
       // in-memory fallback, and a returning player never opens that gate. Using

@@ -1,6 +1,6 @@
 # DriftBomb Mode Debugging Guide
 
-**Document Status:** v0.3.1 — reconciled with the current code. Class selection before team assignment is implemented; camera authority works; map loads before spawn.
+**Document Status:** v0.3.2 — reconciled with the current code. Class selection before team assignment is implemented; camera authority works; map loads before spawn.
 
 ## Mode Overview
 

@@ -74,11 +74,22 @@ export interface StateImportResult {
   settingsApplied: number;
 }
 
-export interface IStatePersistenceService extends IService {
-  saveMap(name: string): boolean;
-  loadMap(name: string): StateImportResult;
-  listMaps(): string[];
-  deleteMap(name: string): boolean;
-  exportWorld(name?: string): string;
-  importWorld(json: string, name?: string): StateImportResult;
+export interface IFeatures extends IService {
+  isEnabled(flag: string): boolean;
+  setEnabled(flag: string, enabled: boolean): void;
+  listFlags(): string[];
+}
+
+export interface ILogger extends IService {
+  debug(message: string, ...args: unknown[]): void;
+  info(message: string, ...args: unknown[]): void;
+  warn(message: string, ...args: unknown[]): void;
+  error(message: string, ...args: unknown[]): void;
+}
+
+export interface IConfigService extends IService {
+  get<T = unknown>(key: string): T | undefined;
+  set<T = unknown>(key: string, value: T): void;
+  has(key: string): boolean;
+  listKeys(): string[];
 }

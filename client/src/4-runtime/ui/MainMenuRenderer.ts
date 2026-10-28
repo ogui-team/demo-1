@@ -66,7 +66,7 @@ const NEWS_TAG_FALLBACK_COLOR = '#8ea1be';
  * about the build and the tagline around it is prose, and a translator should
  * never have to touch a version number to fix a sentence.
  */
-const ENGINE_VERSION_STAMP = 'v0.3.11';
+const ENGINE_VERSION_STAMP = 'v0.3.2';
 
 // ─── MainMenuRenderer ─────────────────────────────────────────────────
 

@@ -141,6 +141,17 @@ export class PlayerAppearanceState {
   @SaveGame()
   legColor: number = DEFAULT_ARCHETYPE_APPEARANCE.legColor;
 
+  @EditorProperty({
+    type: 'number',
+    label: 'Bone Color (hex)',
+    category: 'Appearance',
+    min: 0,
+    max: 0xffffff,
+  })
+  @Replicated()
+  @SaveGame()
+  boneColor: number = DEFAULT_ARCHETYPE_APPEARANCE.boneColor;
+
   // ── Scale ─────────────────────────────────────────────────────────────────
 
   /**
@@ -203,6 +214,7 @@ export class PlayerAppearanceState {
     this.accentColor = appearance.accentColor;
     this.skinColor = appearance.skinColor;
     this.legColor = appearance.legColor;
+    this.boneColor = appearance.boneColor;
     this.scaleX = appearance.scaleX;
     this.scaleY = appearance.scaleY;
     this.scaleZ = appearance.scaleZ;

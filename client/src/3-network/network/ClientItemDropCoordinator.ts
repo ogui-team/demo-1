@@ -28,6 +28,16 @@ export class ClientItemDropCoordinator {
   private multiplayerClient: MultiplayerClient | null = null;
   private pendingDrops: Map<string, PendingItemDrop> = new Map();
   private readonly dropTimeoutMs = 5000; // 5 second timeout for server response
+  /**
+   * Monotonic per-coordinator sequence for request ids.
+   *
+   * This used to be `Engine.time.now()`. Two drops of the same item in the same
+   * millisecond — or at any point while the live clock shim is frozen — produced
+   * the SAME key, so the second `set` overwrote the first pending entry and the
+   * first timeout later deleted the second drop's bookkeeping. A request id is
+   * an identity, not a timestamp.
+   */
+  private dropRequestSequence = 0;
 
   /**
    * Initialize with MultiplayerClient instance.
@@ -59,7 +69,8 @@ export class ClientItemDropCoordinator {
         return;
       }
 
-      const requestId = `drop_${itemId}_${Engine.time.now()}`;
+      this.dropRequestSequence += 1;
+      const requestId = `drop_${itemId}_${this.dropRequestSequence}`;
 
       // Create timeout handler
       const timeout = Engine.timer.setTimeout(() => {

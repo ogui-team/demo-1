@@ -24,27 +24,10 @@ import { InventoryGridUI } from '@engine/4-runtime/ui/InventoryGridUI';
 import { ResourceScope } from '../../lifecycle/ResourceScope';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import {
-  initModeManager,
-  EditorController,
-  ComponentInspector,
-  PlayController,
-  initStateManager,
-  getStateManager,
   EntityManager,
-  EntityRenderer,
   SaveLoadManager,
   TransformSystem,
   SceneGraph,
-  EditorMenu,
-  SelectionSystem,
-  GizmoSystem,
-  EditorToolCoordinator,
-  PrefabPlacementSystem,
-  EditorPainterSystem,
-  TriggerVolumeTool,
-  NetworkManager,
-  NetworkSyncSystem,
-  ReplicationSystem,
   FeatureManager,
   EngineController,
   AppState,
@@ -55,22 +38,38 @@ import {
   bindSystemContext,
   type SystemContext,
   type SystemCapabilities,
-  PhysGunSystem,
-  InteractionManager,
-  PickupSystem,
-  InventoryGridManager,
-  ToolbarSystem,
-  DataRegistry,
-  EntityAttributeStore,
-  EffectSystem,
-  ItemInstanceSystem,
-  ResourceManager,
-  SpatialPartitionSystem,
-  CullingSystem,
-  SpatialGridSystem,
-  VisibilitySystem,
-  SimulationActivationSystem,
-} from '@engine/4-runtime/runtime/BootstrapKit';
+} from '@engine/1-kernel/core/public-api';
+import { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
+import { EditorController } from '../../editor/EditorController';
+import { ComponentInspector } from '../../editor/ComponentInspector';
+import { PlayController } from '../foundation/PlayController';
+import { initModeManager } from '@engine/2-systems/gameplay/modes/ModeManager';
+import { initStateManager, getStateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
+import { NetworkManager } from '@engine/3-network/network/NetworkManager';
+import { NetworkSyncSystem } from '@engine/3-network/network/NetworkSyncSystem';
+import { ReplicationSystem } from '@engine/3-network/network/ReplicationSystem';
+import { PhysGunSystem } from '@engine/2-systems/gameplay/systems/interaction/PhysGunSystem';
+import { InteractionManager } from '@engine/2-systems/gameplay/systems/interaction/InteractionManager';
+import { PickupSystem } from '@engine/2-systems/gameplay/systems/interaction/PickupSystem';
+import { InventoryGridManager } from '@engine/2-systems/gameplay/systems/inventory/InventoryGridManager';
+import { ToolbarSystem } from '@engine/2-systems/gameplay/systems/inventory/ToolbarSystem';
+import { DataRegistry } from '@engine/2-systems/gameplay/systems/gas/DataRegistry';
+import { EntityAttributeStore } from '@engine/2-systems/gameplay/systems/gas/AttributeContainer';
+import { EffectSystem } from '@engine/2-systems/gameplay/systems/gas/EffectSystem';
+import { ItemInstanceSystem } from '@engine/2-systems/gameplay/systems/gas/ItemInstanceSystem';
+import { ResourceManager } from '@engine/2-systems/gameplay/systems/assets/ResourceManager';
+import { SpatialPartitionSystem } from '@engine/2-systems/gameplay/systems/physics/SpatialPartitionSystem';
+import { CullingSystem } from '@engine/2-systems/gameplay/systems/rendering/CullingSystem';
+import { SpatialGridSystem } from '@engine/2-systems/gameplay/systems/physics/SpatialGridSystem';
+import { VisibilitySystem } from '@engine/2-systems/gameplay/systems/rendering/VisibilitySystem';
+import { SimulationActivationSystem } from '@engine/2-systems/gameplay/systems/world/SimulationActivationSystem';
+import { EditorMenu } from '../../editor/EditorMenu';
+import { SelectionSystem } from '../../editor/tools/SelectionSystem';
+import { GizmoSystem } from '../../editor/tools/GizmoSystem';
+import { EditorToolCoordinator } from '../../editor/tools/EditorToolCoordinator';
+import { PrefabPlacementSystem } from '../../editor/tools/PrefabPlacementSystem';
+import { EditorPainterSystem } from '../../editor/tools/EditorPainterSystem';
+import { TriggerVolumeTool } from '../../editor/tools/TriggerVolumeTool';
 import { createSystemContext } from './EngineBootstrapCore';
 import { orchestrateCorridorManifest } from './CorridorOrchestrator';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';

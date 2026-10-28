@@ -1,6 +1,6 @@
 # Camera and Movement Systems Guide
 
-**Document Status:** v0.3.1 — camera is functional. This guide documents the working architecture and best practices (the former "camera broken" troubleshooting content is obsolete).
+**Document Status:** v0.3.2 — camera is functional. This guide documents the working architecture and best practices (the former "camera broken" troubleshooting content is obsolete).
 
 ## Camera System Overview
 

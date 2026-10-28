@@ -1,4 +1,4 @@
-import type { GameEngineSdk, IEventBus, IPluginRegistry, IService, ISystemRegistry, ServiceRegistry } from '@shared/contracts';
+import type { GameEngineSdk, IConfigService, IEventBus, IPluginRegistry, IService, ISystemRegistry, ServiceRegistry } from '@shared/contracts';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 
 type ConfigValue = unknown;
@@ -61,7 +61,8 @@ export class RuntimeServiceRegistry implements ServiceRegistry {
   }
 }
 
-class RuntimeConfigManager {
+class RuntimeConfigManager implements IConfigService {
+  readonly id = 'config';
   private readonly values = new Map<string, ConfigValue>();
 
   constructor(initialValues: Record<string, ConfigValue> = {}) {
@@ -72,13 +73,25 @@ class RuntimeConfigManager {
     this.loadFromStorage();
   }
 
-  get(key: string): ConfigValue {
-    return this.values.get(key);
+  get<T = unknown>(key: string): T | undefined {
+    return this.values.get(key) as T | undefined;
   }
 
   set(key: string, value: ConfigValue): void {
     this.values.set(key, value);
     this.saveToStorage();
+  }
+
+  has(key: string): boolean {
+    return this.values.has(key);
+  }
+
+  listKeys(): string[] {
+    return Array.from(this.values.keys());
+  }
+
+  dispose(): void {
+    // no-op: config persists via storage
   }
 
   private loadFromStorage(): void {

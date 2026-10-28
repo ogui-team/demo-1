@@ -135,6 +135,30 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
   };
 
   // Expose hot reload for idempotency validation.
+  // Expose a full in-place reload of all runtime phases (dev HMR boundary).
+  // Order: phase5 (UI), phase3 (gameplay), phase4 (networking).
+  (window as any).__reloadAllPhases = async function() {
+    try {
+      const state = (window as any).__bootstrapState;
+      if (!state) {
+        console.error('[HMR] Bootstrap state not available');
+        return;
+      }
+      const reloadPhase = (window as any).__reloadPhase;
+      if (typeof reloadPhase !== 'function') {
+        console.error('[HMR] __reloadPhase not available');
+        return;
+      }
+      console.log('[HMR] Reloading all runtime phases...');
+      await reloadPhase('phase5');
+      await reloadPhase('phase3');
+      await reloadPhase('phase4');
+      console.log('[HMR] runtime phases reloaded');
+    } catch (error) {
+      console.error('[HMR] ERROR:', error);
+    }
+  };
+
   (window as any).__reloadPhase = async function(phaseId: string) {
     try {
       const state = (window as any).__bootstrapState;

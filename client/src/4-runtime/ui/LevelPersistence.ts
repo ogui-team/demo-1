@@ -1,4 +1,4 @@
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { createClosablePanel } from './ClosablePanel';
 
 export function saveLevelToStorage(name: string): boolean {

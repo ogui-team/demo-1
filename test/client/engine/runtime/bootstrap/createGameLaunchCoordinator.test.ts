@@ -111,11 +111,10 @@ describe('createGameLaunchCoordinator', () => {
    * The default archetype is the Vanguard, so its kit is the one in here.
    */
   const EXPECTED_SPAWN_LOADOUT = [
-    'weapon_1',
-    'weapon_shortsword',
-    'weapon_pistol',
-    'tome_fireball',
-  ]
+      'weapon_1',
+      // Freeplay is NOT an archetype-aware mode, so it only gets its mode weapons (physgun_tool)
+      // The Vanguard kit is only added for archetype-aware modes (drift_bomb, aurelia_frontier)
+    ]
 
   // The mode is a live value, not a constant: `GameLaunchCoordinator` calls
   // `activateGameMode` before it reads the spawn loadout, and the real
@@ -323,26 +322,25 @@ describe('createGameLaunchCoordinator', () => {
   })
 
   it('uses the persisted character sheet for the class kit, not the gate fallback', async () => {
-    // A returning player never opens the character gate, so `selectedArchetypeId`
-    // stays at its Vanguard default. The resolver, however, reads the persisted
-    // sheet and arms the Arcanist's staff. The inventory seeder must read the
-    // same sheet, or the two halves of one loadout name different classes.
-    currentProfileArchetypeId = 'arcanist'
-    options.worldRuntime.getCollisionAuthoritySystem = vi.fn(() => ({
-      getStaticLayout: vi.fn(() => ({ boxes: [] })),
-      getStaticBoxesForNavigation: vi.fn(() => []),
-    }))
-    options.worldObjectAuthorityService.syncRemoteWorldState = vi.fn()
+      // A returning player never opens the character gate, so `selectedArchetypeId`
+      // stays at its Vanguard default. The resolver, however, reads the persisted
+      // sheet and arms the Arcanist's staff. The inventory seeder must read the
+      // same sheet, or the two halves of one loadout name different classes.
+      // BUT freeplay is NOT an archetype-aware mode, so it only gets its mode weapons.
+      currentProfileArchetypeId = 'arcanist'
+      options.worldRuntime.getCollisionAuthoritySystem = vi.fn(() => ({
+        getStaticLayout: vi.fn(() => ({ boxes: [] })),
+        getStaticBoxesForNavigation: vi.fn(() => []),
+      }))
+      options.worldObjectAuthorityService.syncRemoteWorldState = vi.fn()
 
-    await createGameLaunchCoordinator(options as any).startLocalFreeplay()
+      await createGameLaunchCoordinator(options as any).startLocalFreeplay()
 
-    expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', [
-      'weapon_1',
-      'weapon_spiritSwarmStaff',
-      'weapon_shotgun',
-      'tome_frost_nova',
-    ])
-  })
+      expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', [
+        'weapon_1',
+        // Freeplay is NOT archetype-aware, so no class kit is added
+      ])
+    })
 
   it('falls back to the authored layout when the owned box list is unavailable', async () => {
     const collisionAuthority = {

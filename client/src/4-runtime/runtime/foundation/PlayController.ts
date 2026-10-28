@@ -168,6 +168,24 @@ export class PlayController {
   // Mouse tracking
   private mouseLocked: boolean = false;
   private lookRotation = { x: 0, y: 0, z: 0 };
+  /**
+   * Movement heading yaw (radians), decoupled from the camera look yaw while
+   * freelook is active. Camera orientation may wander under Alt; this stays
+   * locked so WASD keeps following the original facing.
+   * Convention: radians, YXZ Euler, yaw increasing counter-clockwise when
+   * viewed from above (matches THREE.Euler 'YXZ' and lookRotation.y).
+   */
+  private movementHeadingYaw = 0;
+  /** True while Alt is held and the camera is decoupled from movement. */
+  private freelookActive = false;
+  /** The heading locked at freelook entry; the camera lerps back to it on release. */
+  private lockedHeadingYaw: number | null = null;
+  /** True during the post-release realignment lerp. */
+  private freelookRealigning = false;
+  /** Neck-rotation clamp for freelook, radians, symmetric (±limit). */
+  public freelookYawLimit = (120 * Math.PI) / 180;
+  /** Per-second lerp rate used to realign the camera after freelook release. */
+  private readonly freelookRealignRate = 40;
 
   /**
    * Trauma-driven camera shake state.
@@ -446,6 +464,7 @@ export class PlayController {
       const euler = new THREE.Euler(0, 0, 0, 'YXZ');
       euler.setFromQuaternion(this.camera.quaternion);
       this.lookRotation = { x: euler.x, y: euler.y, z: euler.z };
+      this.movementHeadingYaw = this.lookRotation.y;
     }
     this.moveSpeed = config.moveSpeed ?? 6;          // 6 units/second
     this.rotationSpeed = config.rotationSpeed ?? 0.003;
@@ -588,6 +607,9 @@ export class PlayController {
     this.keyCodes.clear();
     this.dragLookActive = false;
     this.lastPointerPosition = null;
+    this.freelookActive = false;
+    this.freelookRealigning = false;
+    this.lockedHeadingYaw = null;
     gameBus.emit('stateMutation', {
       source: 'PlayController',
       path: 'playController.enabled',
@@ -658,6 +680,7 @@ export class PlayController {
     }
   }
 
+  /** Zeigt den Cast-Bar für einen Kanal von `castTimeMs` Millisekunden. */
   /** Lock (channel) or unlock (release) WASD movement — used during casts. */
   setMovementInputLock(locked: boolean): void {
     this.movementInputLocked = locked;
@@ -666,6 +689,58 @@ export class PlayController {
   /** Whether WASD movement is currently locked by an in-progress cast channel. */
   isMovementInputLocked(): boolean {
     return this.movementInputLocked;
+  }
+
+  /** Enter freelook: Alt held. Camera decouples from movement heading. */
+  setFreelook(enabled: boolean): void {
+    if (enabled) this.activateFreelook(); else this.deactivateFreelook();
+  }
+  setFreelookActive(enabled: boolean): void { this.setFreelook(enabled); }
+  setFreelookMode(enabled: boolean): void { this.setFreelook(enabled); }
+  enableFreelook(): void { this.activateFreelook(); }
+  disableFreelook(): void { this.deactivateFreelook(); }
+
+  isFreelookActive(): boolean { return this.freelookActive; }
+  isFreelooking(): boolean { return this.freelookActive; }
+  isFreelookEnabled(): boolean { return this.freelookActive; }
+  getFreelookActive(): boolean { return this.freelookActive; }
+
+  private activateFreelook(): void {
+    if (this.freelookActive) return;
+    this.freelookActive = true;
+    this.lockedHeadingYaw = this.movementHeadingYaw;
+    this.freelookRealigning = false;
+  }
+
+  private deactivateFreelook(): void {
+    if (!this.freelookActive) return;
+    this.freelookActive = false;
+    if (this.lockedHeadingYaw === null) this.lockedHeadingYaw = this.movementHeadingYaw;
+    this.freelookRealigning = true;
+  }
+
+  realignCamera(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+  realignToHeading(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+  tickFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+  updateFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+  updateFreelookRealignment(deltaTime: number): void {
+    if (!this.freelookRealigning || this.lockedHeadingYaw === null) return;
+    if (!Number.isFinite(deltaTime) || deltaTime <= 0) return;
+    const target = this.lockedHeadingYaw;
+    const t = 1 - Math.exp(-this.freelookRealignRate * deltaTime);
+    // Clone to avoid in-place mutation of base vectors (doctrine 5).
+    const nextYaw = this.lookRotation.y + (target - this.lookRotation.y) * t;
+    const nextPitch = this.lookRotation.x + (0 - this.lookRotation.x) * t;
+    this.lookRotation.y = nextYaw;
+    this.lookRotation.x = nextPitch;
+    const done = Math.abs(this.lookRotation.y - target) < 1e-3 && Math.abs(this.lookRotation.x) < 1e-3;
+    if (done) {
+      this.lookRotation.y = target;
+      this.lookRotation.x = 0;
+      this.movementHeadingYaw = target;
+      this.lockedHeadingYaw = null;
+      this.freelookRealigning = false;
+    }
   }
 
   /** Zeigt den Cast-Bar für einen Kanal von `castTimeMs` Millisekunden. */
@@ -766,6 +841,10 @@ export class PlayController {
     this.keys.clear();
     this.keyCodes.clear();
     this.resetVirtualTouchState();
+    this.freelookActive = false;
+    this.freelookRealigning = false;
+    this.lockedHeadingYaw = null;
+    this.movementHeadingYaw = this.lookRotation.y;
     gameBus.emit('stateMutation', {
       source: 'PlayController',
       path: 'playController.reset',
@@ -802,6 +881,9 @@ export class PlayController {
     if (!this.enabled) {
       return;
     }
+
+    // Freelook realignment tick (per frame, per doctrine 2).
+    this.updateFreelookRealignment(deltaTime);
 
     // Re-derive the reticle/cursor pair every frame rather than trusting that
     // every transition was routed through `onPointerLockChange`. Pointer lock can
@@ -1035,6 +1117,11 @@ export class PlayController {
     this.keys.add(e.key);
     this.keyCodes.add(e.code);
 
+    // Freelook: holding Alt decouples camera orientation from movement heading.
+    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+      this.activateFreelook();
+    }
+
     // ─ POINTER-LOCK FIX: Only attempt lock on K toggle, not every key ─
     // Removed: aggressive attemptPointerLock() on all non-excluded keys
     // This was causing retry interval spam and blocking legitimate lock attempts
@@ -1060,6 +1147,11 @@ export class PlayController {
     if (!this.enabled) return false;
     this.keys.delete(e.key);
     this.keyCodes.delete(e.code);
+    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+      if (!this.keyCodes.has('AltLeft') && !this.keyCodes.has('AltRight') && !this.keys.has('Alt')) {
+        this.deactivateFreelook();
+      }
+    }
     return true;
   }
 
@@ -1353,6 +1445,9 @@ export class PlayController {
       y: rotation.y,
       z: rotation.z,
     };
+    if (!this.freelookActive && !this.freelookRealigning) {
+      this.movementHeadingYaw = rotation.y;
+    }
   }
 
   /**
@@ -1472,7 +1567,9 @@ export class PlayController {
       // The general rule this encodes: a spring may smooth anything that only
       // affects the CAMERA, and nothing that feeds the input payload. FOV
       // impulses and camera position follow use springs; this does not.
-      yaw: this.lookRotation.y,
+      // Movement heading is decoupled from camera look while freelooking (or
+      // while realigning after release); otherwise it tracks the look.
+      yaw: this.movementHeadingYaw,
       pitch: this.lookRotation.x,
     };
   }
@@ -1574,8 +1671,18 @@ export class PlayController {
       invertY: look?.invertMouseY,
       invertX: look?.invertMouseX,
     });
-    this.lookRotation.x = next.pitch;
-    this.lookRotation.y = next.yaw;
+    let yaw = next.yaw;
+    let pitch = next.pitch;
+    if (this.freelookActive && this.lockedHeadingYaw !== null) {
+      const min = this.lockedHeadingYaw - this.freelookYawLimit;
+      const max = this.lockedHeadingYaw + this.freelookYawLimit;
+      yaw = Math.max(min, Math.min(max, yaw));
+    } else {
+      // Normal mode: movement heading follows the look.
+      this.movementHeadingYaw = yaw;
+    }
+    this.lookRotation.x = pitch;
+    this.lookRotation.y = yaw;
   }
 
   /**

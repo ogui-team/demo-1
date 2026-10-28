@@ -7,6 +7,23 @@ const SpeedMeasurePlugin = require('speed-measure-webpack-plugin');
 
 const smp = new SpeedMeasurePlugin();
 
+const BUILD_HASH = crypto.createHash('sha1').update(String(Date.now())).digest('hex').slice(0, 12);
+
+class VersionJsonPlugin {
+  apply(compiler) {
+    compiler.hooks.emit.tap('VersionJsonPlugin', (compilation) => {
+      const hash = BUILD_HASH;
+      const manifest = {
+        version: hash,
+        hash,
+        buildHash: hash,
+      };
+      const source = JSON.stringify(manifest, null, 2);
+      compilation.emitAsset('version.json', new webpack.sources.RawSource(source));
+    });
+  }
+}
+
 /**
  * A cache key that changes whenever the SOURCE changes.
  *
@@ -107,13 +124,14 @@ const toPosixGlob = (absolutePath) => absolutePath.split(path.sep).join('/');
 // can never shadow a webpack-generated bundle.
 //
 // The extension list is PER INSTANCE because there is a second source: the
-// audio pack at `client/src/assets/audio` holds its WAV samples, and the beat
-// sequencers fetch them from `/assets/audio/<name>.wav`. Those URLs are part
+// audio pack at `client/src/assets/audio` holds the WAV beat samples and the
+// OGG combat samples, and the manifests fetch them from
+// `/assets/audio/<name>.<wav|ogg>`. Those URLs are part
 // of the preload manifest inside the pack, so the build has to emit them or
 // the pack is a promise the build does not keep - the samples would 404 in
 // a production build while the sequencers looked complete.
 const PUBLIC_ASSET_EXTENSIONS = ['.glb', '.gltf', '.bin', '.png', '.jpg', '.jpeg', '.webp'];
-const AUDIO_ASSET_EXTENSIONS = ['.wav'];
+const AUDIO_ASSET_EXTENSIONS = ['.wav', '.ogg'];
 class CopyPublicAssetsPlugin {
   constructor(from, to, extensions = PUBLIC_ASSET_EXTENSIONS) {
     this.from = from;
@@ -292,6 +310,9 @@ module.exports = (_env, argv = {}) => {
         SERVER_HTTP_URL: '',
         SERVER_WS_URL: '',
       }),
+      new webpack.DefinePlugin({
+        __BUILD_VERSION__: JSON.stringify(BUILD_HASH),
+      }),
       new CopyPublicAssetsPlugin(
         path.resolve(__dirname, 'public'),
         '.',
@@ -312,6 +333,7 @@ module.exports = (_env, argv = {}) => {
           removeComments: false,
         },
       }),
+      isProduction && new VersionJsonPlugin(),
       // Bundle analysis (run with: ANALYZE_BUNDLE=true npm run build)
       analyzeBundle && isProduction && new BundleAnalyzerPlugin({
         analyzerMode: 'static',

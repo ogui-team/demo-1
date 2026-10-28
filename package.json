@@ -14,7 +14,7 @@
   "scripts": {
     "dev:contracts": "npm --prefix packages/shared-contracts run build",
     "dev": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "dev:client": "npm run dev:contracts && npm --prefix client run dev",
+    "dev:both": "concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "debug:driftbomb": "node scripts/debug-driftbomb.mjs",
     "build": "npm --prefix packages/shared-contracts run build && npm --prefix server run build && npm --prefix client run build",
     "build:prod": "npm --prefix packages/shared-contracts run build && npm --prefix server run build:prod",
@@ -34,6 +34,11 @@
     "validate:deletions": "node scripts/validate-no-silent-deletion.mjs",
     "validate:test-types": "node scripts/validate-test-typecheck.mjs",
     "validate:architecture": "npm run validate:layers && npm run validate:leakage && npm run validate:literals && npm run validate:doctrine && npm run validate:zero-allocation",
+    "test:integration": "npx vitest run --config test/vitest.config.ts test/client/runtime",
+    "validate:network": "npm run validate:streaming",
+    "profile:spawn": "npm run perf:showcase",
+    "audit:replication": "npm run scorecard:multiplayer",
+    "test:stress": "npm run perf:large",
     "validate:hardening": "npm run validate:architecture && npm run validate:authority && npm run validate:deletions && npm run validate:test-types && npm run validate:replay && npm run validate:streaming && npm run validate:scale && npm run validate:tooling && npm run validate:release && npm run validate:drift-bomb && npm run validate:jit",
     "validate:replay": "npx vitest run test/client/runtime/RuntimeDeterminismTrace.test.ts --config test/vitest.config.ts",
     "validate:streaming": "npx vitest run test/client/runtime/StreamingStability.test.ts test/client/runtime/ChunkChurnBenchmark.test.ts --config test/vitest.config.ts",
@@ -65,7 +70,9 @@
     "test:watch": "vitest --config test/vitest.config.ts",
     "test:frontier-server": "vitest run --config test/vitest.config.ts test/server/FrontierPackRuntime.test.ts test/server/FrontierQuestRuntime.test.ts test/server/GoldBalance.test.ts test/server/ItemCatalog.test.ts test/server/InventoryManager.test.ts test/server/AureliaNpcProximity.test.ts test/client/QuestSystem.test.ts test/client/AureliaEconomyGold.test.ts",
     "audit:engine": "ts-node --transpile-only --compiler-options \"{\\\"module\\\":\\\"commonjs\\\",\\\"moduleResolution\\\":\\\"node\\\"}\" engine/audit/runEngineAudit.ts",
-    "audit:cycles": "node scripts/audit-import-cycles.mjs"
+    "audit:cycles": "node scripts/audit-import-cycles.mjs",
+    "audio:import": "node scripts/convert-combat-audio.mjs",
+    "rosters": "node scripts/export-id-rosters.mjs --write"
   },
   "devDependencies": {
     "@vitest/coverage-istanbul": "^4.1.4",

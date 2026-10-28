@@ -21,7 +21,7 @@
  */
 
 import * as THREE from 'three';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { Entity } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';

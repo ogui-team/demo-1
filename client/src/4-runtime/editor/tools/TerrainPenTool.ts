@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { gameBus, RoutedInputHandler } from '@engine/1-kernel/core/public-api';
-import { getEntityManager } from '@engine/4-runtime/runtime/foundation/Engine';
+import { getEntityManager } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
 
 export interface TerrainPenToolConfig {

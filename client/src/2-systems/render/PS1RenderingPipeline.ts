@@ -1400,6 +1400,16 @@ export function getActivePipelineConfig(): Readonly<Required<PS1PipelineConfig>>
  * reaches now. False when no pipeline is registered, so a caller can say so
  * rather than assume the change took.
  */
+/**
+ * Set the live composite look directly (`ps1`, `crunchy`, `modern`, `ps2`, `raw`).
+ * Exposed here (layer 2) so that UI code in layer 4 can set the look without
+ * importing from `Engine` (layer 4), which would create a cyclical import.
+ */
+export function setGraphicsLook(look: RenderLook): void {
+  const applied = applyActivePipelineLook(look);
+  console.log(`[Engine] Graphics look: ${look} (applied: ${applied})`);
+}
+
 export function applyActivePipelineLook(look: RenderLook): boolean {
   if (activePipeline === null) return false;
   activePipeline.setRenderLook(look);

@@ -97,7 +97,7 @@ import {
 } from '../../../render/CompositeMeshBuilder';
 import { BUILTIN_PREFABS } from '../../../../assets/prefabs';
 import { registerBuiltinModelAssets } from '../../../../assets/models';
-import { createBestAvailableInstance } from '../assets/GltfModelCache';
+import { createBestAvailableInstance, isAuthoredModelBody } from '../assets/GltfModelCache';
 import { resolvePrefabVisualSource } from '../assets/PrefabVisualSource';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';
 
@@ -410,6 +410,8 @@ interface MobVisual {
    */
   generation: number;
   archetypeId: string;
+  assetKey?: string;
+  isModelFallback: boolean;
   lastHealth: number;
   /**
    * The mob's level, read from the snapshot's `lv` and carried for as long as
@@ -776,7 +778,13 @@ export class FrontierPackPresenter {
 
     for (const mob of mobs) {
       const visual = this.ensureVisual(mob);
-const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+
+      // Rebuild the body if we drew a procedural stand-in and the authored
+      // model has now loaded.
+      if (visual.isModelFallback && visual.assetKey && isAuthoredModelBody(visual.assetKey)) {
+        this.buildVisual(visual, mob, archetype);
+      }
 
       visual.mesh.position.set(mob.position.x, mob.position.y, mob.position.z);
       visual.mesh.rotation.y = this.resolveFacing(mob, players);
@@ -1001,6 +1009,8 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       legParts: [],
       generation: mob.generation,
       archetypeId: mob.archetypeId,
+      assetKey: undefined,
+      isModelFallback: false,
       lastHealth: mob.health,
       level: mob.level,
       // Zero until `buildVisual` measures it. `getPackMobHeight` treats a
@@ -1034,7 +1044,19 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
     // reads as a lie about where its hitbox is.
     const targetHeight = (archetype?.halfExtents.y ?? 0.9) * 2;
     let body: THREE.Object3D | null = null;
-    if (prefabName) body = resolvePrefabMesh(prefabName, targetHeight);
+    let assetKey: string | undefined;
+    if (prefabName) {
+      const catalogue = BUILTIN_PREFABS as unknown as Record<string, { assetKey?: string } | undefined>;
+      const prefab = catalogue[prefabName];
+      assetKey = prefab?.assetKey;
+      body = resolvePrefabMesh(prefabName, targetHeight);
+    }
+    visual.assetKey = assetKey;
+    if (assetKey && body && !isAuthoredModelBody(assetKey)) {
+      visual.isModelFallback = true;
+    } else {
+      visual.isModelFallback = false;
+    }
 
     if (!body) {
       // Documented fallback: `visualPrefab: null` means "this mob is intentionally

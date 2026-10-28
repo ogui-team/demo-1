@@ -28,64 +28,46 @@ import { InputRouter } from '@engine/1-kernel/core/public-api';
 import { EngineDiagnostics } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { listSystems as listKernelSystems, getSystem as getKernelSystem, unbindRuntimeRegistry } from '@engine/1-kernel/core/public-api';
-import { orchestrateCorridorManifest } from './CorridorOrchestrator';
 import { DebugOverlay } from '@engine/4-runtime/ui/DebugOverlay';
 import { ControlTower } from '@engine/4-runtime/runtime/ControlTower';
-import { InventoryGridUI } from '@engine/4-runtime/ui/InventoryGridUI';
+import type { InventoryGridUI } from '@engine/4-runtime/ui/InventoryGridUI';
 import { logEvent } from '@engine/1-kernel/core/public-api';
-import {
-  initModeManager,
-  EditorController,
-  ComponentInspector,
-  PlayController,
-  initStateManager,
-  getStateManager,
-  EntityManager,
-  EntityRenderer,
-  SaveLoadManager,
-  TransformSystem,
-  SceneGraph,
-  EditorMenu,
-  SelectionSystem,
-  GizmoSystem,
-  EditorToolCoordinator,
-  PrefabPlacementSystem,
-  EditorPainterSystem,
-  TriggerVolumeTool,
-  NetworkManager,
-  NetworkSyncSystem,
-  ReplicationSystem,
-  FeatureManager,
-  EngineController,
-  AppState,
-  InputManager,
-  SystemWatchdog,
-  getSystem,
-  registerSystemMetadata,
-  bindSystemContext,
-  createNetworkFacade,
-  createReplicationFacade,
-  createSystemAccessProxy,
-  type SystemContext,
-  type SystemCapabilities,
-  PhysGunSystem,
-  InteractionManager,
-  PickupSystem,
-  InventoryGridManager,
-  ToolbarSystem,
-  InventoryPickupService,
-  DataRegistry,
-  EntityAttributeStore,
-  EffectSystem,
-  ItemInstanceSystem,
-  ResourceManager,
-  SpatialPartitionSystem,
-  CullingSystem,
-  SpatialGridSystem,
-  VisibilitySystem,
-  SimulationActivationSystem,
-} from '@engine/4-runtime/runtime/BootstrapKit';
+import { initModeManager } from '@engine/2-systems/gameplay/modes/ModeManager';
+import { EditorController } from '../../editor/EditorController';
+import { ComponentInspector } from '../../editor/ComponentInspector';
+import { PlayController } from '../foundation/PlayController';
+import { initStateManager, getStateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
+import { EntityManager, SaveLoadManager, FeatureManager, EngineController, AppState, InputManager, SystemWatchdog, getSystem, registerSystemMetadata, bindSystemContext, createNetworkFacade, createReplicationFacade, createSystemAccessProxy, type SystemContext, type SystemCapabilities } from '@engine/1-kernel/core/public-api';
+import { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
+import { TransformSystem } from '@engine/1-kernel/core/Transform';
+import { SceneGraph } from '@engine/1-kernel/core/SceneGraph';
+import { NetworkSyncSystem } from '@engine/3-network/network/NetworkSyncSystem';
+import { ReplicationSystem } from '@engine/3-network/network/ReplicationSystem';
+import { NetworkManager } from '@engine/3-network/network/NetworkManager';
+import { ToolbarSystem } from '@engine/2-systems/gameplay/systems/inventory/ToolbarSystem';
+import { InventoryPickupService } from '@engine/2-systems/gameplay/systems/inventory/InventoryPickupService';
+import { DataRegistry } from '@engine/2-systems/gameplay/systems/gas/DataRegistry';
+import { EntityAttributeStore } from '@engine/2-systems/gameplay/systems/gas/AttributeContainer';
+import { EffectSystem } from '@engine/2-systems/gameplay/systems/gas/EffectSystem';
+import { ItemInstanceSystem } from '@engine/2-systems/gameplay/systems/gas/ItemInstanceSystem';
+import { ResourceManager } from '@engine/2-systems/gameplay/systems/assets/ResourceManager';
+import { SpatialPartitionSystem } from '@engine/2-systems/gameplay/systems/physics/SpatialPartitionSystem';
+import { CullingSystem } from '@engine/2-systems/gameplay/systems/rendering/CullingSystem';
+import { SpatialGridSystem } from '@engine/2-systems/gameplay/systems/physics/SpatialGridSystem';
+import { VisibilitySystem } from '@engine/2-systems/gameplay/systems/rendering/VisibilitySystem';
+import { SimulationActivationSystem } from '@engine/2-systems/gameplay/systems/world/SimulationActivationSystem';
+import type { EditorMenu } from '../../editor/EditorMenu';
+import type { SelectionSystem } from '../../editor/tools/SelectionSystem';
+import { GizmoSystem } from '../../editor/tools/GizmoSystem';
+import { EditorToolCoordinator } from '../../editor/tools/EditorToolCoordinator';
+import { PrefabPlacementSystem } from '../../editor/tools/PrefabPlacementSystem';
+import type { EditorPainterSystem } from '../../editor/tools/EditorPainterSystem';
+import type { TriggerVolumeTool } from '../../editor/tools/TriggerVolumeTool';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
+import { PhysGunSystem } from '@engine/2-systems/gameplay/systems/interaction/PhysGunSystem';
+import { InteractionManager } from '@engine/2-systems/gameplay/systems/interaction/InteractionManager';
+import { PickupSystem } from '@engine/2-systems/gameplay/systems/interaction/PickupSystem';
+import { InventoryGridManager } from '@engine/2-systems/gameplay/systems/inventory/InventoryGridManager';
 import type { AbilitySystem } from '@engine/2-systems/gameplay/systems/gas/AbilitySystem';
 import { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 
@@ -129,7 +111,7 @@ function getActiveSpawnResolver(): { x: number; y: number; z: number } | null {
   return activeSpawnResolver();
 }
 import { createCapsuleCollider } from '@engine/2-systems/gameplay/game/components/ColliderComponent';
-import { TerrainPenTool } from '@engine/4-runtime/editor/tools/TerrainPenTool';
+import type { TerrainPenTool } from '@engine/4-runtime/editor/tools/TerrainPenTool';
 import { TexturePaintTool } from '@engine/4-runtime/editor/tools/TexturePaintTool';
 import { WallDraftingTool } from '@engine/4-runtime/editor/tools/WallDraftingTool';
 import { SplineDraftingTool } from '@engine/4-runtime/editor/tools/SplineDraftingTool';

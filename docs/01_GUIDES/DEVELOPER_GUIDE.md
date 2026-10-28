@@ -1,6 +1,6 @@
-# Developer Guide - Layered Architecture (v0.3.1)
+# Developer Guide - Layered Architecture (v0.3.2)
 
-**Document Status:** Reconciled to v0.3.1. The historical `src/engine/` domain tree no longer exists — the code lives in layered directories under `client/src/` with `@engine/*` path aliases.
+**Document Status:** Reconciled to v0.3.2. The historical `src/engine/` domain tree no longer exists — the code lives in layered directories under `client/src/` with `@engine/*` path aliases.
 
 ## Layer Model (Quick Reference)
 
@@ -117,7 +117,7 @@ import { MyNewSystem } from '@engine/2-systems/gameplay/systems/myArea/MyNewSyst
 
 ## Design Patterns Used
 
-### System Contract + Registry (v0.3.1)
+### System Contract + Registry (v0.3.2)
 ```typescript
 // Register through the canonical registry (storage + contract entry)
 import { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';

@@ -1315,20 +1315,24 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       const base = obj.userData._baseColor as number | undefined;
       if (base === undefined) return;
 
-      const currentBody = group.userData.avatarAppearance?.bodyColor as number | undefined;
-      const currentLeg  = group.userData.avatarAppearance?.legColor  as number | undefined;
-      const currentSkin = group.userData.avatarAppearance?.skinColor  as number | undefined;
+       const currentBody = group.userData.avatarAppearance?.bodyColor as number | undefined;
+       const currentLeg  = group.userData.avatarAppearance?.legColor  as number | undefined;
+       const currentSkin = group.userData.avatarAppearance?.skinColor  as number | undefined;
+       const currentBone = group.userData.avatarAppearance?.boneColor  as number | undefined;
 
-      if (base === currentBody) {
-        mat.color.setHex(normalized.bodyColor);
-        obj.userData._baseColor = normalized.bodyColor;
-      } else if (base === currentLeg) {
-        mat.color.setHex(normalized.legColor);
-        obj.userData._baseColor = normalized.legColor;
-      } else if (base === currentSkin) {
-        mat.color.setHex(normalized.skinColor);
-        obj.userData._baseColor = normalized.skinColor;
-      }
+       if (base === currentBody) {
+         mat.color.setHex(normalized.bodyColor);
+         obj.userData._baseColor = normalized.bodyColor;
+       } else if (base === currentLeg) {
+         mat.color.setHex(normalized.legColor);
+         obj.userData._baseColor = normalized.legColor;
+       } else if (base === currentSkin) {
+         mat.color.setHex(normalized.skinColor);
+         obj.userData._baseColor = normalized.skinColor;
+       } else if (base === currentBone) {
+         mat.color.setHex(normalized.boneColor);
+         obj.userData._baseColor = normalized.boneColor;
+       }
       mat.needsUpdate = true;
     });
 

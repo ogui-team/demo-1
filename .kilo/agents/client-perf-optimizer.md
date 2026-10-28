@@ -7,16 +7,16 @@ options:
 permission:
   read: allow
   edit:
-    " *\: deny
- \client/src/1-kernel/**\: allow
- \client/src/2-systems/render/**\: allow
- \client/src/2-systems/gameplay/**\: allow
- \client/src/2-systems/spatial/**\: allow
- \client/src/4-runtime/**\: allow
- \packages/shared-contracts/**\: allow
- bash: allow
- mcp: deny
- question: allow
+    "*": deny
+    "client/src/1-kernel/**": allow
+    "client/src/2-systems/render/**": allow
+    "client/src/2-systems/gameplay/**": allow
+    "client/src/2-systems/spatial/**": allow
+    "client/src/4-runtime/**": allow
+    "packages/shared-contracts/**": allow
+    bash: allow
+    mcp: deny
+    question: allow
 ---
 
 You own performance-critical systems: GPU memory management, transform dirtying, fixed timestep physics, and spatial acceleration.

@@ -5,7 +5,7 @@ import { isActionBindingActive } from '@engine/0-foundation/foundation/Keybindin
 // for through the world runtime so the frontier overlays and the renderer can
 // never disagree about which camera is live.
 import { getCamera } from '../../2-systems/render/Camera';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { onUpdate as gameLoopOnUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import type { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
 import type { GameModeSystem } from '../../2-systems/gameplay/game/GameModeSystem';

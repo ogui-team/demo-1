@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Aurelia Frontier terrain definition.
  *
  * A single deterministic height function drives the terrain mesh, the ground
@@ -6,12 +6,12 @@
  * function is sampled everywhere, hills and mountains are always walkable and
  * never drift away from the visible geometry.
  *
- * Regional layout (world is 10 km Ã— 10 km, origin at the citadel):
- *   â€¢ West  (x < -3500)   Ocean of Aurelia â€” hard boundary, impassable.
- *   â€¢ North (z < -2600)   Stonecrag mountain spine.
- *   â€¢ South (z > +3000)   Sunward Downs â€” rolling hills.
- *   â€¢ East  (x > +2100)   Verdant Deep â€” the forest faction territory.
- *   â€¢ Centre              Lowlands with fields, roads, towns, and Crownspire.
+ * Regional layout (world is 10 km × 10 km, origin at the citadel):
+ *   • West  (x < -3500)   Ocean of Aurelia — hard boundary, impassable.
+ *   • North (z < -2600)   Stonecrag mountain spine.
+ *   • South (z > +3000)   Sunward Downs — rolling hills.
+ *   • East  (x > +2100)   Verdant Deep — the forest faction territory.
+ *   • Centre              Lowlands with fields, roads, towns, and Crownspire.
  */
 
 // The starting zone is the single source of truth for "where the player begins",
@@ -22,7 +22,7 @@
 // and the import went with it.
 
 // Phase 3: the world extent and the barrier moved to shared-contracts. The
-// server now uses `AURELIA_PLAYABLE_HALF` as its authoritative world boundary â€”
+// server now uses `AURELIA_PLAYABLE_HALF` as its authoritative world boundary —
 // a client-owned copy of "how far can you walk" is a copy the client could
 // edit, and that is the difference between a level barrier and a suggestion.
 export {
@@ -39,7 +39,7 @@ export {
 //
 // The re-export is what makes the move complete. Without it the shared function
 // would be a SECOND implementation rather than the only one, and the two would
-// drift the first time somebody tuned a ridge â€” which is exactly the failure this
+// drift the first time somebody tuned a ridge — which is exactly the failure this
 // relocation exists to prevent.
 //
 // Imported as values, not only re-exported, because this module CALLS some of
@@ -79,7 +79,7 @@ export {
 // aurelia-anchors.ts`, because a spawn position the server cannot read is a
 // position the client decides. Re-exported rather than redeclared: a second
 // `AureliaAnchor` interface here would be a second source of truth for the same
-// shape, which is a worse defect than the layering one it was meant to fix â€” the
+// shape, which is a worse defect than the layering one it was meant to fix — the
 // server would type-check against the shared interface while the client's
 // consumers widened against this one, and the mismatch would appear as a runtime
 // undefined rather than a compile error.
@@ -95,7 +95,7 @@ export {
 } from '@shared/contracts';
 // Imported as a value as well as re-exported, because
 // `resolveAureliaAnchorPositions` below uses it as its default argument. A bare
-// `export ... from` does not put a name in scope â€” the same trap the terrain
+// `export ... from` does not put a name in scope — the same trap the terrain
 // re-exports above are already split around.
 import { AURELIA_ANCHORS, type AureliaAnchor } from '@shared/contracts';
 import {
@@ -120,7 +120,7 @@ export interface AureliaRegionId {
   faction: 'crown' | 'verdant' | 'neutral';
 }
 
-// â”€â”€ What moved to shared-contracts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── What moved to shared-contracts ──────────────────────────────────────────
 //
 // `hash2`, `valueNoise`, `fbm`, `ridge`, `clamp01`, `smoothstep`, `lerp`,
 // `naturalHeight`, `roadDistance`, `pointSegmentDistanceSquared`,
@@ -131,7 +131,7 @@ export interface AureliaRegionId {
 //
 // They were REMOVED rather than left as unused copies. A second noise stack in a
 // client module is the drift this relocation exists to prevent, and an unused one
-// is worse than a duplicate â€” it reads as authoritative to whoever opens the file
+// is worse than a duplicate — it reads as authoritative to whoever opens the file
 // next. `isAureliaRoadPosition` kept its name on purpose so that its existing
 // callers are unchanged.
 //
@@ -178,7 +178,7 @@ export function getAureliaWalkableSurfaceHeight(x: number, z: number): number {
  *
  * OPENED BY THE CALLER in a `try/finally`, never toggled by a flag. Everything
  * else here is either a constant re-exported from shared-contracts or a pure
- * wrapper around it â€” which is the whole value of the split: a client module with
+ * wrapper around it — which is the whole value of the split: a client module with
  * module state cannot be reasoned about as a function of (x, z), and that is
  * exactly the property the server needs from this file's counterpart.
  */
@@ -201,15 +201,36 @@ let heightMemo: Map<string, number> | null = null;
  */
 const MEMO_CELL = 0.5;
 
+let runtimeTerrainHeightCache: Map<string, number> | null = null;
+
+export function enableRuntimeTerrainHeightCache(): void {
+  runtimeTerrainHeightCache = new Map();
+}
+
+export function disableRuntimeTerrainHeightCache(): void {
+  runtimeTerrainHeightCache = null;
+}
+
 export function getAureliaTerrainHeight(x: number, z: number): number {
   const memo = heightMemo;
-  if (memo === null) return getAureliaSurfaceHeight(x, z);
-  const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
-  const hit = memo.get(key);
-  if (hit !== undefined) return hit;
-  const computed = getAureliaSurfaceHeight(x, z);
-  memo.set(key, computed);
-  return computed;
+  if (memo !== null) {
+    const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const computed = getAureliaWalkableSurfaceHeightAt(x, z);
+    memo.set(key, computed);
+    return computed;
+  }
+  // Runtime cache (gameplay) � avoids recomputing fbm noise every frame.
+  if (runtimeTerrainHeightCache !== null) {
+    const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const hit = runtimeTerrainHeightCache.get(key);
+    if (hit !== undefined) return hit;
+    const computed = getAureliaWalkableSurfaceHeightAt(x, z);
+    runtimeTerrainHeightCache.set(key, computed);
+    return computed;
+  }
+  return getAureliaWalkableSurfaceHeightAt(x, z);
 }
 
 /** True when the sample point is below the water line (open ocean). */
@@ -233,15 +254,36 @@ export function isAureliaDeepForest(x: number, z: number): boolean {
  * buy nothing; the `d` prefix keeps a density and a height at the same coordinate
  * from colliding, which would be a silent wrong answer rather than a crash.
  */
+let runtimeForestDensityCache: Map<string, number> | null = null;
+
+export function enableRuntimeForestDensityCache(): void {
+  runtimeForestDensityCache = new Map();
+}
+
+export function disableRuntimeForestDensityCache(): void {
+  runtimeForestDensityCache = null;
+}
+
 export function getAureliaForestDensity(x: number, z: number): number {
   const memo = heightMemo;
-  if (memo === null) return getDeterministicForestDensityAtAurelia(x, z);
-  const key = `d${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
-  const hit = memo.get(key);
-  if (hit !== undefined) return hit;
-  const computed = getDeterministicForestDensityAtAurelia(x, z);
-  memo.set(key, computed);
-  return computed;
+  if (memo !== null) {
+    const key = `d${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const computed = getDeterministicForestDensityAtAurelia(x, z);
+    memo.set(key, computed);
+    return computed;
+  }
+  // Runtime cache (gameplay) � avoids recomputing fbm noise every frame.
+  if (runtimeForestDensityCache !== null) {
+    const key = `d${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const hit = runtimeForestDensityCache.get(key);
+    if (hit !== undefined) return hit;
+    const computed = getDeterministicForestDensityAtAurelia(x, z);
+    runtimeForestDensityCache.set(key, computed);
+    return computed;
+  }
+  return getDeterministicForestDensityAtAurelia(x, z);
 }
 
 /**
@@ -269,7 +311,7 @@ export function isOutsideAureliaBounds(x: number, z: number, margin = 0): boolea
  * `.slice()` and NOT a literal re-declaration. A copy would be a second list that
  * could fall out of step with the one the height function reads, and the symptom
  * of that is a courtyard that stops being level only after somebody edited a
- * settlement elsewhere â€” which is the bug that made the citadel sit several
+ * settlement elsewhere — which is the bug that made the citadel sit several
  * metres off its own authored height in the first place.
  */
 const FLAT_ZONES = getAureliaFlatZoneList();
@@ -305,7 +347,7 @@ export interface ResolvedAureliaAnchor extends AureliaAnchor {
  * capsule half-height rather than an arbitrary clearance.
  *
  * The citadel's own anchors are the reason this is a function and not a
- * constant list. `crownspire-court` sits on the courtyard terrace â€” a built
+ * constant list. `crownspire-court` sits on the courtyard terrace — a built
  * slab with a top surface at `terraceLowest + 0.3`, which is the real floor
  * there and can be a couple of metres above bare terrain. Reading bare terrain
  * put a respawn inside the foundation slab. The terrace height is mirrored

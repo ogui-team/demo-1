@@ -31,6 +31,7 @@ export interface TropicalHorrorAvatarAppearance {
   accentColor?: number;
   skinColor?: number;
   legColor?: number;
+  boneColor?: number;
   scaleX?: number;
   scaleY?: number;
   scaleZ?: number;

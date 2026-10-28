@@ -4,7 +4,7 @@
  * Central hub for the game engine — high performance, zero GC allocations.
  */
 
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import * as THREE from 'three';
 import { MainMenuRenderer, SubMenuDef } from './MainMenuRenderer';
 import { setContext } from '@engine/1-kernel/core/public-api';
@@ -1147,6 +1147,10 @@ export class MainMenu {
     const sheet = this.getCharacterSheet();
     sheet.mountPreview();
     sheet.showEditor(false);
+    // Ensure the identity preview (and its rotation loop) is active while the
+    // character screen is open — `Menu.show()` sets this once at boot, but the
+    // character screen can be re-opened after the menu has been hidden.
+    getModeManager()?.setMenuPreviewActive(true);
     void this.refreshSheetFromServer();
     const profile = sheet.getProfile();
     this.items = [
@@ -1194,6 +1198,9 @@ export class MainMenu {
     const sheet = this.getCharacterSheet();
     sheet.mountPreview();
     sheet.showSelection();
+    // Ensure the identity preview (and its rotation loop) is active while the
+    // character screen is open.
+    getModeManager()?.setMenuPreviewActive(true);
     void this.refreshSheetFromServer();
     this.renderCharacterSelectionActions();
   }
@@ -1208,6 +1215,7 @@ export class MainMenu {
       suggestName: () => this.suggestCharacterName(),
       menuIdentity: this.menuIdentitySystem,
       deleteServerCharacter: this.deleteServerCharacter ?? undefined,
+      refreshRoster: () => this.refreshSheetFromServer(),
     });
     return this.characterSheet;
   }

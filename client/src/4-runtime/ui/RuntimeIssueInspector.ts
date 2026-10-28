@@ -1,5 +1,5 @@
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 
 export interface RuntimeIssueInspectorConfig {

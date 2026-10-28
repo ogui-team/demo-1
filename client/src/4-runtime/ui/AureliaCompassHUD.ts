@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { AURELIA_ANCHORS, type AureliaAnchor } from '../runtime/coordinators/AureliaFrontierTerrain';
 // No OGUI import: this HUD is Frontier-themed (Georgia on warm cream with a
 // gold rule), matching FrontierJobHUD and AureliaVendorHUD. It deliberately

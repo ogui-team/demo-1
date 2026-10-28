@@ -1,6 +1,6 @@
 # DriftBomb Mode: "Spawned in the Void" - Map Not Loading
 
-**Document Status:** v0.3.1 — RESOLVED. `DriftBombMode.onInit()` now loads the map before any player spawn. This document keeps the analysis and the implemented fix pattern.
+**Document Status:** v0.3.2 — RESOLVED. `DriftBombMode.onInit()` now loads the map before any player spawn. This document keeps the analysis and the implemented fix pattern.
 
 ## Original Report
 > "so when i start with the link, i get spawned in the void, with a blue sky and dark blue empty space, so the map doesnt load with the debug link"

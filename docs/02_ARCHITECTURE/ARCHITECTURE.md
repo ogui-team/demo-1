@@ -1,6 +1,6 @@
 # Engine Architecture
 
-**Document Status:** v0.3.1 — maps the live engine layout (layered `client/src` tree, SystemContract architecture). Replaces the earlier v0.1.1-era layout description (`client/src/engine/` no longer exists).
+**Document Status:** v0.3.2 — maps the live engine layout (layered `client/src` tree, SystemContract architecture). Replaces the earlier v0.1.1-era layout description (`client/src/engine/` no longer exists).
 
 ## Composition Layers
 
@@ -54,7 +54,7 @@ client/src/
 Layer rule (enforced by `npm run validate:architecture`): strict downward dependencies
 `0-foundation → 1-kernel → 2-systems → 3-network → 4-runtime`. Never import upper layers into lower layers.
 
-## The SystemContract Architecture (v0.3.1)
+## The SystemContract Architecture (v0.3.2)
 
 The former `SystemHealthCorridor` is replaced by **`SystemContract`** (`client/src/1-kernel/core/SystemContract.ts`). `SystemHealthCorridor.ts` remains only as a `@deprecated` re-export shim.
 
@@ -127,7 +127,7 @@ The live baseline is defined by these rules:
 3. editor, freeplay, and multiplayer flows operate on the same runtime inventory
 4. bootstrap remains intentionally thin so policy stays in the runtime assembly layer
 
-## Release State (v0.3.1)
+## Release State (v0.3.2)
 
 - Kernel test baseline: **88/88 green** (`npx vitest run test/kernel --config test/vitest.config.ts`), including multi-instance isolation and teardown isolation
 - Camera authority switching (editor ↔ game): functional

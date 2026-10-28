@@ -1,8 +1,8 @@
 # Engine Capability Truth Table
 
-This table reflects the v0.3.1 baseline and uses current-state wording only. (Historical note: earlier revisions of this table described the frozen v0.1.1 baseline.)
+This table reflects the v0.3.2 baseline and uses current-state wording only. (Historical note: earlier revisions of this table described the frozen v0.1.1 baseline.)
 
-| Feature | Status in v0.3.1 | Notes |
+| Feature | Status in v0.3.2 | Notes |
 | --- | --- | --- |
 | Client prediction | Partial | `NetworkSyncSystem` provides the reusable client-side prediction and reconciliation surface used by the current runtime. |
 | Server reconciliation | Partial | Reconciliation logic exists in the current networking/runtime stack, but the shipped baseline remains focused on the validated local representative server flow rather than a broader dedicated-server product surface. |

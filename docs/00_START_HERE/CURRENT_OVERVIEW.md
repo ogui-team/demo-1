@@ -1,12 +1,12 @@
-# 🎯 CURRENT PROJECT OVERVIEW — v0.3.1
+# 🎯 CURRENT PROJECT OVERVIEW — v0.3.2
 
 **Last Updated**: September 13, 2026 (documentation reconciliation)
 **Purpose**: Live project status
-**Status**: ✅ v0.3.1 SHIPPED — SystemContract architecture, 88/88 kernel test baseline
+**Status**: ✅ v0.3.2 SHIPPED — SystemContract architecture, 88/88 kernel test baseline
 
 | Item | Status | Details |
 |------|--------|---------|
-| **Version** | v0.3.1 | SystemContract architecture live |
+| **Version** | v0.3.2 | SystemContract architecture live |
 | **Kernel Tests** | ✅ 88/88 GREEN | Multi-instance + teardown isolation included |
 | **Camera** | ✅ FUNCTIONAL | Editor ↔ game authority switching via EngineController/ModeManager |
 | **Global Pollution** | ✅ ELIMINATED | No system-access globals; silent IEngineLogger; no corridor global sniffing |

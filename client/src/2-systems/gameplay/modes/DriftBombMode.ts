@@ -292,12 +292,16 @@ export class DriftBombMode extends BaseGameMode {
             ? stateOnBuy.attackerScore.economy
             : stateOnBuy.defenderScore.economy;
         this.uiController?.resetForNewRound(startingEconomy);
+        // Release pointer lock so players can click the buy menu
+        Engine.getPlayController()?.releasePointerLock();
         debugDriftBombMode('[DriftBombMode] BUY PHASE: Players have 20 seconds to buy equipment');
         break;
 
       case 'action_phase':
         ctx.broadcastEvent('phase_change', { phase: 'action_phase' });
         this.roundStartTime = Engine.time.now();
+        // Re-acquire pointer lock for gameplay
+        Engine.getPlayController()?.beginPlaySessionPointerCapture();
         debugDriftBombMode('[DriftBombMode] ACTION PHASE: Attackers attempt to plant bomb');
         break;
 

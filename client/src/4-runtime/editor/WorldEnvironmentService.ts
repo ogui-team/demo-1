@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import {
   FOG_DEFAULTS,
   resolveFogAtmosphere,

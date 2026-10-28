@@ -591,7 +591,14 @@ export class RuntimeAuxiliaryAssembly {
 
     this.worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead(false);
     this.hitFeedbackBridge.hideDeathScreen();
-    this.engineGameModes.notifyPlayerDeath(runtimePlayerId, 'THE HORDE');
+    // Horde respawns by notifying the mode of a join (not a death).
+    // The mode's onPlayerJoin will call ctx.spawnPlayer which restores HP and loadout.
+    // Freeplay and other modes use the auto-respawn timer which calls notifyPlayerDeath.
+    if (this.stateManager.getRaw('game.mode') === 'horde') {
+      this.engineGameModes.notifyPlayerJoin(runtimePlayerId);
+    } else {
+      this.engineGameModes.notifyPlayerDeath(runtimePlayerId, 'THE HORDE');
+    }
     this.multiplayerRuntime.startInputSending();
   }
 

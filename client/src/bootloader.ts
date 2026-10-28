@@ -7,6 +7,8 @@
  */
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
+import { registerHmrBoundary } from './4-runtime/runtime/hmr/HmrBoundary';
+import './4-runtime/runtime/UpdateManager';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { DisplayController } from '@engine/2-systems/render/DisplayController';
@@ -784,11 +786,28 @@ export async function bootloader() {
 
     const runtimeLoadStartTime = performance.now();
     window.__boot_metrics.push({ key: 'extended_init_start', timestamp: runtimeLoadStartTime });
-    const runtimeModule = await loadRuntimeBootstrap();
-    await bootstrapRuntimeOnce(runtimeModule);
-    const runtimeLoadEndTime = performance.now();
-    window.__boot_metrics.push({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
-    console.log(`[Titan Boot] Runtime bootstrap completed: ${(runtimeLoadEndTime - runtimeLoadStartTime).toFixed(0)}ms`);
+     const runtimeModule = await loadRuntimeBootstrap();
+     await bootstrapRuntimeOnce(runtimeModule);
+     const runtimeLoadEndTime = performance.now();
+     window.__boot_metrics.push({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
+     console.log(`[Titan Boot] Runtime bootstrap completed: ${(runtimeLoadEndTime - runtimeLoadStartTime).toFixed(0)}ms`);
+
+     // Dev HMR boundary: register after bootstrap so __reloadPhase is available.
+     try {
+       registerHmrBoundary();
+       if (typeof module !== 'undefined' && (module as any)?.hot) {
+         (module as any).hot.accept('./4-runtime/runtime/bootstrapClientRuntime', () => {
+           if (!(window as any).__bootstrapState) {
+             console.warn('[HMR] bootstrap not finished; skipping reload');
+             return;
+           }
+           (window as any).__reloadAllPhases?.();
+           console.log('[HMR] runtime phases reloaded');
+         });
+       }
+     } catch (error) {
+       console.warn('[Bootloader] HMR boundary registration failed:', error);
+     }
 
     // The telemetry transport starts HERE and not with the consent: it needs
     // the engine's clock for the session id, and the engine is up only now.

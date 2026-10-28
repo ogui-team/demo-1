@@ -1770,9 +1770,9 @@ if (CLIENT_DIST_DIR) {
     express.static(CLIENT_DIST_DIR, {
       setHeaders: (res, filePath) => {
         const name = path.basename(filePath);
-        if (name === 'index.html') {
-          res.setHeader('Cache-Control', 'no-cache');
-        } else if (/\.(js|css)$/i.test(name)) {
+         if (name === 'index.html' || name === 'version.json') {
+           res.setHeader('Cache-Control', 'no-cache');
+         } else if (/\.(js|css)$/i.test(name)) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         } else {
           res.setHeader('Cache-Control', 'public, max-age=3600');

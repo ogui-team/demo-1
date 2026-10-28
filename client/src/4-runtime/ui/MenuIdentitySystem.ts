@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { time } from '@engine/0-foundation/foundation/EngineGlobals';
+import { EventListenerRegistry } from '@engine/1-kernel/core/EventListenerRegistry';
 import { ParameterBinding } from '../diagnostics/debug/ParameterBinding';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -73,12 +74,16 @@ export class MenuIdentitySystem {
   private lastSignature = '';
   private previewActive = false;
   private animationFrameId: number | null = null;
+  private dragging = false;
+  private dragStartX = 0;
+  private dragStartRotation = 0;
   /** Remembered by `mountPreviewInto` so `restorePreview` puts the canvas back. */
   private previewHomeParent: HTMLElement | null = null;
   private previewHomeNext: Node | null = null;
   private readonly unsubscribeState: () => void;
   private readonly unsubscribeArchetype: () => void;
   private readonly unsubscribeMode: (() => void) | null;
+  private readonly listenerRegistry = new EventListenerRegistry();
 
   constructor(
     stateManager: MenuIdentityStateStoreAdapter,
@@ -137,7 +142,8 @@ export class MenuIdentitySystem {
     this.previewScene = new THREE.Scene();
     this.previewScene.background = new THREE.Color(0x0b0b0b);
     this.previewCamera = new THREE.PerspectiveCamera(35, this.canvas.width / this.canvas.height, 0.1, 100);
-    this.previewCamera.position.set(0, 1.25, 3.1);
+    this.previewCamera.position.set(0, 1.0, 4.2);
+    this.previewCamera.lookAt(0, 0.9, 0);
     this.previewLight = new THREE.DirectionalLight(0xffffff, 1.1);
     this.previewLight.position.set(2, 3, 4);
     this.previewScene.add(new THREE.AmbientLight(0xffffff, 0.7));
@@ -151,6 +157,11 @@ export class MenuIdentitySystem {
     });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(this.canvas.width, this.canvas.height, false);
+
+    this.listenerRegistry.addEventListener(this.canvas, 'pointerdown', (event) => this.onPointerDown(event));
+    this.listenerRegistry.addEventListener(this.canvas, 'pointermove', (event) => this.onPointerMove(event));
+    this.listenerRegistry.addEventListener(this.canvas, 'pointerup', (event) => this.onPointerUp(event));
+    this.listenerRegistry.addEventListener(this.canvas, 'pointercancel', (event) => this.onPointerUp(event));
 
     this.bindings = this.createBindings();
     this.buildArchetypeControls();
@@ -239,6 +250,7 @@ export class MenuIdentitySystem {
     this.unsubscribeState();
     this.unsubscribeArchetype();
     this.unsubscribeMode?.();
+    this.listenerRegistry.dispose();
     if (this.previewAvatar) {
       this.previewScene.remove(this.previewAvatar);
       disposeAvatarGroup(this.previewAvatar);
@@ -331,6 +343,13 @@ export class MenuIdentitySystem {
         set: (value) => this.writeAppearance({ legColor: Number.parseInt(String(value).replace('#', ''), 16) }),
       },
       {
+        id: 'boneColor',
+        name: 'Bone Color',
+        type: 'color',
+        get: () => toHexColor(this.appearance.boneColor),
+        set: (value) => this.writeAppearance({ boneColor: Number.parseInt(String(value).replace('#', ''), 16) }),
+      },
+      {
         id: 'scaleX',
         name: 'Scale X',
         type: 'slider',
@@ -393,7 +412,7 @@ export class MenuIdentitySystem {
         <span style="font-size:13px;line-height:1.2;">${archetype.displayName}</span>
         <span style="font-size:10px;color:${OGUI.textSec};line-height:1.4;">HP ${archetype.stats.maxHealth} · SH ${archetype.stats.maxShield}</span>
       `;
-      button.addEventListener('click', () => this.applyArchetypeSelection(archetype.id));
+      this.listenerRegistry.addEventListener(button, 'click', () => this.applyArchetypeSelection(archetype.id));
       this.archetypeGrid.appendChild(button);
     }
   }
@@ -417,7 +436,7 @@ export class MenuIdentitySystem {
         node.textContent = option;
         select.appendChild(node);
       }
-      select.addEventListener('change', () => binding.set?.(select.value));
+      this.listenerRegistry.addEventListener(select, 'change', () => binding.set?.(select.value));
       wrapper.appendChild(select);
       return wrapper;
     }
@@ -427,7 +446,7 @@ export class MenuIdentitySystem {
       input.type = 'color';
       input.dataset.menuIdentityKey = binding.id;
       input.style.cssText = `width:100%;height:32px;padding:0;background:rgba(0,0,0,0.35);border:1px solid ${OGUI.borderDim};`;
-      input.addEventListener('input', () => binding.set?.(input.value));
+      this.listenerRegistry.addEventListener(input, 'input', () => binding.set?.(input.value));
       wrapper.appendChild(input);
       return wrapper;
     }
@@ -444,7 +463,7 @@ export class MenuIdentitySystem {
     const valueNode = document.createElement('div');
     valueNode.dataset.menuIdentityValue = binding.id;
     valueNode.style.cssText = `min-width:42px;color:${OGUI.textSec};font-size:11px;text-align:right;`;
-    slider.addEventListener('input', () => {
+    this.listenerRegistry.addEventListener(slider, 'input', () => {
       binding.set?.(Number(slider.value));
       valueNode.textContent = Number(slider.value).toFixed(2);
     });
@@ -525,6 +544,20 @@ export class MenuIdentitySystem {
     this.renderer.render(this.previewScene, this.previewCamera);
   }
 
+  /** Remove the preview avatar so the viewport shows nothing when there is no character. */
+  clearPreview(): void {
+    if (this.previewAvatar) {
+      this.previewScene.remove(this.previewAvatar);
+      disposeAvatarGroup(this.previewAvatar);
+      this.previewAvatar = null;
+      this.renderer.render(this.previewScene, this.previewCamera);
+    }
+    // Force the next renderPreview() to rebuild the avatar even when the stored
+    // appearance signature is unchanged (e.g. creating a character after the list
+    // was emptied). Otherwise lastSignature still matches and nothing renders.
+    this.lastSignature = '';
+  }
+
   /** The held weapon the preview avatar shows, chosen from whichever archetype
    *  table the player's current class lives in (frontier or tropical horror). */
   private readPrimaryWeaponId(): string | null {
@@ -534,12 +567,33 @@ export class MenuIdentitySystem {
     return frontier?.startItems?.[0]?.itemId ?? null;
   }
 
+  private onPointerDown(event: PointerEvent): void {
+    if (!this.previewAvatar) return;
+    this.dragging = true;
+    this.dragStartX = event.clientX;
+    this.dragStartRotation = this.previewAvatar.rotation.y;
+    try { this.canvas.setPointerCapture(event.pointerId); } catch { /* noop */ }
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    if (!this.dragging || !this.previewAvatar) return;
+    const sensitivity = 0.01;
+    this.previewAvatar.rotation.y = this.dragStartRotation + (event.clientX - this.dragStartX) * sensitivity;
+    this.renderer.render(this.previewScene, this.previewCamera);
+  }
+
+  private onPointerUp(event: PointerEvent): void {
+    if (!this.dragging) return;
+    this.dragging = false;
+    try { this.canvas.releasePointerCapture(event.pointerId); } catch { /* noop */ }
+  }
+
   private startPreviewLoop(): void {
     if (this.animationFrameId !== null) return;
     const tick = () => {
       this.animationFrameId = window.requestAnimationFrame(tick);
       if (!this.previewActive) return;
-      if (this.previewAvatar) {
+      if (this.previewAvatar && !this.dragging) {
         this.previewAvatar.rotation.y = Engine.time.now() * 0.0008;
       }
       this.renderer.render(this.previewScene, this.previewCamera);

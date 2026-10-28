@@ -95,8 +95,8 @@ export const PHYSICS_CONSTANTS = {
   // These are client-only for prediction smoothing (not gameplay-critical)
   CLIENT_POSITION_ERROR_DECAY_MS: 100, // milliseconds - decay window
   CLIENT_POSITION_ERROR_DECAY_FACTOR: 0.1, // exponential falloff per frame
-  CLIENT_POSITION_ERROR_MAX_DRIFT_PER_FRAME: 0.1, // 10cm max drift
-  CLIENT_CORRECTION_THRESHOLD: 0.05, // 5cm minimum to trigger correction
+  CLIENT_POSITION_ERROR_MAX_DRIFT_PER_FRAME: 0.2, // 20cm max drift
+  CLIENT_CORRECTION_THRESHOLD: 0.20, // 20cm minimum to trigger correction
   CLIENT_LOCAL_VELOCITY_STOP_THRESHOLD: 0.001, // velocity near-zero threshold
   CLIENT_RECONCILIATION_LERP_FACTOR: 0.35, // blend factor for corrections
   CLIENT_DESYNC_WARNING_DISTANCE: 0.35, // 35cm before warning

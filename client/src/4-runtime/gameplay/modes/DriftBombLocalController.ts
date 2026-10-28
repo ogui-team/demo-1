@@ -51,7 +51,7 @@ function isDriftBombDebugSession(): boolean {
 function resolveDebugTeam(): 'attacker' | 'defender' | null {
   try {
     const query = new URLSearchParams(window.location.search);
-    const value = (query.get('driftBombAutoTeam') ?? '').toLowerCase();
+    const value = (query.get('driftBombAutoTeam') ?? localStorage.getItem('driftBombAutoTeam') ?? '').toLowerCase();
     if (value === 'attacker' || value === 'terrorist') return 'attacker';
     if (value === 'defender' || value === 'ct') return 'defender';
   } catch {

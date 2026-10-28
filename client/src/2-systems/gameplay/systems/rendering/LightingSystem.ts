@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import type { Entity } from '../../../../1-kernel/core/Entity';
 import { EntityManager } from '../../../../1-kernel/core/EntityManager';
 import type { LightComponentData } from '../components/LightComponent';
@@ -12,8 +12,8 @@ export interface LightingSystemConfig {
 /**
  * Half-width of the square an authored DIRECTIONAL entity light shadows.
  *
- * 80 m. Big enough for a building-scale scene — a town block, a courtyard, an arena
- * — and chosen over three's default of 5 for the reason above: 5 shadows nothing
+ * 80 m. Big enough for a building-scale scene � a town block, a courtyard, an arena
+ * � and chosen over three's default of 5 for the reason above: 5 shadows nothing
  * anybody can see while costing the same full-scene pass. It is a default, not a
  * promise: a light that needs a different one sets `shadowExtent` on its component.
  */
@@ -26,7 +26,7 @@ const DEFAULT_DIRECTIONAL_SHADOW_EXTENT = 80;
  * and the reason is that `THREE.Light` has no `target` member: `SpotLight` and
  * `DirectionalLight` each declare their own, and they are different types. Under
  * the old record shape, assigning a target meant casting the light to
- * `THREE.SpotLight` â€” which was only sound while `spot` was the sole kind that had
+ * `THREE.SpotLight` — which was only sound while `spot` was the sole kind that had
  * one, and stopped being sound the moment `'directional'` became constructible.
  * Casting the light to a type it may not be is how the next kind would have been
  * added wrong. Here, reading `entry.type` narrows `entry.light` to a light that
@@ -163,7 +163,7 @@ export class LightingSystem {
    * Build the three.js light a component asked for.
    *
    * `castShadow` DEFAULTS TO FALSE here, and it has to: a `PointLight` shadow is
-   * six cube faces — six full-scene depth passes per frame — so defaulting it to
+   * six cube faces � six full-scene depth passes per frame � so defaulting it to
    * `true` silently hands every component that omits the field a shadow map whose
    * cost is invisible in the component and enormous on the GPU. The default is
    * duplicated from `createPointLightComponent`/`createSpotLightComponent`, and the
@@ -172,7 +172,7 @@ export class LightingSystem {
    * surface as "the prefab says no shadows and there they are".
    *
    * Returns null for a kind it does not build, and says so on the console. It used
-   * to be `if (data.type === 'spot') { â€¦ } else { PointLight }` - a catch-all whose
+   * to be `if (data.type === 'spot') { … } else { PointLight }` - a catch-all whose
    * input was a string that nothing validated, so `'directional'` quietly became a
    * `PointLight`. With `distance` left undefined (three's default `0`, i.e. infinite)
    * and `castShadow` true, that was a permanent six-face cube shadow map over the
@@ -196,7 +196,7 @@ export class LightingSystem {
           data.decay ?? 2,
         );
         spot.castShadow = data.castShadow ?? false;
-        spot.shadow.mapSize.set(1024, 1024);
+        spot.shadow.mapSize.set(512, 512);
         spot.shadow.radius = data.shadowRadius ?? 3;
         spot.shadow.bias = data.shadowBias ?? -0.001;
         return {
@@ -214,7 +214,7 @@ export class LightingSystem {
           data.decay ?? 2,
         );
         point.castShadow = data.castShadow ?? false;
-        point.shadow.mapSize.set(1024, 1024);
+        point.shadow.mapSize.set(512, 512);
         point.shadow.radius = data.shadowRadius ?? 2;
         point.shadow.bias = data.shadowBias ?? -0.001;
         return {
@@ -230,7 +230,7 @@ case 'directional': {
         // default (0,0,0) -> (0,1,0) and every surface faces the same way.
         const directional = new THREE.DirectionalLight(data.color, data.intensity);
         directional.castShadow = data.castShadow ?? false;
-        directional.shadow.mapSize.set(1024, 1024);
+        directional.shadow.mapSize.set(512, 512);
         directional.shadow.radius = data.shadowRadius ?? 2;
         directional.shadow.bias = data.shadowBias ?? -0.001;
         // SIZE THE SHADOW VOLUME. `DirectionalLightShadow` ships an

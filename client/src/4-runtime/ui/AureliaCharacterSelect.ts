@@ -19,7 +19,7 @@ import {
   type FrontierArchetypeId,
   type ICharacterProfile,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
-import type { AvatarAppearance } from '../../2-systems/gameplay/game/AvatarBuilder';
+import { AVATAR_MODEL_VARIANTS, AVATAR_TEXTURE_STYLES, type AvatarAppearance, type AvatarModelVariant, type AvatarTextureStyle } from '../../2-systems/gameplay/game/AvatarBuilder';
 
 /**
  * The character gate for the Frontier.
@@ -270,6 +270,12 @@ export class AureliaCharacterSelect {
   private skinColor: number;
   /** Leg color chosen by the player, synced to the appearance state paths. */
   private legColor: number;
+  /** Bone color chosen by the player, synced to the appearance state paths. */
+  private boneColor: number;
+  /** Model variant chosen by the player, synced to the appearance state paths. */
+  private modelVariant: AvatarModelVariant;
+  /** Texture style chosen by the player, synced to the appearance state paths. */
+  private textureStyle: AvatarTextureStyle;
   private mode: CharacterScreenMode = 'empty';
   private flow: CharacterGateFlow = 'frontier';
   private resolved = false;
@@ -300,6 +306,13 @@ export class AureliaCharacterSelect {
     this.accentColor = typeof base.accentColor === 'number' ? base.accentColor : 0x1f1f1f;
     this.skinColor = typeof base.skinColor === 'number' ? base.skinColor : 0xf5c89a;
     this.legColor = typeof base.legColor === 'number' ? base.legColor : 0x2a3a5a;
+    this.boneColor = typeof base.boneColor === 'number' ? base.boneColor : 0xe8e0d0;
+    this.modelVariant = AVATAR_MODEL_VARIANTS.includes(base.modelVariant as AvatarModelVariant)
+      ? (base.modelVariant as AvatarModelVariant)
+      : AVATAR_MODEL_VARIANTS[0];
+    this.textureStyle = AVATAR_TEXTURE_STYLES.includes(base.textureStyle as AvatarTextureStyle)
+      ? (base.textureStyle as AvatarTextureStyle)
+      : AVATAR_TEXTURE_STYLES[0];
     this.previewHost = document.createElement('div');
     this.nameEl = document.createElement('div');
     this.titleEl = document.createElement('div');
@@ -579,6 +592,9 @@ export class AureliaCharacterSelect {
     const presentation = getTropicalHorrorArchetype(presentationId);
     const appearance = cloneTropicalHorrorArchetypeAppearance(effectivePresentationId);
     this.bodyColor = appearance.bodyColor;
+    this.legColor = appearance.legColor;
+    this.modelVariant = appearance.modelVariant;
+    this.textureStyle = appearance.textureStyle;
 
     // Preserve the gender the player picked in the sheet. `cloneTropicalHorrorArchetypeAppearance`
     // returns a `TropicalHorrorAvatarAppearance` that carries no `gender`, so writing it raw would
@@ -646,19 +662,25 @@ export class AureliaCharacterSelect {
     const base = current && typeof current === 'object' ? (current as Partial<AvatarAppearance>) : {};
     this.stateManager.set(STATE_APPEARANCE_PATH, {
       ...base,
+      modelVariant: this.modelVariant,
+      textureStyle: this.textureStyle,
       bodyColor: this.bodyColor,
       accentColor: this.accentColor,
       skinColor: this.skinColor,
       legColor: this.legColor,
+      boneColor: this.boneColor,
     });
     const playerCurrent = this.stateManager.get(STATE_PLAYER_APPEARANCE_PATH);
     const playerBase = playerCurrent && typeof playerCurrent === 'object' ? (playerCurrent as Partial<AvatarAppearance>) : {};
     this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, {
       ...playerBase,
+      modelVariant: this.modelVariant,
+      textureStyle: this.textureStyle,
       bodyColor: this.bodyColor,
       accentColor: this.accentColor,
       skinColor: this.skinColor,
       legColor: this.legColor,
+      boneColor: this.boneColor,
     });
   }
 
@@ -1012,6 +1034,63 @@ export class AureliaCharacterSelect {
       rightScroll.appendChild(this.titleEl);
       rightScroll.appendChild(this.descEl);
 
+      // Model variant selector - the player's chosen body model, synced to the
+      // appearance paths (matches the customize screen's Model control).
+      const modelHeading = document.createElement('div');
+      modelHeading.textContent = 'MODEL';
+      modelHeading.style.cssText = `${STYLE.subtitle};margin-top:12px;`;
+      rightScroll.appendChild(modelHeading);
+
+      const modelWrap = document.createElement('div');
+      modelWrap.style.cssText = 'display:flex;gap:8px;align-items:center;';
+      const modelLabel = document.createElement('span');
+      modelLabel.textContent = 'Model';
+      modelLabel.style.cssText = 'font-size:12px;color:#9c8f74;min-width:44px;';
+      const modelSelect = document.createElement('select');
+      modelSelect.style.cssText = 'width:100%;padding:6px 8px;background:rgba(0,0,0,0.35);border:1px solid #4a3a20;color:#e8dcc2;font-family:Georgia,serif;font-size:12px;';
+      for (const variant of AVATAR_MODEL_VARIANTS) {
+        const option = document.createElement('option');
+        option.value = variant;
+        option.textContent = variant;
+        modelSelect.appendChild(option);
+      }
+      modelSelect.value = this.modelVariant;
+      modelSelect.addEventListener('change', () => {
+        this.modelVariant = modelSelect.value as AvatarModelVariant;
+        this.writeAppearance();
+      });
+      modelWrap.appendChild(modelLabel);
+      modelWrap.appendChild(modelSelect);
+      rightScroll.appendChild(modelWrap);
+
+      // Texture style selector - the player's chosen surface pattern.
+      const textureHeading = document.createElement('div');
+      textureHeading.textContent = 'TEXTURE';
+      textureHeading.style.cssText = `${STYLE.subtitle};margin-top:12px;`;
+      rightScroll.appendChild(textureHeading);
+
+      const textureWrap = document.createElement('div');
+      textureWrap.style.cssText = 'display:flex;gap:8px;align-items:center;';
+      const textureLabel = document.createElement('span');
+      textureLabel.textContent = 'Texture';
+      textureLabel.style.cssText = 'font-size:12px;color:#9c8f74;min-width:44px;';
+      const textureSelect = document.createElement('select');
+      textureSelect.style.cssText = 'width:100%;padding:6px 8px;background:rgba(0,0,0,0.35);border:1px solid #4a3a20;color:#e8dcc2;font-family:Georgia,serif;font-size:12px;';
+      for (const style of AVATAR_TEXTURE_STYLES) {
+        const option = document.createElement('option');
+        option.value = style;
+        option.textContent = style;
+        textureSelect.appendChild(option);
+      }
+      textureSelect.value = this.textureStyle;
+      textureSelect.addEventListener('change', () => {
+        this.textureStyle = textureSelect.value as AvatarTextureStyle;
+        this.writeAppearance();
+      });
+      textureWrap.appendChild(textureLabel);
+      textureWrap.appendChild(textureSelect);
+      rightScroll.appendChild(textureWrap);
+
       // Body color picker - the player's chosen tint, synced to the appearance paths.
       const colorHeading = document.createElement('div');
       colorHeading.textContent = 'BODY COLOR';
@@ -1037,11 +1116,12 @@ export class AureliaCharacterSelect {
 
       // Wardrobe color pickers — accent, skin and leg, so the player can dress
       // the avatar rather than being stuck with the class default.
-      const wardrobeColors: Array<{ label: string; key: 'accentColor' | 'skinColor' | 'legColor'; value: number }> = [
-        { label: 'Accent', key: 'accentColor', value: this.accentColor },
-        { label: 'Skin', key: 'skinColor', value: this.skinColor },
-        { label: 'Legs', key: 'legColor', value: this.legColor },
-      ];
+       const wardrobeColors: Array<{ label: string; key: 'accentColor' | 'skinColor' | 'legColor' | 'boneColor'; value: number }> = [
+         { label: 'Accent', key: 'accentColor', value: this.accentColor },
+         { label: 'Skin', key: 'skinColor', value: this.skinColor },
+         { label: 'Legs', key: 'legColor', value: this.legColor },
+         { label: 'Bones', key: 'boneColor', value: this.boneColor },
+       ];
       for (const { label, key, value } of wardrobeColors) {
         const wrap = document.createElement('div');
         wrap.style.cssText = 'display:flex;gap:8px;align-items:center;';

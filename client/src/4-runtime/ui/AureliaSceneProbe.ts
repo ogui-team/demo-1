@@ -46,7 +46,7 @@
 
 import * as THREE from 'three';
 
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { ZONE_ENTITY_TYPE } from '../editor/AureliaZoneEditor';
 import { EDITOR_OVERLAY_GROUP_NAME } from '../editor/EditorOverlayVisibility';
 

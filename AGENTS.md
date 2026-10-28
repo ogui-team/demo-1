@@ -10,7 +10,7 @@ is the shortest path to being *inside* this engine instead of guessing at it.
 
 A browser 3D game engine (three.js r0.152, webpack 5 + ts-loader, TypeScript
 strict) with a multiplayer server and a shared contracts package. Version
-v0.3.1. Everything procedural: **there are no model files**, every model is a
+v0.3.2. Everything procedural: **there are no model files**, every model is a
 built `THREE.Group`.
 
 Read before your first non-trivial change:

@@ -1,0 +1,756 @@
+# Google AI Studio — Content Forge Apps (Props / FX / Quests)
+
+**The idea, in WC3 terms:** the Object Editor. A separate brain that speaks your
+engine's *native data format*, so authoring a prop or a quest chain is a
+description, not a coding session. Not a map editor — a **content** editor.
+Output is DATA, never engine code; your coding agents still wire it in and run
+the gate.
+
+**The honest constraint, found on 2026-10-28:** `origin` is
+`https://github.com/ogui-team/demo-1.git` and the repo is **private** (404 from
+outside). A generated AI-Studio app therefore cannot `fetch()` your contracts
+live, and "just reference my GitHub" will not work. The fix is the **context
+pack**: the real type contracts, extracted from the real source files, pasted
+inline into each app's build prompt. When the contracts change, re-paste the
+pack (§5 tells you exactly which file each rule came from, so you can spot
+drift).
+
+---
+
+## 0. The architecture, one screen
+
+```text
+┌────────────────────────────┐  ┌─────────────────────────────┐
+│  APP 1: PROP & FX FORGE   │  │  APP 2: QUEST & SCRIPT      │
+│  describe → JSON + preview │  │  describe → QuestDefinition │
+└─────────────┬──────────────┘  └──────────────┬──────────────┘
+              │  export: .ts file + registration diff / checklist
+┌────────────────────────────┐                 │
+│  APP 3: WEAPON FORGE       │                 │
+│  describe + sliders →      │                 │
+│  WeaponDefinition + feel   │                 │
+└─────────────┬──────────────┘                 │
+              └──────────────┬─────────────────┘
+                             ▼
+        You paste the export into a chat with your coding agent, plus the
+        handoff template (§4). The agent registers it in the real file,
+        type-checks, runs the touched tests. The Co-Lead brain
+        (docs/AI_STUDIO_CO_LEAD.md) reviews that agent's report as usual.
+```
+
+Why this split is safe for *your* engine specifically:
+
+- Everything procedural → a prop IS data (`compositeMesh` of primitives). No
+  asset pipeline to bypass. The app cannot possibly break what has no binary.
+- `PrefabSystem.toSpawnDef` stays the **single owner** of prefab → renderData.
+  The app's preview renderer is a *mirror* of that mapping, clearly labelled —
+  never a second owner (doctrine §8: two builders of one mapping = drift).
+- The quest contract is already a **frozen union**
+  (`packages/shared-contracts/src/gameplay/quest-contracts.ts`), so an
+  app that emits it can be validated mechanically, by shape, in the browser.
+
+---
+
+## 1. App 1 — PROP & FX FORGE
+
+### Setup
+
+1. AI Studio → **Build / Create app** → paste the block in §1b into
+   *"Describe the app and let Gemini do the rest"*.
+2. Let it generate; then use the app: describe on the left, preview in the
+   middle, export on the right. Two tabs: **Prop** and **Effect**.
+3. Export → `Copy TypeScript block` → paste into a chat with your coding agent
+   (template in §4).
+
+### <a id="p1b"></a>1b. The build prompt — copy everything between the markers
+
+````
+<<<APP1-PROMPT-BEGIN>>>
+Build a single-page web app called "Prop & FX Forge" — a content authoring
+tool for a browser 3D game engine. It turns a natural-language description
+into engine-conformant DATA. Use the Gemini API (already available in this
+app builder) for the description→JSON step, and a strict hand-written
+validator for the conform step. If a JS library is needed, load three.js
+from an ESM CDN import map; if that is not possible, fall back to a
+plain-canvas orthographic preview.
+
+## Layout
+Left column: a textarea "Describe your prop", a small family selector
+(tropical horror / dark fantasy / generic), and a Generate button.
+Center: a live 3D (or canvas) preview with orbit drag and a 1.7 m humanoid
+reference box for scale.
+Right column: the generated JSON in a code block, a validation report list,
+and two buttons: "Copy TypeScript block", "Download .json".
+Two tabs at the top: PROP and EFFECT. Same layout for both.
+
+## The engine contract this app must speak (embedded, authoritative)
+The output is DATA in the engine's prefab format. The app never writes
+engine code, never invents field names.
+
+### PROPS — prefab JSON shape
+{
+  "prop_jungle_idol_cursed": {
+    "name": "Cursed Jungle Idol",
+    "entityType": "Prefab_Prop",
+    "color": 3808015,
+    "networked": true,
+    "compositeMesh": [ ...CompositeMeshPart[]... ],
+    "collider": { "shape": "box", "size": { "width": 1.8, "height": 2.2, "depth": 1.8 } },
+    "components": [ ...optional light component... ],
+    "tags": ["idol", "cursed", "prop"]
+  }
+}
+
+Rules, enforced by the validator, each with a visible pass/fail row:
+- Key: snake_case, prefix "prop_".
+- "color": a DECIMAL number (not hex) — the prefab's identity colour.
+- "networked": true unless the user explicitly opts out.
+- compositeMesh part type: ONLY "box" | "sphere" | "cylinder" | "cone".
+- Part "color": a CSS HEX STRING ("#1a2b3c") — note this differs from the
+  prefab-level decimal color, and the app must show both formats correctly.
+- Part "scale": [x, y, z] METERS of extent (a box with scale [0.22,1.8,0.22]
+  is a 1.8 m tall post). Part "position": [x, y, z] CENTER in meters.
+- Part "animation": omit, or ONLY "wiggle" | "float" | "none". Suggest
+  "wiggle" for foliage/thin parts, "float" for small glowing orbs.
+- Ground rule (validator must WARN, never silently fix): every part's bottom
+  = position.y - scale.y/2 must be >= -0.05. Props sit ON the ground; a part
+  whose bottom is below y=-0.05 is floating or sunk.
+- Scale sanity: reject any part extent > 8 m or < 0.02 m; warn above 4 m.
+- collider.shape: ONLY "box" | "sphere" | "capsule". Collider "height" should
+  be within ~30% of the tallest part top (position.y + scale.y/2); warn if not.
+- components: only { "name": "light", "data": { "type": "point", "color":
+  <decimal>, "intensity": <2.0–4.0>, "distance": <8–16>, "flickering": <bool> } }.
+  Lights are OPT-IN: offer a checkbox "emits light", default off. A flickering
+  light is for torches/altars/orbs, not every bush.
+
+### EFFECTS — VFX preset JSON shape
+{
+  "spiritBurstGreen": {
+    "label": "Spirit Burst (green)",
+    "capacity": 24,
+    "spawnRate": 0,
+    "loop": false,
+    "burstCount": 16,
+    "volume": { "x": 0.12, "y": 0.12, "z": 0.12 },
+    "lifetime": { "min": 0.08, "max": 0.18 },
+    "startSize": { "min": 0.08, "max": 0.16 },
+    "endSize": { "min": 0.02, "max": 0.05 },
+    "velocity": { "min": { "x": -0.45, "y": -0.1, "z": -0.45 },
+                  "max": { "x": 0.45, "y": 0.35, "z": 0.45 } },
+    "gravity": -0.08,
+    "colorStart": 14544857,
+    "colorEnd": 7914406,
+    "additive": true,
+    "billboard": true
+  }
+}
+
+Rules:
+- Key: camelCase. "label": human readable.
+- Two archetypes the generator must pick from and label visibly:
+  BURST (spawnRate 0 + burstCount > 0, loop false — for impacts/casts) vs
+  STREAM (spawnRate > 0, loop true, burstCount omitted — for torch smoke,
+  fireflies, waterfalls).
+- burstCount <= capacity, always. capacity 12–64.
+- colorStart/colorEnd: DECIMAL numbers. The preview must lerp start→end over
+  the particle lifetime so the user SEES the fade.
+- gravity negative = rises (embers/spirit), positive = falls (rain/debris).
+- additive + billboard = glowing magic; non-additive = smoke/leaves.
+- Every range: {min, max} with min <= max, validator enforced.
+
+## Preview behaviour
+Prop: build every compositeMesh part as a THREE box/sphere/cylinder/cone at
+its position with its scale, MeshLambertMaterial + flatShading: true (the
+engine's structural style), hex colors as given. Animate "wiggle" parts with
+a small rotation oscillation and "float" parts with a vertical bob, so the
+user sees the motion before it ships. Draw the 1.7 m reference box next to it
+in translucent grey. Ground: a light grid at y=0.
+Effect: run a tiny local particle sim of the preset — spawn burst/stream into
+a point buffer, lerp size and colour, apply gravity, billboard squares,
+additive blending when flagged. This is a LOOK-ALIKE preview, not the engine
+simulator; label it "preview approximation".
+
+## Export — three artifacts, because "understood by the engine" is the point
+Export produces THREE clearly separated artifacts, each with its own copy
+button:
+
+A) THE DATA FILE — a COMPLETE, ready-to-save TypeScript file, e.g.
+forge_tropical_01.ts, containing the import line and the exported const:
+  import type { PrefabDefinition } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+  export const FORGE_TROPICAL_PREFABS: Record<string, PrefabDefinition> = {
+    'prop_jungle_idol_cursed': { ...exactly the validated JSON... },
+  };
+The import path is FIXED and shown in the app; the filename follows
+forge_<family>_<nn>.ts. Header comment on line 1:
+  // generated by Prop & FX Forge · contract 2026-10-28 · REVIEW BEFORE MERGE
+
+B) THE REGISTRATION DIFF — a two-line patch for
+client/src/assets/prefabs/index.ts, shown as a copyable before/after:
+  + import { FORGE_TROPICAL_PREFABS } from './forge_tropical_01';
+  + ...FORGE_TROPICAL_PREFABS,
+This is the ONLY code the engine needs, and it names its own file. Nothing
+is left for a human to guess.
+
+C) THE JSON — the raw validated data, for diffing or non-TS use.
+
+The preview and the JSON view always agree with artifact A — A is generated
+from the same object, never re-serialized by hand.
+
+## Tone of the UI
+Encouraging, designer-first. Validation rows are friendly sentences
+("Bottom of 'trunk' sinks 0.3 m below ground — nudge position.y to 0.9"),
+never raw jargon. When Generate produces a schema violation, auto-repair the
+obvious ones (clamp ranges, fix bottom-on-ground) and LIST every repair.
+Never silently drop a part.
+<<<APP1-PROMPT-END>>>
+````
+
+---
+
+## 2. App 2 — QUEST & SCRIPT FORGE
+
+### Setup
+
+Same flow: **Build** → paste §2b → generate. The app authors
+`QuestDefinition` objects (the engine's real frozen contract) and validates
+script-intent chains against the engine's real `GameplayCommand` vocabulary —
+it refuses to invent commands, which is the whole point: an invented command
+is a dead feature (doctrine: a correct answer to a question nobody asked).
+
+### <a id="p2b"></a>2b. The build prompt
+
+````
+<<<APP2-PROMPT-BEGIN>>>
+Build a single-page web app called "Quest & Script Forge" — an authoring
+tool for a browser MMO-ish engine's quest system. Natural language in,
+frozen-contract JSON out. Use the Gemini API (available in this app
+builder) for description→JSON, and a hand-written strict validator for the
+contract. No 3D preview needed; use a clean two-pane layout.
+
+## Layout
+Left: textarea "Describe the quest chain", small controls (cadence
+once/daily, tier number, chains on/off), Generate button.
+Right: the generated JSON, a validation report, and buttons "Copy
+TypeScript block" / "Download .json". Below the JSON, a "Checklist of ids to
+verify in the engine" panel.
+
+## The engine contract (embedded, authoritative)
+A quest is an immutable QuestDefinition:
+
+{
+  "id": "quest_swamp_heart",
+  "title": "The Heart of the Mire",
+  "summary": "One or two sentences the NPC would actually say.",
+  "giverNpcId": "npc_mire_shaman",
+  "cadence": "once",              // or "daily"
+  "tier": 2,                      // ladder position
+  "chains": true,                 // false for dailies
+  "objectives": [
+    { "kind": "kill",  "enemyFamily": "jungle_stalker", "required": 8 },
+    { "kind": "visit", "npcId": "npc_mire_shaman",     "required": 1 },
+    { "kind": "gather","resourceId": "res_glow_moss",  "required": 12 }
+  ],
+  "rewards": { "gold": 250, "items": [ { "itemId": "item_tome", "count": 1 } ],
+               "weaponPlusTierSteps": 1, "xp": 800 }
+}
+
+Validator rules, each a visible row:
+- id: snake_case with prefix "quest_".
+- objectives is a UNION of exactly three kinds — kill | visit | gather —
+  nothing else. An objective missing its discriminant field is a hard error.
+- kill: enemyFamily is a string OR null (null = count anything; allowed and
+  meaningful for low-tier quests).
+- visit: required MUST be 1 (a repeat visit has nothing left to describe —
+  use more objectives instead). Enforce, do not warn.
+- gather: resourceId string, required >= 1.
+- rewards.gold >= 0, xp >= 0, weaponPlusTierSteps >= 0 (it is a NUMBER OF
+  STEPS on the plus ladder, not a target tier — never emit a tier number
+  here), items[] optional but every item needs itemId + count >= 1.
+- cadence "daily" => chains must be false. A daily is never gated by the
+  ladder; if the user sets daily + chains, block generation and explain why
+  in a friendly sentence.
+- tier: integer >= 1. In a multi-quest chain, tiers must be strictly
+  increasing; equal tiers are allowed only when chains=false.
+- summary: 1–2 sentences, in the giver's voice, no meta talk ("this quest
+  rewards XP" is banned — the validator rejects it).
+
+## Script-intent mode (second tab, "SCRIPT")
+The engine exposes this exact command vocabulary — the app may ONLY compose
+these, and must hard-error on anything else the model tries to use:
+weapon_equip, weapon_reload, player_shoot, use_ability, quest_accept,
+quest_claim, quest_visit, waypoint_discover, waypoint_teleport
+(+ debug_set_status_movement, allowed only when the user toggles "debug tool").
+A script is an ordered list of { "when": <trigger>, "then": <command> }
+pairs where trigger is one of: player_enters_ring, player_speaks_to,
+quest_claimed, waypoint_discovered, day_rollover.
+The app renders the chain as a readable table (WHEN → THEN) above the JSON,
+because that is how a designer reads it.
+
+## The id checklist (important, do not skip)
+The app cannot see the engine's NPC / enemy-family / resource / item tables.
+So it collects every id it used (giverNpcId, objective npcIds, enemyFamily,
+resourceId, itemIds) into a panel that says: "Verify these exist in the
+engine — copy this list to your agent." Unverified ids are marked with a
+dotted underline in the JSON view. Never invent an id silently and never
+auto-connect an unknown id to a "similar" one.
+
+## Export
+Copy button emits a TypeScript block for the quests file, e.g.
+  quest_swamp_heart: { ...validated definition... },
+with header comment: // generated by Quest & Script Forge · contract 2026-10-28 · ids unverified
+<<<APP2-PROMPT-END>>>
+````
+
+---
+
+## 2b. App 3 — WEAPON FORGE (Presets + Feel-Panel)
+
+Your `WEAPON_PRESETS` live in **`packages/shared-contracts/src/gameplay/weapons.ts`**
+— shared contracts, and per `AGENTS.md` §9 that is a **lead-only** file. So the
+app must NEVER say "paste into weapons.ts". The engine already provides the
+supported seam: `WeaponSystem.registerDefinitions(defs)` — documented on the
+method itself as *"Register a map of additional weapon definitions on top of
+(or overriding) the built-in presets. Call this with `ProjectConfig.weapons`
+during boot."* The export targets that seam. Data in, one call out, contract
+untouched.
+
+### Setup
+
+**Build** → paste the block below → generate. Tabs: **GUN** / **BOW & MELEE**
+/ **FEEL CHART**.
+
+### The build prompt
+
+````
+<<<APP3-PROMPT-BEGIN>>>
+Build a single-page web app called "Weapon Forge" — a designer tool that
+turns a weapon description into a validated WeaponDefinition for a browser
+game engine, with a "feel panel" that shows what the numbers will play like
+BEFORE anything ships. Use the Gemini API (available in this app builder)
+for description→JSON, plus a strict hand-written validator. Two-pane layout:
+left = description textarea + stat sliders, right = JSON + validation rows +
+export buttons.
+
+## The engine contract (embedded, authoritative)
+A weapon is a WeaponDefinition object:
+
+{
+  "name": "Quetzal Bow",
+  "fireMode": "projectile",
+  "triggerMode": "semi",
+  "damage": 32,
+  "damageType": "generic",
+  "fireRate": 1.0,
+  "recoil": 0.15,
+  "range": 60,
+  "spread": 0.004,
+  "magazineSize": -1,
+  "charge": { "drawTime": 0.45 },
+  "projectile": { "speed": 34, "lifetime": 2.5, "radius": 0.08,
+                  "gravityScale": 0.35 },
+  "pickupPrefab": "pickup_weapon_quetzal_bow"
+}
+
+Field meanings, so sliders are labelled like a designer talks:
+- fireMode: HOW the shot is delivered — "hitscan" | "projectile" | "burst".
+  It is delivery PLUS cadence, deliberately.
+- triggerMode: ORTHOGONAL axis — does HOLDING the button keep firing.
+  "semi" | "auto". Omitted means semi. The app must SHOW this default as
+  text: "no triggerMode = semi (single shot per press)".
+- charge: { drawTime: <seconds> } — a THIRD trigger shape: hold to draw,
+  release to fire, release before drawTime = snap shot, nothing spent.
+- damageType: "bullet" | "explosion" | "melee" | "fire" | "poison" | "fall"
+  | "generic".
+- fireRate: shots per second. magazineSize -1 = UNLIMITED (no reload).
+- projectile: REQUIRED when fireMode is "projectile". Fields: speed,
+  lifetime, radius, optional splashRadius, splashDamage, gravityScale.
+
+## Validator rules — every row visible, friendly sentences
+- name required, non-empty. fireMode required, in the union. damage >= 0,
+  fireRate > 0.
+- fireMode "projectile" WITHOUT a projectile block = HARD ERROR with the
+  friendly text: "A projectile weapon needs its projectile block — without
+  one the shot has no speed or lifetime and the engine cannot draw it."
+- fireMode "burst" WITHOUT burstCount >= 2 and burstInterval > 0 = HARD
+  ERROR, same spirit.
+- fireMode "hitscan" WITH a projectile block = WARN (contradiction; the
+  projectile block would sit unread).
+- burstCount/burstInterval present but fireMode not "burst" = WARN.
+- charge.drawTime <= 0 = HARD ERROR. charge + triggerMode "auto" = WARN
+  ("hold-to-draw and full-auto fight each other — pick one").
+- magazineSize -1 (unlimited) with reloadTime present = WARN ("unlimited
+  weapons do not reload; drop reloadTime").
+- magazineSize > 0 without reloadTime = WARN with the suggested default
+  (1.5s) as a one-click apply.
+- spread/recoil/range sliders show the CURRENT ROSTER as reference marks so
+  the designer balances against what exists, not against vibes. Reference
+  values baked in: pistol damage 25 / fireRate 2.5 / spread 0.01;
+  shotgun damage 25 / pellets 8 / spread 0.09; SMG damage 14 / fireRate 11.
+
+## The FEEL panel (this is the reason the app exists)
+Compute and display, updating live as sliders move:
+- DPS = damage × fireRate × (pellets or 1), and burst DPS separately.
+- "Shots to kill" against a health input (default 100).
+- A comparison bar: this weapon vs pistol/shotgun/SMG reference, same axis.
+- Reload downtime: magazineSize / fireRate = seconds of fire, then reloadTime
+  gap, drawn as a simple on/off timeline strip.
+- For projectile weapons: travel time to a target at "range" distance =
+  range / speed seconds, shown as a number with the note "at 60 m the target
+  has X ms to dodge".
+The panel is labelled "feel preview — numbers, not the engine simulator".
+
+## Export — three artifacts, because "understood by the engine" is the point
+A) THE DATA FILE — a complete TypeScript module, e.g. forge_weapons_01.ts:
+   import type { WeaponDefinition } from
+     '../../packages/shared-contracts/src/gameplay/weapons';
+   export const FORGE_WEAPONS_01: Record<string, WeaponDefinition> = {
+     quetzalBowForge: { ...validated definition... },
+   };
+   Header line: // generated by Weapon Forge · contract 2026-10-28 · REVIEW BEFORE MERGE
+   Key naming: camelCase, and the app appends "Forge" ONLY if the bare key
+   would collide with a listed builtin (pistol, shotgun, smg, bow, knife,
+   longsword, quetzalBow, spiritSwarmStaff, shortsword, macuahuitl,
+   poisonBlowgun — the current roster, shown in the UI).
+B) THE REGISTRATION NOTE — not a code diff, because presets are added
+   through a CALL, not an import. Copyable text:
+   "Wire via the engine's supported seam: weaponSystem.registerDefinitions(
+    FORGE_WEAPONS_01) — the method docblock names ProjectConfig.weapons as
+    the intended caller. The file that owns that call is an ENGINE decision;
+   hand this to your agent with the note."
+C) THE CHECKLIST — the ids this weapon touches, with the silent-failure
+   warnings, each as its own row:
+   - "pickupPrefab 'pickup_weapon_x' — must exist as a pickup prefab, or the
+     world drop has NO MODEL. Item ids follow weapon_<presetKey>; loot
+     resolution strips the prefix and looks the key up. A missing preset is
+     a NORMAL RETURN VALUE, so nothing complains — the drop just silently
+     has no model, no projectile and no draw. This exact bug shipped once."
+   - "Server catalog: multiplayer loot/drops need the id registered
+     SERVER-side too. One-sided registration = the weapon works in
+     singleplayer and resolves as 'unknown item' online."
+   - "Viewmodel: resolveWeaponSilhouetteClass(weaponKey) is the single
+     authority on which shape draws. A NEW key falls to its default
+     silhouette — add a case there (engine code, agent's job) or the weapon
+     registers fine and draws as a grey box."
+The checklist exists because three separate places must agree for a weapon
+to be REAL; the app can only check the data, so it names the other two
+instead of pretending.
+<<<APP3-PROMPT-END>>>
+````
+
+The weapon app is your doctrine in miniature: the 2026-10-15 handoff's exact
+bug — a bow that dropped, had no model, no projectile, no draw, and every
+layer said "unknown item" like that was a normal answer — is now a **warning
+row the app shows before the data ever reaches an agent**.
+
+---
+
+## 3. How a session actually runs (the WC3 feeling)
+
+1. You open Prop & FX Forge. *"A bleeding palm tree, taller than a player,
+   with two hanging red orbs that float."*
+2. Preview shows it at human scale, trunk on the ground, orbs bobbing. You
+   drag the light checkbox on. Validation is all green.
+3. Copy TypeScript block. Open a chat with your coding agent:
+   > New prop from the Forge. Save the attached file as
+   > `client/src/assets/prefabs/forge_tropical_01.ts` and apply the
+   > registration diff from artifact B (import + spread into
+   > `BUILTIN_PREFABS`). Then `npm run type-check` + the prefab tests.
+   > Report gates as usual.
+4. The agent does the wiring (that part is *not* data — registration is code,
+   and it belongs to the agent). Your Co-Lead brain reviews the agent's report
+   exactly like any other task, including the mutation-check bar.
+
+Weapons run the same way with one twist: artifact B is a *registration note*
+rather than a diff, because presets are added through
+`weaponSystem.registerDefinitions(...)` — a call, not an import. The agent
+who wires it decides *where* that call lives (the `ProjectConfig.weapons`
+path is the docblock's own answer), and the App 3 checklist (pickup prefab,
+server catalog, silhouette case) rides along so the agent cannot ship a
+weapon that exists on one side only.
+
+Ten props in an evening, without a single agent round-trip spent on *shape* —
+the app already guaranteed the shape. The agents only pay for wiring.
+
+---
+
+## 4. The handoff template (paste with every export)
+
+```text
+Content from the Forge (app: <Prop&FX | Quest&Script | Weapon>, contract 2026-10-28).
+
+TARGET:   register the attached <prop | effect preset | quest | weapon> data,
+          unchanged.
+IN-SCOPE: the artifact-A file at its named path, + for props the two-line
+          registration diff in client/src/assets/prefabs/index.ts; for
+          weapons the ONE registerDefinitions() call site the engine already
+          owns. Nothing else.
+TRAPS:    data-only — do not "improve" the JSON. If a field looks wrong,
+          report it, do not fix it silently (single source of truth:
+          PrefabSystem.toSpawnDef owns prefab→render; WEAPON_PRESETS in
+          shared-contracts is lead-owned — a new weapon goes through
+          registerDefinitions, NOT into the shared table). For weapons,
+          walk the Forge's checklist: pickup prefab exists? server catalog
+          id registered? silhouette case present, or does it draw as a
+          grey box?
+ACCEPTANCE: npm run type-check clean · npx vitest run --config
+          test/vitest.config.ts <touched prefab/quest/weapon tests> green ·
+          report lists every id the data references and whether it exists in
+          the engine · for weapons: one line naming where the
+          registerDefinitions call landed.
+```
+
+That template already encodes your doctrine, so even a cheap agent cannot
+drift off-scope.
+
+---
+
+## 5. Context-pack maintenance — the one honest chore
+
+The embedded contracts were extracted on **2026-10-28** from:
+
+| Rule | Source of truth |
+|---|---|
+| prefab + compositeMesh + collider shapes | `client/src/2-systems/gameplay/systems/spawning/PrefabSystem.ts` (`CompositeMeshPart` L94, `PrefabDefinition` L411) |
+| part animation values `wiggle/float/none` | same file, L100 |
+| prefab registration point (import + spread) | `client/src/assets/prefabs/index.ts` (L67 import, L172 spread into `BUILTIN_PREFABS`) |
+| light component data shape | `client/src/assets/prefabs/tropical_horror_prefabs.ts` (real entries) |
+| VFX preset shape + burst/stream archetypes | `client/src/2-systems/gameplay/systems/rendering/VFXMaker.ts` (`ParticleEmitterConfig` L13, `VFX_PRESETS` L84) |
+| quest contract, objective union, reward fields | `packages/shared-contracts/src/gameplay/quest-contracts.ts` |
+| GameplayCommand vocabulary | `server/src/gameplay/GameplayCommands.ts` |
+| weapon definition, fireMode/triggerMode/charge axes | `packages/shared-contracts/src/gameplay/weapons.ts` (`WeaponDefinition` L36, `WEAPON_PRESETS` L118+) |
+| preset-registration seam | `client/src/2-systems/gameplay/systems/combat/WeaponSystem.ts` (`registerDefinitions` L401, docblock names `ProjectConfig.weapons`) |
+| viewmodel silhouette authority | `client/src/2-systems/gameplay/game/WeaponViewModelFactory.ts` (`resolveWeaponSilhouetteClass` L133) |
+| structural material style (preview fidelity) | `client/src/assets/models/shared.ts` (Lambert + flatShading) |
+
+When you change one of those files in a way that changes a *shape* (new field,
+new union member), re-open the matching app prompt in AI Studio and paste the
+fresh snippet over the old one — or simpler: ask your coding agent *"diff the
+contract in docs/AI_STUDIO_CONTENT_FORGE.md §1b/§2b/§2b-App3 against the
+current source and update the prompt blocks"*, and let the Co-Lead brain
+review that report. The provenance table is what makes that a five-minute job
+instead of a guess.
+
+**New weapon keys:** when the roster itself grows (a real new preset lands in
+`WEAPON_PRESETS`), App 3's baked-in roster list in its validator and feel
+panel is now stale — update the prompt's reference roster in the same change.
+
+---
+
+## 6. What these apps must never become
+
+Say this out loud to the app-builder prompt if you ever extend it — it is your
+doctrine in one line each:
+
+- **No second owner of a mapping.** The preview mirrors `toSpawnDef`; it does
+  not become the renderer. If preview and engine disagree, the ENGINE is right.
+- **No invented vocabulary.** Unknown command / objective kind / part type =
+  hard error. (The black-hole-classifier lesson: a fallback that swallows the
+  unknown is not a fallback.)
+- **No silent repairs without a list.** The app may clamp and nudge, but every
+  repair is a visible row. (A field that lies is worse than no field.)
+- **No engine code out of the export button.** Data in, data out. Wiring is
+  the agent's job, and the agent's report still goes through the gate.
+
+---
+
+## 7. Refinement Round 1 — checkpoint review (2026-10-28)
+
+Both apps were built and returned a checkpoint describing what they enforce.
+Compared against the engine source, the builds are faithful to the ORIGINAL
+prompts — but three of the original prompts' own claims turned out wrong or
+stale against the real tree, and both apps still export "the entry" rather than
+the three artifacts. That is what these two correction rounds fix. Each prompt
+is self-contained: paste it into the existing app's build/chat (both markers).
+
+What the checkpoint showed vs. reality (verified this session):
+
+| Claim in the built apps | Engine says |
+|---|---|
+| quest id hard-requires `quest_` prefix | `QuestId` is opaque; roster mixes `frontier_*` + one `quest_*` |
+| tier must be `>= 1` | every real ladder rung starts at `tier: 0` |
+| SCRIPT: "the engine exposes this exact vocabulary" (5 triggers) | **no script runtime exists**; none of the 5 triggers exists (waypoint_discovered is a network event only) |
+| SCRIPT: exactly 9 commands | real `GameplayCommand` union has **15** (mount_* ×4, chat_send added) |
+| PROP key hard-requires `prop_` prefix | roster mixes `prop_wooden_fence_post` with `rock_large`, `tree_dead` |
+| Export = entry block + .json (both apps) | the standard is three artifacts (§1 / §2b) |
+
+### <a id="r1"></a>7a. Refinement prompt — PROP & FX FORGE
+
+````
+<<<APP1-REFINE-BEGIN>>>
+CORRECTION ROUND for the existing "Prop & FX Forge" app — apply ONLY the
+changes below; every panel, preview behaviour and validator row not named
+here stays exactly as built. Contract source: the engine repo, verified
+2026-10-28. Keep the designer-first tone everywhere.
+
+## 1. EXPORT — upgrade to three artifacts (the core requirement)
+The current export emits only an entry block ('prop_x': { ... }) plus a .json
+download. That is not "directly understood by the engine". Export must produce
+THREE clearly separated artifacts, each with its own copy button:
+
+A) THE DATA FILE — a COMPLETE TypeScript file, filename forge_<family>_01.ts
+   (family = selected family slug, snake_case):
+     import type { PrefabDefinition } from '@engine/2-systems/gameplay/systems/spawning/PrefabSystem';
+     export const FORGE_<FAMILY>_PREFABS: Record<string, PrefabDefinition> = {
+       'prop_jungle_idol_cursed': { ...exactly the validated object... },
+     };
+   Line 1 comment:
+     // generated by Prop & FX Forge · contract 2026-10-28 · REVIEW BEFORE MERGE
+   Const name rule: 'FORGE_' + FAMILY_UPPER_SNAKE + '_PREFABS'
+   (e.g. family 'tropical_horror' -> FORGE_TROPICAL_HORROR_PREFABS).
+   Use the @engine/* alias exactly as shown — the assets folder imports via
+   aliases, not relative paths out of itself.
+
+B) THE REGISTRATION DIFF — a copyable before/after patch for
+   client/src/assets/prefabs/index.ts (the ONE file that registers prefabs,
+   import block ~line 67, spread into BUILTIN_PREFABS ~line 172):
+     + import { FORGE_<FAMILY>_PREFABS } from './forge_<family>_01';
+     + ...FORGE_<FAMILY>_PREFABS,
+   Label: "the only code the engine needs — apply both lines."
+
+C) THE JSON — the raw validated data (keep the existing download).
+
+The preview, the JSON view and artifact A must all be generated from ONE
+object, never re-serialized separately.
+
+## 2. Key rule correction — prefix is a HINT, not a gate
+HARD rule stays: key must be snake_case. The 'prop_' prefix must NOT reject:
+the engine's real registry mixes prefixed and bare keys ('prop_wooden_fence_post'
+next to 'rock_large', 'tree_dead', 'castle_wall'), and the engine itself only
+validates that entityType is non-empty. Change the prefix row from error to
+style-hint: "prefix 'prop_' recommended — your call."
+
+## 3. entityType is a real choice — add a visible row
+Real prefabs use two values: 'Prefab_Prop' (freestanding objects) and
+'Prefab_Structure' (walls, buildings, towers, bridges, temple pieces).
+Add an entityType dropdown, default 'Prefab_Prop', auto-suggest
+'Prefab_Structure' when the description reads as a building/structure, and
+show the chosen value as a validator row. Never emit an empty entityType —
+the engine rejects it with "Missing entityType".
+
+## 4. Everything else stays
+1.7 m mannequin, ground rule + Snap to Ground, transparent auto-repair list,
+scale sanity checks, BURST/STREAM classification, opt-in flickering lights,
+part animations, wireframe/collider overlays — all unchanged.
+<<<APP1-REFINE-END>>>
+````
+
+### <a id="r2"></a>7b. Refinement prompt — QUEST & SCRIPT FORGE
+
+````
+<<<APP2-REFINE-BEGIN>>>
+CORRECTION ROUND for the existing "Quest & Script Forge" app — apply ONLY the
+changes below; all other panels, presets, validation rows and the layout stay
+as built. Contract source: the engine repo, verified 2026-10-28. Keep the
+designer-first tone.
+
+## 1. tier: integer >= 0, not >= 1 (hard-error fix)
+Every real engine ladder starts at tier 0 (frontier_kill_50 tier 0, up to
+tier 3 at the top). tier 0 = the entry rung; a quest of tier n becomes
+available once tier n-1 has been CLAIMED, not merely started. Change the rule
+to integer >= 0. The chain rule stays: in a chains=true multi-quest chain,
+tiers must be strictly increasing.
+
+## 2. id: snake_case HARD, "quest_" prefix only a hint
+The engine treats QuestId as opaque ("Content-owned; the system treats it as
+opaque"). The real roster mixes: frontier_kill_50, frontier_daily_smith,
+frontier_meet_the_king, frontier_supply_the_caravan … and exactly one
+quest_skyclasp_ascent. Do NOT reject an id without the 'quest_' prefix —
+show a style-hint row instead.
+
+## 3. Mirror the engine's own registration refusals (four NEW rows)
+registerQuest/registerAll refuses these at load with a console.error — the
+app must catch them BEFORE an agent does:
+- duplicate id against ROSTERS.questIds (roster below) → HARD ERROR, text:
+  "two quests sharing an id would share one progress map — the engine refuses
+  the second one at registration and silently accepts fewer quests than
+  written."
+- objectives.length === 0 → HARD: "would complete on acceptance."
+- required not finite, or <= 0 → HARD.
+- visit with npcId empty OR WHITESPACE-ONLY → HARD (a type check misses
+  whitespace; the engine trims and refuses the quest).
+
+## 4. Command vocabulary: the real union has 15 commands, not 9
+Replace the SCRIPT vocabulary with the engine's actual GameplayCommand union:
+weapon_equip, weapon_reload, player_shoot, use_ability, quest_accept,
+quest_claim, quest_visit, waypoint_discover, waypoint_teleport,
+mount_summon, mount_dismiss, mount_gear_equip, mount_gear_unequip,
+chat_send, debug_set_status_movement (the debug one ONLY behind the debug
+toggle). Everything else remains a hard error.
+
+## 5. SCRIPT tab — honest re-scope to DESIGN DRAFT (read twice)
+Verified against the tree 2026-10-28: the engine has NO script runtime. There
+is no WHEN→THEN composition system, and NONE of the five triggers
+(player_enters_ring, player_speaks_to, quest_claimed, waypoint_discovered,
+day_rollover) exists as script vocabulary — waypoint_discovered exists only as
+a server→client network event, and the nearest seam is trigger volumes
+emitting named events (BlockoutTriggerRuntimeSystem). The app must stop
+claiming "the engine exposes these triggers". Instead:
+- Rename the tab "SCRIPT (design draft)".
+- WHEN triggers are labelled PROPOSED — designer wishes, not engine vocabulary.
+- THEN commands keep the label "engine command vocabulary (real — list from §4)".
+- The WHEN→THEN table stays; it is a thinking tool.
+- The script export becomes its OWN artifact with header:
+    // design draft · NO engine script runtime · do NOT merge as engine data
+- The quest data export (artifact A below) is unaffected and stays mergeable.
+
+## 6. ID checklist → embedded rosters with engine-accurate severity
+Embed this roster object (snapshot 2026-10-28; the repo regenerates it via
+`npm run rosters` → docs/AI_STUDIO_ROSTERS.md — when the engine tables change,
+that file is re-pasted here; the app must not maintain its own lists):
+
+const ROSTERS = {
+  questIds: ['frontier_kill_50', 'frontier_kill_500', 'frontier_kill_1000', 'frontier_kill_mid_1000', 'frontier_daily_smith', 'quest_skyclasp_ascent', 'frontier_meet_the_king', 'frontier_supply_the_caravan', 'frontier_guard_introduction', 'frontier_merchant_supplies'],
+  npcIds: ['npc_sunwell_bounty_board', 'npc_sunwell_smith', 'npc_castle_king', 'skyclasp_warden', 'npc_castle_guard', 'npc_sunwell_merchant'],
+  waypointIds: ['waypoint_skyclasp_sunspire', 'waypoint_crownspire_citadel', 'waypoint_willowmere', 'waypoint_emberfall', 'waypoint_greenford', 'waypoint_verdant_hollow', 'waypoint_bergkloster', 'waypoint_elder_reach', 'waypoint_grey_harbour'],
+  enemyFamiliesClient: ['decay-husk', 'canopy-stalker', 'rot-mask'],
+  enemyFamiliesServer: ['pack_common_low', 'pack_common_mid', 'pack_common_high', 'pack_elite'],
+  resourceIds: ['castle_stone', 'plant_x'],
+  // itemIds: paste the two item blocks from docs/AI_STUDIO_ROSTERS.md when
+  // wanted; until then item ids stay dotted-underlined "unverified".
+};
+
+Severity per field, mirroring how the engine actually fails (these four are
+NOT equally bad — say so in the rows):
+- giverNpcId or visit npcId unknown → "visit against an unknown NPC never
+  credits — the quest can never be finished." (the session validates the
+  player's position against the NPC table)
+- resourceId unknown → HARSHEST: "nothing in the engine credits this id —
+  the quest is unfinishable as written." (known credited ids: plant_x,
+  castle_stone)
+- enemyFamily unknown → WEAKER, different failure: "in neither vocabulary —
+  the engine warns at load and counts ANY mob, so this objective will not
+  filter. Pick from the lists or set null explicitly." null is the valid
+  THIRD vocabulary: 'counts everything', by design.
+- waypoint id unknown → "discover/teleport will never validate."
+- reward itemId unknown → "claim will be refused with item-grant-failed —
+  caught late; catch it here."
+- duplicate quest id → HARD ERROR (see §3).
+Never auto-connect an unknown id to a "similar" one (unchanged).
+
+## 7. Export — three artifacts (same standard as Prop & FX Forge)
+A) THE DATA FILE — complete file forge_quests_01.ts:
+     import type { QuestDefinition } from '@shared/contracts/gameplay/quest-contracts';
+     export const FORGE_QUESTS_01: readonly QuestDefinition[] = [
+       { ...validated definition... },
+     ];
+   Line 1 comment:
+     // generated by Quest & Script Forge · contract 2026-10-28 · ids checked vs roster 2026-10-28
+   An ARRAY, not a record — matches how the engine's own quest tables export
+   (FRONTIER_QUESTS: readonly QuestDefinition[]).
+
+B) THE REGISTRATION NOTE — copyable text, NOT a code diff, because quests are
+   added through a CALL and the shared content file is lead-owned:
+   "Wire through the engine's supported seam: registerAll(FORGE_QUESTS_01) /
+    registerQuest(def) — bulk registration refuses duplicates, empty
+    objectives and non-positive required counts, and REPORTS the accepted
+    count (compare it to the number of quests written!). Where the call site
+    lives is an engine decision — hand this to your agent. NEVER paste into
+    packages/shared-contracts/src/gameplay/frontier-quests.ts: shared-contracts
+    is lead-owned (AGENTS.md §9)."
+
+C) THE JSON + the verified/unverified id checklist (existing download stays).
+
+The frozen JSON view, the validation rows and artifact A must all come from
+ONE object, never re-serialized separately.
+<<<APP2-REFINE-END>>>
+````

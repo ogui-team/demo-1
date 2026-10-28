@@ -49,7 +49,7 @@
  * can meet, and the map keeps the corner (z 7950 over the compass's 7900).
  */
 
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
   AURELIA_MAP_HALF,

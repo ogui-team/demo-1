@@ -14,7 +14,7 @@
  *                      rather than inlining raw dot-notation strings.
  */
 
-import * as Engine from '../Engine';
+import { time } from '@engine/0-foundation/foundation/EngineGlobals';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { normalizeAvatarAppearance } from '@engine/2-systems/gameplay/game/AvatarBuilder';
 import { FOG_DEFAULTS } from '@engine/2-systems/render/fogDefaults';
@@ -422,7 +422,7 @@ export function hydrateStateManager(stateManager: StateManager): void {
     source: 'hydrateStateManager',
     pathCount: leaves.length,
     filledCount,
-    timestamp: Engine.time.now(),
+    timestamp: time.now(),
   });
 }
 
@@ -452,7 +452,7 @@ export class StateHydrationGuard {
       gameBus.emit('UI_LOADING_STATE', {
         reason: 'STATE_NOT_HYDRATED',
         path,
-        timestamp: Engine.time.now(),
+        timestamp: time.now(),
       });
       return STATE_LOADING;
     }
@@ -471,7 +471,7 @@ export class StateHydrationGuard {
     gameBus.emit('UI_LOADING_STATE', {
       reason: 'STATE_PATH_NOT_IN_SCHEMA',
       path,
-      timestamp: Engine.time.now(),
+      timestamp: time.now(),
     });
     return STATE_LOADING;
   }

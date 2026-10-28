@@ -6,7 +6,7 @@ import { characterStore } from '../auth/character-store';
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS } from '@shared/contracts';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
 // read ONE definition rather than two that drift. See `quest-contracts.ts` for why
@@ -150,7 +150,7 @@ import {
 import { captureEntityHistoryFrame, findClosestHistoryFrame, type EntityHistoryFrame, validatePlayerRayTarget } from '../session/combatValidationRuntime';
 import { processPlayerInput } from '../session/playerInputRuntime';
 import { syncJoinedPlayerState } from '../session/playerJoinRuntime';
-import { applyPlayerDamage, processRespawns, regenPlayerShields, respawnPlayer, scheduleRespawn } from '../session/playerLifecycleRuntime';
+import { applyPlayerDamage, processRespawns, regenPlayerShields, scheduleRespawn } from '../session/playerLifecycleRuntime';
 import { applyPlayerArchetypeState, createPlayerState, getPlayerSpawnPoint, resetPlayerRuntimeState } from '../session/playerSessionRuntime';
 import { SpawnPointRegistry } from '../session/SpawnPointRegistry';
 import { isEntityAllowedForSnapshot, isWorldObjectAllowedForSnapshot } from '../session/SnapshotFilter';
@@ -2599,15 +2599,46 @@ export class GameSession {
   }
 
   private _respawnPlayer(playerId: string): void {
-    respawnPlayer({
-      playerId,
-      players: this.players,
-      weaponStates: this.weaponStates,
-      resolveSpawnPoint: (index, excludePlayerId) => this._resolvePlayerSpawnPoint(index, excludePlayerId),
-      syncPlayerEntity: (id) => this._syncPlayerEntity(id),
-      broadcastAll: (message) => this._broadcastAll(message),
-      broadcastScoreUpdate: () => this._broadcastScoreUpdate(),
-    });
+    const player = this.players.get(playerId);
+    if (!player) return;
+
+    let spawn: Vec3;
+    if (isAureliaFrontierMap(this.room.selectedMap)) {
+      // Use nearest respawn anchor to death position, matching client-side
+      // handleDeath behaviour. Falls back to Sunwell if no anchor is close.
+      let nearest = AURELIA_RESPAWN_ANCHORS[0];
+      let nearestDist = Infinity;
+      for (const anchor of AURELIA_RESPAWN_ANCHORS) {
+        const dx = anchor.x - player.position.x;
+        const dz = anchor.z - player.position.z;
+        const dist = dx * dx + dz * dz;
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearest = anchor;
+        }
+      }
+      spawn = {
+        x: nearest.x,
+        y: getAureliaWalkableSurfaceHeightAt(nearest.x, nearest.z) + (nearest.groundOffset ?? 0.8),
+        z: nearest.z,
+      };
+    } else {
+      spawn = this._resolvePlayerSpawnPoint(player.deaths + player.kills, playerId);
+    }
+
+    // Reset player state with the computed spawn.
+    resetPlayerRuntimeState(player, spawn);
+
+    const weaponId = player.equipment[0] ?? 'pistol';
+    const weaponState = ensureWeaponState(this.weaponStates, player.id, weaponId);
+    weaponState.isReloading = false;
+    weaponState.reloadEndsAt = 0;
+    weaponState.lastShotAt = 0;
+    resetWeaponState(this.weaponStates, player.id, weaponId);
+
+    this._syncPlayerEntity(player.id);
+    this._broadcastAll({ type: 'PLAYER_RESPAWN', playerId: player.id, position: { ...player.position } });
+    this._broadcastScoreUpdate();
   }
 
   private _broadcastWorldDelta(): void {

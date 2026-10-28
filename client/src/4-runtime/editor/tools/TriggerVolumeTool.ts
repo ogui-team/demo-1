@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { Entity, gameBus, type RoutedInputHandler, type SystemCapabilities, type SystemContext } from '@engine/1-kernel/core/public-api';
 import { createRenderComponent } from '../../../2-systems/gameplay/game/components/RenderComponent';
 import { createBoxCollider } from '../../../2-systems/gameplay/game/components/ColliderComponent';

@@ -33,8 +33,9 @@ import {
   type ICharacterProfile,
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
-import { AureliaAttributeAllocator, loadFrontierCharacterProfile, saveFrontierCharacterProfile } from './AureliaAttributeAllocator';
+import { AureliaAttributeAllocator, loadFrontierCharacterProfile, saveFrontierCharacterProfile, clearFrontierCharacterProfile } from './AureliaAttributeAllocator';
 import type { MenuIdentitySystem } from './MenuIdentitySystem';
+import { AVATAR_MODEL_VARIANTS, AVATAR_TEXTURE_STYLES, type AvatarModelVariant, type AvatarTextureStyle } from '../../2-systems/gameplay/game/AvatarBuilder';
 
 const STYLE = {
   root: 'display:flex;flex-direction:column;gap:12px;height:100%;',
@@ -105,6 +106,12 @@ export interface CharacterSheetPanelOptions {
    * without it the roster shows no delete buttons and selection/creation still work.
    */
   readonly deleteServerCharacter?: (characterId: string) => Promise<boolean>;
+  /**
+   * Re-fetch the server roster and redraw it. Called after a successful delete so the
+   * list reconciles with the server automatically instead of asking the player to
+   * refresh by hand.
+   */
+  readonly refreshRoster?: () => Promise<void>;
 }
 
 export class CharacterSheetPanel {
@@ -241,6 +248,65 @@ export class CharacterSheetPanel {
       makeSlider('Shoulders', 'shoulderWidth', 0.5, 2.0);
       makeSlider('Arm length', 'armLength', 0.5, 2.0);
       this.sheetHost.appendChild(scaleHost);
+
+      // Model + texture + color controls — match the customize screen so the
+      // hub creator can change the avatar's model and texture, not just size.
+      const appearanceHost = document.createElement('div');
+      appearanceHost.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid #4a3a20;';
+
+      const makeSelect = (label: string, options: readonly string[], initial: string, onChange: (value: string) => void) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = 'font-size:11px;color:#9c8f74;min-width:52px;';
+        const select = document.createElement('select');
+        select.style.cssText = 'flex:1;padding:4px 6px;background:rgba(0,0,0,0.35);border:1px solid #4a3a20;color:#e8dcc2;font-family:Georgia,serif;font-size:12px;';
+        for (const optionValue of options) {
+          const option = document.createElement('option');
+          option.value = optionValue;
+          option.textContent = optionValue;
+          select.appendChild(option);
+        }
+        select.value = initial;
+        select.addEventListener('change', () => onChange(select.value));
+        row.appendChild(lbl);
+        row.appendChild(select);
+        appearanceHost.appendChild(row);
+      };
+
+      const appearance = this.menuIdentity!.getAppearance();
+      makeSelect('Model', AVATAR_MODEL_VARIANTS, appearance.modelVariant, (value) => {
+        this.menuIdentity!.applyAppearancePatch({ modelVariant: value as AvatarModelVariant });
+      });
+      makeSelect('Texture', AVATAR_TEXTURE_STYLES, appearance.textureStyle, (value) => {
+        this.menuIdentity!.applyAppearancePatch({ textureStyle: value as AvatarTextureStyle });
+      });
+
+      const colorRow = (label: string, key: 'bodyColor' | 'accentColor' | 'skinColor' | 'legColor' | 'boneColor') => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = 'font-size:11px;color:#9c8f74;min-width:52px;';
+        const input = document.createElement('input');
+        input.type = 'color';
+        input.value = `#${appearance[key].toString(16).padStart(6, '0')}`;
+        input.style.cssText = 'width:44px;height:24px;padding:0;border:none;background:none;cursor:pointer;';
+        input.addEventListener('input', () => {
+          this.menuIdentity!.applyAppearancePatch({ [key]: Number.parseInt(String(input.value).replace('#', ''), 16) });
+        });
+        row.appendChild(lbl);
+        row.appendChild(input);
+        appearanceHost.appendChild(row);
+      };
+      colorRow('Body', 'bodyColor');
+      colorRow('Accent', 'accentColor');
+      colorRow('Skin', 'skinColor');
+      colorRow('Legs', 'legColor');
+      colorRow('Bones', 'boneColor');
+
+      this.sheetHost.appendChild(appearanceHost);
     }
 
     this.refreshSummary(this.allocator.getProfile());
@@ -418,12 +484,24 @@ export class CharacterSheetPanel {
         'Use the character saved in this browser.',
       );
       host.appendChild(local);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '×';
+      del.title = `Delete ${localProfile.name} from this browser`;
+      del.style.cssText = STYLE.rosterDelete;
+      del.addEventListener('click', (event) => {
+        event.stopPropagation();
+        void this.deleteLocalCharacter();
+      });
+      host.appendChild(del);
     }
 
     const hasCharacter = this.hasLocalSave() || this.roster.some((entry) => entry.characterId === selectedId);
     this.selectionStatus.textContent = hasCharacter
       ? 'Selected character is ready. Choose the highlighted menu action to continue.'
       : 'No character yet. Choose CREATE CHARACTER to make one before entering the hub.';
+    if (!hasCharacter) this.clearPreview();
   }
 
   private createRosterButton(label: string, selected: boolean, title: string): HTMLButtonElement {
@@ -453,6 +531,27 @@ export class CharacterSheetPanel {
       saveSelectedCharacterId(null);
     }
     this.renderRoster();
+    // Reconcile with the server automatically: the roster reflects committed state,
+    // so re-fetch after a deletion rather than leaving a stale list (and rather than
+    // telling the player to refresh with no refresh button to hand).
+    void this.options.refreshRoster?.();
+  }
+
+  /**
+   * Clear the locally-saved draft character (the "THIS DEVICE" chip) from
+   * localStorage and drop the saved selection, so a completely clean character
+   * list is possible.
+   */
+  private deleteLocalCharacter(): void {
+    clearFrontierCharacterProfile();
+    saveSelectedCharacterId(null);
+    this.renderRoster();
+    this.options.onSelectionChange();
+  }
+
+  /** Clear the 3D preview avatar so the viewport is empty when there is no character. */
+  private clearPreview(): void {
+    this.menuIdentity?.clearPreview();
   }
 
   /**

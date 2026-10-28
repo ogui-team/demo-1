@@ -17,3 +17,4 @@
  */
 export { EngineBeats, type BeatPosition as EngineBeatPosition } from './engine-beats';
 export { AureliaBeats, type BeatPosition as AureliaBeatPosition } from './aurelia-beats';
+export { CombatSounds, type CombatPosition, type CombatSoundKey, SOUND_KEYS as COMBAT_SOUND_KEYS, VARIANTS as COMBAT_SOUND_VARIANTS } from './combat-sounds';

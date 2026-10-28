@@ -13,7 +13,7 @@ import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
  * - Type-safe (full TypeScript support)
  */
 
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { Entity, Vector3, Transform } from '@engine/1-kernel/core/public-api';
 
 /**

@@ -50,6 +50,8 @@ interface EngineGlobal {
 
 declare var Engine: EngineGlobal;
 
+declare const __BUILD_VERSION__: string;
+
 declare const process: {
   env: {
     NODE_ENV?: string;
@@ -57,4 +59,12 @@ declare const process: {
   };
 };
 
-declare function require(moduleName: string): any;
+declare var module: {
+  hot?: {
+    accept: (path?: string | string[], callback?: (...args: any[]) => void) => void;
+    dispose: (callback: (data: any) => void) => void;
+    decline: (path?: string | string[]) => void;
+    [key: string]: any;
+  };
+  [key: string]: any;
+};

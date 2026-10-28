@@ -43,7 +43,7 @@ import {
   setActiveManualResolutionScale,
 } from '@engine/2-systems/render/PS1RenderingPipeline';
 import { RENDER_PERFORMANCE_BUDGETS } from '@engine/1-kernel/core/PerformanceBudgets';
-import { setGraphicsLook } from '@engine/4-runtime/runtime/foundation/Engine';
+import { setGraphicsLook } from '@engine/2-systems/render/PS1RenderingPipeline';
 import {
   KEYBINDING_ACTIONS,
   describeBinding,

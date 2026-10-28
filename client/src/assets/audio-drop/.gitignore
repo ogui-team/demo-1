@@ -1,0 +1,5 @@
+# Nur Ablageort für frisch exportierte OGGs (Staging, bleibt lokal).
+# Endgültige Dateien landen via `npm run audio:import` in assets/audio/
+# und sind dann Teil des Repo — dieser Ordner selbst nie.
+*
+!.gitignore

@@ -7,7 +7,7 @@ import {
   type SystemContext,
   type Vector3,
 } from '@engine/1-kernel/core/public-api';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import type { PrefabPlacementSystem } from './PrefabPlacementSystem';
 
 interface ToolCoordinatorAdapter {

@@ -2,7 +2,7 @@
 
 This is the single root-level project overview. Detailed docs live in docs/, historical root markdown files live in archive/root-md/.
 
-**Version Status:** v0.3.1 — SystemContract architecture (formerly SystemHealthCorridor), EngineBootstrapCore.createSystemContext() as the single source of truth for context creation, registry-owned SystemContractStore, no system-access globals, kernel test baseline 88/88 green.
+**Version Status:** v0.3.2 — SystemContract architecture (formerly SystemHealthCorridor), EngineBootstrapCore.createSystemContext() as the single source of truth for context creation, registry-owned SystemContractStore, no system-access globals, kernel test baseline 88/88 green.
 
 ## Navigation
 

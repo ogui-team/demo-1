@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { getCameraStateAdapter } from '../../2-systems/camera/CameraStateAdapter';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS, OGUI_SPACE, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 

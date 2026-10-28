@@ -62,6 +62,74 @@ describe('AvatarBuilder', () => {
     expect(group.scale.y).toBeGreaterThanOrEqual(AVATAR_SCALE_MIN)
   })
 
+  it('uses boneColor for the undead bone material', () => {
+    const group = createAvatarGroup({ gender: 'undead', boneColor: 0xaa4422 }, { includeHitbox: false })
+    let boneMeshes = 0
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.userData._baseColor === 0xaa4422) boneMeshes += 1
+    })
+    expect(boneMeshes).toBeGreaterThan(0)
+  })
+
+  it('undead avatar has a single skull head, not a double sphere', () => {
+    const group = createAvatarGroup({ gender: 'undead' }, { includeHitbox: false })
+    const heads = group.children.filter(
+      (child) => child instanceof THREE.Mesh && child.geometry.type === 'SphereGeometry' && child.material.color.getHex() === 0xe8e0d0,
+    )
+    // headMesh IS the skull; there must be exactly one skull sphere on the root.
+    expect(heads.length).toBe(1)
+  })
+
+  it('undead avatar has curved ribs, not flat slats', () => {
+    const group = createAvatarGroup({ gender: 'undead' }, { includeHitbox: false })
+    let ribFound = false
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.geometry.type === 'BoxGeometry') {
+        // Old ribs were squashed flat (scale.z = 0.5). New ribs are full depth (scale.z = 1.0).
+        const { z: sz } = child.scale
+        const params = (child.geometry as any).parameters
+        const isRib = params && params.height === 0.04 && sz > 0.7
+        if (isRib) ribFound = true
+      }
+    })
+    expect(ribFound).toBe(true)
+  })
+
+  it('undead avatar has a thin bone-colored neck', () => {
+    const group = createAvatarGroup({ gender: 'undead' }, { includeHitbox: false })
+    let neckFound = false
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.geometry.type === 'CylinderGeometry') {
+        const params = (child.geometry as any).parameters
+        const isThinNeck = params && params.radiusTop < 0.1 && params.radiusBottom < 0.1
+        const isBone = child.material.color.getHex() === 0xe8e0d0
+        if (isThinNeck && isBone) neckFound = true
+      }
+    })
+    expect(neckFound).toBe(true)
+  })
+
+  it('undead avatar has pants using legColor', () => {
+    const group = createAvatarGroup({ gender: 'undead', legColor: 0x334455 }, { includeHitbox: false })
+    let legColorBoxes = 0
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material.color.getHex() === 0x334455 && child.geometry.type === 'BoxGeometry') {
+        legColorBoxes += 1
+      }
+    })
+    // 2 pants boxes (legs use boneMat, not legColor)
+    expect(legColorBoxes).toBeGreaterThanOrEqual(2)
+  })
+
+  it('undead avatar does not draw flesh eyes on the skull', () => {
+    const group = createAvatarGroup({ gender: 'undead' }, { includeHitbox: false })
+    let eyeSphereCount = 0
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.geometry.type === 'SphereGeometry' && child.material.color.getHex() === 0x1a1a1a) eyeSphereCount += 1
+    })
+    expect(eyeSphereCount).toBe(0)
+  })
+
   it('disposes avatar group resources without throwing', () => {
     const group = createAvatarGroup({}, { includeHitbox: true })
     expect(() => disposeAvatarGroup(group)).not.toThrow()

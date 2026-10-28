@@ -1,31 +1,25 @@
 import * as THREE from 'three';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
-import type { CharacterGender } from '@shared/contracts';
+import type {
+  CharacterAppearance,
+  CharacterModelVariant,
+  CharacterTextureStyle,
+} from '@shared/contracts';
 import { normalizeSilhouetteKey, WeaponViewModelFactory } from './WeaponViewModelFactory';
 import type { WeaponViewModelMaterials } from './WeaponViewModelFactory';
 import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
 
-export const AVATAR_MODEL_VARIANTS = ['operator', 'scout', 'heavy'] as const;
-export type AvatarModelVariant = typeof AVATAR_MODEL_VARIANTS[number];
+export type AvatarAppearance = CharacterAppearance;
+export type AvatarModelVariant = CharacterModelVariant;
+export type AvatarTextureStyle = CharacterTextureStyle;
 
-export const AVATAR_TEXTURE_STYLES = ['flat', 'checker', 'stripes', 'digital'] as const;
-export type AvatarTextureStyle = typeof AVATAR_TEXTURE_STYLES[number];
-
-export interface AvatarAppearance {
-  modelVariant: AvatarModelVariant;
-  textureStyle: AvatarTextureStyle;
-  bodyColor: number;
-  accentColor: number;
-  skinColor: number;
-  legColor: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
-  gender?: CharacterGender;
-  chestSize?: number;
-  shoulderWidth?: number;
-  armLength?: number;
-}
+export const AVATAR_MODEL_VARIANTS: readonly CharacterModelVariant[] = ['operator', 'scout', 'heavy'];
+export const AVATAR_TEXTURE_STYLES: readonly CharacterTextureStyle[] = [
+  'flat',
+  'checker',
+  'stripes',
+  'digital',
+];
 
 export interface AvatarAppearanceInput extends Partial<AvatarAppearance> {
   heightScale?: number;
@@ -372,6 +366,7 @@ const DEFAULT_APPEARANCE: AvatarAppearance = {
   accentColor: 0x1f1f1f,
   skinColor: 0xf5c89a,
   legColor: 0x2a3a5a,
+  boneColor: 0xe8e0d0,
   scaleX: 1,
   scaleY: 1,
   scaleZ: 1,
@@ -530,6 +525,7 @@ export function normalizeAvatarAppearance(partial: AvatarAppearanceInput = {}): 
     accentColor: partial.accentColor ?? DEFAULT_APPEARANCE.accentColor,
     skinColor: partial.skinColor ?? DEFAULT_APPEARANCE.skinColor,
     legColor: partial.legColor ?? DEFAULT_APPEARANCE.legColor,
+    boneColor: partial.boneColor ?? DEFAULT_APPEARANCE.boneColor,
     scaleX: clamp(partial.scaleX ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleX, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
     scaleY: clamp(partial.scaleY ?? legacyHeightScale ?? DEFAULT_APPEARANCE.scaleY, AVATAR_SCALE_MIN, AVATAR_SCALE_Y_MAX),
     scaleZ: clamp(partial.scaleZ ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleZ, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
@@ -556,7 +552,7 @@ export function createAvatarGroup(
 
   // Bone material for the undead — off-white so ribs, skull and limbs read as
   // skeleton rather than flesh at avatar scale.
-  const boneMat = new THREE.MeshLambertMaterial({ color: 0xe8e0d0, flatShading: true });
+  const boneMat = new THREE.MeshLambertMaterial({ color: appearance.boneColor, flatShading: true });
 
   const torsoGeometry = getSharedGeometry(
     `${appearance.modelVariant}:torso`,
@@ -573,8 +569,10 @@ export function createAvatarGroup(
     () => new THREE.BoxGeometry(...profile.arm),
   );
   const legGeometry = getSharedGeometry(
-    `${appearance.modelVariant}:leg`,
-    () => new THREE.BoxGeometry(...profile.leg),
+    `${appearance.modelVariant}:leg:${gender}`,
+    () => gender === 'undead'
+      ? new THREE.CylinderGeometry(profile.leg[0] * 0.45, profile.leg[0] * 0.45, profile.leg[1], 16)
+      : new THREE.BoxGeometry(...profile.leg),
   );
 
    const torsoMesh = gender === 'undead'
@@ -600,24 +598,26 @@ export function createAvatarGroup(
      root.add(belt);
    }
 
-   // Ribcage — exposed ribs across the chest so the undead reads as skeleton.
-   let spineMesh: THREE.Mesh | null = null;
-   if (gender === 'undead') {
-     const ribGeometry = getSharedGeometry('avatar:rib', () => new THREE.BoxGeometry(profile.torso[0] * 0.7, 0.035, 0.05));
-     for (let i = 0; i < 5; i++) {
-       const rib = stampMeshMetadata(new THREE.Mesh(ribGeometry, boneMat), 0xe8e0d0, false);
-       rib.position.set(0, profile.offsets.torsoY + profile.torso[1] * (-0.05 + i * 0.175), profile.torso[2] / 2 + 0.025);
-       rib.scale.set(1.0, 1.0, 0.5);
-       root.add(rib);
-     }
-     // A thin spine down the centre — the undead's torso anchor.
-     const spineGeometry = getSharedGeometry('avatar:spine', () => new THREE.BoxGeometry(0.025, profile.torso[1] * 0.9, 0.025));
-     spineMesh = stampMeshMetadata(new THREE.Mesh(spineGeometry, boneMat), 0xe8e0d0, false);
-     spineMesh.position.set(0, profile.offsets.torsoY, profile.torso[2] / 2 + 0.028);
-     root.add(spineMesh);
-   }
+      // Skeleton torso — spine + rib cage silhouette, no monolithic body block.
+      let spineMesh: THREE.Mesh | null = null;
+      if (gender === 'undead') {
+        // Spine: thin vertical box down the back centre of the torso.
+        const spineGeometry = getSharedGeometry('avatar:spine', () => new THREE.BoxGeometry(0.025, profile.torso[1] * 0.9, 0.025));
+        spineMesh = stampMeshMetadata(new THREE.Mesh(spineGeometry, boneMat), appearance.boneColor, false);
+        spineMesh.position.set(0, profile.offsets.torsoY, -profile.torso[2] / 2 + 0.02);
+        root.add(spineMesh);
 
-   const torsoRigMesh = gender === 'undead' ? spineMesh! : torsoMesh!;
+        // Ribs: spaced horizontal bars across the front of the spine, arching slightly.
+        const ribGeometry = getSharedGeometry('avatar:rib', () => new THREE.BoxGeometry(profile.torso[0] * 0.55, 0.04, 0.05));
+        for (let i = 0; i < 5; i++) {
+          const rib = stampMeshMetadata(new THREE.Mesh(ribGeometry, boneMat), appearance.boneColor, false);
+          rib.position.set(0, profile.offsets.torsoY + profile.torso[1] * (-0.05 + i * 0.175), -profile.torso[2] / 2 + 0.045);
+          rib.rotation.x = (i - 2) * 0.12;
+          root.add(rib);
+        }
+      }
+
+    const torsoRigMesh = gender === 'undead' ? spineMesh! : torsoMesh!;
 
   // Gender-specific silhouette tweaks.
   if (gender === 'feminine') {
@@ -659,24 +659,26 @@ export function createAvatarGroup(
   }
 
    const headMesh = gender === 'undead'
-     ? stampMeshMetadata(new THREE.Mesh(headGeometry, boneMat), 0xe8e0d0, false)
+     ? stampMeshMetadata(new THREE.Mesh(headGeometry, boneMat), appearance.boneColor, false)
      : stampMeshMetadata(new THREE.Mesh(headGeometry, skinMat), appearance.skinColor, false);
    headMesh.position.set(0, profile.offsets.headY, 0);
    root.add(headMesh);
 
-  // Eyes — small dark boxes on the front of the head so other players can read
-   // which way this avatar is looking. Parented to the head mesh so they follow
-   // animation/procedural pose changes for free.
-   const eyeGeometry = getSharedGeometry('avatar:eye', () => new THREE.SphereGeometry(0.035, 24, 18));
-   const eyeMaterial = new THREE.MeshLambertMaterial({ color: 0x1a1a1a, flatShading: true });
-   const eyeLeft = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
-   eyeLeft.position.set(-0.09, 0.05, profile.head[0] / 2 + 0.01);
-   headMesh.add(eyeLeft);
-    const eyeRight = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
-    eyeRight.position.set(0.09, 0.05, profile.head[0] / 2 + 0.01);
-    headMesh.add(eyeRight);
-   // Flesh features only read on a living head; the undead uses the sockets below.
-   if (gender !== 'undead') {
+   // Eyes — small dark boxes on the front of the head so other players can read
+    // which way this avatar is looking. The undead has hollow black sockets
+    // instead (added below), so skip the flesh eyes for skeletons.
+    if (gender !== 'undead') {
+      const eyeGeometry = getSharedGeometry('avatar:eye', () => new THREE.SphereGeometry(0.035, 24, 18));
+      const eyeMaterial = new THREE.MeshLambertMaterial({ color: 0x1a1a1a, flatShading: true });
+      const eyeLeft = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
+      eyeLeft.position.set(-0.09, 0.05, profile.head[0] / 2 + 0.01);
+      headMesh.add(eyeLeft);
+      const eyeRight = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
+      eyeRight.position.set(0.09, 0.05, profile.head[0] / 2 + 0.01);
+      headMesh.add(eyeRight);
+    }
+    // Flesh features only read on a living head; the undead uses the sockets below.
+    if (gender !== 'undead') {
      const noseGeometry = getSharedGeometry('avatar:nose', () => new THREE.ConeGeometry(0.04, 0.12, 12));
      const nose = stampMeshMetadata(new THREE.Mesh(noseGeometry, skinMat), appearance.skinColor, false);
      nose.position.set(0, 0.0, profile.head[0] / 2 + 0.04);
@@ -699,8 +701,9 @@ export function createAvatarGroup(
        headMesh.add(ear);
      }
 
-     const mouthGeometry = getSharedGeometry('avatar:mouth', () => new THREE.BoxGeometry(0.12, 0.02, 0.03));
-     const mouth = stampMeshMetadata(new THREE.Mesh(mouthGeometry, eyeMaterial), 0x1a1a1a, false);
+      const mouthGeometry = getSharedGeometry('avatar:mouth', () => new THREE.BoxGeometry(0.12, 0.02, 0.03));
+      const mouthMaterial = new THREE.MeshLambertMaterial({ color: 0x1a1a1a, flatShading: true });
+      const mouth = stampMeshMetadata(new THREE.Mesh(mouthGeometry, mouthMaterial), 0x1a1a1a, false);
      mouth.position.set(0, -0.08, profile.head[0] / 2 + 0.01);
      headMesh.add(mouth);
    }
@@ -734,24 +737,18 @@ export function createAvatarGroup(
     hairMesh.position.set(0, -0.04, -0.06);
     headMesh.add(hairMesh);
   } else if (gender === 'undead') {
-    // Skull: a slightly flattened sphere with deep eye sockets and a nasal cavity,
-    // all in bone colour so it reads as a skeleton at avatar scale.
-    const skullGeometry = getSharedGeometry('avatar:skull', () => new THREE.SphereGeometry(profile.head[0] / 2, 48, 36, 0, Math.PI * 2, 0, Math.PI * 0.55));
-    const skullMesh = stampMeshMetadata(new THREE.Mesh(skullGeometry, boneMat), 0xe8e0d0, false);
-    skullMesh.position.set(0, profile.head[1] / 2 - 0.03, 0);
-    skullMesh.rotation.x = 0;
-    headMesh.add(skullMesh);
-    // Jaw.
-    const jawGeometry = getSharedGeometry('avatar:jaw', () => new THREE.BoxGeometry(profile.head[0] * 0.7, profile.head[1] * 0.35, profile.head[2] * 0.5));
-    const jawMesh = stampMeshMetadata(new THREE.Mesh(jawGeometry, boneMat), 0xe8e0d0, false);
-    jawMesh.position.set(0, profile.head[1] / 2 - profile.head[1] * 0.28, profile.head[2] / 2 - 0.02);
+    // headMesh is a full sphere skull. Add jaw at the chin and inset eye sockets.
+    // Jaw — sits at the chin (bottom front of the skull), not the forehead.
+    const jawGeometry = getSharedGeometry('avatar:jaw', () => new THREE.BoxGeometry(profile.head[0] * 0.7, profile.head[1] * 0.35, profile.head[2] * 0.25));
+    const jawMesh = stampMeshMetadata(new THREE.Mesh(jawGeometry, boneMat), appearance.boneColor, false);
+    jawMesh.position.set(0, -profile.head[1] / 2 + profile.head[1] * 0.15, profile.head[2] / 2 - 0.01);
     headMesh.add(jawMesh);
-    // Eye sockets.
+    // Eye sockets — inset into the front face of the skull, upper face area.
     const socketGeometry = getSharedGeometry('avatar:eye-socket', () => new THREE.SphereGeometry(0.05, 24, 18));
     const socketMat = new THREE.MeshLambertMaterial({ color: 0x0a0a0a, flatShading: true });
     for (const sx of [-1, 1]) {
       const socket = stampMeshMetadata(new THREE.Mesh(socketGeometry, socketMat), 0x0a0a0a, false);
-      socket.position.set(sx * 0.09, profile.head[1] / 2 + 0.02, profile.head[0] / 2 + 0.01);
+      socket.position.set(sx * 0.09, profile.head[1] * 0.15, profile.head[0] / 2 - 0.02);
       headMesh.add(socket);
     }
   } else {
@@ -858,6 +855,19 @@ export function createAvatarGroup(
    legRightMesh.userData.avatarPart = 'rightLeg';
    root.add(legRightMesh);
 
+   // Shorts for the skeleton so legColor reads on an undead body while the
+   // lower bone legs and feet stay visible.
+   if (gender === 'undead') {
+     const shortsGeometry = getSharedGeometry('avatar:shorts', () => new THREE.BoxGeometry(profile.leg[0] * 1.1, profile.leg[1] * 0.3, profile.leg[2] * 1.1));
+     const shortsMat = new THREE.MeshLambertMaterial({ color: appearance.legColor, flatShading: true });
+     const shortsLeft = stampMeshMetadata(new THREE.Mesh(shortsGeometry, shortsMat), appearance.legColor, false);
+     shortsLeft.position.set(-profile.offsets.legX * 0.95, profile.offsets.legY + profile.leg[1] * 0.35, 0);
+     root.add(shortsLeft);
+     const shortsRight = stampMeshMetadata(new THREE.Mesh(shortsGeometry, shortsMat), appearance.legColor, false);
+     shortsRight.position.set(profile.offsets.legX * 0.95, profile.offsets.legY + profile.leg[1] * 0.35, 0);
+     root.add(shortsRight);
+   }
+
    // Joint definition — elbows and knees so limbs read as articulated.
    const elbowGeometry = getSharedGeometry('avatar:elbow', () => new THREE.SphereGeometry(0.08, 18, 14));
    const kneeGeometry = getSharedGeometry('avatar:knee', () => new THREE.SphereGeometry(0.09, 18, 14));
@@ -885,17 +895,19 @@ export function createAvatarGroup(
    }
 
   // Neck, hands and feet for a more humanoid silhouette.
-  const neckGeometry = getSharedGeometry('avatar:neck', () => new THREE.CylinderGeometry(0.09, 0.11, 0.18, 30));
-  const neckMesh = stampMeshMetadata(new THREE.Mesh(neckGeometry, skinMat), appearance.skinColor, false);
+  const neckGeometry = getSharedGeometry('avatar:neck', () => gender === 'undead'
+    ? new THREE.CylinderGeometry(0.03, 0.035, 0.12, 16)
+    : new THREE.CylinderGeometry(0.09, 0.11, 0.18, 30));
+  const neckMesh = stampMeshMetadata(new THREE.Mesh(neckGeometry, gender === 'undead' ? boneMat : skinMat), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
   neckMesh.position.set(0, profile.offsets.torsoY + profile.torso[1] / 2 + 0.05, 0);
   root.add(neckMesh);
 
   const handGeometry = getSharedGeometry('avatar:hand', () => new THREE.SphereGeometry(0.07, 28, 22));
    const handMatVar = gender === 'undead' ? boneMat : skinMat;
-   const handLeft = stampMeshMetadata(new THREE.Mesh(handGeometry, handMatVar), appearance.skinColor, false);
+   const handLeft = stampMeshMetadata(new THREE.Mesh(handGeometry, handMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
    handLeft.position.set(0, -profile.arm[1] / 2 - 0.05, 0);
    armLeftMesh.add(handLeft);
-   const handRight = stampMeshMetadata(new THREE.Mesh(handGeometry, handMatVar), appearance.skinColor, false);
+   const handRight = stampMeshMetadata(new THREE.Mesh(handGeometry, handMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
    handRight.position.set(0, -profile.arm[1] / 2 - 0.05, 0);
    armRightMesh.add(handRight);
 
@@ -903,23 +915,23 @@ export function createAvatarGroup(
    const fingerGeometry = getSharedGeometry('avatar:finger', () => new THREE.CylinderGeometry(0.018, 0.014, 0.12, 12));
    const fingerOffsets = [-0.04, -0.02, 0, 0.02, 0.04];
    for (const fx of fingerOffsets) {
-     const fl = stampMeshMetadata(new THREE.Mesh(fingerGeometry, fingerMatVar), appearance.skinColor, false);
+     const fl = stampMeshMetadata(new THREE.Mesh(fingerGeometry, fingerMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
      fl.position.set(fx, -0.06, 0.04);
      fl.rotation.x = 0.35;
      handLeft.add(fl);
-     const fr = stampMeshMetadata(new THREE.Mesh(fingerGeometry, fingerMatVar), appearance.skinColor, false);
+     const fr = stampMeshMetadata(new THREE.Mesh(fingerGeometry, fingerMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
      fr.position.set(fx, -0.06, 0.04);
      fr.rotation.x = 0.35;
      handRight.add(fr);
    }
    const thumbMatVar = gender === 'undead' ? boneMat : skinMat;
    const thumbGeometry = getSharedGeometry('avatar:thumb', () => new THREE.CylinderGeometry(0.022, 0.018, 0.1, 12));
-   const thumbL = stampMeshMetadata(new THREE.Mesh(thumbGeometry, thumbMatVar), appearance.skinColor, false);
+   const thumbL = stampMeshMetadata(new THREE.Mesh(thumbGeometry, thumbMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
    thumbL.position.set(-0.06, -0.02, 0.02);
    thumbL.rotation.z = 0.6;
    thumbL.rotation.x = 0.2;
    handLeft.add(thumbL);
-   const thumbR = stampMeshMetadata(new THREE.Mesh(thumbGeometry, thumbMatVar), appearance.skinColor, false);
+   const thumbR = stampMeshMetadata(new THREE.Mesh(thumbGeometry, thumbMatVar), gender === 'undead' ? appearance.boneColor : appearance.skinColor, false);
    thumbR.position.set(0.06, -0.02, 0.02);
    thumbR.rotation.z = -0.6;
    thumbR.rotation.x = 0.2;

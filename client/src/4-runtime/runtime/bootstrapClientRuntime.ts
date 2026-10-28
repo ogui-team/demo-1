@@ -20,6 +20,7 @@ import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import { AureliaQuestLog } from '../ui/AureliaQuestLog';
+import { showLoadingScreen } from '../ui/AureliaLoadingScreen';
 import { GameModeManager } from '../../2-systems/gameplay/game/GameModeManager';
 import { GameModeSystem, FFAMode, FreeplayMode, RoundBasedMode, SandboxMode } from '../../2-systems/gameplay/game/GameModeSystem';
 import { PlayerModelSystem } from '../../2-systems/gameplay/game/PlayerModelSystem';
@@ -778,7 +779,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
     // Local editor presets own their loadout. Archetype merging is reserved for
     // modes whose class selection is part of the mode contract: Drift Bomb, and
-    // Aurelia Frontier, which gates entry behind the character-select screen and
+    // The frontier, which gates entry behind the character-select screen and
     // therefore always has a persisted archetype by the time this runs.
     const archetypeAwareModes = ['drift_bomb', 'aurelia_frontier'];
     if (!mpClient.connected && !archetypeAwareModes.includes(String(activeMode))) {
@@ -1408,6 +1409,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     kernelBridge: kernelMovementIntegration,
     dummyEnemySystem,
     pathfindingSystem,
+    showLoadingScreen: () => showLoadingScreen(),
   });
   runtimeTeardownRegistry.register(worldRuntime);
   worldRuntime.attachCollisionResolver();
@@ -4404,4 +4406,15 @@ export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Pro
   }
 
   await bootstrapRuntime(config);
+}
+
+// Dev HMR: targeted accept for prefab edits.
+try {
+  if (typeof module !== 'undefined' && (module as any)?.hot) {
+    (module as any).hot.accept('../../2-systems/gameplay/systems/spawning/PrefabSystem', () => {
+      (window as any).__PrefabSystem?.hotReloadBuiltinPrefabs?.();
+    });
+  }
+} catch {
+  // no-op outside of a webpack HMR context
 }

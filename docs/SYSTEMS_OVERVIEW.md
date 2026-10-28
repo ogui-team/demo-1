@@ -1,6 +1,6 @@
 # Systems Overview - TypeScript Videogame Engine
 
-**Document Status:** v0.3.1 — reconciled against the current codebase (SystemContract architecture, 88/88 kernel test baseline).
+**Document Status:** v0.3.2 — reconciled against the current codebase (SystemContract architecture, 88/88 kernel test baseline).
 **NOTE:** This document reflects the v0.3.1 layer layout under `client/src/` (0-foundation → 1-kernel → 2-systems → 3-network → 4-runtime). References to the historical `client/src/engine/` tree are obsolete.
 
 ## Project Structure
@@ -165,7 +165,7 @@ The camera system manages viewports and camera authority:
 - Frame-indexed timers for replay safety
 - Consistent camera behavior across runs
 
-**Status:** Functional (v0.3.1). Camera switching between editor/play works via ModeManager.syncFromController + EngineController authority stack. The known breakage documented in older docs is fixed.
+**Status:** Functional (v0.3.2). Camera switching between editor/play works via ModeManager.syncFromController + EngineController authority stack. The known breakage documented in older docs is fixed.
 
 ### Movement System
 The movement system handles player locomotion:

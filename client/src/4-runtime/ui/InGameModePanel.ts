@@ -11,7 +11,7 @@
  */
 
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { setContext } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
