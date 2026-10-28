@@ -66,6 +66,26 @@ const catalogIds = lines(itemCatalogSrc, /^\s*id: '([^']+)'/gm);
 const frontierItemsSrc = 'packages/shared-contracts/src/gameplay/frontier-items.ts';
 const frontierItemIds = lines(frontierItemsSrc, /^\s+id: '([^']+)'/gm);
 
+// --- App 4 (Item & Tome Forge): Ability-IDs, Charm-IDs, Loot-Affixe ---
+const abilityRulesSrc = 'server/src/rules/AbilityRules.ts';
+// Nur die VALIDATION-PROFILES (`ability_x: { delivery: ...`), nicht die
+// Status-Applications (`ability_x: { kind: ...`) — beides sind Keys in
+// derselben Datei.
+const abilityIds = lines(abilityRulesSrc, /^  (ability_\w+): \{ delivery:/gm);
+
+const charmIds = lines(frontierItemsSrc, /^ {4}id: '(charm_[a-z0-9_]+)'/gm);
+
+const affixSrc = 'packages/shared-contracts/src/gameplay/frontier-loot.ts';
+const affixIds = arrayBody(affixSrc, 'FRONTIER_LOOT_AFFIX_IDS');
+
+// Die Wirkungstabelle der sechs Affixe (Client-Contract, die D2-style
+// Suffixe + Attribute). IDs sind append-only bit-order: ein siebter Affix
+// wäre eine Engine-Entscheidung, nie eine App-Entscheidung.
+const affixDefSrc = 'client/src/2-systems/gameplay/systems/frontier/FrontierLootContract.ts';
+const affixDefs = [...read(affixDefSrc).matchAll(
+  /(of_the_\w+):\s+\{ id: '([^']+)',\s+label: '([^']+)',\s+attribute: '([^']+)',\s+value: ([\d.]+),\s+op: '(\w+)'/g,
+)].map((m) => ({ id: m[1], label: m[3], attribute: m[4], value: m[5], op: m[6] }));
+
 const snapshot = new Date().toISOString().slice(0, 10);
 
 const out = [
@@ -83,6 +103,17 @@ const out = [
   section('Resource-IDs (bekannt kreditiert)', constantsSrc, resourceIds),
   section('Item-IDs · Hauptkatalog', itemCatalogSrc, catalogIds),
   section('Item-IDs · Frontier-Pool', frontierItemsSrc, frontierItemIds),
+  section('Ability-IDs (Tome → Ability-Referenz)', abilityRulesSrc, abilityIds),
+  section('Charm-IDs (Affix-Hosts, FrontierCharmDefinition)', frontierItemsSrc, charmIds),
+  (() => {
+    if (affixDefs.length === 0) {
+      throw new Error(`${TAG} EMPTY affix table in ${affixDefSrc} — Quelle stimmt nicht mehr.`);
+    }
+    const rows = affixDefs.map((a) => `| ${a.id} | ${a.label} | ${a.attribute} | ${a.value} | ${a.op} |`);
+    return `### Loot-Affixe (${affixDefs.length} ids · append-only bit order · Quelle: \`${affixSrc.split('/').pop()}\` + \`${affixDefSrc.split('/').pop()}\`)\n\n` +
+      `HINWEIS: Siebter Affix = Engine-Entscheidung (Bit-Reihenfolge ist permanent).\n\n` +
+      `| id | label | attribute | value | op |\n|---|---|---|---|---|\n${rows.join('\n')}\n`;
+  })(),
   '',
   '> Hinweis App 2: `enemyFamily: null` ist das Dritte, erlaubte Vokabular —',
   '> "zählt alles". Unbekannte Family → Engine warnt und zählt ebenfalls alles',
@@ -94,7 +125,7 @@ if (WRITE) {
   const target = path.join(ROOT, 'docs', 'AI_STUDIO_ROSTERS.md');
   fs.writeFileSync(target, out, 'utf8');
   console.log(`${TAG} geschrieben: docs/AI_STUDIO_ROSTERS.md`);
-  console.log(`${TAG} quests:${questIds.length} npcs:${npcIds.length} waypoints:${waypointIds.length} families:${clientFamilies.length}+${serverFamilies.length} resources:${resourceIds.length} items:${catalogIds.length}+${frontierItemIds.length}`);
+  console.log(`${TAG} quests:${questIds.length} npcs:${npcIds.length} waypoints:${waypointIds.length} families:${clientFamilies.length}+${serverFamilies.length} resources:${resourceIds.length} items:${catalogIds.length}+${frontierItemIds.length} abilities:${abilityIds.length} charms:${charmIds.length} affixes:${affixDefs.length}`);
 } else {
   process.stdout.write(out);
 }

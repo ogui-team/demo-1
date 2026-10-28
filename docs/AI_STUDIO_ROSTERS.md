@@ -52,6 +52,31 @@ Apps dürfen diese Listen NICHT selbst pflegen (zweite Wahrheit).
 ['charm_hunters_tooth', 'charm_pilgrims_mark', 'charm_black_iron_fragment', 'charm_ashen_heart', 'charm_fortune_seal', 'charm_martyrs_token', 'charm_hollow_eye', 'charm_ancient_sigil', 'charm_crownspire_signet', 'charm_titan_bulwark', 'charm_wayfarers_mark', 'material_tempering_shard', 'material_wardstone', 'material_purification_seal', 'material_catalyst', 'material_soulstone', 'material_titan_heart', 'rune_elemental', 'rune_recoil', 'rune_lifesteal', 'rune_titan_strength', 'consumable_health_potion_small', 'consumable_health_potion', 'consumable_health_potion_large', 'consumable_mana_potion_small', 'consumable_mana_potion', 'consumable_antidote', 'consumable_scroll_recall', 'consumable_ration']
 ```
 
+### Ability-IDs (Tome → Ability-Referenz) (19 ids · Quelle: `server/src/rules/AbilityRules.ts`)
+
+```js
+['ability_shoot_pistol', 'ability_shoot_shotgun', 'ability_assault_rifle', 'ability_sniper_shot', 'ability_lightning_chain', 'ability_launch_grenade', 'ability_flare_shot', 'ability_ice_lance', 'ability_arcane_burst', 'ability_poison_nova', 'ability_shield_dash', 'ability_holy_smite', 'ability_incineration_cone', 'ability_arc_ring', 'ability_summon_skeleton', 'ability_summon_fire_imp', 'ability_summon_ice_golem', 'ability_summon_shadow_wraith', 'ability_summon_guardian_drone']
+```
+
+### Charm-IDs (Affix-Hosts, FrontierCharmDefinition) (11 ids · Quelle: `packages/shared-contracts/src/gameplay/frontier-items.ts`)
+
+```js
+['charm_hunters_tooth', 'charm_pilgrims_mark', 'charm_black_iron_fragment', 'charm_ashen_heart', 'charm_fortune_seal', 'charm_martyrs_token', 'charm_hollow_eye', 'charm_ancient_sigil', 'charm_crownspire_signet', 'charm_titan_bulwark', 'charm_wayfarers_mark']
+```
+
+### Loot-Affixe (6 ids · append-only bit order · Quelle: `frontier-loot.ts` + `FrontierLootContract.ts`)
+
+HINWEIS: Siebter Affix = Engine-Entscheidung (Bit-Reihenfolge ist permanent).
+
+| id | label | attribute | value | op |
+|---|---|---|---|---|
+| of_the_ox | of the Ox | Strength | 5 | Add |
+| of_the_falcon | of the Falcon | Dexterity | 5 | Add |
+| of_the_bear | of the Bear | Vitality | 5 | Add |
+| of_the_owl | of the Owl | Energy | 5 | Add |
+| of_the_fox | of the Fox | MoveSpeed | 0.4 | Add |
+| of_the_lion | of the Lion | DamageMultiplier | 0.06 | MultiplyBase |
+
 
 > Hinweis App 2: `enemyFamily: null` ist das Dritte, erlaubte Vokabular —
 > "zählt alles". Unbekannte Family → Engine warnt und zählt ebenfalls alles

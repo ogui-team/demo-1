@@ -461,6 +461,188 @@ row the app shows before the data ever reaches an agent**.
 
 ---
 
+## 2c. App 4 — ITEM & TOME FORGE (tomes, consumables, charms + affixes)
+
+Covers the 2026-10-29 wishes: author tomes that grant skills, author charms
+carrying affixes/bonuses, author consumables. Every contract below is
+verified against engine source 2026-10-29 (`CatalogItem`,
+`FrontierCharmDefinition`, `FRONTIER_LOOT_AFFIXES`,
+`ABILITY_VALIDATION_PROFILES`, the five seams). Steal the row-by-row
+validator and the three-artifact export from the other forges — this is the
+same doctrine pointed at the inventory layer.
+
+### Setup
+
+**Build** → paste the block below → generate. A kind selector at the top:
+**TOME / CONSUMABLE / CHARM** — form, validator rows and export adapt.
+
+### The build prompt — copy everything between the markers
+
+````
+<<<APP4-PROMPT-BEGIN>>>
+Build a single-page web app called "Item & Tome Forge" — a content
+authoring tool for a browser 3D game engine's inventory. It turns a
+natural-language item idea (use the Gemini API available in this app
+builder for description→data) into engine-conformant DATA with a strict
+hand-written validator. Two panes: left = kind selector + description
+textarea + form fields; right = frozen JSON + row-by-row validation
+report + export toolbar. Designer-first tone in every message.
+
+## The engine contract (embedded, authoritative)
+
+### CatalogItem — the inventory entry (server catalog)
+{
+  "id": "tome_fireball", "label": "Tome of Fireball", "type": "misc",
+  "gridW": 1, "gridH": 2, "maxStack": 1,
+  "description": "A scorched leather book. Grants the right to cast Fireball.",
+  "stats": {}, "color": "#4a1a1a", "symbol": "FB"
+}
+- type: exactly one of 'weapon' | 'armor' | 'consumable' | 'ammo' | 'key' |
+  'misc' | 'charm' | 'rune' | 'material'.
+- gridW / gridH: positive integers (inventory grid cells, 44 px each).
+- stats: DISPLAY-ONLY tooltip numbers. The real weapon numbers live in
+  WEAPON_PRESETS; a type 'weapon' entry gets an info row: "stats here are
+  display only — balance in the Weapon Forge."
+- equipment (present iff wearable): 'weapon' | 'helm' | 'armor' | 'gloves' |
+  'boots' | 'belt' | 'amulet' | 'ring'. Absent = not wearable — the normal
+  case; never emit it as null.
+
+### FrontierCharmDefinition — a charm (separate shared table)
+{
+  "id": "charm_hunters_tooth", "label": "Hunter's Tooth",
+  "size": "small",           // 'small' | 'large' | 'grand'
+  "rarity": "common",        // 'common' | 'uncommon' | 'rare' | 'unique'
+  "description": "+20% damage against decay husks.",
+  "tradeoff": null,          // string | null — what the charm COSTS its wearer
+  "bonuses": [ { "kind": "damage_vs_family", "family": "decay-husk", "percent": 20 } ]
+}
+- id HARD requires the 'charm_' prefix (contract docblock: "Catalog id:
+  charm_ prefix, snake_case").
+- bonuses: a CLOSED union — an unknown kind is a hard error, because an
+  open {stat, value} shape lets a typo render as "does nothing" forever.
+  The 11 kinds, each with its own fields:
+    damage_vs_family { family, percent }   family = a zone roster variant id
+    xp_gain { percent }          stability { percent }
+    fire_resist { percent }      loot_quantity { percent }
+    low_health_damage { belowHealthPercent, percent }
+    crit_chance { percent }      max_health { percent }
+    move_speed { percent }       move_speed_on_road { percent }
+    affix_pair { affixes: [ <affix id>, <affix id> ] }  // from the six below
+- negative percents are legal (charm_martyrs_token ships move_speed -10);
+  tradeoff null gets a SOFT row: "the roster's rule: a unique charm with no
+  visible downside is a trap the player only finds by equipping it."
+
+### The six loot affixes (the whole affix_pair vocabulary — never invent one)
+| id | label | attribute | value | op |
+|---|---|---|---|---|
+| of_the_ox | of the Ox | Strength | 5 | Add |
+| of_the_falcon | of the Falcon | Dexterity | 5 | Add |
+| of_the_bear | of the Bear | Vitality | 5 | Add |
+| of_the_owl | of the Owl | Energy | 5 | Add |
+| of_the_fox | of the Fox | MoveSpeed | 0.4 | Add |
+| of_the_lion | of the Lion | DamageMultiplier | 0.06 | MultiplyBase |
+Their BIT ORDER IS PERMANENT (they encode into save-file masks; reorder =
+silently different affixes in old saves). A seventh affix is an engine
+decision: refuse with a row saying exactly that.
+
+### Ability roster — the 19 real ids a tome may grant
+const ABILITIES = ['ability_shoot_pistol', 'ability_shoot_shotgun',
+  'ability_assault_rifle', 'ability_sniper_shot', 'ability_lightning_chain',
+  'ability_launch_grenade', 'ability_flare_shot', 'ability_ice_lance',
+  'ability_arcane_burst', 'ability_poison_nova', 'ability_shield_dash',
+  'ability_holy_smite', 'ability_incineration_cone', 'ability_arc_ring',
+  'ability_summon_skeleton', 'ability_summon_fire_imp',
+  'ability_summon_ice_golem', 'ability_summon_shadow_wraith',
+  'ability_summon_guardian_drone'];
+Engine rule, verbatim: "A player holding a tome in equipment may cast the
+skill, regardless of class." The 26 existing tome ids are in ROSTER.tomes
+below.
+
+## Validator rules — every row visible, friendly sentences
+- id snake_case HARD. Duplicate against the embedded rosters (tomes, charms;
+  the full item roster when pasted) = HARD: "two catalog entries sharing an
+  id share one item — the engine serves the first and yours silently never
+  appears."
+- Prefix rows: charm_ HARD (contract); tome_ style-hint only ("all 26
+  existing tomes carry it — your call"), same spirit as the other forges.
+- type must match the selected kind (library precedent): TOME → 'misc',
+  CHARM → 'charm', CONSUMABLE → 'consumable'. Shown as a row.
+- gridW/H positive integers. maxStack ≥ 1; tomes and equipment exactly 1.
+- symbol 1–4 chars ('FB', 'PST', 'BOOK' are library values); color a valid
+  css hex; description non-empty and IN THE ITEM'S VOICE (flavor, lore —
+  no meta talk about mechanics or numbers; Gemini's strength).
+- stats may be {} (the library's tomes ship {}).
+- TOME: granted ability must be in ABILITIES → else HARD row: "NEW ABILITY
+  — the engine has no such skill; this tome would sit in the inventory
+  granting nothing. Pick an existing ability, or ask your agent for an
+  engine work order." Never accept an unknown ability silently.
+- CHARM: bonuses.length ≥ 1; every bonus validated against its kind's own
+  fields; affix_pair = exactly two ids from the six. Balance INFO rows beyond
+  +50% (the library's largest is +20%) — inform, never block.
+- Unknown/extra fields: preserved in _designNotes with a visible row each —
+  never silently dropped (same rule as Prop & FX Forge round 2).
+
+## Export — three artifacts (same standard as the other forges)
+A) THE DATA FILE —
+   TOME / CONSUMABLE → forge_items_01.ts, placed NEXT TO itemCatalog.ts
+   (server/src/data/) so the relative import is always right:
+     import type { CatalogItem } from './itemCatalog';
+     export const FORGE_ITEMS_01: CatalogItem[] = [ { ... }, ];
+   CHARM → forge_charms_01.ts:
+     import type { FrontierCharmDefinition } from '@shared/contracts/gameplay/frontier-items';
+     export const FORGE_CHARMS_01: readonly FrontierCharmDefinition[] = [ { ... }, ];
+   Line 1 of each: // generated by Item & Tome Forge · contract 2026-10-29 · REVIEW BEFORE MERGE
+B) THE SEAM CHECKLIST — copyable text, NOT a code diff: the seams span
+   server, client and lead-owned shared contracts, so where each lands is
+   an engine decision. One row per seam, each naming the file and what
+   breaks WITHOUT it:
+   1. server/src/data/itemCatalog.ts — the entry itself, imported/spread
+      next to ITEM_CATALOG; missing = the item does not exist server-side.
+   2. client .../inventory/InventoryGridManager.ts — FALLBACK_ITEM_CATALOG
+      must mirror the entry; test/shared/frontier-items.test.ts FAILS on a
+      mismatch (the two catalogs are held in step by that test, not by hand).
+   3. client .../gas/GASBridge.ts — PICKUP_MAP entry (only for items that
+      cast or equip); missing = the item shows in the inventory and does
+      nothing on use.
+   4. client/src/2-systems/render/ui/ItemIconAtlas.ts — the id list;
+      missing = no icon silhouette drawn in the atlas.
+   5. CHARM ONLY: packages/shared-contracts .../frontier-items.ts is
+      LEAD-ONLY (AGENTS.md §9) — hand it to the lead, plus the charm's home
+      zone in frontier-zone-loot.ts; missing = the charm has nowhere to drop.
+   Label: "the five places an item must land to be REAL — your agent
+   applies them; shared-contracts goes to the lead."
+C) THE JSON + the id verification checklist (existing pattern: unknown ids
+   dotted-underlined, one copyable list for the agent).
+
+The form, the frozen JSON and artifact A must all come from ONE object,
+never re-serialized separately.
+
+## Embedded rosters (snapshot 2026-10-29; regenerate via `npm run rosters`
+→ docs/AI_STUDIO_ROSTERS.md and re-paste when engine tables change — the
+app must not maintain its own lists)
+const ROSTERS = {
+  tomes: ['tome_arcane_volley', 'tome_crash_zoom', 'tome_curse_of_one',
+    'tome_cursed_bait', 'tome_cursed_coconut', 'tome_distress_rocket',
+    'tome_earth_shatter', 'tome_ego_banner', 'tome_fireball',
+    'tome_frost_nova', 'tome_hallucinogenic_spore', 'tome_herd_rodeo',
+    'tome_it_follows', 'tome_laser_bolt', 'tome_mirrored_dimension',
+    'tome_nature_bloom', 'tome_poison_seed', 'tome_ragdoll_slip',
+    'tome_root_grasp', 'tome_shadow_clone', 'tome_snowstorm',
+    'tome_soul_tether', 'tome_spirit_walk', 'tome_storm', 'tome_void_rift',
+    'tome_voodoo_radio'],
+  charms: ['charm_hunters_tooth', 'charm_pilgrims_mark',
+    'charm_black_iron_fragment', 'charm_ashen_heart', 'charm_fortune_seal',
+    'charm_martyrs_token', 'charm_hollow_eye', 'charm_ancient_sigil',
+    'charm_crownspire_signet', 'charm_titan_bulwark', 'charm_wayfarers_mark'],
+  // Full item ids (154 catalog + 29 frontier): paste the two item blocks
+  // from docs/AI_STUDIO_ROSTERS.md when wanted; until then non-tome/charm
+  // ids stay dotted-underlined "unverified" (same as Quest Forge).
+};
+<<<APP4-PROMPT-END>>>
+````
+
+---
+
 ## 3. How a session actually runs (the WC3 feeling)
 
 1. You open Prop & FX Forge. *"A bleeding palm tree, taller than a player,
