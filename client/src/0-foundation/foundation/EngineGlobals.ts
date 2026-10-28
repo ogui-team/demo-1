@@ -65,10 +65,6 @@ function resolveRuntimeEngineApi(): any {
   return (globalThis as any).__Engine ?? null;
 }
 
-function getEngineSceneProxy(): any {
-  return resolveRuntimeEngineApi()?.getEngineScene?.() ?? null;
-}
-
 /**
  * A forwarder for one runtime-API member, published on the global proxy.
  *
@@ -88,47 +84,72 @@ function getEngineSceneProxy(): any {
  *
  * The full facade lives on `__Engine` (parked by `bootstrapClientRuntime`
  * and accumulated by `EngineBootstrapCore`), so these forwarders read
- * through the same seam as `getEngineSceneProxy`. A call that arrives
+ * through that one seam. A call that arrives
  * before the bootstrap has parked the facade returns null rather than
  * throwing — the call sites are all `?.`-guarded, which is the correct
  * answer for "not initialised yet".
+ *
+ * THE ALLOW-LIST IS GONE, AND THAT IS THE POINT
+ * ---------------------------------------------
+ * The obvious repair — forward fourteen named members — was itself the bug.
+ * A hand-written list of facade members is a SECOND declaration of the
+ * facade's surface, and the first one (`EngineRuntimeApi`'s exports) never
+ * knows it exists. It rotted exactly as a duplicate mapping does:
+ * `getWeaponPresentationSystem` (right-click ADS) and `getGasAbilitySystem`
+ * (skill-tome casting) were both missing, so `PlayController`'s
+ * `Engine.getWeaponPresentationSystem?.()` was a no-op on every right-click —
+ * no error, no warning, and every unit test below the call site green.
+ *
+ * The proxy now reads the member off the facade on every access, so the
+ * facade module is the single owner of what the global can answer:
+ *
+ *   • facade parked, member is a function → forwarder bound to the facade,
+ *   • facade parked, member is a value   → the value itself,
+ *   • facade parked, member absent       → undefined (a typo stays visible),
+ *   • facade not parked yet              → forwarder returning null
+ *                                          ("not initialised", per call site).
+ *
+ * Forwarders are cached per name so `Engine.foo === Engine.foo` holds and a
+ * hot input path cannot allocate one per call.
  */
-function makeRuntimeForwarder(name: string): () => any {
-  const forwarder = (): any => resolveRuntimeEngineApi()?.[name]?.() ?? null;
-  Object.defineProperty(forwarder, 'name', { value: `get${name.slice(3)}Proxy` });
+function createRuntimeForwarder(property: string): (...args: any[]) => any {
+  const forwarder = (...args: any[]): any => {
+    const api = resolveRuntimeEngineApi();
+    if (!api) return null;
+    const member = api[property];
+    if (typeof member !== 'function') return member;
+    return member.apply(api, args);
+  };
+  Object.defineProperty(forwarder, 'name', { value: `${property}Forwarder` });
   return forwarder;
 }
 
-/** Every runtime member the global-using modules call. See {@link makeRuntimeForwarder}. */
-const RUNTIME_PROXY_MEMBERS: readonly string[] = [
-  'getConsole',
-  'getToolbarSystem',
-  'getEntityManager',
-  'getPlayController',
-  'getInventoryGridManager',
-  'getInputManager',
-  'getInputRouter',
-  'getEngineRenderer',
-  'getGasEffectSystem',
-  'getGasDataRegistry',
-  'getSystemRegistry',
-  'getStateManagerInstance',
-  'getEngineController',
-  'getSelectionSystem',
-];
-
 export function mountEngineGlobalProxy(): void {
-  const runtimeMembers: Record<string, () => any> = {};
-  for (const name of RUNTIME_PROXY_MEMBERS) {
-    runtimeMembers[name] = makeRuntimeForwarder(name);
-  }
-  (globalThis as any).Engine = {
-    time,
-    random,
-    timer,
-    getEngineScene: getEngineSceneProxy,
-    ...runtimeMembers,
+  const forwarders = new Map<string, (...args: any[]) => any>();
+  const forwarderFor = (property: string): ((...args: any[]) => any) => {
+    let forwarder = forwarders.get(property);
+    if (!forwarder) {
+      forwarder = createRuntimeForwarder(property);
+      forwarders.set(property, forwarder);
+    }
+    return forwarder;
   };
+
+  const target: Record<string, unknown> = { time, random, timer };
+
+  (globalThis as any).Engine = new Proxy(target, {
+    get(targetObject, property, receiver) {
+      if (typeof property !== 'string' || property in targetObject) {
+        return Reflect.get(targetObject, property, receiver);
+      }
+      const api = resolveRuntimeEngineApi();
+      if (api) {
+        const member = api[property];
+        if (typeof member !== 'function') return member;
+      }
+      return forwarderFor(property);
+    },
+  });
 }
 
 export function unmountEngineGlobalProxy(): void {

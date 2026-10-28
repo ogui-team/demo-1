@@ -20,6 +20,7 @@
 
 **Audits and measurement (read the newest first — each supersedes part of the one before):**
 
+- [SESSION_HANDOFF_2026-10-29.md](SESSION_HANDOFF_2026-10-29.md) — 2026-10-29, ADS: the input path called a global facade member the proxy did not forward, so right-click was a silent no-op. Live measurement 75 → 61 → 75 fov.
 - [SESSION_HANDOFF_2026-10-28.md](SESSION_HANDOFF_2026-10-28.md) — 2026-10-28, the delta from the scrutiny pass: terrain chunked and measured, budgets re-armed, five foreign failures named, and the draw-call instrument found bound to `null`.
 - [REFERENCE_ENGINE_SCRUTINY.md](REFERENCE_ENGINE_SCRUTINY.md) — 2026-10-28, how this engine compares to the AAA class, what is a real gap and what is not, and the three instruments needed before any optimisation. **Start here for "where do we stand".**
 - [SCALE_AUDIT_30_POINTS.md](SCALE_AUDIT_30_POINTS.md) — 2026-10-03 + dated addenda, the capability audit (German). Rows have closed since; re-verify against the tree, not the text.
