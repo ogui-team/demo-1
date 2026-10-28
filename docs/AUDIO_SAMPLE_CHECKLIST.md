@@ -249,3 +249,69 @@ audio.playAt('sword_swing_a', pos, { category: 'weapon', volume: 0.9 });
 
 Die prozeduralen Fallbacks in `GameAudioManager` bleiben unberührt — ein
 fehlender Sound hält niemals das Spiel auf.
+
+---
+
+## 11. Handoff-WO für den Coding-Agenten (paste-ready)
+
+Voraussetzung: **`npm run audio:import` lief echte OGGs** — der Report druckt
+die importierten Schlüssel. Gewiret wird nur, was der Report listet (das
+`CombatSoundKey`-Union ist exakt die importierte Menge).
+
+````
+WO-AUDIO-1 — wire imported combat samples into the synthetic slots
+
+Target:   Where the engine synthesizes sound today (GameAudioManager), TRY the
+          imported sample first and keep the synthetic path as fallback — a
+          missing sample must never mean silence. Samples are additive.
+
+Prerequisite: `npm run audio:import` has run with real OGGs; wire ONLY keys
+          the converter report lists (empty manifest = this WO is a no-op by
+          design: fallbacks keep the game audible).
+
+In-Scope Whitelist:
+  - client/src/2-systems/gameplay/systems/audio/GameAudioManager.ts
+    · playFootstep(position, entityId) — try imported step_* sample first
+      (optional new `surface?: string` param, default = the imported generic
+      set; no call-site change required), on null / no imported keys keep the
+      existing playToneAt branch as-is.
+    · playEnemySound('growl' | 'attack' | 'death', ...) — map to
+      enemy_growl / enemy_attack / enemy_death (use CombatSounds.playVariant
+      so _a/_b variants rotate deterministically), fallback synthetic.
+    · ONE CombatSounds instance + preload() in the init path where the manager
+      already owns this.audioEngine; void-preload with a warn on rejection,
+      mirroring registerTrack/registerTrigger (their `void
+      this.audioEngine.preload(...)` at L239/L258).
+  - test/client/audio/CombatSampleFallback.test.ts (NEW)
+  NOTHING else: no AudioEngine edits, no VOICE_POLICY / voice-budget changes,
+  no webpack edits (.ogg allow-list already in), no beat-manifest changes,
+  NO deletion or weakening of the synthetic branches.
+
+Traps & Guardrails:
+  - THE FALLBACK IS THE FEATURE. This WO makes samples additive; a slot whose
+    sample is absent keeps synthesizing. Silence for an unimported key = the
+    black-hole shape in reverse = regression. Unknown input stays observable.
+  - Determinism (AGENTS.md §5): footsteps keep the deterministic jitter
+    contract — sample playback passes the same playbackSalt/entityId hashing
+    the engine already uses (see AudioEngine.playFootstep's docblock: an
+    Engine.random version once made replays unbisectable). No Math.random().
+  - playFootstep has NO surface knowledge today — do NOT build a surface
+    classifier or raycast. Optional param + default set only.
+  - The tree carries other agents' in-flight work: re-read a shared file
+    before editing, stage only your own files, do not commit.
+
+Deterministic Acceptance Test:
+  - npx vitest run --config test/vitest.config.ts test/client/audio/CombatSampleFallback.test.ts
+      1. sample available => sample API called with the imported key, synth NOT
+         called;
+      2. engine returns null (missing file) OR manifest empty => synthetic
+         playToneAt called (mutation: remove the fallback branch => this case
+         fails);
+      3. preload invoked exactly once on init (mutation: drop the call => fails).
+  - npm run type-check: no NEW errors. Known unrelated error:
+    IStatePersistenceService (removed from shared-contracts sdk/services.ts by
+    another wave while RuntimeMixerPlugin.ts imports it) — name it in the
+    report, do not fix it.
+  - Manual evidence via npm run dev:client: "[combat-audio] loaded N keys" log,
+    footsteps audible as samples.
+````
