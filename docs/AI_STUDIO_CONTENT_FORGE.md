@@ -985,3 +985,37 @@ Artifact A of forge_quests_01.ts must begin with this import as line 2
 Apply ONLY this addition; everything else stays as built.
 <<<APP2-IMPORT-FIX-END>>>
 ````
+
+### <a id="next"></a>7f. Nächste AI-Studio-Sitzung — die einzige offene To-do-Liste
+
+Stand 2026-10-28/29: alle drei Apps gebaut und treu; hier steht **alles,
+was noch offen ist**, in Reihenfolge — ersetzt das Scrollen im Chat.
+
+1. **App 1 (Prop & FX Forge)** → §7c-Block pasten
+   (`<<<APP1-REFINE2-BEGIN>>>`, Part-Editor + Collider-Fit). Danach Abnahme:
+   - [ ] "Load prop" lädt einen alten Export zurück
+   - [ ] Part anklicken → XYZ-Inputs drehen das Teil live im Viewport
+   - [ ] Rotation dreht nur die Preview; das exportierte Objekt hat KEIN
+         `rotation`-Feld
+   - [ ] Collider-Dropdown: box / sphere / capsule
+   - [ ] "FIT TO MODEL" füllt Zahlen, Wireframe sitzt (halb unter dem Boden
+         = Engine-Konvention, sichtbar mit Caption)
+   - [ ] Round-Trip-Row grün nach Load → Export ohne Änderung
+
+2. **App 3 (Weapon Forge)** → §7e-A-Block pasten
+   (`<<<APP3-REFINE-BEGIN>>>` in §7e-A — **nicht** den alten Build-Block
+   aus §2b!). Danach Abnahme:
+   - [ ] ID-Dropdown zeigt die echten 48 Keys (`warHammer`,
+         `jungleCrossbow` …), kein `bow`
+   - [ ] Neue ID (z.B. `railgun`) → "NEW KEY"-Flag, kein stiller Suffix
+   - [ ] Exportierte `.ts` beginnt mit
+         `import type { WeaponDefinition } from '@shared/contracts';`
+   - [ ] Feel-Chart-HP-Klasse trägt das "designer-made" Label
+
+3. **App 2 (Quest & Script Forge)** → nur prüfen: eine Quest exportieren.
+   - [ ] `forge_quests_01.ts` Zeile 2 =
+         `import type { QuestDefinition } from '@shared/contracts/gameplay/quest-contracts';`
+   Fehlt die Zeile → §7e-B pasten (eine Zeile). Sonst nichts tun.
+
+Wenn ein Punkt fehlt: zweiter Durchlauf mit **nur** dem fehlenden Punkt —
+App-Builder vergessen bei langen Prompts gern das letzte Drittel.
