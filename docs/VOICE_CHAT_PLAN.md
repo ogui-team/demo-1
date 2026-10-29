@@ -47,7 +47,8 @@ Category-Gains, Voice-Budgets, Convolver-Reverb. Proximity Voice = ein
 |---|---|---|
 | WO-1 | Signaling + einen Remote-Stream hörbar (2D) | ~1 Tag |
 | WO-2 | Panner pro Entity = **Proximity**, Voice-Bus | 1–2 Tage |
-| WO-3 | PTT, Mute, Settings, Ducking, Disposal-Audit | ~1 Tag |
+| WO-3A | Mic-Toggle (V) + HUD-Button + sichtbare Browser-Freigabe | ~0,5 Tag |
+| WO-3B | Voice-Volume, Ducking, Disposal-Audit | ~0,5 Tag |
 
 ---
 
@@ -195,48 +196,157 @@ Deterministic Acceptance Test:
   - Manual: walk-away test and turn-around pan, logged with distances.
 ```
 
-### WO-3 — PTT, Mute, Settings, Ducking, Disposal-Audit
+### WO-3A — Mic-Toggle (Taste V), HUD-Button, sichtbare Browser-Freigabe
 
-```
-VOICE CHAT WO-3 — controls + lifecycle polish
+Grund: der Browser-Mic-Dialog popt derzeit beim **ersten Klick irgendwo** auf
+(stiller Auto-Gate aus WO-1), ohne dass der Spieler weiß warum — und bei
+Ablehnung passiert still nichts. Vorspiel-Stand 2026-10-29: Entscheidung
+„Toggle-Taste + sichtbarer Button, der aufleuchtet". Reihenfolge: erst WO-1
+im Baum (geteilt: VoiceChatSystem + Bootstrap-Voice-Block), sonst kollidiert
+der Diff mit dem WO-1-Report.
 
-Target:   Push-to-talk key (rebindable), mute toggle, voice volume in the
-          settings panel, game audio ducks while a teammate speaks, and a
-          full teardown audit proves nothing leaks.
+````
+VOICE CHAT WO-3A — explicit mic toggle with visible browser permission
+
+Target:   The mic is OFF when a session starts. Exactly two ways to turn it
+          on — the rebindable key (default V) or clicking the HUD mic chip —
+          and THAT click/keypress is the gesture that runs getUserMedia, so
+          the browser permission dialog appears where the player asked for
+          it. A visible indicator shows OFF / REQUESTING / LIVE / DENIED.
+          The silent first-pointerdown auto-request from WO-1 is REMOVED.
+
+Facts verified 2026-10-29 (the key choice, do not re-litigate):
+  - Taken by default: W A S D Space Shift(L/R) Ctrl(L/R) E R G(+Shift) Z
+    Digit1-9 I T P M O Tab K, plus F1 / F6-F10 and editor-local F G X C.
+  - FREE: V N Y J — their only occurrence in client/src is the key map table
+    itself (KeybindingStore.ts:51-59). Default = KeyV.
+  - KEYBINDING_ACTIONS is the whole registration: store, settings rows and
+    conflict map all derive from the list (its own docblock). Adding the
+    action there IS the settings row — never hand-write a panel row.
+  - Session-DOM precedent: client/src/4-runtime/ui/ChatWindow.ts (bottom-left
+    session panel). The mic chip follows that placement/ownership style.
 
 In-Scope Whitelist:
-  - client/src/0-foundation/foundation/KeybindingStore.ts (action 'voice_ptt',
-    default key — follow the existing default-table pattern)
-  - Settings panel (voice volume slider + mute; follow the 2026-10-14 wave's
-    panel structure — voice volume MUST actually be read by the voiceBus;
-    a control that reads nothing is a field that lies)
-  - client/src/2-systems/gameplay/systems/feel/AudioDucking.ts (duck game
-    audio while voice energy detected / peer speaking)
-  - VoiceChatSystem (mic start only after AudioUnlock gate; PTT semantics:
-    track.enabled toggled, not getUserMedia per press)
+  - client/src/0-foundation/foundation/KeybindingStore.ts — new action
+    `voice_mic_toggle`, group 'interface', hold: false,
+    defaults: [{ code: 'KeyV' }]. Nothing else in this file.
+  - client/src/2-systems/gameplay/systems/voice/VoiceChatSystem.ts — replace
+    the constructor's silent `installGestureGate()` acquire with an explicit
+    API: `setMicEnabled(enabled: boolean): Promise<boolean>`.
+      · true, no stream yet → getUserMedia (must run inside the caller's real
+        gesture) → on success track.enabled = true, resolve true, state LIVE.
+      · on failure (NotAllowedError / NotFoundError / NotReadableError):
+        resolve false, state 'denied', log the error name ONCE, NO retry loop
+        (one attempt per explicit call — never a rejection storm).
+      · false → track.enabled = false only. The stream stays open: toggling
+        off must NEVER re-request or release the mic.
+      · explicit state getter for the HUD ('off' | 'requesting' | 'live' |
+        'denied'). shutdown() unchanged, plus the gate listeners it no longer
+        needs.
+  - client/src/4-runtime/ui/VoiceHud.ts (NEW) — the mic chip. Four visible
+    states (off grey / requesting pulse / live green lit / denied red, click
+    retries), pointerdown on the chip calls setMicEnabled (the click IS the
+    gesture), created and removed entirely here, teardown registered with
+    runtimeTeardownRegistry.
+  - client/src/4-runtime/runtime/bootstrapClientRuntime.ts — voice block only:
+    construct VoiceHud, hand it the system, route `voice_mic_toggle` the same
+    way an existing interface action ('map' or 'scoreboard') is routed through
+    InputRouter/InputContextManager. Copy that route; do not add a raw window
+    keydown listener beside the router.
+  NOTHING else. No server file, no shared-contracts, no settings panel (the
+  row derives from the action), no Volume/ducking (that is WO-3B).
 
 Traps & Guardrails:
-  - MIC GATE: no getUserMedia before the existing AudioUnlock gesture —
-    a prompt on page load is both a UX and a browser-policy failure.
-  - DISPOSAL TEST is the point of this WO: session end => track.stop(),
-    pc.close(), listeners off, ducking restored. Mutation: removing the
-    teardown must fail the test.
-  - PTT must not fire while an input context is 'ui' or 'editor'
-    (InputContextManager rule from AGENTS.md §5).
-  - Mute is local-only presentation; never a server round-trip.
+  - THE AUTO-GATE MUST GO, NOT STAY. Leaving `installGestureGate()` in the
+    constructor means an unconditional first-pointerdown request races the
+    explicit button and prompts before the player asked — the exact defect
+    this WO removes. This is mutation case 1.
+  - DENIED IS NOT OFF. Collapsing them into one state is the black-hole
+    classifier shape: the player cannot act differently (retry vs nothing),
+    so the UI must not either. Distinct state, distinct colour, distinct text.
+  - MUTED ≠ RELEASED: mute is track.enabled = false; getUserMedia happens at
+    most once per acquisition, never per press (WO-1's report already keeps
+    the per-peer gain handle — do not restructure it).
+  - INPUT CONTEXT (AGENTS.md §5): the toggle must behave like the interface
+    action you copied — if that route suppresses while context is 'ui' or
+    'editor', keep the suppression; state it in the report.
+  - DISPOSAL: chip node, its listeners and any timeout die with the session
+    (`disconnected`/`connection_lost`) — a mic indicator that outlives the
+    socket promises a channel that is gone.
+  - LOCAL PRESENTATION ONLY: no server round-trip, no shared-contracts edit.
+  - The tree carries other agents' in-flight work (voice files included until
+    the WO-1 commit lands): re-read shared files right before editing, stage
+    nothing, commit nothing.
 
 Deterministic Acceptance Test:
-  - npx vitest run --config test/vitest.config.ts test/network/VoiceChat.controls.test.ts
-      1. PTT keydown => track.enabled true; keyup => false (via real
-         InputRouter path, not the private method);
-      2. settings volume 0.25 => voiceBus gain 0.25 (the control is READ);
-      3. teardown => stop/close/disconnect spies all called, ducking gain
-         restored (mutation: drop the teardown => test fails);
-      4. mic NOT requested before unlock gesture (spy on getUserMedia).
-  - npm run type-check + touched tests green; report names the default PTT
-    key and where it is rebindable.
-```
+  - npx vitest run --config test/vitest.config.ts test/network/VoiceChat.micToggle.test.ts
+    happy-dom, fake getUserMedia + AudioContext, REAL events (keydown on the
+    routed action, pointerdown on the chip) — no reaching into private
+    methods for the behaviour under test:
+      1. session started, peers present, no gesture yet → getUserMedia spy
+         count 0 (mutation: re-add the constructor auto-gate → fails);
+      2. keydown KeyV through the routed action → getUserMedia count 1,
+         state 'live', chip visibly lit (assert the state/class the HUD
+         renders, not an internal field);
+      3. keydown V again → state 'off', track.enabled false, stream kept;
+         keydown V again → getUserMedia count STILL 1;
+      4. getUserMedia rejects NotAllowedError → resolves false, state
+         'denied' with its own text, next explicit toggle retries
+         (count 2) — proving denied is recoverable, not terminal;
+      5. pointerdown on the chip alone (no key) → getUserMedia count 1;
+      6. session teardown → chip node removed from the DOM and listeners
+         detached (mutation: drop the teardown registration → fails);
+      7. KeybindingStore: voice_mic_toggle default is exactly KeyV, the
+         action exists in KEYBINDING_ACTIONS with its settings row derived,
+         and NO other action defaults to KeyV (conflict-free).
+  - npm run type-check (only the known IStatePersistenceService error allowed)
+    + npm run validate:architecture (2-systems must still not import
+    3-network — VoiceHud lives in 4-runtime, the system takes ports) +
+    touched tests green.
+  - Report: default key + where it is rebindable, the four state strings the
+    chip shows, the denied-error handling, and the mutation results.
+````
 
+### WO-3B — Voice-Volume, Ducking, Disposal-Audit (nach WO-2)
+
+````
+VOICE CHAT WO-3B — settings volume, ducking, teardown audit
+
+Target:   A voice volume slider in the settings panel that the voice path
+          actually READS, game audio ducking while a teammate speaks, and an
+          audit proving the whole voice stack tears down with the session.
+
+In-Scope Whitelist:
+  - Settings panel: voice volume slider (follow the 2026-10-14 wave's panel
+    structure — the value MUST be read by the voiceBus; a control that reads
+    nothing is a field that lies).
+  - client/src/2-systems/gameplay/systems/feel/AudioDucking.ts — duck game
+    audio while voice energy is detected.
+  - VoiceChatSystem: apply the volume to the per-peer gain handles WO-1 kept
+    (re-route through the WO-2 voiceBus once it exists).
+  NOTHING else — no keybindings (WO-3A owns those), no server, no contracts.
+
+Traps & Guardrails:
+  - ORDER: WO-2's voiceBus must exist before the slider claims to control it;
+    until then the slider is a lying control — do not ship it early.
+  - DISPOSAL AUDIT is the point: session end => track.stop() every track,
+    pc.close() every peer, listeners off, ducking gain restored. Mutation:
+    removing any teardown branch must fail the test.
+  - Ducking is presentation-only (§5): voice energy must never reach a
+    simulation module.
+
+Deterministic Acceptance Test:
+  - npx vitest run --config test/vitest.config.ts test/network/VoiceChat.volume.test.ts
+      1. slider 0.25 → voiceBus (or per-peer) gain 0.25 — the control is READ
+         (mutation: ignore the setting → fails);
+      2. ducking engages on peer energy and restores on silence;
+      3. teardown → stop/close/disconnect spies all called, ducking restored
+         (mutation: drop teardown → fails).
+  - npm run type-check + touched tests green; report the slider's storage key
+    and the exact gain node it writes.
+````
+
+---
 ---
 
 ## 3. Bekannte Ausfälle — ehrlich
