@@ -24,7 +24,7 @@ interface EntityManagerAdapter {
 
 interface EntityRendererAdapter {
   syncEntity(entity: EntityAdapter): void;
-  rebindSceneMeshes?(): void;
+  rebindSceneMeshes?(liveScene: Object3D): void;
 }
 
 interface PhysicsCommitAdapter {
@@ -230,7 +230,7 @@ export class WorldBuildService {
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
       this.setSceneRoot(orderedRoot);
-      this.entityRenderer?.rebindSceneMeshes?.();
+      this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
     const result = this.sceneSerializationSystem.deserializeScene(this.activeWorldBuffer.scene, {
@@ -279,7 +279,7 @@ export class WorldBuildService {
         reason: this.activeWorldBuffer.reason,
       });
       this.setSceneRoot(orderedRoot);
-      this.entityRenderer?.rebindSceneMeshes?.();
+      this.rebindEntityRendererToLiveScene('applyActiveWorldBuffer');
     } else {
       console.warn('[WorldBuildService] Active world has no scene root; keeping generated runtime arena', {
         hasSceneRoot: !!this.activeWorldBuffer.sceneRoot,
@@ -692,10 +692,7 @@ export class WorldBuildService {
   }
 
   private rebindWorldVisuals(): void {
-    if (this.entityRenderer?.rebindSceneMeshes) {
-      this.entityRenderer.rebindSceneMeshes();
-      return;
-    }
+    this.rebindEntityRendererToLiveScene('rebindWorldVisuals');
 
     if (!this.entityRenderer || !this.entityManager?.getEntities) {
       return;
@@ -707,6 +704,29 @@ export class WorldBuildService {
       }
       this.entityRenderer.syncEntity(entity);
     }
+  }
+
+  /**
+   * Points `EntityRenderer`'s render root at the scene the viewport renders.
+   *
+   * Every caller just mounted a captured scene root (`setSceneRoot`), which
+   * detaches the entity-root group the renderer held since bootstrap. The
+   * rebind must therefore happen AGAINST THE LIVE SCENE, not as an argless
+   * re-traversal of the stale reference: the stale traverse bound `meshMap`
+   * to objects outside the scene graph, so restored entities updated invisible
+   * copies while the viewport showed frozen clones, and anything placed after
+   * the first play cycle appeared in the hierarchy but not in the viewport.
+   * `Engine.getEngineScene()` is the module scene the renderer actually draws,
+   * and `rebindSceneMeshes` resolves the live `entityRoot` group within it.
+   */
+  private rebindEntityRendererToLiveScene(reason: string): void {
+    if (!this.entityRenderer?.rebindSceneMeshes) return;
+    const engineScene = Engine.getEngineScene();
+    if (!engineScene) {
+      console.warn('[WorldBuildService] Skipping entity renderer rebind: no live engine scene', { reason });
+      return;
+    }
+    this.entityRenderer.rebindSceneMeshes(engineScene);
   }
 
   /**

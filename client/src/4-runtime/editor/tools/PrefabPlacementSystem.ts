@@ -13,6 +13,7 @@ import {
   type Vector3,
 } from '@engine/1-kernel/core/public-api';
 import { getCamera } from '../../../2-systems/render/Camera';
+import { resolveEntityRoot } from '../../../2-systems/render/world/EntityRootOriginOffset';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
 import { DeleteEntityCommand, SpawnEntityCommand } from '../commands/EditorEntityTransactions';
 import {
@@ -276,6 +277,10 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         duplicate.setRotation(rotation);
         duplicate.setScale(scale);
         this.entityRenderer.syncEntity(duplicate);
+        // Same attachment rule the prefab placement branch runs: duplicates of
+        // entities whose meshes predate a scene-root mount may re-materialize
+        // detached, which read as duplicated-but-invisible objects.
+        this.ensurePlacedPrefabMeshAttachment(duplicate, duplicate.type);
         this.finalizePlacedEntity(duplicate, {
           entityType: duplicate.type,
           authority: this.resolveAuthorityMode(),
@@ -454,7 +459,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       // which is indistinguishable from "the player dropped it in the middle of
       // the map" — the exact symptom this path was reported for. A miss has to be
       // a miss, so the caller can decide whether to retry or refuse.
-      console.warn('[PrefabPlacementSystem] Drop resolved to no ground point; refusing to place at a default position.', {
+      editorWarn('[PrefabPlacementSystem] Drop resolved to no ground point; refusing to place at a default position.', {
         prefabId: data.prefabId,
         clientX: data.clientX,
         clientY: data.clientY,
@@ -706,6 +711,11 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     });
     entity.addComponent({ name: 'collider', data: primitive.collider });
     this.entityRenderer.syncEntity(entity);
+    // Same attachment rule the prefab branch runs: a mesh materialized into a
+    // parent that is not the live engine scene is invisible in the viewport
+    // while its entity sits in the hierarchy. Covers primitives placed after
+    // the first editor↔play cycle (see rebindSceneMeshes in EntityRenderer).
+    this.ensurePlacedPrefabMeshAttachment(entity, primitive.entityType);
     this.finalizePlacedEntity(entity, {
       entityType: primitive.entityType,
       authority: options.authority ?? this.resolveAuthorityMode(),
@@ -1205,8 +1215,15 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     }
 
     if (!this.isObjectInScene(mesh, engineScene)) {
-      engineScene.add(mesh);
-      editorWarn('[PrefabPlacementSystem] Reattached detached prefab mesh to active engine scene', {
+      // Re-home into the CANONICAL entity root, not the scene root itself: the
+      // window offset for the floating origin
+      // (`EntityRootOriginOffset.offsetEntityRootForRenderWindow`) applies to
+      // the `entityRoot` group, so a mesh parented to the scene root is never
+      // displaced during a window and reads as off from the camera by exactly
+      // +origin while it IS drifting from §4b. The resolver is the same
+      // by-name convention the render window and the rebind use.
+      resolveEntityRoot(engineScene).add(mesh);
+      editorWarn('[PrefabPlacementSystem] Reattached detached prefab mesh to the live entity root', {
         prefabId,
         entityId: entity.id,
       });

@@ -60,6 +60,10 @@ export function offsetEntityRootForRenderWindow(
 ): THREE.Group | null {
   if (origin === null || origin.isIdentity()) return null;
   const entityRoot = scene.getObjectByName(ENTITY_ROOT_NAME) as THREE.Group | undefined;
+  // Handles the absence, NOT the fallback: a scene lacking the group must leave
+  // the scene untouched. Do NOT route that read through resolveEntityRoot — its
+  // fallback would return the SCENE itself, and writing the window offset onto
+  // the scene root displaces every top-level child at once.
   if (!entityRoot) return null;
   entityRoot.position.set(
     -origin.getOriginX(),
@@ -81,4 +85,29 @@ export function offsetEntityRootForRenderWindow(
 export function restoreEntityRootAfterRenderWindow(entityRoot: THREE.Group | null): void {
   if (entityRoot === null) return;
   entityRoot.position.set(0, 0, 0);
+}
+
+/**
+ * The group future entity meshes should be parented to, or the fallback.
+ *
+ * WHY THIS IS THE OWNER OF THE NAME
+ * ---------------------------------
+ * `replaceSceneRoot` (Scene.ts:56) swaps the scene's children for clones of a
+ * captured scene root on every editor→play and play→editor transition. The
+ * mounted clone of the entity root keeps the name `entityRoot`, while the
+ * boot-time reference (EngineBootstrapCore.ts:157) is detached — so a system
+ * holding that reference creates every subsequent mesh into a group that is
+ * no longer in the scene graph: present in data and hierarchy, absent from the
+ * viewport. The per-frame window offset above survives exactly this by looking
+ * the group up by name every frame; a restore-time rebind (WorldBuildService's
+ * `rebindSceneMeshes` call sites) needs the same answer, so the name lives
+ * here and both consumers resolve through this function.
+ *
+ * The fallback is the scene itself, for roots that legitimately carry no group
+ * (fresh bootstrapped scenes in tests, captures taken before the entity root
+ * existed). Callers that must treat absence as absence — the per-frame offset
+ * — do not use this function, for the reason recorded on its lookup.
+ */
+export function resolveEntityRoot(scene: THREE.Object3D): THREE.Object3D {
+  return scene.getObjectByName(ENTITY_ROOT_NAME) ?? scene;
 }

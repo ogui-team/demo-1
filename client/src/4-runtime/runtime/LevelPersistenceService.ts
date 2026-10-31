@@ -1,6 +1,8 @@
 import type { Entity } from '../../1-kernel/core/Entity';
 import type { SaveLoadManager, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
+import type { Object3D } from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import * as Engine from './foundation/Engine';
 
 const DATABASE_NAME = 'ps1-engine-levels';
 const DATABASE_VERSION = 1;
@@ -14,7 +16,7 @@ export interface LevelPersistenceServiceConfig {
     destroyEntity(idOrEntity: string | Entity): boolean;
   };
   entityRenderer?: {
-    rebindSceneMeshes?(): void;
+    rebindSceneMeshes?(liveScene: Object3D): void;
     syncEntity(entity: Entity): void;
   } | null;
   rebuildPrefabRegistry?: () => void;
@@ -265,7 +267,12 @@ export class LevelPersistenceService {
     const result = this.config.saveLoadManager.deserializeWorld(world);
     this.config.ensureEnvironmentEntities?.();
     this.config.rebuildPrefabRegistry?.();
-    this.config.entityRenderer?.rebindSceneMeshes?.();
+    // Rebind against the LIVE scene, not an argless re-traversal: a load after
+    // any editor↔play cycle mounts a captured scene root and detaches the
+    // entity root the renderer held at bootstrap, and binding the stale
+    // reference leaves every recreated entity outside the scene graph.
+    const engineScene = Engine.getEngineScene();
+    if (engineScene) this.config.entityRenderer?.rebindSceneMeshes?.(engineScene);
     for (const entity of this.config.entityManager.getEntities()) {
       this.config.entityRenderer?.syncEntity(entity);
     }

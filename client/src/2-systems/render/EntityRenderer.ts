@@ -38,6 +38,8 @@ import {
   getTiledSurfaceTexture,
   resolveSurfaceFamily,
 } from './textures/SurfaceTextureLibrary';
+import { resolveEntityRoot } from './world/EntityRootOriginOffset';
+import { getScene } from './Scene';
 import { proxy2DManager } from './Proxy2DManager';
 import { buildCompositeObject } from './CompositeMeshBuilder';
 import type { Proxy2DComponentData } from './2d/TwoDTypes';
@@ -929,6 +931,9 @@ let geometry!: THREE.BufferGeometry;
       };
 
       this.applyMaterialSettings(mesh, data);
+      const liveScene = getScene();
+      const liveRoot = liveScene ? resolveEntityRoot(liveScene) : this.scene;
+      if (liveRoot !== this.scene) this.scene = liveRoot;
       this.scene.add(mesh);
       this.meshMap.set(entity.id, mesh);
       mesh.userData.forceHidden = false;
@@ -2644,8 +2649,31 @@ let geometry!: THREE.BufferGeometry;
     return new Map(this.meshMap);
   }
 
-  rebindSceneMeshes(): void {
+  rebindSceneMeshes(liveScene: THREE.Object3D): void {
+    // Re-target the render root BEFORE binding. `liveScene` carries freshly
+    // mounted clones (`replaceSceneRoot` swaps the scene's children on every
+    // editor↔play transition), while the constructor's entityRoot reference
+    // has been detached by that same swap. Traversing the held reference — the
+    // pre-fix behaviour — bound meshMap to the detached tree: the visible
+    // world was the mounted clones, every later update mesh- and parent-wise
+    // landed outside it, and new placements were invisible in the viewport
+    // while showing in the hierarchy. After re-targeting, a mesh bound here is
+    // the clone the renderer can see, a mesh created later is added under the
+    // live entity root, and a mesh destroyed leaves the live tree.
+    // `resolveEntityRoot` is the same by-name convention the per-frame render
+    // window already trusts; its fallback (the scene itself) covers roots
+    // that legitimately carry no named group.
+    //
+    // meshRenderDataSources must be cleared too: after a scene-root swap the
+    // bound mesh may be a fallback (e.g. an authored model whose .glb was still
+    // loading). If the stale renderData reference survives, syncEntity sees
+    // meshRenderDataSources[id] === renderData as true and calls updateMeshForEntity
+    // on the fallback instead of rebuilding — so the real model never replaces
+    // the wireframe box. Clearing forces syncEntity to call createMeshForEntity,
+    // which retries createBestAvailableInstance and installs the loaded model.
+    this.scene = resolveEntityRoot(liveScene);
     this.meshMap.clear();
+    this.meshRenderDataSources.clear();
     this.scene.traverse((object) => {
       // Only bind top-level entity roots. Descendant meshes of multipart prefabs also
       // carry entityId for picking, but tracking them here causes updates/removals to
@@ -2851,3 +2879,4 @@ export type {
   CullingSystemAdapter,
   InterpolationPort,
 } from './EntityRendererTypes';
+
