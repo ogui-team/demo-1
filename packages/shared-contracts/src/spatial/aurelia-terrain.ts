@@ -267,7 +267,7 @@ export const CITADEL_TERRACE = {
     { x: 356, z: 292, radius: 62, feather: 52, height: 6.5 },
     { x: -58, z: 316, radius: 44, feather: 60, height: 1.8 },
     { x: -196, z: 92, radius: 26, feather: 28, height: 2.4 },
-    { x: 178, z: 128, radius: 26, feather: 24, height: 2.9 },
+    { x: 178, z: 128, radius: 26, feather: 24, height: 3.9 },
     { x: -142, z: -236, radius: 26, feather: 24, height: 3.4 },
     { x: 196, z: -104, radius: 26, feather: 50, height: 2.6 },
     { x: 22, z: -128, radius: 24, feather: 40, height: 1.1 },
@@ -885,6 +885,8 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
     height = AURELIA_FLOOR_KNEE - span * (1 - Math.exp(-(AURELIA_FLOOR_KNEE - height) / span));
   }
 
+
+
   // Authored river channels â€” AFTER the dry floor, and floored at the waterline.
   //
   // ORDER IS THE WHOLE STORY and it was wrong first: cutting before the dry
@@ -994,6 +996,11 @@ export function getDeterministicSurfaceHeight(
   // Floating islands, LAST of the authored overrides. A cap is an absolute y,
   const islandCap = islandHeightAt(config.islands, x, z);
   if (islandCap !== null) return islandCap;
+
+  // Multi-tiered terrace quantization for mid-range elevations.
+  if (height > 10 && height < 60) {
+    height = Math.round(height / 30) * 30;
+  }
 
   return height;
 }

@@ -230,7 +230,7 @@ export class NetworkSyncSystem {
   private localReconciliationEnabled = false;
   private visualCorrectionEnabled = false;
   private reconciliationOverrideEnabled = false;
-  private reconciliationThreshold = 0.05;
+  private reconciliationThreshold = 0.5;
   private softReconciliationThreshold = 1.1;
   private localPlayerId: string | null = null;
   private lastAppliedSnapshotTick: number | null = null;

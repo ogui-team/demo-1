@@ -240,5 +240,49 @@
     "level": 1,
     "skillCredits": 0,
     "skills": {}
+  },
+  {
+    "characterId": "chr_9e8cd9884b4f40b393da1674bc7777b5",
+    "ownerUserId": "guest_50dafepUGR_p2TWTdXpeZg",
+    "name": "Ranger",
+    "archetypeId": "graveborn",
+    "allocation": {
+      "strength": 10,
+      "dexterity": 10,
+      "vitality": 14,
+      "energy": 16
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793473609756,
+    "createdAt": 1793473609415,
+    "updatedAt": 1793473609415,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_dc3a3184874943bba8aaf054677103d3",
+    "ownerUserId": "guest_50dafepUGR_p2TWTdXpeZg",
+    "name": "Ranger",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 6,
+      "dexterity": 12,
+      "vitality": 10,
+      "energy": 24
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1793474109249,
+    "createdAt": 1793474108925,
+    "updatedAt": 1793474108925,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   }
 ]

@@ -12,12 +12,12 @@ export interface LightingSystemConfig {
 /**
  * Half-width of the square an authored DIRECTIONAL entity light shadows.
  *
- * 80 m. Big enough for a building-scale scene — a town block, a courtyard, an arena
- * — and chosen over three's default of 5 for the reason above: 5 shadows nothing
+ * 80 m. Big enough for a building-scale scene ï¿½ a town block, a courtyard, an arena
+ * ï¿½ and chosen over three's default of 5 for the reason above: 5 shadows nothing
  * anybody can see while costing the same full-scene pass. It is a default, not a
  * promise: a light that needs a different one sets `shadowExtent` on its component.
  */
-const DEFAULT_DIRECTIONAL_SHADOW_EXTENT = 80;
+const DEFAULT_DIRECTIONAL_SHADOW_EXTENT = 30;
 
 /**
  * One built light and the entity it came from.
@@ -63,8 +63,8 @@ export class LightingSystem {
     this.scene = scene;
     this.camera = camera;
     this.config = {
-      shadowCastDistance: config.shadowCastDistance ?? 50,
-      visibilityDistance: config.visibilityDistance ?? 100,
+      shadowCastDistance: config.shadowCastDistance ?? 15,
+      visibilityDistance: config.visibilityDistance ?? 60,
     };
   }
 
@@ -163,7 +163,7 @@ export class LightingSystem {
    * Build the three.js light a component asked for.
    *
    * `castShadow` DEFAULTS TO FALSE here, and it has to: a `PointLight` shadow is
-   * six cube faces — six full-scene depth passes per frame — so defaulting it to
+   * six cube faces ï¿½ six full-scene depth passes per frame ï¿½ so defaulting it to
    * `true` silently hands every component that omits the field a shadow map whose
    * cost is invisible in the component and enormous on the GPU. The default is
    * duplicated from `createPointLightComponent`/`createSpotLightComponent`, and the

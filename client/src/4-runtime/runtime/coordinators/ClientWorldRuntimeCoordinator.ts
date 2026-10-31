@@ -640,7 +640,7 @@ export class ClientWorldRuntimeCoordinator {
     // first-person weapon view model is hidden. In first-person it is the
     // reverse: the body stays hidden (unless free-look is active) and the
     // weapon view model is shown.
-    this.playerModelSystem.setLocalAvatarVisible(isThirdPerson);
+    this.playerModelSystem?.setLocalAvatarVisible(isThirdPerson);
     const weaponPresentation = getWeaponPresentationSystem();
     if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
 
@@ -1750,7 +1750,7 @@ export class ClientWorldRuntimeCoordinator {
     // first-person weapon view model is hidden. In first-person it is the
     // reverse: the body stays hidden (unless free-look is active) and the
     // weapon view model is shown.
-    this.playerModelSystem.setLocalAvatarVisible(isThirdPerson);
+    this.playerModelSystem?.setLocalAvatarVisible(isThirdPerson);
     const weaponPresentation = getWeaponPresentationSystem();
     if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
 
@@ -2005,7 +2005,7 @@ export class ClientWorldRuntimeCoordinator {
 
   setLocalPlayerDebugVisualVisible(visible: boolean, reason: string): void {
     const localPlayerEntity = this.getLocalPlayerEntity();
-    this.playerModelSystem.setLocalAvatarVisible(visible);
+    this.playerModelSystem?.setLocalAvatarVisible(visible);
     if (!localPlayerEntity) return;
     setInvisible(localPlayerEntity, this.stateManager, !visible);
   }

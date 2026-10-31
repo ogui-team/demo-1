@@ -157,10 +157,14 @@ export function pruneAcknowledgedInputs(
 
 export function captureHistoryFrame(context: any): void {
   const fullSnapshots = context.replicationSystem.captureSnapshots(undefined, context.tick, false);
+  const entities = new Map<string, NetworkReplicatedEntityState>();
+  for (const snapshot of fullSnapshots) {
+    entities.set(snapshot.entityId, snapshot);
+  }
   context.historyBuffer.push({
     tick: context.tick,
     timestamp: Engine.time.now(),
-    entities: new Map(fullSnapshots.map((snapshot: any) => [snapshot.entityId, snapshot])),
+    entities,
   });
   const maxFrames = Math.max(1, Math.ceil(context.historySeconds * context.tickRate));
   while (context.historyBuffer.length > maxFrames) {
