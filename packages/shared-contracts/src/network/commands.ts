@@ -167,6 +167,26 @@ export interface WeaponSwitchCommand {
   weaponId: string;
 }
 
+/** The three WebRTC signaling steps the server relays. */
+export type VoiceSignalKind = 'offer' | 'answer' | 'candidate';
+
+/**
+ * WebRTC signaling relayed through the game WebSocket (voice chat, WO-1).
+ *
+ * The server does NOT interpret `payload` — it is an opaque JSON string (an
+ * RTCSessionDescriptionInit for offer/answer, an RTCIceCandidateInit for
+ * candidate) forwarded verbatim to the socket seated at `to`. `to` is the
+ * recipient's SESSION player id (the key of the lobby room's players map);
+ * the `from` field is stamped by the server from the sending socket and this
+ * command deliberately has no `from` field to spoof.
+ */
+export interface VoiceSignalCommand {
+  type: 'VOICE_SIGNAL';
+  kind: VoiceSignalKind;
+  to: string;
+  payload: string;
+}
+
 export type ClientToServerMessage =
   | HostGameCommand
   | PlayerJoinCommand
@@ -182,6 +202,7 @@ export type ClientToServerMessage =
   | InventoryDropMessage
   | PlayerFireCommand
   | PlayerReloadCommand
-  | WeaponSwitchCommand;
+  | WeaponSwitchCommand
+  | VoiceSignalCommand;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

@@ -60,6 +60,7 @@ import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXC
 import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import { reportAssetIntegrity } from '../../2-systems/gameplay/systems/assets/AssetIntegrityValidator';
 import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import { VoiceChatSystem } from '../../2-systems/gameplay/systems/voice/VoiceChatSystem';
 import type { AnimationSystem } from '../../2-systems/gameplay/systems/animation/AnimationSystem';
 import { SpriteAtlasSystem } from '../../2-systems/gameplay/systems/2d/SpriteAtlasSystem';
 import { Camera2DSystem } from '../../2-systems/gameplay/systems/2d/Camera2DSystem';
@@ -3276,6 +3277,98 @@ const report = {
   mpClient.on('waypoint_teleport', onWaypointTeleport);
   runtimeTeardownRegistry.register(() => {
     mpClient.off('waypoint_teleport', onWaypointTeleport);
+  });
+
+  // ── VOICE CHAT (WO-1) ────────────────────────────────────────────────────
+  //
+  // PORTS, NOT IMPORTS (layer law): `VoiceChatSystem` lives in 2-systems and
+  // may never reach up into 3-network, so the MultiplayerClient — which this
+  // bootstrap owns — is injected as functions, exactly like the waypoint
+  // wiring above. Media itself is peer-to-peer; the server relay only ever
+  // carries the SDP/ICE JSON.
+  //
+  // ONE SYSTEM PER SESSION, NOT PER RUNTIME: `shutdown()` is deliberately
+  // one-way (closing a peer connection twice is not a thing), so a disconnect
+  // tears the instance down and the next `connected` builds a fresh one. The
+  // mic stream dies with it — a track outliving its session is the visible
+  // browser-mic-indicator leak §5 forbids.
+  //
+  // Built on `connected` (JOIN_ACK) rather than at bootstrap: an offline /
+  // single-player run never constructs it, so no mic permission prompt can be
+  // armed by a session that has nobody to talk to.
+  let voiceChat: VoiceChatSystem | null = null;
+  /** Remote players seen since the last session start — replayed on (re)start. */
+  const voicePeers = new Set<string>();
+
+  const startVoiceChat = (): void => {
+    if (voiceChat) return;
+    const system = new VoiceChatSystem({
+      sendSignal: (signal) => mpClient.sendVoiceSignal(signal),
+      onSignal: (handler) => {
+        mpClient.on('voice_signal', handler);
+        return () => mpClient.off('voice_signal', handler);
+      },
+      // Called ONLY from the system's own user-gesture gate — never here.
+      getLocalStream: () => navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      }),
+      getLocalPeerId: () => mpClient.playerId,
+      // The manual two-tab evidence line: both tabs print this on the first
+      // audible remote stream.
+      onRemoteStream: (peerId) => console.log(`voice: connected ${peerId}`),
+    });
+    voiceChat = system;
+    system.start();
+    for (const peerId of voicePeers) system.connectTo(peerId);
+  };
+
+  const stopVoiceChat = (): void => {
+    if (!voiceChat) return;
+    voiceChat.shutdown();
+    voiceChat = null;
+  };
+
+  const onVoiceSessionStart = (): void => startVoiceChat();
+  const onVoiceSessionEnd = (): void => {
+    stopVoiceChat();
+    voicePeers.clear();
+  };
+  if (mpClient.connected) startVoiceChat();
+  mpClient.on('connected', onVoiceSessionStart);
+  mpClient.on('disconnected', onVoiceSessionEnd);
+  mpClient.on('connection_lost', onVoiceSessionEnd);
+
+  // Remote-player discovery: ENTITY_SPAWNED carries the joiner's id to every
+  // already-seated peer, PLAYER_APPEARANCE carries every existing peer's id to
+  // the joiner (the joiner never receives ENTITY_SPAWNED for players who were
+  // already there). Both filter out the local id — `connectTo` is idempotent,
+  // so overlapping signals cost one Map lookup.
+  const onVoicePeerAppeared = (payload: { playerId: string | null }) => {
+    const peerId = payload?.playerId;
+    if (!peerId || peerId === mpClient.playerId) return;
+    voicePeers.add(peerId);
+    voiceChat?.connectTo(peerId);
+  };
+  const onVoicePeerLeft = (payload: { playerId: string }) => {
+    if (!payload?.playerId) return;
+    voicePeers.delete(payload.playerId);
+    voiceChat?.disconnectFrom(payload.playerId);
+  };
+  mpClient.on('entity_spawned', onVoicePeerAppeared);
+  mpClient.on('player_appearance', onVoicePeerAppeared);
+  mpClient.on('player_leave', onVoicePeerLeft);
+
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('connected', onVoiceSessionStart);
+    mpClient.off('disconnected', onVoiceSessionEnd);
+    mpClient.off('connection_lost', onVoiceSessionEnd);
+    mpClient.off('entity_spawned', onVoicePeerAppeared);
+    mpClient.off('player_appearance', onVoicePeerAppeared);
+    mpClient.off('player_leave', onVoicePeerLeft);
+    // Closes every RTCPeerConnection, stops every local track, detaches the
+    // gesture gate and every audio node — the whole §5 disposal contract.
+    stopVoiceChat();
+    voicePeers.clear();
   });
 
   installMultiplayerProbe({

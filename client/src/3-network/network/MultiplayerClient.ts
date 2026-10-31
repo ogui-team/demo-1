@@ -11,6 +11,7 @@ import type {
   PlayerFireCommand,
   PlayerReloadCommand,
   WeaponSwitchCommand,
+  VoiceSignalCommand,
   // Phase 5: the client renders quest state, it does not compute it. The shapes
   // come from shared-contracts so the server's resolution and the client's display
   // of it cannot describe different structures.
@@ -568,6 +569,12 @@ type EventMap = {
   entity_destroyed: { entityId: string | null; timestamp: number };
   waypoint_discovered: { playerId: string; waypointId: string };
   waypoint_teleport: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } };
+  /**
+   * WebRTC signaling from another player in the room, relayed verbatim by the
+   * server (voice chat, WO-1). `from` is the server-stamped sender session id.
+   * Only the voice system interprets `payload`; nothing in simulation does.
+   */
+  voice_signal: { kind: 'offer' | 'answer' | 'candidate'; from: string; payload: string };
 };
 
 type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
@@ -2491,6 +2498,26 @@ sendItemPickupIntent(dropId: string): boolean {
           position: (msg.position as { x: number; y: number; z: number }) ?? { x: 0, y: 0, z: 0 },
         });
         break;
+      case 'VOICE_SIGNAL': {
+        // The server has already validated the envelope and stamped `from`;
+        // a missing kind or payload is dropped HERE rather than reaching the
+        // voice system, which would have nothing valid to hand a peer
+        // connection.
+        const voiceKind = msg.kind as 'offer' | 'answer' | 'candidate' | undefined;
+        const voiceFrom = typeof msg.from === 'string' ? msg.from : '';
+        const voicePayload = typeof msg.payload === 'string' ? msg.payload : '';
+        if (!voiceFrom || !voicePayload
+          || (voiceKind !== 'offer' && voiceKind !== 'answer' && voiceKind !== 'candidate')) {
+          console.warn('[MultiplayerClient] Dropped malformed VOICE_SIGNAL', {
+            kind: voiceKind ?? null,
+            hasFrom: !!voiceFrom,
+            hasPayload: !!voicePayload,
+          });
+          break;
+        }
+        this.emit('voice_signal', { kind: voiceKind, from: voiceFrom, payload: voicePayload });
+        break;
+      }
       case 'MOUNT_STATE':
         // `mount` is the key the server broadcasts (`GameSession._broadcastAll`
         // sends `{ type, playerId, mount }`); `snapshot` is what this case used
@@ -3344,6 +3371,20 @@ sendItemPickupIntent(dropId: string): boolean {
   public sendWeaponSwitch(command: Omit<WeaponSwitchCommand, 'type'>): void {
     this._send({
       type: 'WEAPON_SWITCH',
+      ...command,
+    });
+  }
+
+  /**
+   * Relay one WebRTC signaling step (offer / answer / ICE candidate) to the
+   * player seated at `to` (voice chat, WO-1).
+   *
+   * The server stamps `from` from this socket's seat, so the argument
+   * deliberately cannot carry one — see `VoiceSignalCommand`.
+   */
+  public sendVoiceSignal(command: Omit<VoiceSignalCommand, 'type'>): void {
+    this._send({
+      type: 'VOICE_SIGNAL',
       ...command,
     });
   }

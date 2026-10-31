@@ -35,6 +35,8 @@ export type {
   WeaponSwitchCommand,
   ClientToServerMessage,
   ClientToServerMessageType,
+  VoiceSignalKind,
+  VoiceSignalCommand,
 } from './commands';
 export type {
   JoinAckEvent,
@@ -57,4 +59,5 @@ export type {
   ErrorEvent,
   ServerToClientMessage,
   ServerToClientMessageType,
+  VoiceSignalEvent,
 } from './events';

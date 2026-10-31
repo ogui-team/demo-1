@@ -134,6 +134,21 @@ export interface CombatEvent {
   hitPoint?: [number, number, number] | null;
 }
 
+/**
+ * WebRTC signaling, relayed by the server from another player in the same
+ * room (voice chat, WO-1).
+ *
+ * `from` is the SENDER's session player id, stamped by the server from the
+ * sending socket — it is never the client's own claim. `payload` is opaque to
+ * the client's network layer: only the voice system interprets it.
+ */
+export interface VoiceSignalEvent {
+  type: 'VOICE_SIGNAL';
+  kind: 'offer' | 'answer' | 'candidate';
+  from: string;
+  payload: string;
+}
+
 export type ServerToClientMessage =
   | JoinAckEvent
   | LobbyUpdateEvent
@@ -153,6 +168,7 @@ export type ServerToClientMessage =
   | TickSyncEvent
   | CombatEvent
   | ErrorEvent
+  | VoiceSignalEvent
     | EnvironmentSyncEvent
 | ({ type: string } & Record<string, unknown>);
 
