@@ -897,6 +897,103 @@ the deadband, zeroing the settle window, zeroing the warm-up, removing the band
 clamp, turning the throw into a warning, un-wiring the loop and un-reading the
 tier each fail the suite.
 
+### The tree the rebind never re-read (2026-10-29)
+
+Reported as: *"models from the spawn library cannot be added visually after
+the first P cycle session — I see them in the scene hierarchy and not in the
+viewport."* One player, one keypress, and no test in the repo was failing,
+because every test about this mechanism tested the mechanism — not the tree
+it ran against.
+
+`Scene.replaceSceneRoot` (`2-systems/render/Scene.ts:56-64`) swaps the live
+scene's children for **clones of a captured scene root** on every editor→play
+transition (`WorldBuildService.applyActiveWorldBuffer` → `setSceneRoot`) and
+again on the way back (`restoreEditorWorldFromBuffer`). The mounted clone of
+the entity root keeps the name `entityRoot`; the boot-time group
+`EntityRenderer` has held since its constructor (assigned once, in the
+constructor only) does not survive the swap — it is detached, still intact,
+still holding every mesh, and simply no longer part of the scene graph.
+
+`rebindSceneMeshes` was written *for exactly this moment*. It cleared
+`meshMap` and traversed — **the stale held reference**. So after one P cycle:
+
+- `meshMap` bound objects of the detached group. Updating them, hiding them,
+  destroying them: real work, real CPU, zero visible effect. The profiler
+  says everything is fine; the viewport says nothing is there.
+- Every entity created afterwards was `this.scene.add`-ed into the detached
+  group — present in the ECS, present in the hierarchy panel, absent from the
+  viewport. The hierarchy is the trap: it reads from the data, not from the
+  graph, so it *corroborated* the wrong story.
+- Spawn-library placements read as "cannot be added visually", which invites
+  the reader to debug the spawn library. The spawn library was fine. This is
+  the §3 corollary in its purest form: **the data is provably correct while
+  the scene graph is provably wrong** — stop debugging the data.
+
+The evidence the primary path was broken had been sitting in the tree,
+written independently, three times: `PrefabPlacementSystem.
+ensurePlacedPrefabMeshAttachment`, the sky dome's re-attach and the Minecraft
+slice all carried their own local recovery for this exact detachment, and
+`EntityRootOriginOffset` — the per-frame render-window module — had long
+since adopted the only strategy that survives a swap by construction:
+**resolve the group by name, every frame**. A held reference is a bet that
+the tree will never move. The name is not.
+
+The fix joins the primary path to that convention instead of inventing a
+fourth one. `EntityRootOriginOffset` now owns the `'entityRoot'` name and
+exports `resolveEntityRoot(scene)`; `rebindSceneMeshes(liveScene)` takes the
+live scene as a **required** parameter and re-points `this.scene` *before*
+binding (a required parameter is the cheapest way to make a call site unable
+to forget); the three `WorldBuildService` rebind sites and the level-load
+rebind route through one `rebindEntityRendererToLiveScene(reason)` helper, so
+the reason string survives into logs; the two uncovered placement branches in
+`PrefabPlacementSystem` (procedural primitives, duplicates) run the same
+idempotent attachment guard the prefab branch already ran.
+
+Two subtleties the fix carries that are easy to lose in a future refactor:
+
+- **The fallback must not leak.** `resolveEntityRoot`'s fallback is the scene
+  itself, for roots that legitimately carry no named group. The per-frame
+  window offset must NOT use it: writing `entityRoot.position` onto the scene
+  root displaces every top-level child at once. Its lookup keeps
+  absence-as-absence, and the reason is now written at the lookup — "handles
+  the absence, NOT the fallback". One function, two consumers, an explicit
+  asymmetry: a shared helper with a friendly default is the black-hole
+  classifier wearing a utility's clothes.
+- **`meshRenderDataSources` must be cleared with `meshMap`.** After a swap
+  the bound mesh may be a fallback (an authored model whose `.glb` was still
+  loading). A stale `meshRenderDataSources[id] === renderData` makes
+  `syncEntity` call `updateMeshForEntity` on the fallback instead of
+  rebuilding, so the real model never replaces the wireframe box — a second,
+  quieter version of the same bug, one function downstream.
+
+Side effects that come out right *by construction*, not by three extra fixes:
+a restored entity's updates land on the bound live clone; destroying it
+removes it from the live tree (no clone ghosts); deserialize no longer
+materializes duplicates beside the mounted clones (a `meshMap` hit replaces
+the clone in place).
+
+Guards: `test/client/render/EntityRenderer.rebindSceneRoot.test.ts` (5 tests
+through the real binding path — `mesh.name = 'entity_<id>'` is how both the
+constructor path and the rebind identify meshes; a live group named
+`entityRoot` inside a new scene stands in for the mounted clone) plus the
+ripple set (`WorldBuildService.playTransition`, `LevelPersistenceService`
+×2, `createGameLaunchCoordinator`, `ModeTransitionManager`,
+`EngineController`). Mutation-checked: reintroducing "rebind ignores
+`liveScene`" fails **3 of 5** — both mesh-destination cases and the
+bind-in-place case; the two resolver cases correctly stay green, since they
+never depended on the retarget.
+
+NOT a validator rule, deliberately, in the same exclusion family as the
+floating origin: no static analysis can know which reference a scene-root
+swap detached, and the defect's signature — *a correct traversal of the wrong
+tree* — is indistinguishable from correct code at the line that makes it.
+
+Deliberately out of scope, and the same shape still living in the tree: the
+boot-root references held by `PlayerModelSystem`, `WeaponPresentationSystem`
+and `ScriptedLevelSystem` are the next three instances. Session record:
+`docs/SESSION_HANDOFF_2026-10-29_editorPcycle_rebind.md`. Committed
+`01212f74`.
+
 ---
 
 ## 2. What is executable, and what cannot be

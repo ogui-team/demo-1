@@ -476,6 +476,68 @@ entry inside the session that wrote it, and the review round caught a test
 that passed against the private method while the call site it pinned was two
 frames away — the guard now drives the real `update()`.
 
+And one from 2026-10-29, found by a player rather than a test — every test
+that existed about the mechanism was green, and the shape here is the mirror
+of most entries above: the builder was not undone by a *later* pass, it was
+**reading a tree an earlier pass had already moved**:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| After the first editor→play cycle ("P cycle"), models from the spawn library cannot be added visually — they show in the scene hierarchy and not in the viewport | `rebindSceneMeshes` exists *precisely* to rebind after a scene-root swap, runs from all three `WorldBuildService` sites plus the level-load path, and it did the right thing structurally: `meshMap.clear()` then traverse and bind | It traversed **the constructor-held `entityRoot` reference**, which `replaceSceneRoot` had permanently detached on that same swap (the mounted clone keeps the name; the held reference does not). So `meshMap` bound objects outside the scene graph — updating, hiding and destroying them became invisible work — and every entity created afterwards was `this.scene.add`-ed into a detached group: present in the ECS and the hierarchy, absent from the viewport |
+
+And the tell was already in the tree: **three other subsystems had written
+their own local recovery for the same detachment** (`PrefabPlacementSystem.
+ensurePlacedPrefabMeshAttachment`, the sky dome, the Minecraft slice), and
+the per-frame render window survived it by re-resolving the group **by name,
+every frame**. The convention was there; the primary path just never joined it.
+
+Four rules:
+
+- **A recovery builder must re-target what it recovers against.** The rebind's
+  job was to survive a swap the tree had already made; a held reference is the
+  answer to the question as the tree *was*. This is the same family as
+  "constructed is not wired, wired is not ticked": a rebind that re-traverses
+  the detached tree is not a rebind, it is a re-traversal of a ghost — and it
+  looks identical in the profile, because the work *does* happen, invisibly.
+- **Three local recoveries for one detachment are a broken primary path
+  wearing a coincidence.** When you find the same rescue written twice in
+  other subsystems, the rescue is the evidence — go find the owner that never
+  learned the trick. Here the fix was to make the primary path join the
+  existing convention: one owner of the `'entityRoot'` name
+  (`resolveEntityRoot` in `world/EntityRootOriginOffset.ts`, the module that
+  already owned the per-frame lookup), one required `liveScene` parameter so no
+  call site can silently forget to pass it.
+- **A resolver's fallback must not leak into callers that need absence.** The
+  same module now exports a function whose fallback is *the scene itself* —
+  and the per-frame window offset must NOT use it, because writing the window
+  offset onto the scene root displaces every top-level child at once. One
+  function, two consumers, an explicit asymmetry recorded at the lookup:
+  "handles the absence, NOT the fallback". A shared helper with a friendly
+  default is the black-hole classifier wearing a utility's clothes.
+- **When the fix makes side effects fall out "by construction", say which.**
+  A restored entity's updates land on the bound live clone; destroying it
+  removes it from the live tree (no clone ghosts); deserialize no longer
+  materializes duplicates beside the mounted clones. Those are not separate
+  fixes — they are what correctness of the one binding buys, and naming them
+  is how the next reader knows not to re-fix them separately.
+
+Guards: `test/client/render/EntityRenderer.rebindSceneRoot.test.ts` (5 tests
+through the REAL binding path — `mesh.name = 'entity_<id>'` is how both the
+constructor path and the rebind identify meshes, and a live group named
+`entityRoot` inside a new scene stands in for the mounted clone), plus the
+ripple set (WorldBuildService.playTransition, LevelPersistenceService ×2,
+createGameLaunchCoordinator, ModeTransitionManager, EngineController).
+Mutation-checked: reintroducing "rebind ignores `liveScene`" fails 3 of 5 —
+both mesh-destination cases and the bind-in-place case; the two resolver
+cases correctly stay green, since they never depended on the retarget. NOT a
+validator rule, deliberately, in the same exclusion family as the floating
+origin: a static rule cannot know which reference a scene-root swap detached,
+and the defect's whole signature is *a correct traversal of the wrong tree*.
+Deliberately out of scope, and the same shape again: the boot-root references
+held by `PlayerModelSystem`, `WeaponPresentationSystem` and
+`ScriptedLevelSystem`. Session record: `docs/SESSION_HANDOFF_2026-10-29_editorPcycle_rebind.md`;
+committed `01212f74`.
+
 ---
 
 ## 4b. The Floating Origin — Two Spaces In One Scene Graph
