@@ -55,33 +55,31 @@ window.__debugToggleColliders()
 
 ### Files Modified
 
-1. **client/src/engine/runtime/DebugMenu.ts** (NEW)
-   - 170+ lines of debug UI code
+> **Post-fix correction (April 18, 2026):** This guide previously described a
+> `static_collider` re-addition to the snapshot filter and a restored
+> `WorldObjectAuthorityService` collider-vis handling — the exact machinery
+> `INVISIBLE_COLLIDERS_FIX_COMPLETE.md` deleted as the invisible-wall fix. The
+> fix stands: `SNAPSHOT_ALLOWED_ENTITY_TYPES` stays `['player']` only, and the
+> client never visualizes static colliders. This debug menu operates on LOCAL
+> map collider data for debugging only, never on replicated static entities.
+
+1. **client/src/4-runtime/runtime/DebugMenu.ts**
    - F6 listener and state management
-   - Collider visibility toggling
+   - Local collider visibility toggling (from local map data, not synced entities)
    - Menu rendering and updates
 
-2. **client/src/engine/runtime/bootstrapClientRuntime.ts**
-   - Added: `import { initDebugMenu }`
+2. **client/src/4-runtime/runtime/bootstrapClientRuntime.ts**
    - Added: `initDebugMenu()` call
-   - Added: `(window as any).__Engine = Engine` for debug access
+   - Added: `(window as any).__Engine = Engine` for debug access (lifecycle proxy only)
 
-3. **client/src/engine/gameplay/game/WorldObjectAuthorityService.ts**
-   - Restored: THREE.js import
-   - Restored: Static collider entity handling
-   - Creates red transparent boxes for each collider
-   - Cleans up meshes on removal
+3. **client/src/2-systems/gameplay/game/WorldObjectAuthorityService.ts**
+   - Unchanged: no static collider handling (per the complete fix)
 
 4. **server/src/session/SnapshotFilter.ts**
-   - Changed: `['player']` → `['player', 'static_collider']`
-   - Result: Static colliders now sent to client
+   - Unchanged: `SNAPSHOT_ALLOWED_ENTITY_TYPES = new Set(['player'])`
 
 5. **server/src/core/GameSession.ts**
-   - Added: Collider entity creation from static layout
-   - Creates `static_collider` type entities for each box
-   - Includes metadata with half-extents for visualization
-
----
+   - Unchanged: no static collider entity creation
 
 ## 📊 Debug Menu Code Reference
 

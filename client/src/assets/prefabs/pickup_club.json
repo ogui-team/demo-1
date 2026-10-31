@@ -1,0 +1,11 @@
+{
+  "name": "pickup_club",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_club",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.8, "height": 0.3, "depth": 0.3 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_club", "weaponName": "club", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_club", "quantity": 1, "prompt": "CLUB" },
+  "tags": ["pickup", "weapon", "melee"]
+}

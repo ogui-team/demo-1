@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { EditorSelectionStore } from './EditorSelectionStore';
 import { getGlobalSelectionStore } from './GlobalSelectionStore';
 import { gameBus, type Entity } from '@engine/1-kernel/core/public-api';
-import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
 import { resolveFoliagePaintPrefabs } from '../../../4-runtime/editor/tools/FoliagePaintPrefabs';
 import { emitGroundTexturePaintConfig, type GroundTextureKind } from '../../../4-runtime/editor/tools/TexturePaintTool';

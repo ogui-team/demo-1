@@ -1,0 +1,34 @@
+{
+  "name": "pickup_weapon_war_scythe",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_scythe_cenote_jade",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "weapon",
+    "itemId": "weapon_warScythe",
+    "weaponName": "warScythe",
+    "autoEquip": true,
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "weapon_warScythe",
+    "quantity": 1,
+    "prompt": "WEAPON_WAR SCYTHE"
+  },
+  "tags": [
+    "pickup",
+    "weapon"
+  ]
+}

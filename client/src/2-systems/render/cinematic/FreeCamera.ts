@@ -16,7 +16,7 @@
 //
 // CONTROL SCHEME
 // --------------
-//   Arrow keys / mouse   look — the arrows, NOT WASD
+//   WASD                 move — forward / back / strafe
 //   Mouse + drag         look while pointer-locked
 //   PageUp / PageDown    climb / descend
 //   Wheel                speed, from a crawl to 400 m/s
@@ -40,17 +40,12 @@
 // at the horizon should rise; tilting the view up and pressing forward should
 // still fly forward, which is what view-relative vertical would do instead.
 //
-// WHY NOT WASD
+// WHY WASD NOW
 // ------------
-// The first version used WASD. It felt natural in isolation and was wrong in
-// context: `C` is the engine's collision toggle and `M` its object editor, and
-// those handlers still receive the keystroke, because `preventDefault()` stops the
-// BROWSER acting on a key and not other JavaScript listeners from receiving it. The
-// free camera is not the thing that goes wrong — the menu that opens on top of it
-// is.
-//
-// The arrows avoid the letter namespace entirely, are never bound by an action
-// system that wants a printable character, and still feel right for a camera.
+// The free camera takes the camera with WASD so the field-size keys (the arrow
+// keys) stop doubling as movement while it is active. Engine bindings that live
+// on letters are avoided by gating the camera's own key handling in capture and
+// by not preventDefault-ing keys the engine owns.
 //
 // DELTA IS WALL-CLOCK
 // -------------------
@@ -126,10 +121,10 @@ export class FreeCamera {
     // on top of the engine's `C` (collision) and `M` (object editor) bindings, and
     // no amount of preventDefault could stop those handlers from firing.
     switch (event.code) {
-      case 'ArrowUp': this.held.forward = true; break;
-      case 'ArrowDown': this.held.back = true; break;
-      case 'ArrowLeft': this.held.left = true; break;
-      case 'ArrowRight': this.held.right = true; break;
+      case 'KeyW': this.held.forward = true; break;
+      case 'KeyS': this.held.back = true; break;
+      case 'KeyA': this.held.left = true; break;
+      case 'KeyD': this.held.right = true; break;
       case 'PageUp': this.held.up = true; break;
       case 'PageDown': this.held.down = true; break;
       case 'ShiftLeft': case 'ShiftRight': this.held.sprint = true; break;
@@ -149,10 +144,10 @@ export class FreeCamera {
    */
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     switch (event.code) {
-      case 'ArrowUp': this.held.forward = false; break;
-      case 'ArrowDown': this.held.back = false; break;
-      case 'ArrowLeft': this.held.left = false; break;
-      case 'ArrowRight': this.held.right = false; break;
+      case 'KeyW': this.held.forward = false; break;
+      case 'KeyS': this.held.back = false; break;
+      case 'KeyA': this.held.left = false; break;
+      case 'KeyD': this.held.right = false; break;
       case 'PageUp': this.held.up = false; break;
       case 'PageDown': this.held.down = false; break;
       case 'ShiftLeft': case 'ShiftRight': this.held.sprint = false; break;

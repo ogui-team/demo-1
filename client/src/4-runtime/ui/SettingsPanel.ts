@@ -63,6 +63,9 @@ export interface SettingsState {
   mouseSensitivity: number;
   invertMouseY: boolean;
   invertMouseX: boolean;
+  /** 'firstperson' | 'thirdperson' | 'hybrid'. Consumed by
+   *  ClientWorldRuntimeCoordinator.resolveLocalCameraMode. */
+  cameraMode: 'firstperson' | 'thirdperson' | 'hybrid';
   // ── Touch ──
   invertTouchYAxis: boolean;
   touchSensitivity: number;
@@ -89,6 +92,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   mouseSensitivity: 1,
   invertMouseY: false,
   invertMouseX: false,
+  cameraMode: 'firstperson',
   invertTouchYAxis: false,
   touchSensitivity: 1.0,
   joystickStyle: 'Fixed',
@@ -163,6 +167,9 @@ export function loadSettingsState(): SettingsState {
   }
   if (state.graphicsLook !== 'ps1' && state.graphicsLook !== 'crunchy' && state.graphicsLook !== 'modern' && state.graphicsLook !== 'ps2') {
     state.graphicsLook = 'ps2';
+  }
+  if (state.cameraMode !== 'firstperson' && state.cameraMode !== 'thirdperson' && state.cameraMode !== 'hybrid') {
+    state.cameraMode = 'firstperson';
   }
 
   cachedSettings = state;
@@ -449,6 +456,14 @@ export class SettingsPanel {
         (s) => s.invertMouseX,
         'Moving the mouse right looks left, and the other way round.',
         (value) => this.updateState({ invertMouseX: value }),
+      ));
+      panel.appendChild(this.createCycleRow(
+        'Camera mode',
+        (s) => s.cameraMode,
+        ['firstperson', 'thirdperson', 'hybrid'] as const,
+        'First person rides inside the capsule head. Third person puts a boom behind you along your aim. Hybrid is third-person placement with first-person FOV.',
+        (value) => this.updateState({ cameraMode: value }),
+        (value) => value.charAt(0).toUpperCase() + value.slice(1) + ' camera.',
       ));
 
       panel.appendChild(this.createSectionHeader('Keyboard', 'Click a binding, then press the key you want. Escape cancels.'));

@@ -277,6 +277,9 @@ export class TerrainChunkStore {
     this.index[String(decision.key)] = this.count;
     this.count += 1;
     this.created += 1;
+    // The mesh is born hidden; flip it on now so a freshly attached chunk is
+    // actually drawn instead of sitting in the scene as an invisible record.
+    record.mesh.setVisible(true);
     if (this.count > this.createdHighWater) {
       this.createdHighWater = this.count;
     }

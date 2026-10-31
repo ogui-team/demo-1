@@ -137,8 +137,8 @@ const resolved = ctx.resolveSystem?.<HealthSystem>('healthSystem');
 ```typescript
 import { gameBus } from '@engine/1-kernel/core/public-api';
 
-gameBus.on('playerDamaged' as any, ({ amount, source }: any) => { /* ... */ });
-gameBus.emit('playerDamaged' as any, { amount: 10, source: 'enemy' });
+gameBus.on('playerHit', ({ entityId, damage, sourceId }) => { /* ... */ });
+gameBus.emit('playerHit', { entityId: 'e_42', damage: 10, sourceId: 'enemy_1' });
 ```
 
 ### Coordinator Pattern

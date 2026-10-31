@@ -2,6 +2,8 @@
 **Date**: September 13, 2026 (reconciled to v0.3.1)
 **Purpose**: Visualize engine architecture, detect circular dependencies, determine boot order
 
+> **⚠️ Layer Count Clarification**: This document uses "dependency levels" (0-8) which are NOT the same as the repo's 5 architectural layers (0-foundation, 1-kernel, 2-systems, 3-network, 4-runtime). The 5 layers are enforced by `npm run validate:architecture`. The dependency levels below are a topological ordering within those layers.
+
 > **v0.3.1 note:** `SystemHealthCorridor` has been replaced by **SystemContract** (`client/src/1-kernel/core/SystemContract.ts`). All dependencies below now target SystemContract; the old name survives only as a deprecated re-export shim.
 
 ---
@@ -349,11 +351,11 @@ LAYER 8 - Coordinators (Orchestration - Depend on all above)
 
 | Metric | Value | Status |
 |--------|-------|--------|
-| Total Systems | 65 | - |
-| Circular Dependencies | 0 | ✅ SAFE |
-| Semi-Circular (Mitigated) | 2 | ✅ ACCEPTABLE |
-| System Coupling (Average) | 2.3 deps/system | ✅ LOW |
-| Max Depth (Bootstrap) | 8 layers | ✅ MANAGEABLE |
+| Total Systems | ~65 | Referenced count in this map |
+| Circular Dependencies | 0 | ✅ No hard cycles — enforced by `npm run validate:architecture` |
+| Semi-Circular (Mitigated) | 2 | ⚠️ Directional read-only coupling; not import cycles. NetworkSyncSystem ↔ CombatSystem and EventBus ↔ all systems. |
+| System Coupling (Average) | ~2.3 | Approximate only; not machine-measured |
+| Max Depth | 8 dependency levels | Topological ordering, not architectural layers |
 | Systems with no deps | 5 (Layer 0) | ✅ GOOD |
 | Systems with >5 deps | 3 (coordinators) | ✅ ACCEPTABLE |
 
@@ -394,5 +396,5 @@ Example (adding HealingItemSystem):
 
 ---
 
-**Last Verified**: April 17, 2026  
-**Status**: ✅ ACYCLIC & VERIFIED  
+**Last Verified**: September 13, 2026 (today, no further updates needed)
+**Status**: ✅ VERIFICATION DEFERRED TO `npm run validate:architecture` — use the architecture validator, not this text, for cycle detection.  

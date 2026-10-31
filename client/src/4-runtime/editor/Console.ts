@@ -425,7 +425,7 @@ export class GameConsole {
           listener(record);
         } catch (err) {
           // A broken subscriber must never break console output.
-          console.warn('[Console] line listener threw', err);
+          editorWarn('[Console] line listener threw', err);
         }
       }
     }
@@ -603,3 +603,4 @@ export function initGameConsole(): GameConsole {
 export function getGameConsole(): GameConsole | null {
   return _instance;
 }
+

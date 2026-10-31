@@ -601,18 +601,19 @@ export function createAvatarGroup(
       // Skeleton torso — spine + rib cage silhouette, no monolithic body block.
       let spineMesh: THREE.Mesh | null = null;
       if (gender === 'undead') {
-        // Spine: thin vertical box down the back centre of the torso.
+        // Spine: thin vertical box down the centre of the torso, aligned with the neck.
         const spineGeometry = getSharedGeometry('avatar:spine', () => new THREE.BoxGeometry(0.025, profile.torso[1] * 0.9, 0.025));
         spineMesh = stampMeshMetadata(new THREE.Mesh(spineGeometry, boneMat), appearance.boneColor, false);
-        spineMesh.position.set(0, profile.offsets.torsoY, -profile.torso[2] / 2 + 0.02);
+        spineMesh.position.set(0, profile.offsets.torsoY, 0);
         root.add(spineMesh);
 
-        // Ribs: spaced horizontal bars across the front of the spine, arching slightly.
+        // Ribs: spaced horizontal bars across the front of the spine, starting below
+        // the jaw line so the top rib sits clear of the skull.
         const ribGeometry = getSharedGeometry('avatar:rib', () => new THREE.BoxGeometry(profile.torso[0] * 0.55, 0.04, 0.05));
-        for (let i = 0; i < 5; i++) {
+        for (let i = 1; i < 5; i++) {
           const rib = stampMeshMetadata(new THREE.Mesh(ribGeometry, boneMat), appearance.boneColor, false);
-          rib.position.set(0, profile.offsets.torsoY + profile.torso[1] * (-0.05 + i * 0.175), -profile.torso[2] / 2 + 0.045);
-          rib.rotation.x = (i - 2) * 0.12;
+          rib.position.set(0, profile.offsets.torsoY + profile.torso[1] * (-0.12 + (i - 1) * 0.19), 0.02);
+          rib.rotation.x = (i - 3) * 0.12;
           root.add(rib);
         }
       }
@@ -658,10 +659,11 @@ export function createAvatarGroup(
     }
   }
 
-   const headMesh = gender === 'undead'
-     ? stampMeshMetadata(new THREE.Mesh(headGeometry, boneMat), appearance.boneColor, false)
-     : stampMeshMetadata(new THREE.Mesh(headGeometry, skinMat), appearance.skinColor, false);
-   headMesh.position.set(0, profile.offsets.headY, 0);
+    const headMesh = gender === 'undead'
+      ? stampMeshMetadata(new THREE.Mesh(headGeometry, boneMat), appearance.boneColor, false)
+      : stampMeshMetadata(new THREE.Mesh(headGeometry, skinMat), appearance.skinColor, false);
+    headMesh.userData.avatarPart = 'head';
+    headMesh.position.set(0, profile.offsets.headY, 0);
    root.add(headMesh);
 
    // Eyes — small dark boxes on the front of the head so other players can read
@@ -737,12 +739,8 @@ export function createAvatarGroup(
     hairMesh.position.set(0, -0.04, -0.06);
     headMesh.add(hairMesh);
   } else if (gender === 'undead') {
-    // headMesh is a full sphere skull. Add jaw at the chin and inset eye sockets.
-    // Jaw — sits at the chin (bottom front of the skull), not the forehead.
-    const jawGeometry = getSharedGeometry('avatar:jaw', () => new THREE.BoxGeometry(profile.head[0] * 0.7, profile.head[1] * 0.35, profile.head[2] * 0.25));
-    const jawMesh = stampMeshMetadata(new THREE.Mesh(jawGeometry, boneMat), appearance.boneColor, false);
-    jawMesh.position.set(0, -profile.head[1] / 2 + profile.head[1] * 0.15, profile.head[2] / 2 - 0.01);
-    headMesh.add(jawMesh);
+    // headMesh is a full sphere skull. Add inset eye sockets only — no jaw block
+    // inside the skull silhouette.
     // Eye sockets — inset into the front face of the skull, upper face area.
     const socketGeometry = getSharedGeometry('avatar:eye-socket', () => new THREE.SphereGeometry(0.05, 24, 18));
     const socketMat = new THREE.MeshLambertMaterial({ color: 0x0a0a0a, flatShading: true });

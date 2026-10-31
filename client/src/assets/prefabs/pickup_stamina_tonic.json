@@ -1,0 +1,32 @@
+{
+  "name": "pickup_stamina_tonic",
+  "entityType": "Prefab_PickupItem",
+  "assetKey": "model_medkit_pickup",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "item",
+    "itemId": "stamina_tonic",
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "stamina_tonic",
+    "quantity": 1,
+    "prompt": "STAMINA_TONIC"
+  },
+  "tags": [
+    "pickup",
+    "item"
+  ]
+}

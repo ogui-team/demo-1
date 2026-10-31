@@ -1,0 +1,34 @@
+{
+  "name": "pickup_weapon_warden_stave",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_polearm_eclipse_crescent",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "weapon",
+    "itemId": "weapon_warden_stave",
+    "weaponName": "warden_stave",
+    "autoEquip": true,
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "weapon_warden_stave",
+    "quantity": 1,
+    "prompt": "WEAPON_WARDEN_STAVE"
+  },
+  "tags": [
+    "pickup",
+    "weapon"
+  ]
+}

@@ -115,9 +115,14 @@ function formatCount(value: number): string {
 
 /** Button ids that belong on the main bar — everything else lives in debug. */
 const MAIN_BAR_IDS = new Set([
+  'stage',
   'birds_down', 'birds_up',
+  'islands_down', 'islands_up',
+  'dwellers_down', 'dwellers',
+  'trees_down', 'trees',
+  'rocks_down', 'rocks',
+  'field_down', 'field_up', 'field_reset',
   'free_camera',
-  'field_down', 'field_up',
   'day',
   'debug',
   'exit',
@@ -317,6 +322,12 @@ export class FlythroughOverlay {
       lineHeight: '1.6',
       color: OGUI.textDim,
       maxWidth: '560px',
+      background: OGUI.bgPanel,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.sm,
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
     });
 
     leftBlock.append(this.progressTrack, this.shotListEl, this.notesEl);
@@ -326,9 +337,15 @@ export class FlythroughOverlay {
       flex: '0 0 auto',
       textAlign: 'right',
       fontSize: '10px',
-      lineHeight: '1.7',
+      lineHeight: '1.6',
       color: OGUI.textDim,
-      whiteSpace: 'nowrap',
+      whiteSpace: 'pre-wrap',
+      background: OGUI.bgPanel,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.sm,
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
+      maxWidth: '520px',
+      overflowWrap: 'break-word',
     });
 
     bottomContent.append(leftBlock, this.hintEl);
@@ -697,7 +714,9 @@ export class FlythroughOverlay {
 
     // Show / hide the free-camera pad.
     this.freeCamPad.style.display = state.controls.freeCamera ? 'grid' : 'none';
-    this.controlBar.style.display = state.controls.freeCamera ? 'none' : 'flex';
+    // The control bar always stays visible so prop and field controls can be
+    // clicked without leaving the free camera first.
+    this.controlBar.style.display = 'flex';
     // When the free camera pad is showing, hide the debug panel too.
     if (state.controls.freeCamera) this.debugPanel.style.display = 'none';
 

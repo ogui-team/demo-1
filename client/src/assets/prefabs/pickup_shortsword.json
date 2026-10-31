@@ -1,0 +1,11 @@
+{
+  "name": "pickup_shortsword",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_shortsword",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.0, "height": 0.3, "depth": 0.3 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_shortsword", "weaponName": "shortsword", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_shortsword", "quantity": 1, "prompt": "SHORTSWORD" },
+  "tags": ["pickup", "weapon", "melee"]
+}

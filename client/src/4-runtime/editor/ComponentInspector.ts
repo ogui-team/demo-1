@@ -12,7 +12,7 @@ import { getGlobalSelectionStore } from '../ui/docking/GlobalSelectionStore';
 
 interface SelectionSystemAdapter {
   onSelect(callback: (entityId: string) => void): () => void;
-  onDeselect(callback: (entityId: string) => void): () => void;
+  onDeselect(callback: () => void): () => void;
   getSelected?(): string | null;
 }
 

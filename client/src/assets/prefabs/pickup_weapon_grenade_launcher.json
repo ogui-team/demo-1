@@ -1,0 +1,34 @@
+{
+  "name": "pickup_weapon_grenade_launcher",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_grenade_launcher",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "weapon",
+    "itemId": "weapon_grenadeLauncher",
+    "weaponName": "grenadeLauncher",
+    "autoEquip": true,
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "weapon_grenadeLauncher",
+    "quantity": 1,
+    "prompt": "WEAPON_GRENADE LAUNCHER"
+  },
+  "tags": [
+    "pickup",
+    "weapon"
+  ]
+}

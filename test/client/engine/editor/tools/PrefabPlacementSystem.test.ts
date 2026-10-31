@@ -56,7 +56,7 @@ describe('PrefabPlacementSystem', () => {
       entityManager: {
         getEntity: () => null,
         getEntities: () => [],
-        destroyEntity: () => false,
+        destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any),
       },
       entityRenderer,
       camera: new THREE.PerspectiveCamera(),
@@ -114,7 +114,7 @@ describe('PrefabPlacementSystem', () => {
     const system = new PrefabPlacementSystem({
       selectionSystem: { getSelectedEntity: () => null },
       toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-      entityManager: { getEntity: () => null, getEntities: () => [], destroyEntity: () => false },
+      entityManager: { getEntity: () => null, getEntities: () => [], destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any) },
       entityRenderer: { syncEntity: vi.fn() },
       camera,
     })
@@ -144,7 +144,7 @@ describe('PrefabPlacementSystem', () => {
     const system = new PrefabPlacementSystem({
       selectionSystem: { getSelectedEntity: () => null },
       toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-      entityManager: { getEntity: () => entity, getEntities: () => [entity], destroyEntity: () => false },
+      entityManager: { getEntity: () => entity, getEntities: () => [entity], destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any) },
       entityRenderer: { syncEntity: vi.fn(), getMeshForEntity: () => mesh },
       camera: new THREE.PerspectiveCamera(),
     })
@@ -176,7 +176,7 @@ describe('PrefabPlacementSystem', () => {
       entityManager: {
         getEntity: () => null,
         getEntities: () => [],
-        destroyEntity: () => false,
+        destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any),
       },
       entityRenderer: { syncEntity: vi.fn() },
       camera: new THREE.PerspectiveCamera(),
@@ -213,7 +213,7 @@ describe('PrefabPlacementSystem', () => {
       entityManager: {
         getEntity: (entityId: string) => entityId === entity.id ? entity : null,
         getEntities: () => [entity],
-        destroyEntity: () => false,
+        destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any),
       },
       entityRenderer,
       camera: new THREE.PerspectiveCamera(),

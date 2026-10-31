@@ -136,7 +136,7 @@ Fast reference for common dev tasks (bookmarks this!)
 **[04_MULTIPLAYER/](04_MULTIPLAYER/)** — Network architecture & gameplay sync
 
 - **[NETWORK_ARCHITECTURE_AUDIT.md](04_MULTIPLAYER/NETWORK_ARCHITECTURE_AUDIT.md)** — Multiplayer design
-- **[NETWORK_DIAGNOSTICS_FINDINGS.md](04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md)** — Network analysis & fixes
+- **[NETWORK_DIAGNOSTICS_FINDINGS.md](archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md)** — Network analysis & fixes
 - **[MULTIPLAYER_REPLICATION_OVERHAUL_PLAN.md](04_MULTIPLAYER/MULTIPLAYER_REPLICATION_OVERHAUL_PLAN.md)** — State sync strategy
 - **[MULTIPLAYER_INIT_AND_SPAWN_FIX_SUMMARY.md](04_MULTIPLAYER/MULTIPLAYER_INIT_AND_SPAWN_FIX_SUMMARY.md)** — Session initialization
 
@@ -198,7 +198,7 @@ All completed phase documentation and audit history preserved here for reference
 | **Camera / movement behavior** | [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) |
 | **DriftBomb mode issues** | [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) |
 | **Optimize performance** | [05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md](05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md) |
-| **Fix a multiplayer issue** | [04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md](04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md) |
+| **Fix a multiplayer issue** | [archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md](archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md) |
 | **Add a new feature** | [06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md](06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md) |
 | **Find code references** | [07_REFERENCE/PROJECT_AUDIT_AND_ROADMAP.md](07_REFERENCE/PROJECT_AUDIT_AND_ROADMAP.md) |
 | **View changelog** | [07_REFERENCE/CHANGELOG_v0.1.4.md](07_REFERENCE/CHANGELOG_v0.1.4.md) |

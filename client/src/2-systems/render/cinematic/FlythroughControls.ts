@@ -40,6 +40,8 @@ export type FlythroughControlAction =
   | { readonly kind: 'swarm'; readonly direction: 1 | -1 }
   | { readonly kind: 'islands'; readonly direction: 1 | -1 }
   | { readonly kind: 'dwellers'; readonly direction: 1 | -1 }
+  | { readonly kind: 'trees'; readonly direction: 1 | -1 }
+  | { readonly kind: 'rocks'; readonly direction: 1 | -1 }
   | { readonly kind: 'geometryBenchmark' }
   | { readonly kind: 'pipelineBenchmark' }
   | { readonly kind: 'toggleFreeCamera' }
@@ -154,6 +156,10 @@ export const FLYTHROUGH_CONTROLS: readonly FlythroughControlEntry[] = [
   { id: 'islands_up', label: 'ISL +', hint: 'More sky islands', action: { kind: 'islands', direction: 1 } },
   { id: 'dwellers_down', label: 'DWELL −', hint: 'Fewer island dwellers, 128 at a time', action: { kind: 'dwellers', direction: -1 } },
   { id: 'dwellers', label: 'DWELL +', hint: 'More island dwellers, 128 at a time', action: { kind: 'dwellers', direction: 1 } },
+  { id: 'trees_down', label: 'TREES −', hint: 'Fewer trees', action: { kind: 'trees', direction: -1 } },
+  { id: 'trees', label: 'TREES +', hint: 'More trees', action: { kind: 'trees', direction: 1 } },
+  { id: 'rocks_down', label: 'ROCKS −', hint: 'Fewer rocks', action: { kind: 'rocks', direction: -1 } },
+  { id: 'rocks', label: 'ROCKS +', hint: 'More rocks', action: { kind: 'rocks', direction: 1 } },
   { separator: true },
   {
     id: 'geometry_benchmark',

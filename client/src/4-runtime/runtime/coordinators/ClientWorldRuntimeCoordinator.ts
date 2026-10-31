@@ -6,7 +6,7 @@ import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
 // how a world builder ends up depending on the whole facade for one function.
-import { setActiveSpawnResolver } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
+import { setActiveSpawnResolver, getWeaponPresentationSystem } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
 import { gameBus, setInvisible, setRaycastLayers } from '@engine/1-kernel/core/public-api';
@@ -43,6 +43,7 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
+import { loadSettingsState } from '../../ui/SettingsPanel';
 // `beginHeightMemo` is a VALUE import, unlike the `import type` lines above it.
 // It opens a build-scoped cache and has to be called, not merely referenced.
 import { beginHeightMemo } from './AureliaFrontierTerrain';
@@ -73,8 +74,11 @@ import {
   createPlayerRuntimeStateContext,
 } from './ClientWorldRuntimeCoordinatorContextHelpers';
 import {
+  drawCameraDebugLine as drawCameraDebugLineHelper,
   syncCameraToLocalPlayerEntity as syncCameraToLocalPlayerEntityHelper,
   syncPlayControllerToLocalRotation as syncPlayControllerToLocalRotationHelper,
+  THIRD_PERSON_BOOM_DISTANCE,
+  THIRD_PERSON_BOOM_HEIGHT,
 } from './ClientWorldRuntimeCoordinatorCameraSync';
 import { UnifiedCameraSystem } from '../../../2-systems/gameplay/modes/rts/systems/UnifiedCameraSystem';
 import {
@@ -630,7 +634,17 @@ export class ClientWorldRuntimeCoordinator {
 
     // M6: pump the unified camera for third-person / hybrid modes every frame.
     const cameraMode = this.resolveLocalCameraMode();
-    if (cameraMode === 'thirdperson' || cameraMode === 'hybrid') {
+    const isThirdPerson = cameraMode === 'thirdperson' || cameraMode === 'hybrid';
+
+    // In third-person / hybrid the local avatar body is visible and the
+    // first-person weapon view model is hidden. In first-person it is the
+    // reverse: the body stays hidden (unless free-look is active) and the
+    // weapon view model is shown.
+    this.playerModelSystem.setLocalAvatarVisible(isThirdPerson);
+    const weaponPresentation = getWeaponPresentationSystem();
+    if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
+
+    if (isThirdPerson) {
       const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
       const localEntity = this.getLocalPlayerEntity();
       const playerPosition = localTransform?.position ?? localEntity?.getPosition();
@@ -1719,9 +1733,9 @@ export class ClientWorldRuntimeCoordinator {
   private resolveLocalCameraMode(): 'firstperson' | 'thirdperson' | 'hybrid' {
     // M6: hybrid zones use the hybrid camera mode (third-person boom
     // with first-person FOV). RTS uses thirdperson. Everything else is
-    // firstperson.
+    // firstperson — unless the player has chosen a camera mode in settings.
     if (getControllerGameModeHelper() === 'rts') return 'thirdperson';
-    return 'firstperson';
+    return loadSettingsState().cameraMode;
   }
 
   syncCameraToLocalPlayerEntity(): void {
@@ -1730,12 +1744,38 @@ export class ClientWorldRuntimeCoordinator {
     // M6: third-person and hybrid modes are owned by UnifiedCameraSystem.
     // First-person continues to use the legacy helper path.
     const cameraMode = this.resolveLocalCameraMode();
-    if (cameraMode === 'thirdperson' || cameraMode === 'hybrid') {
+    const isThirdPerson = cameraMode === 'thirdperson' || cameraMode === 'hybrid';
+
+    // In third-person / hybrid the local avatar body is visible and the
+    // first-person weapon view model is hidden. In first-person it is the
+    // reverse: the body stays hidden (unless free-look is active) and the
+    // weapon view model is shown.
+    this.playerModelSystem.setLocalAvatarVisible(isThirdPerson);
+    const weaponPresentation = getWeaponPresentationSystem();
+    if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
+
+    if (isThirdPerson) {
       const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
       const localEntity = this.getLocalPlayerEntity();
       const playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
       const playViewRotation = Engine.getPlayController()?.getViewRotation();
       this.unifiedCameraSystem.update(0, playerPosition, playViewRotation);
+
+      const debugRotation = playViewRotation ?? { x: 0, y: 0, z: 0 };
+      const debugForward = new THREE.Vector3(
+        Math.sin(debugRotation.y) * Math.cos(debugRotation.x),
+        Math.sin(debugRotation.x),
+        -Math.cos(debugRotation.y) * Math.cos(debugRotation.x),
+      ).normalize();
+      drawCameraDebugLineHelper(
+        new THREE.Vector3(
+          playerPosition.x,
+          playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT + PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
+          playerPosition.z,
+        ),
+        debugForward,
+        150,
+      );
       return;
     }
 

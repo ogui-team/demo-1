@@ -1,0 +1,11 @@
+{
+  "name": "pickup_knife",
+  "entityType": "Prefab_PickupKnife",
+  "assetKey": "model_dagger",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.5, "height": 0.2, "depth": 0.2 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_knife", "weaponName": "knife", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_knife", "quantity": 1, "prompt": "KNIFE" },
+  "tags": ["pickup", "weapon", "melee"]
+}

@@ -130,5 +130,71 @@
     "level": 2,
     "skillCredits": 1,
     "skills": {}
+  },
+  {
+    "characterId": "chr_b766cdbf75154020a2afbb5f1057c8f4",
+    "ownerUserId": "guest_pOO8zUXmOXrfexDKntOexw",
+    "name": "Ranger",
+    "archetypeId": "vanguard",
+    "allocation": {
+      "strength": 24,
+      "dexterity": 14,
+      "vitality": 26,
+      "energy": 11
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793237587400,
+    "createdAt": 1793237586312,
+    "updatedAt": 1793237586312,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_424fff32b6ac4cac9d919e1826346a2a",
+    "ownerUserId": "guest_pOO8zUXmOXrfexDKntOexw",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793286254186,
+    "createdAt": 1793286253129,
+    "updatedAt": 1793286253129,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_d085f0c6e9264f12920e42f6b47f28d1",
+    "ownerUserId": "guest_w2Qug_3Rw0jgdYqkjpFWkg",
+    "name": "Ranger",
+    "archetypeId": "graveborn",
+    "allocation": {
+      "strength": 10,
+      "dexterity": 10,
+      "vitality": 14,
+      "energy": 16
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793311817111,
+    "createdAt": 1793311815435,
+    "updatedAt": 1793311815435,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   }
 ]

@@ -8,6 +8,7 @@ import {
 import { disposeGroundCursorDecal, getGroundCursorDecal } from '@engine/2-systems/render/GroundCursorDecal';
 import { isConsoleOpen } from '@engine/4-runtime/editor/Console';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
+import { PHYSICS_CONSTANTS } from '@engine/PhysicsConstants';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
 import { setContext } from '@engine/1-kernel/core/InputContext';
 import { InputContextManager } from '@engine/1-kernel/core/InputContextManager';
@@ -490,7 +491,7 @@ export class PlayController {
       sendIntent: undefined, // Server send wired via gameBus 'use_ability' in GameplayCommands
       grantSkillXp: (skillId, xp) => getSkillProgression().addExperience(skillId, xp),
       getActiveToolbarSlot: () => Engine.getToolbarSystem?.()?.getActiveSlot() ?? null,
-      getOrigin: () => this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z } : { x: 0, y: 0, z: 0 },
+      getOrigin: () => this.getFireOrigin(),
       getDirection: () => {
         const dir = new THREE.Vector3();
         this.camera?.getWorldDirection(dir);
@@ -692,37 +693,54 @@ export class PlayController {
   }
 
   /** Enter freelook: Alt held. Camera decouples from movement heading. */
-  setFreelook(enabled: boolean): void {
-    if (enabled) this.activateFreelook(); else this.deactivateFreelook();
-  }
-  setFreelookActive(enabled: boolean): void { this.setFreelook(enabled); }
-  setFreelookMode(enabled: boolean): void { this.setFreelook(enabled); }
-  enableFreelook(): void { this.activateFreelook(); }
-  disableFreelook(): void { this.deactivateFreelook(); }
+   setFreelook(enabled: boolean): void {
+     if (enabled) this.activateFreelook(); else this.deactivateFreelook();
+   }
+   setFreelookActive(enabled: boolean): void { this.setFreelook(enabled); }
+   setFreelookMode(enabled: boolean): void { this.setFreelook(enabled); }
+   setFreeLook(enabled: boolean): void { this.setFreelook(enabled); }
+   setFreeLookActive(enabled: boolean): void { this.setFreelook(enabled); }
+   setFreeLookMode(enabled: boolean): void { this.setFreelook(enabled); }
+   enableFreelook(): void { this.activateFreelook(); }
+   disableFreelook(): void { this.deactivateFreelook(); }
+   enableFreeLook(): void { this.activateFreelook(); }
+   disableFreeLook(): void { this.deactivateFreelook(); }
+   activateFreeLook(): void { this.activateFreelook(); }
+   deactivateFreeLook(): void { this.deactivateFreelook(); }
 
-  isFreelookActive(): boolean { return this.freelookActive; }
-  isFreelooking(): boolean { return this.freelookActive; }
-  isFreelookEnabled(): boolean { return this.freelookActive; }
-  getFreelookActive(): boolean { return this.freelookActive; }
+   isFreelookActive(): boolean { return this.freelookActive; }
+   isFreelooking(): boolean { return this.freelookActive; }
+   isFreelookEnabled(): boolean { return this.freelookActive; }
+   getFreelookActive(): boolean { return this.freelookActive; }
+   isFreeLookActive(): boolean { return this.freelookActive; }
+   isFreeLookEnabled(): boolean { return this.freelookActive; }
+   isFreeLook(): boolean { return this.freelookActive; }
+   getFreeLookActive(): boolean { return this.freelookActive; }
+   freeLookActiveState(): boolean { return this.freelookActive; }
 
-  private activateFreelook(): void {
-    if (this.freelookActive) return;
-    this.freelookActive = true;
-    this.lockedHeadingYaw = this.movementHeadingYaw;
-    this.freelookRealigning = false;
-  }
+   private activateFreelook(): void {
+     if (this.freelookActive) return;
+     this.freelookActive = true;
+     this.lockedHeadingYaw = this.movementHeadingYaw;
+     this.freelookRealigning = false;
+     try { Engine.getSystemRegistry?.()?.getSystem?.('playerModelSystem')?.setFreeLookActive?.(true); } catch { /* ignore */ }
+   }
 
-  private deactivateFreelook(): void {
-    if (!this.freelookActive) return;
-    this.freelookActive = false;
-    if (this.lockedHeadingYaw === null) this.lockedHeadingYaw = this.movementHeadingYaw;
-    this.freelookRealigning = true;
-  }
+   private deactivateFreelook(): void {
+     if (!this.freelookActive) return;
+     this.freelookActive = false;
+     if (this.lockedHeadingYaw === null) this.lockedHeadingYaw = this.movementHeadingYaw;
+     this.freelookRealigning = true;
+     try { Engine.getSystemRegistry?.()?.getSystem?.('playerModelSystem')?.setFreeLookActive?.(false); } catch { /* ignore */ }
+   }
 
   realignCamera(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
   realignToHeading(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
-  tickFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
-  updateFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+   tickFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+   updateFreelook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+   updateFreeLook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+   tickFreeLook(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
+   updateFreeLookRealignment(deltaTime: number): void { this.updateFreelookRealignment(deltaTime); }
   updateFreelookRealignment(deltaTime: number): void {
     if (!this.freelookRealigning || this.lockedHeadingYaw === null) return;
     if (!Number.isFinite(deltaTime) || deltaTime <= 0) return;
@@ -741,6 +759,39 @@ export class PlayController {
       this.lockedHeadingYaw = null;
       this.freelookRealigning = false;
     }
+  }
+
+  /**
+   * THEMA A: Push the ALT aim offset into the avatar's upper torso.
+   *
+   * While Alt is held (freelook), the aim offset is the camera look delta
+   * relative to the movement heading, expressed in local bone space so the
+   * capsule/root position never moves. The offset decays back to neutral when
+   * Alt is released so the torso returns to facing forward.
+   *
+   * Convention: pitch = lookRotation.x (up/down), yaw = lookRotation.y minus
+   * movementHeadingYaw (left/right relative to where the body is facing). Both
+   * are in radians, local bone space relative to root orientation.
+   */
+  private pushLocalAimOffset(deltaTime: number): void {
+    const system = Engine.getSystemRegistry?.()?.getSystem?.('playerModelSystem');
+    const setOffset = system?.setLocalAimOffset;
+    if (typeof setOffset !== 'function') return;
+
+    const aiming = this.freelookActive;
+    const weight = aiming ? 1 : 0;
+
+    let pitch = 0;
+    let yaw = 0;
+    if (aiming) {
+      pitch = this.lookRotation.x;
+      yaw = this.lookRotation.y - this.movementHeadingYaw;
+      // Normalize yaw to [-PI, PI] so the torso never spins the long way around.
+      while (yaw > Math.PI) yaw -= 2 * Math.PI;
+      while (yaw < -Math.PI) yaw += 2 * Math.PI;
+    }
+
+    setOffset.call(system, pitch, yaw, weight);
   }
 
   /** Zeigt den Cast-Bar für einen Kanal von `castTimeMs` Millisekunden. */
@@ -772,6 +823,18 @@ export class PlayController {
       this.castBarEl.remove();
       this.castBarEl = null;
     }
+  }
+
+  private getFireOrigin(): { x: number; y: number; z: number } {
+    const entityPosition = this.getBoundEntityPosition();
+    if (entityPosition) {
+      return {
+        x: entityPosition.x,
+        y: entityPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT + PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
+        z: entityPosition.z,
+      };
+    }
+    return this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z } : { x: 0, y: 0, z: 0 };
   }
 
   private getBoundEntityPosition(): { x: number; y: number; z: number } | null {
@@ -1046,6 +1109,12 @@ export class PlayController {
     const view = this.getViewRotation();
     this.camera.rotation.x = view.x;
     this.camera.rotation.y = view.y;
+
+    // THEMA A: Upper/lower body animation split — route ALT aim offset into the
+    // avatar's upper torso while the lower body keeps walking. While Alt is held
+    // (freelook), the aim offset is the camera look delta relative to the movement
+    // heading, expressed in local bone space so the capsule/root never moves.
+    this.pushLocalAimOffset(deltaTime);
   }
 
   handleKeyDown(e: KeyboardEvent): boolean {
@@ -1059,11 +1128,23 @@ export class PlayController {
       infoPlayController(`[PlayController.handleKeyDown] key=${e.key}, enabled=${this.enabled}, isPlayActive=${this.isPlayActive}, phase=${this.orchestrator?.phase}`);
     }
 
-    if (!this.enabled) return false;
-    if (!this.isPlayActive && !this.isReconciliationOverrideActive()) return false;
-    
-    // Suppress all input when console is open
-    if (isConsoleOpen()) return false;
+   // Free-look: holding Alt decouples camera rotation from movement heading.
+   // Track the key and toggle state even before the enabled gate so a keydown
+   // always reflects the physical key, and suppress the browser's Alt menu focus.
+   const isAltKey = e.key === 'Alt' || e.key === 'AltLeft' || e.key === 'AltRight'
+     || e.code === 'AltLeft' || e.code === 'AltRight';
+   if (isAltKey) {
+     this.keys.add(e.key);
+     this.keyCodes.add(e.code);
+     try { e.preventDefault(); } catch { /* ignore */ }
+     this.activateFreelook();
+   }
+
+   if (!this.enabled) return false;
+   if (!this.isPlayActive && !this.isReconciliationOverrideActive()) return false;
+   
+   // Suppress all input when console is open
+   if (isConsoleOpen()) return false;
 
     // ─ BROWSER-RESERVED COMBOS: crouch is Control, so Ctrl+E is a NORMAL keypress ─
     //
@@ -1145,14 +1226,19 @@ export class PlayController {
 
   handleKeyUp(e: KeyboardEvent): boolean {
     if (!this.enabled) return false;
-    this.keys.delete(e.key);
-    this.keyCodes.delete(e.code);
-    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
-      if (!this.keyCodes.has('AltLeft') && !this.keyCodes.has('AltRight') && !this.keys.has('Alt')) {
-        this.deactivateFreelook();
-      }
-    }
-    return true;
+   const isAltKey = e.key === 'Alt' || e.key === 'AltLeft' || e.key === 'AltRight'
+     || e.code === 'AltLeft' || e.code === 'AltRight';
+   if (isAltKey) {
+     try { e.preventDefault(); } catch { /* ignore */ }
+   }
+   this.keys.delete(e.key);
+   this.keyCodes.delete(e.code);
+   if (isAltKey) {
+     if (!this.keyCodes.has('AltLeft') && !this.keyCodes.has('AltRight') && !this.keys.has('Alt')) {
+       this.deactivateFreelook();
+     }
+   }
+   return true;
   }
 
   handlePointerDown(e: MouseEvent): boolean {

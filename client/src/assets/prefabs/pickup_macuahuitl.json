@@ -1,0 +1,11 @@
+{
+  "name": "pickup_macuahuitl",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_macuahuitl",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.2, "height": 0.3, "depth": 0.3 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_macuahuitl", "weaponName": "macuahuitl", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_macuahuitl", "quantity": 1, "prompt": "MACUAHUITL" },
+  "tags": ["pickup", "weapon", "melee"]
+}

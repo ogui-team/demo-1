@@ -73,7 +73,9 @@ function makeRenderer(root: THREE.Group): EntityRenderer {
   );
   // The real binding path: top-level nodes named `entity_<id>` become the
   // entity's mesh entry, which is what `applyEntityMaterialSettings` looks up.
-  renderer.rebindSceneMeshes();
+  // The live scene is passed as production does (resolveEntityRoot finds no
+  // named group here, so the scene itself is the render root).
+  renderer.rebindSceneMeshes(scene);
   return renderer;
 }
 

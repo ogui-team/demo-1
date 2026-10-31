@@ -22,6 +22,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DummyEnemySystem } from '@engine/gameplay/systems/spawning/DummyEnemySystem';
 import type { SimulationKernel } from '@engine/core/kernel/SimulationKernel';
+import { PHYSICS_CONSTANTS } from '../../../packages/shared-contracts/src/gameplay/constants';
+
+/** Mirrors `ENEMY_HALF_WIDTH` in DummyEnemySystem. */
+const ENEMY_HALF_WIDTH = 0.595;
+/** Mirrors the spawn separation kept between a dummy and its target capsule. */
+const SPAWN_SEPARATION_CLEARANCE = 0.5;
+/** Mirrors `DummyEnemySystem.MELEE_REACH`. */
+const MELEE_REACH = 1.8;
 
 /**
  * A kernel stub that passes the readiness watchdog and then refuses to create.
@@ -100,5 +108,29 @@ describe('local mob spawning is gated in multiplayer', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     system.spawnDummy(0, 0, 0);
     expect(createEntity).toHaveBeenCalled();
+  });
+});
+
+describe('a locally-placed dummy spawns clear of the player capsule', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('places the dummy outside melee reach of the player it was placed for', () => {
+    const { system, createEntity } = makeSystem(false);
+    const playerX = 5;
+    const playerY = 1;
+    const playerZ = 7;
+    system.spawnRandomDummy(playerX, playerY, playerZ);
+    expect(createEntity).toHaveBeenCalled();
+    const call = createEntity.mock.calls[0] as unknown as number[];
+    const spawnDistance = Math.hypot(call[0] - playerX, call[2] - playerZ);
+    // The pre-fix placement seeded the dummy on the player (plus a +/-5 m random
+    // offset), so a debug-placed red cube could land inside MELEE_REACH and swing
+    // the instant it spawned.
+    expect(spawnDistance).toBeGreaterThanOrEqual(
+      PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS + ENEMY_HALF_WIDTH + SPAWN_SEPARATION_CLEARANCE - 1e-9,
+    );
+    expect(spawnDistance).toBeGreaterThanOrEqual(MELEE_REACH);
   });
 });

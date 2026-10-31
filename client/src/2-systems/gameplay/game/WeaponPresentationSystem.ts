@@ -276,6 +276,7 @@ export class WeaponPresentationSystem {
   private _speedPrimed = false;
   private _walkSpeed = 0;
   private _walkPhase = 0;
+  private viewModelSuppressed = false;
   private readonly activeTracers: ActiveTracer[] = [];
   /**
    * Per-weapon feel table. Every entry inherits the defaults, then overrides
@@ -1693,6 +1694,12 @@ export class WeaponPresentationSystem {
     return this.adsActive;
   }
 
+  /** Show or hide the first-person weapon view model. Used when switching between first- and third-person camera modes. */
+  setViewModelVisible(visible: boolean): void {
+    this.viewModelSuppressed = !visible;
+    this.viewModelRoot.visible = visible;
+  }
+
   handleImpact(event: HitEvent): void {
     const profile = this.getWeaponVisualProfile(event.weaponId);
     this.vfxMaker.triggerPreset(
@@ -2398,6 +2405,15 @@ export class WeaponPresentationSystem {
   private updateViewModel(dt: number): void {
     const camera = this.getCamera();
     const heldModelKey = this.resolveHeldModelKey();
+    if (this.viewModelSuppressed) {
+      this.viewModelRoot.visible = false;
+      this._swayX = 0;
+      this._swayY = 0;
+      this._swayPrimed = false;
+      this._speedPrimed = false;
+      this._walkSpeed = 0;
+      return;
+    }
     // No `weaponVisuals[heldModelKey]` membership test here any more. That guard
     // was the empty hand: the factory draws the longsword, the shortsword and the
     // physgun, but none of them had an entry in the pose table, so the system

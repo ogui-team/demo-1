@@ -1,0 +1,11 @@
+{
+  "name": "pickup_smg",
+  "entityType": "Prefab_PickupSMG",
+  "assetKey": "model_smg",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.7, "height": 0.25, "depth": 0.2 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_smg", "weaponName": "smg", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_smg", "quantity": 1, "prompt": "SMG" },
+  "tags": ["pickup", "weapon"]
+}

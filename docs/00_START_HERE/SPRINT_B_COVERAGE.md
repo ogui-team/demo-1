@@ -5,7 +5,7 @@
 ## 🎯 Goal
 Improve test coverage for the most under-tested engine subsystems identified in the latest report, while keeping the current `vitest` coverage pipeline stable.
 
-**Target:** Move the repo from the current 17–18% overall coverage to a higher, measurable baseline focused on critical runtime and session modules.
+**Target:** Move the repo from the measured 17.47% statements / 18.11% lines overall coverage to a higher, measurable baseline focused on critical runtime and session modules.
 
 **Timeline:** 1 week
 **Priority:** P1

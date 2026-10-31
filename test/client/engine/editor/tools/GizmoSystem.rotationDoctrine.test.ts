@@ -80,8 +80,8 @@ describe('GizmoSystem rotation doctrine', () => {
     })
 
     const rotationWrites = () => set.mock.calls
-      .filter((call) => call[0] === 'entities.e1.rotation')
-      .map((call) => call[1] as { x: number; y: number; z: number })
+      .filter((call: any) => call[0] === 'entities.e1.rotation')
+      .map((call: any) => call[1] as { x: number; y: number; z: number })
 
     return { gizmo, entity, rotationWrites }
   }
@@ -194,3 +194,4 @@ describe('GizmoSystem rotation doctrine', () => {
     expect(afterSecondFrame).not.toEqual(afterFirstFrame)
   })
 })
+

@@ -26,7 +26,7 @@
 - **Kernel**: Minimal runtime initialized on startup (350ms)
 - **Chunks**: Multiplayer/Freeplay load on-demand when mode selected
 - **TTI Target**: 350ms critical path → full interaction achievable
-- **Architecture**: Enterprise-grade (65 systems, 98.28 health score, 0 coupling violations)
+- **Architecture**: Enterprise-grade (65 systems, health score from `npm run validate:architecture` is the machine-measured source, 0 known coupling violations)
 
 ### Next Execution Phase
 **Phase 4: Preloading & Memory Optimization** (2-3 weeks)
@@ -74,7 +74,7 @@
 ### Bundle Distribution (Current)
 
 ```
-Total: 1.55 MiB
+Total: 5.8 MB (measured — see RUNNING_A_SERVER.md; the 1.55 MiB figure was unverified)
 ├─ Critical Path (loaded at startup):
 │  ├─ three-vendor.js       548 KiB   (Three.js + GLTFLoader)
 │  ├─ engine-core.js        120 KiB   (Rendering + core utilities)
@@ -86,7 +86,7 @@ Total: 1.55 MiB
    ├─ network-engine          ~100 KiB (MultiplayerClient)
    ├─ game-logic              ~400 KiB (Gameplay systems + UI)
    ├─ ui-diagnostics          198 KiB (Debug + diagnostics)
-   ├─ app-common              716 KiB (Full editor + all systems)
+   ├─ app-common              721 KiB (Full editor + all systems)
    └─ SUBTOTAL:              ~814 KiB (56% of bundle)
 ```
 
@@ -254,8 +254,8 @@ const memoryMetrics = {
 // Build
 const buildMetrics = {
   buildTime: 85,                   // seconds (production mode)
-  bundleSize: 1.55,                // MiB
-  bundleSizeGzipped: 0.38,         // MiB (gzipped)
+  bundleSize: 5.8,                 // MB (measured — see RUNNING_A_SERVER.md)  
+  bundleSizeGzipped: 0.38,         // MB (gzipped)
 };
 ```
 
@@ -392,7 +392,7 @@ npm run dev  # Start dev server on port 3000
 | "What's the kernel design?" | Transactional DOD with CRC32 validation | **TRANSACTIONAL_KERNEL_DIRECTIVE.md** |
 | "What's the roadmap?" | v0.1.4 → v0.2.0 in 6-9 weeks | **MASTER_ROADMAP_v0_1_4_to_v0_1_9.md** |
 | "How's the build performance?" | 85s production, 31s dev (Phase 1 optimizations) | **PHASE_0_AND_1_EXECUTION_COMPLETE.md** |
-| "What systems exist?" | 65 systems, 98.28 health score | **PROJECT_AUDIT_AND_ROADMAP.md** |
+| "What systems exist?" | 65 systems, health score via `npm run validate:architecture` | **PROJECT_AUDIT_AND_ROADMAP.md** |
 
 ---
 

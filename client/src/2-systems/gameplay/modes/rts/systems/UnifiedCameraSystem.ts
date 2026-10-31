@@ -266,24 +266,37 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
     const camera = getCamera();
     if (!camera) return;
 
-    // Feet Y: capsule centre (playerPosition.y) minus standing half height.
+    // Rigid boom-arm chase camera anchored behind the player's head.
+    // Doctrine 8:
+    //   headPivot = playerPosition + Vector3(0, headHeight, 0)
+    //   forwardVector = Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+    //   cameraPos = headPivot - forwardVector * boomDistance
+    // At yaw=0, pitch=0: forward = (0, 0, -1), cameraPos = headPivot + (0, 0, boomDistance)
+    // — camera sits behind the player (player faces +Z), looking at the player's back.
+    // Camera rotation matches the view so W moves the player away from the camera.
     const playerFeetY = playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+    const headPivot = new THREE.Vector3(
+      playerPosition.x,
+      playerFeetY + PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
+      playerPosition.z,
+    );
 
-    // Clamp pitch to keep the camera from flipping through the floor or
-    // locking straight up.
+    // Clamp pitch so the camera cannot flip over the top or through the floor.
     const clampedPitch = Math.max(this.minPitch, Math.min(this.maxPitch, viewRotation.x));
 
-    // Boom derived from the UNROLLED view rotation so cosmetic lean does not
-    // move the boom placement.
-    const viewEuler = new THREE.Euler(clampedPitch, viewRotation.y, viewRotation.z, 'YXZ');
-    const forward = new THREE.Vector3(0, 0, -1).applyEuler(viewEuler);
-    const horizontalLength = Math.hypot(forward.x, forward.z);
-    const boomScale = horizontalLength > 1e-4 ? this.settings.boomDistance / horizontalLength : 0;
+    const cosPitch = Math.cos(clampedPitch);
+    const sinPitch = Math.sin(clampedPitch);
+    const sinYaw = Math.sin(viewRotation.y);
+    const cosYaw = Math.cos(viewRotation.y);
+
+    const forwardX = sinYaw * cosPitch;
+    const forwardY = sinPitch;
+    const forwardZ = -cosYaw * cosPitch;
 
     const targetPosition = new THREE.Vector3(
-      playerPosition.x - forward.x * boomScale,
-      playerFeetY + this.settings.boomHeight,
-      playerPosition.z - forward.z * boomScale,
+      headPivot.x - forwardX * this.settings.boomDistance,
+      headPivot.y - forwardY * this.settings.boomDistance,
+      headPivot.z - forwardZ * this.settings.boomDistance,
     );
 
     // Camera collision vs terrain: keep the camera above the ground.
@@ -302,12 +315,21 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
       this.smoothedPosition.lerp(targetPosition, smoothing);
     }
 
+    // Camera looks at the head pivot (player's back), matching view pitch/yaw.
+    const cameraPos = new THREE.Vector3(
+      this.smoothedPosition.x,
+      this.smoothedPosition.y,
+      this.smoothedPosition.z,
+    );
+    const lookYaw = Math.atan2(forwardX, -forwardZ);
+    const lookPitch = Math.asin(forwardY);
+
     const fov = this.mode === 'hybrid' ? this.settings.hybridFov : this.settings.thirdPersonFov;
 
     if (getCameraAuthority() !== 'game') return;
     this.cameraAdapter?.applySnapshot({
-      position: { x: this.smoothedPosition.x, y: this.smoothedPosition.y, z: this.smoothedPosition.z },
-      rotation: { x: clampedPitch, y: viewRotation.y, z: viewRotation.z },
+      position: { x: cameraPos.x, y: cameraPos.y, z: cameraPos.z },
+      rotation: { x: lookPitch, y: lookYaw, z: 0 },
       fov,
     }, 'game');
   }

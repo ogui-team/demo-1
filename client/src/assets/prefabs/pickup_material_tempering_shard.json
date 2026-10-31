@@ -1,0 +1,32 @@
+{
+  "name": "pickup_material_tempering_shard",
+  "entityType": "Prefab_PickupItem",
+  "assetKey": "model_arcane_orb",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "item",
+    "itemId": "material_tempering_shard",
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "material_tempering_shard",
+    "quantity": 1,
+    "prompt": "MATERIAL_TEMPERING_SHARD"
+  },
+  "tags": [
+    "pickup",
+    "item"
+  ]
+}

@@ -55,6 +55,7 @@
  */
 
 import type * as THREE from 'three';
+import { editorLog } from './EditorLogger';
 
 /**
  * The group name every editor overlay hangs off.
@@ -238,7 +239,7 @@ export class EditorOverlayVisibility {
       // found" is the normal state of a client that has not built Aurelia yet,
       // and reporting it on every play-to-editor toggle would be noise that
       // trains people to ignore the console.
-      console.debug('[EditorOverlays] no overlay group in the scene to show');
+      editorLog('[EditorOverlays] no overlay group in the scene to show');
     }
   }
 }
@@ -276,3 +277,4 @@ export function suppressIfEditorOverlay(object: THREE.Object3D): boolean {
   }
   return false;
 }
+

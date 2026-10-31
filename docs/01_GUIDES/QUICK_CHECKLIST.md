@@ -96,7 +96,7 @@ ANALYZE_BUNDLE=true npm run build
 - Filter for WebSocket connections
 - Run `engine.network?.debugNetworkStats()` in console
 
-**Docs**: [../04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md](../04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md)
+**Docs**: [../archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md](../archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md)
 
 ---
 

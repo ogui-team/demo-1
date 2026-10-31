@@ -117,7 +117,7 @@ Better: Keep all 5000, just reduce update frequency (LOD)
 - Monitor FPS stays >55
 
 ### Milestone 1C (Existing): Network Filtering
-- Integrate snapshot distance filtering into server broadcast
+- Integrate snapshot distance filtering into server broadcast using `server/src/snapshot/SnapshotBroadcast.ts` and `server/src/session/SnapshotFilter.ts`
 - Verify bandwidth doesn't exceed 100 KiB/s @ 5000 entities
 - Test multiplayer session stability
 
@@ -128,20 +128,20 @@ Better: Keep all 5000, just reduce update frequency (LOD)
 After implementing limits, verify:
 
 ```bash
+# From client workspace (client/package.json maps this to the root stress test):
 npm run test:stress:5knpc
 
-Expected output:
-✅ PASS: 5000 NPCs, 60 FPS, 120MB memory
-
-Breakdown:
-- Physics: 500 checks/frame ✓
-- AI: 2000 active updates ✓
-- Memory: 120MB ✓
-- FPS: Steady 60 ✓
+# Or directly from repo root:
+node scripts/stress-test.mjs --test 5knpc
 ```
 
-**If fails**: Debug which limit is violated, adjust threshold  
-**If passes**: 5000 NPC benchmark = COMPLETE
+Expected output (from the load harness measuring SERVER metrics):
+- Server CPU % under load
+- RSS memory growth
+- Server tick cadence (ticks/sec)
+- Snapshot bytes and bandwidth
+
+> ⚠️ The stress test measures **server-side** metrics only. It cannot measure client FPS, GPU time, or draw calls — those require a live WebGL context (use the fly-through: `npm --prefix client run dev:client` → F9 → Shift+B for geometry benchmark, Shift+P for post-processing ladder).
 
 ---
 

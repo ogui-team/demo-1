@@ -1,0 +1,11 @@
+{
+  "name": "pickup_bandage",
+  "entityType": "Prefab_PickupHealth",
+  "assetKey": "model_medkit_pickup",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.6, "height": 0.3, "depth": 0.6 } },
+  "pickup": { "pickupKind": "health", "itemId": "bandage", "amount": 1, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "bandage", "quantity": 1, "prompt": "BANDAGE" },
+  "tags": ["pickup", "health"]
+}

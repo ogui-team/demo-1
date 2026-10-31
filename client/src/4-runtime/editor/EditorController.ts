@@ -277,7 +277,7 @@ export class EditorController {
 
   handleKeyDown(e: KeyboardEvent): boolean {
     if (!this.enabled) {
-      console.log('[EditorController.handleKeyDown] blocked: disabled');
+      editorLog('[EditorController.handleKeyDown] blocked: disabled');
       return false;
     }
     // Suppress all input when console is open
@@ -578,3 +578,4 @@ export class EditorController {
     this.speedOsd.remove();
   }
 }
+

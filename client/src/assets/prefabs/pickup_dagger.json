@@ -1,0 +1,11 @@
+{
+  "name": "pickup_dagger",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_dagger",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.6, "height": 0.25, "depth": 0.25 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_dagger", "weaponName": "dagger", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_dagger", "quantity": 1, "prompt": "DAGGER" },
+  "tags": ["pickup", "weapon", "melee"]
+}

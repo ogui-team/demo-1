@@ -26,7 +26,7 @@ describe('ComponentInspector', () => {
     const selectedPayloads: any[] = []
     const updatePayloads: any[] = []
 
-    const entityUpdateListeners: Array<(entity: unknown) => void> = []
+    const entityUpdateListeners: Array<(entity: Entity) => void> = []
 
     const inspector = new ComponentInspector({
       selectionSystem: {
@@ -92,7 +92,7 @@ describe('ComponentInspector', () => {
     entity.addComponent({ name: 'stats', data: { speed: 4 } })
 
     const selectSubscribers: Array<(entityId: string) => void> = []
-    const entityUpdateListeners: Array<(entity: unknown) => void> = []
+    const entityUpdateListeners: Array<(entity: Entity) => void> = []
     const selectedPayloads: any[] = []
 
     const inspector = new ComponentInspector({

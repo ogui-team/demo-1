@@ -439,6 +439,12 @@ export interface FrontierGroundDropPorts {
    */
   addItem(itemId: string, quantity?: number): number;
   /**
+   * Resolves an item id to its 3D model key, so a drop can render the actual
+   * item instead of the generic chest. Optional: when absent or returning null
+   * the chest composite is used (previous behaviour).
+   */
+  resolveItemModel?(itemId: string): { assetKey: string } | null;
+  /**
    * Attaches a dropped weapon's affixes to the character.
    *
    * Typed as the affix union, not as strings. The pending payload already carries
@@ -971,7 +977,14 @@ export class FrontierGroundDropSystem {
     const objectId = this.ports.spawnObject(
       autoCollect
         ? buildCoinBagDef(pending.gold, origin)
-        : buildChestDef(pending, origin),
+        : ((): SpawnDef => {
+            const label = pending.itemId ?? pending.consumableId;
+            const model = !autoCollect && label !== null
+              ? this.ports.resolveItemModel?.(label) ?? null
+              : null;
+            if (model !== null) return buildModelItemDef(pending, model.assetKey, origin);
+            return buildChestDef(pending, origin);
+          })(),
     );
     if (objectId === null) return false;
 
@@ -1428,8 +1441,37 @@ function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
 }
 
 /**
+ * A dropped item rendered as its actual model rather than the chest composite.
+ *
+ * The interactable keeps the deferred-grant contract: `openChest` /
+ * `takeChestByLabel` match on `pending.itemId`, so payout logic is unchanged.
+ * The render component uses `meshType: 'custom'` with the resolved `assetKey`,
+ * the same mechanism `PrefabSystem.toSpawnDef` uses for authored models.
+ */
+function buildModelItemDef(pending: FrontierLootPending, assetKey: string, position: Vec3): SpawnDef {
+  const label = pending.itemId ?? pending.consumableId;
+  return {
+    name: 'LootItem',
+    entityType: 'WorldItem',
+    networked: false,
+    transform: baseTransform(position),
+    components: [
+      createRenderComponent('custom', 0xffffff, { assetKey }, {
+        castShadow: true,
+        receiveShadow: true,
+      }),
+      asComponent(createInteractableComponent({
+        interactionType: 'item',
+        pickupable: true,
+        itemId: label ?? undefined,
+        prompt: label ? `Take ${label}` : 'Take item',
+        highlightable: true,
+      })),
+    ],
+  };
+}
+/**
  * The chest. `pickupable` is TRUE, so the existing pickup system owns the E press
- * and this system never has to take a key away from anything else.
  *
  * The item id is the chest's own contents, which is the whole trick: the deferred
  * roll never added it to the grid, so the pickup system adding it here is the ONLY

@@ -4127,14 +4127,17 @@ let fired = false;
    * unused offset are fixed here rather than left for the next reader, because
    * the computed value was the thing that made the call look correct.
    *
-   * The +1 on Y is a deliberate nudge off the floor sample so a mob spawned
-   * exactly under the player's feet does not intersect the camera rig on frame
-   * one.
+   * The dummy is placed on a random bearing at the player/mob contact distance,
+   * so a debug-placed dummy never spawns inside the local player's own collision
+   * capsule — which put a red placeholder inside MELEE_REACH from frame one and
+   * made it engage immediately.
    */
   spawnRandomDummy(playerX: number, playerY: number, playerZ: number): EntityHandle | null {
-    const offsetX = (engineRandom.next() - 0.5) * 10;
-    const offsetZ = (engineRandom.next() - 0.5) * 10;
-    return this.spawnDummy(playerX + offsetX, playerY + 1, playerZ + offsetZ);
+    const angle = engineRandom.next() * Math.PI * 2;
+    const spawnDistance = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS + ENEMY_HALF_WIDTH + SPAWN_SEPARATION_CLEARANCE;
+    const spawnX = playerX + Math.cos(angle) * spawnDistance;
+    const spawnZ = playerZ + Math.sin(angle) * spawnDistance;
+    return this.spawnDummy(spawnX, playerY, spawnZ);
   }
 
   /**
@@ -5376,6 +5379,9 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
  * drift apart in the first place.
  */
 const ENEMY_HALF_WIDTH = 0.595;
+// Separation kept between a locally-spawned dummy and its target capsule, so a
+// debug-placed mob spawns clear of the player it was placed for.
+const SPAWN_SEPARATION_CLEARANCE = 0.5;
 
 /**
  * Visual half-height of a 1x mob, in meters. The body spans 0 .. 2.04 from the

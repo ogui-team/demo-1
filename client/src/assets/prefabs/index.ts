@@ -21,6 +21,15 @@ import pickupTomeArcaneAdvanced from './pickup_tome_arcane_advanced.json';
 import pickupTomePoison from './pickup_tome_poison.json';
 import pickupTomeHoly from './pickup_tome_holy.json';
 import pickupTomeStormLoop from './pickup_tome_storm_loop.json';
+import pickupSmg from './pickup_smg.json';
+import pickupLongsword from './pickup_longsword.json';
+import pickupKnife from './pickup_knife.json';
+import pickupClub from './pickup_club.json';
+import pickupDagger from './pickup_dagger.json';
+import pickupShortsword from './pickup_shortsword.json';
+import pickupMacuahuitl from './pickup_macuahuitl.json';
+import pickupTomeFrostNova from './pickup_tome_frost_nova.json';
+import pickupBandage from './pickup_bandage.json';
 import pickupRingDash from './pickup_ring_dash.json';
 import pickupRingSummoner from './pickup_ring_summoner.json';
 import pickupPrismGuardian from './pickup_prism_guardian.json';
@@ -130,6 +139,15 @@ export const BUILTIN_PREFABS = {
   pickup_tome_poison: pickupTomePoison,
   pickup_tome_holy: pickupTomeHoly,
   pickup_tome_storm_loop: pickupTomeStormLoop,
+  pickup_smg: pickupSmg,
+  pickup_longsword: pickupLongsword,
+  pickup_knife: pickupKnife,
+  pickup_club: pickupClub,
+  pickup_dagger: pickupDagger,
+  pickup_shortsword: pickupShortsword,
+  pickup_macuahuitl: pickupMacuahuitl,
+  pickup_tome_frost_nova: pickupTomeFrostNova,
+  pickup_bandage: pickupBandage,
   pickup_ring_dash: pickupRingDash,
   pickup_ring_summoner: pickupRingSummoner,
   pickup_prism_guardian: pickupPrismGuardian,

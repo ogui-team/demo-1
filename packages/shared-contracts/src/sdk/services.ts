@@ -93,3 +93,12 @@ export interface IConfigService extends IService {
   has(key: string): boolean;
   listKeys(): string[];
 }
+
+export interface IStatePersistenceService extends IService {
+  saveMap(name: string): boolean;
+  loadMap(name: string): StateImportResult;
+  listMaps(): string[];
+  deleteMap(name: string): boolean;
+  exportMap(name?: string): string;
+  importMap(json: string, name?: string): StateImportResult;
+}

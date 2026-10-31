@@ -479,13 +479,21 @@ export function buildShowcaseLandscape(
     const scale = new THREE.Vector3();
     const tint = new THREE.Color();
 
+    // Forest density from ridged noise so trees grow in clumps on ridges and
+    // valleys instead of a uniform sprinkle, plus a gentle altitude fade so the
+    // highest ridges keep a treeline but are not bare rock.
+    const clusterScale = 1 / 900;
+    const altitudeFade = (above: number): number => 1 - Math.pow(Math.min(Math.max(above, 0), 320) / 320, 2);
+
     for (let index = 0; index < treeCount; index += 1) {
-      const x = (random() * 2 - 1) * half * 0.9;
-      const z = (random() * 2 - 1) * half * 0.9;
+      const x = (random() * 2 - 1) * half * 0.95;
+      const z = (random() * 2 - 1) * half * 0.95;
       const ground = heightAt(x, z);
       const above = ground - field.waterLevel;
-      // A treeline: dense on the lower slopes, thinning out towards the peaks.
-      const keep = above > 3 && above < 210 && random() < 1 - above / 240;
+      // Ridged noise concentrates density on ridge crests and hollows; the same
+      // seed every boot keeps the forest deterministic.
+      const cluster = Math.max(0, ridgedFbm2D(x * clusterScale, z * clusterScale, field.seed, 4, 2.0, 0.5));
+      const keep = above > 2 && random() < 0.55 * cluster * altitudeFade(above);
 
       if (keep) {
         const size = 0.8 + random() * 0.9;

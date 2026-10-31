@@ -1,0 +1,11 @@
+{
+  "name": "pickup_longsword",
+  "entityType": "Prefab_PickupLongsword",
+  "assetKey": "model_longsword",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.3, "height": 0.3, "depth": 0.3 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_longsword", "weaponName": "longsword", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_longsword", "quantity": 1, "prompt": "LONGSWORD" },
+  "tags": ["pickup", "weapon", "melee"]
+}

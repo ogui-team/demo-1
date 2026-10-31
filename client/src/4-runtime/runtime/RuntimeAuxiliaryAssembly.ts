@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getMountedSpeedMultiplier } from '@shared/contracts';
+import { PHYSICS_CONSTANTS } from '@engine/PhysicsConstants';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -723,9 +724,12 @@ export class RuntimeAuxiliaryAssembly {
       // was actually smithed to +12. The definition-keyed fallback covers a
       // slot that has no instance yet (a freshly minted spawn weapon).
       if (slot.instanceId && this.weaponSystem.equipInstance(runtimeId, slot.instanceId, true, true)) {
+        this.playerModelSystem.equipLocalAvatar(slot.itemId);
         return;
       }
+
       this.weaponSystem.equip(runtimeId, combatKey);
+      this.playerModelSystem.equipLocalAvatar(slot.itemId);
     });
 
     /**
@@ -844,8 +848,17 @@ export class RuntimeAuxiliaryAssembly {
       const camera = Engine.getEngineCamera();
       if (!camera) return null;
       const forward = camera.getWorldDirection(new THREE.Vector3()).normalize();
+      const localPlayer = this.worldRuntime.getLocalPlayerEntity();
+      const playerPosition = localPlayer?.getPosition?.();
+      const fireOrigin = playerPosition
+        ? {
+            x: playerPosition.x,
+            y: playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT + PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
+            z: playerPosition.z,
+          }
+        : { x: camera.position.x, y: camera.position.y, z: camera.position.z };
       return {
-        origin: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        origin: fireOrigin,
         direction: { x: forward.x, y: forward.y, z: forward.z },
         // `'enemy'` was missing, and it is not an optional extra.
         //

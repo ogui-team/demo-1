@@ -114,4 +114,4 @@ export function estimateTriangleCount(config: ShowcaseLoadConfig): number {
  * into the finding it actually is — a world that size cannot be one draw call,
  * which is what the terrain chunk pipeline exists to solve.
  */
-export const MAX_VERTEX_BYTES = 256 * 1024 * 1024;
+export const MAX_VERTEX_BYTES = 1024 * 1024 * 1024;

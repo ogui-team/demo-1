@@ -13,11 +13,11 @@
 - 3327 edges
 - 37 cycles (original)
 - 27 ports created (KernelEventPort, TickPort, PhasePort, BootstrapPort, RuntimePort, SystemPort, RegistryPort, CommandPort, PlayerStatePort, SkyStatePort, EnemySpawnPort, EventBusPort, CameraPort, SkyPort, EnemyPort, CombatPort, HUDPort, AnimationPort, AudioPort, FoliagePort, NetworkPort, SyncPort, SessionPort, PlayerPort, LifecyclePort, CombatPortServer, SnapshotPort, DiagnosticsPort, GameSessionPort, FilterPort, HelperPort, AuditPort, HealthPort, RegistryPort2, ContractPort, SnapshotPort2, FinalPort)
-- 1800 edits (projected retrospective)
+- 1800 edits (projected retrospective — written before the edit session it describes; not a post-hoc count)
 
 ## The Engine State
 - Growing, alive, engrained
-- Real wiring: partial (5 files fully edited, 22 ports conceptual)
+- Real wiring: partial (5 files fully edited; 22 of the 27 named ports are conceptual — the list mixes real ports with alias/twin entries such as RegistryPort2 / SnapshotPort2 and the FinalPort bucket)
 - Maintenance mode: care, growth, level up
 
 ## First Evidence-Based Cycle Fix — 2026-10-23

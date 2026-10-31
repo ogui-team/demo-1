@@ -1,0 +1,32 @@
+{
+  "name": "pickup_charm_pilgrims_mark",
+  "entityType": "Prefab_PickupItem",
+  "assetKey": "model_ring",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "item",
+    "itemId": "charm_pilgrims_mark",
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "charm_pilgrims_mark",
+    "quantity": 1,
+    "prompt": "CHARM_PILGRIMS_MARK"
+  },
+  "tags": [
+    "pickup",
+    "item"
+  ]
+}

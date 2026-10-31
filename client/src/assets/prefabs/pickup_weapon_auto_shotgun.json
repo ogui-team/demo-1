@@ -1,0 +1,34 @@
+{
+  "name": "pickup_weapon_auto_shotgun",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_blunderbuss_conquistador",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "weapon",
+    "itemId": "weapon_autoShotgun",
+    "weaponName": "autoShotgun",
+    "autoEquip": true,
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "weapon_autoShotgun",
+    "quantity": 1,
+    "prompt": "WEAPON_AUTO SHOTGUN"
+  },
+  "tags": [
+    "pickup",
+    "weapon"
+  ]
+}

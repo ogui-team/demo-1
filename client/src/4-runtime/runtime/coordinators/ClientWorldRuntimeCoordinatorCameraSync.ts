@@ -15,9 +15,9 @@ export interface CameraSyncContext {
 }
 
 /** Boom distance behind the player for the third-person camera. */
-const THIRD_PERSON_BOOM_DISTANCE = 4.0;
+export const THIRD_PERSON_BOOM_DISTANCE = 4.0;
 /** Boom height above the player's feet for the third-person camera. */
-const THIRD_PERSON_BOOM_HEIGHT = 1.8;
+export const THIRD_PERSON_BOOM_HEIGHT = 1.8;
 
 /**
  * THE LEAN BANK, AND WHY IT IS SMALLER THAN THE SPEC'S EIGHT DEGREES
@@ -85,6 +85,50 @@ const CAMERA_LEAN_KEY = 'local';
 
 /** Real seconds, for the yaw rate. See the note in `advanceCameraLean`. */
 let lastCameraLeanAt = 0;
+
+/** Debug: world-space line marking the local camera's current view ray. */
+let cameraDebugLine: THREE.Line | null = null;
+
+/**
+ * Draw a world-space debug line from `origin` along `direction` for `maxDistance`.
+ *
+ * Debug-only LOS aid: marks the camera's current view ray so the player can see
+ * what they are actually aiming at. The line is transient — removed on a timer.
+ */
+export function drawCameraDebugLine(origin: THREE.Vector3, direction: THREE.Vector3, maxDistance: number): void {
+  try {
+    const scene = Engine.getEngineScene();
+    if (!scene) return;
+
+    const previous = cameraDebugLine;
+    if (previous) {
+      scene.remove(previous);
+      previous.geometry.dispose();
+      const previousMaterial = Array.isArray(previous.material) ? previous.material[0] : previous.material;
+      previousMaterial.dispose();
+      cameraDebugLine = null;
+    }
+
+    const end = origin.clone().addScaledVector(direction, maxDistance);
+    const geometry = new THREE.BufferGeometry().setFromPoints([origin.clone(), end]);
+    const material = new THREE.LineBasicMaterial({ color: 0x00ff00, depthTest: false });
+    const line = new THREE.Line(geometry, material);
+    line.name = '__debugCameraLos__';
+    scene.add(line);
+    cameraDebugLine = line;
+
+    setTimeout(() => {
+      if (cameraDebugLine === line) {
+        scene.remove(line);
+        line.geometry.dispose();
+        line.material.dispose();
+        cameraDebugLine = null;
+      }
+    }, 1000);
+  } catch {
+    return;
+  }
+}
 
 /**
  * Bank the camera for one frame.
@@ -185,6 +229,8 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
       y: playerFeetY + cameraHeightOffset,
       z: playerPosition.z,
     };
+    const forwardFromView = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(viewRotation.x, viewRotation.y, viewRotation.z, 'YXZ'));
+    drawCameraDebugLine(new THREE.Vector3(cameraPosition.x, cameraPosition.y, cameraPosition.z), forwardFromView, 150);
 
     cameraAdapter.applySnapshot({
       position: cameraPosition,
@@ -218,6 +264,8 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
     y: playerFeetY + THIRD_PERSON_BOOM_HEIGHT,
     z: playerPosition.z - forward.z * boomScale,
   };
+
+  drawCameraDebugLine(new THREE.Vector3(cameraPosition.x, cameraPosition.y, cameraPosition.z), forward, 150);
 
   cameraAdapter.applySnapshot({
     position: cameraPosition,

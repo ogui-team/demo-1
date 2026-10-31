@@ -1,0 +1,32 @@
+{
+  "name": "pickup_material_wardstone",
+  "entityType": "Prefab_PickupItem",
+  "assetKey": "model_arcane_orb",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "item",
+    "itemId": "material_wardstone",
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "material_wardstone",
+    "quantity": 1,
+    "prompt": "MATERIAL_WARDSTONE"
+  },
+  "tags": [
+    "pickup",
+    "item"
+  ]
+}

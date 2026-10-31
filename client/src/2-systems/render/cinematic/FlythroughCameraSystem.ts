@@ -100,7 +100,7 @@ import { applyProjectionPolicy, resolveProjectionPolicy } from '../world/Project
 import type { PS1PipelineConfig } from '../PS1RenderingPipeline';
 import { FlythroughOverlay, type FlythroughOverlayState } from './FlythroughOverlay';
 import { clamp } from './ShowcaseNoise';
-import { ENV_TAU_SECONDS, MAX_FRAME_SECONDS, BUSY_SHARE, MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER, DEFAULT_SHOWCASE_LOAD, FIELD_SIZE_STEPS, STREAMED_MEASUREMENT_WINDOW_METRES, SWARM_STEPS, SWARM_DEFAULT_STEP, ISLAND_CORRIDOR_METRES, ISLAND_ABOVE_FLOOR_METRES, ISLAND_BAND_SPAN_METRES, FLYTHROUGH_NEAR_METRES, DRAW_DISTANCE_FACTOR, CLASSIC_DEPTH_RATIO } from './FlythroughCameraSystemConstants';
+import { ENV_TAU_SECONDS, MAX_FRAME_SECONDS, BUSY_SHARE, MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER, DEFAULT_SHOWCASE_LOAD, FIELD_SIZE_STEPS, STREAMED_MEASUREMENT_WINDOW_METRES, SWARM_STEPS, SWARM_DEFAULT_STEP, ISLAND_STEPS, TREE_STEPS, ROCK_STEPS, ISLAND_CORRIDOR_METRES, ISLAND_ABOVE_FLOOR_METRES, ISLAND_BAND_SPAN_METRES, FLYTHROUGH_NEAR_METRES, DRAW_DISTANCE_FACTOR, CLASSIC_DEPTH_RATIO } from './FlythroughCameraSystemConstants';
 import type { FlythroughStage, FlythroughFrameStats, FlythroughGpuCounters, GpuTimingSnapshot, FlythroughRenderOrigin, FlythroughEnvironmentSnapshot, FlythroughHost, FlythroughStartOptions, WorkingEnvironment, MutableEnvironment } from './FlythroughCameraSystemTypes';
 
 /**
@@ -248,6 +248,9 @@ export class FlythroughCameraSystem {
   private swarm: Swarm | null = null;
   private swarmConfig: SwarmOptions = DEFAULT_SWARM_OPTIONS;
   private swarmStepIndex = SWARM_DEFAULT_STEP;
+  private treeStepIndex = 3;
+  private rockStepIndex = 3;
+  private islandStepIndex = 1;
   /** Milliseconds the last swarm update spent. Its own cost, not the frame's. */
   private swarmCostMs = 0;
   private dwellers: IslandDwellerField | null = null;
@@ -423,7 +426,8 @@ export class FlythroughCameraSystem {
         break;
       case 'w':
       case 'W':
-        // Three stages, cycled rather than toggled: `showcase` (one giant mesh),
+        if (this.freeCamera.isActive()) break;
+        // Three stages... `showcase` (one giant mesh),
         // `streamed` (bounded window of an unbounded world), `world` (whatever is
         // loaded). The two that matter for the engine's limits are adjacent, so
         // holding W walks straight from "one submission" to "many".
@@ -1409,13 +1413,7 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
   private resolveFlythroughNear(currentNear: number): number {
     const requested = readNearOverride();
     if (requested !== null) return requested;
-    if (!this.host.hasViewModel()) return FLYTHROUGH_NEAR_METRES;
-    console.warn(
-      `[Flythrough] A viewmodel is mounted, so the near plane stays at ${currentNear} m and the draw ` +
-        `distance is capped at ${(currentNear * CLASSIC_DEPTH_RATIO / 1000).toFixed(1)} km. ` +
-        'Add ?near=0.5 to the URL to override — it may clip the back of a held weapon.',
-    );
-    return currentNear;
+    return 10;
   }
 
   private disposeStage(): void {
@@ -1472,30 +1470,11 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     const islandFloor = floor + ISLAND_ABOVE_FLOOR_METRES;
 
     this.disposeExtras();
-
-    this.islands = buildSkyIslands({
-      ...this.islandConfig,
-      count: Math.round(this.islandConfig.count),
-      // At least wide enough for the annulus to have an OUTER half as well as an
-      // inner one. `buildSkyIslands` no longer clamps the inner radius, so passing
-      // the bare field size would put the whole scatter out past its own outer edge
-      // on a small field — or, before that change, collapse it onto one circle.
-      spreadMetres: Math.max(this.showcaseConfig.sizeMetres, (annulusInner + islandRadiusMax) * 2),
-      innerRadiusMetres: annulusInner,
-      altitudeMin: islandFloor,
-      altitudeMax: islandFloor + ISLAND_BAND_SPAN_METRES,
-      radiusMin: this.islandConfig.radiusMin * sizeScale,
-      radiusMax: islandRadiusMax,
-    });
-    scene.add(this.islands.group);
-
-    // Dwellers walk the island TOPS, so they are children of the island group and
-    // inherit its origin rebase. That is deliberate: giving them their own group
-    // would mean a second place to forget the floating-origin conversion, and the
-    // symptom of forgetting it is an archipelago that slides away from its own
-    // inhabitants.
-    this.dwellers = buildIslandDwellers(this.islands, this.dwellerConfig);
-    this.islands.group.add(this.dwellers.group);
+    // Sky islands removed per user request: they kept re-basing to the camera and
+    // reading as viewport-locked. The benchmark preview focuses on the ground
+    // landscape and swarm instead.
+    this.islands = null;
+    this.dwellers = null;
 
     // The free camera gets a floor from the showcase's own height field, so it
     // cannot be flown into a mountain. This is the first thing that happens when
@@ -1595,6 +1574,34 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     console.info(`[Flythrough] Island dwellers: ${next}`);
   }
 
+  /** Step the tree density along {@link TREE_STEPS}, wrapping at both ends. */
+  stepTreeCount(direction: number): void {
+    if (this.stage !== 'showcase') {
+      console.warn('[Flythrough] Trees belong to the showcase stage — press W first.');
+      return;
+    }
+    const count = TREE_STEPS.length;
+    this.treeStepIndex = (((this.treeStepIndex + (direction >= 0 ? 1 : -1)) % count) + count) % count;
+    const applied = TREE_STEPS[this.treeStepIndex];
+    this.showcaseConfig = { ...this.showcaseConfig, treeCount: applied };
+    this.applyShowcaseLoad(this.showcaseConfig);
+    console.info(`[Flythrough] Trees: ${applied}`);
+  }
+
+  /** Step the rock density along {@link ROCK_STEPS}, wrapping at both ends. */
+  stepRockCount(direction: number): void {
+    if (this.stage !== 'showcase') {
+      console.warn('[Flythrough] Rocks belong to the showcase stage — press W first.');
+      return;
+    }
+    const count = ROCK_STEPS.length;
+    this.rockStepIndex = (((this.rockStepIndex + (direction >= 0 ? 1 : -1)) % count) + count) % count;
+    const applied = ROCK_STEPS[this.rockStepIndex];
+    this.showcaseConfig = { ...this.showcaseConfig, rockCount: applied };
+    this.applyShowcaseLoad(this.showcaseConfig);
+    console.info(`[Flythrough] Rocks: ${applied}`);
+  }
+
   /** Enter or leave the free camera. Returns the new state. */
   toggleFreeCamera(): boolean {
     const camera = this.host.getCamera();
@@ -1671,6 +1678,12 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
         break;
       case 'dwellers':
         this.stepDwellerCount(action.direction);
+        break;
+      case 'trees':
+        this.stepTreeCount(action.direction);
+        break;
+      case 'rocks':
+        this.stepRockCount(action.direction);
         break;
       case 'geometryBenchmark':
         this.toggleGeometrySweep();
@@ -1828,7 +1841,9 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
       console.warn('[Flythrough] Sky islands belong to the showcase stage — press W first.');
       return;
     }
-    const next = Math.max(0, this.islandConfig.count + direction * 30);
+    const count = ISLAND_STEPS.length;
+    this.islandStepIndex = (((this.islandStepIndex + (direction >= 0 ? 1 : -1)) % count) + count) % count;
+    const next = ISLAND_STEPS[this.islandStepIndex];
     this.islandConfig = { ...this.islandConfig, count: next };
     this.buildExtras();
     console.info(`[Flythrough] Sky islands: ${next}`);
@@ -2084,7 +2099,12 @@ private updateAirborne(): void {
   const py = origin === null ? 0 : -origin.y;
   const pz = origin === null ? 0 : -origin.z;
 
-  if (this.islands !== null) this.islands.group.position.set(px, py, pz);
+  if (this.islands !== null) {
+    // Sky islands are kept in WORLD space so they do not follow the camera like a
+    // skybox. Re-basing them to the floating origin made them appear pinned to the
+    // viewport, which is the reported defect.
+    this.islands.group.position.set(0, 0, 0);
+  }
   if (this.dwellers !== null && this.dwellers.count > 0) this.dwellers.update(this.elapsedSeconds);
   // After the origin read above, and before the HUD: the streaming stats are read
   // in the same frame the chunks were positioned.

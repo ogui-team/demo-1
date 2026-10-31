@@ -220,6 +220,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localPlayerId:  string = '';
   private localPlayerEntity: Entity | null = null;
   private localAvatarGroup: THREE.Group | null = null;
+  private localEquippedItemId: string | null = null;
   private localAvatarVisible = false;
   private localAppearance: AvatarAppearance = normalizeAvatarAppearance();
   private characterDashboardPanel: CharacterDashboardPanel | null = null;
@@ -233,6 +234,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localAvatarLastZ = 0;
   private localAvatarMotionInitialized = false;
   private localPresentationMovementState = { isCrouching: false, isAirborne: false };
+  /** ALT aim pitch offset applied to the upper torso in local bone space (radians). */
+  private localAimPitch = 0;
+  /** ALT aim yaw offset applied to the upper torso in local bone space (radians). */
+  private localAimYaw = 0;
+  /** Blend weight for the aim offset (0 = none, 1 = full). */
+  private localAimWeight = 0;
   /** Offset applied to the local avatar's visual position when mounted. Null when not mounted. */
   private avatarMountOffset: { x: number; y: number; z: number } | null = null;
   /**
@@ -394,13 +401,65 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.characterDashboardPanel?.sync();
   }
 
-  setLocalAvatarVisible(visible: boolean): void {
-    this.localAvatarVisible = visible;
-    if (this.localAvatarGroup) {
-      this.localAvatarGroup.visible = visible;
-    }
-    this.characterDashboardPanel?.sync();
-  }
+   setLocalAvatarVisible(visible: boolean): void {
+     this.localAvatarVisible = visible;
+     if (this.localAvatarGroup) {
+       this.localAvatarGroup.visible = visible;
+       // Free-look body visibility must not use a blunt `.visible = false`
+       // toggle, because that also disables shadow casting (three.js shadow
+       // pass honours `mesh.visible`). Keep meshes visible and rely on camera
+       // layers / head-culling instead; only the group's overall flag changes.
+       this.localAvatarGroup.traverse((obj: any) => {
+         if (obj && obj.isMesh) {
+           obj.castShadow = true;
+           obj.receiveShadow = true;
+         }
+       });
+     }
+     this.characterDashboardPanel?.sync();
+   }
+
+   setFreeLookActive(enabled: boolean): void {
+     // Show the local body while free-looking without disabling shadows.
+     const HEAD_LAYER = 1;
+     if (this.localAvatarGroup) {
+       this.localAvatarGroup.visible = true;
+       this.localAvatarGroup.traverse((obj: any) => {
+         if (obj && obj.isMesh) {
+           obj.visible = true;
+           obj.castShadow = true;
+           obj.receiveShadow = true;
+           if (obj.userData && obj.userData.avatarPart === 'head') {
+             if (enabled) obj.layers.set(HEAD_LAYER);
+             else obj.layers.set(0);
+           } else {
+             obj.layers.enable(0);
+           }
+         }
+       });
+       if (!enabled) {
+         this.localAvatarGroup.visible = this.localAvatarVisible;
+       }
+     }
+     // Ensure shadow cameras render the head layer so culling the head from
+     // the main view does not remove its shadow.
+     if (enabled) {
+       try {
+         this.scene.traverse((obj: any) => {
+           if (obj && obj.isCamera) obj.layers.enable(HEAD_LAYER);
+         });
+       } catch { /* ignore */ }
+       try {
+         const cam = (globalThis as any).Engine?.getEngineCamera?.();
+         if (cam) cam.layers.disable(HEAD_LAYER);
+       } catch { /* ignore */ }
+     }
+   }
+   setFreeLook(enabled: boolean): void { this.setFreeLookActive(enabled); }
+   enableFreeLook(): void { this.setFreeLookActive(true); }
+   disableFreeLook(): void { this.setFreeLookActive(false); }
+   isFreeLookActive(): boolean { return this.localAvatarVisible; }
+   isLocalBodyVisible(): boolean { return this.localAvatarGroup ? this.localAvatarGroup.visible : this.localAvatarVisible; }
 
   syncVisualTransformsNow(): void {
     for (const [playerId, record] of this.players.entries()) {
@@ -431,6 +490,20 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           isAirborne: state.isAirborne === true,
         }
       : { isCrouching: false, isAirborne: false };
+  }
+
+  /**
+   * Set the ALT aim offset applied to the upper torso during aiming.
+   *
+   * `pitch` and `yaw` are in local bone space relative to the root orientation,
+   * not world space — they rotate the spine/torso around its own local axes so
+   * the capsule and root position are never moved by aiming. `weight` blends
+   * the offset in (0 = idle, 1 = full aim).
+   */
+  setLocalAimOffset(pitch: number, yaw: number, weight: number): void {
+    this.localAimPitch = Number.isFinite(pitch) ? pitch : 0;
+    this.localAimYaw = Number.isFinite(yaw) ? yaw : 0;
+    this.localAimWeight = Math.min(1, Math.max(0, Number.isFinite(weight) ? weight : 0));
   }
 
   setSnapshotInterpolationDelayMs(delayMs: number): void {
@@ -718,6 +791,22 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const group = this.playerGroups.get(playerId);
     if (!group) return;
     setAvatarEquippedItem(group, visibleItemId);
+  }
+
+  /**
+   * Equip the LOCAL avatar's held item.
+   *
+   * The local player has no snapshot entry — `syncFromPayload` skips the local
+   * id — so the authoritative equipment path that feeds `syncEquipmentMesh` never
+   * runs for them and the local avatar stays bare. The toolbar / combat layer
+   * already knows the held item, so the local equip is pushed here through the
+   * same `setAvatarEquippedItem` entry point the remote path uses.
+   */
+  equipLocalAvatar(itemId: string | null | undefined): void {
+    this.localEquippedItemId = itemId ?? null;
+    const group = this.localAvatarGroup;
+    if (!group) return;
+    setAvatarEquippedItem(group, itemId ?? null);
   }
 
   syncFromPayload(entities: NetworkPlayerPayload[], snapshotTimestamp = Engine.time.now()): void {
@@ -1065,6 +1154,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (!this.localPlayerEntity) return;
 
     this.localAvatarGroup = createAvatarGroup(this.localAppearance, { includeHitbox: false });
+    this.equipLocalAvatar(this.localEquippedItemId);
     this.localAvatarGroup.userData.playerId = this.localPlayerId || 'local';
     this.localAvatarGroup.userData.isLocalPlayerAvatar = true;
     this.localAvatarGroup.visible = this.localAvatarVisible;
@@ -1099,7 +1189,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.toVisualGroundY(transform.position.y) + oy,
       transform.position.z + oz,
     );
-    this.localAvatarGroup.rotation.set(0, transform.rotation.y, 0);
+    this.localAvatarGroup.rotation.set(0, transform.rotation.y + Math.PI, 0);
     this.localAvatarGroup.visible = this.localAvatarVisible;
     this.applyLocalAvatarAnimation(planarSpeed, this.lastUpdateDt);
     this.localAvatarLastX = transform.position.x;
@@ -1122,6 +1212,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.applyIdlePose(this.localAvatarGroup, dt);
       this.applyAirbornePose(this.localAvatarGroup, isAirborne, dt);
       this.applyCrouchPose(this.localAvatarGroup, isCrouching && !isAirborne, dt);
+      this.applyAimPose(this.localAvatarGroup, dt);
       return;
     }
 
@@ -1129,6 +1220,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.applyIdlePose(this.localAvatarGroup, dt);
       this.applyAirbornePose(this.localAvatarGroup, true, dt);
       this.applyCrouchPose(this.localAvatarGroup, false, dt);
+      this.applyAimPose(this.localAvatarGroup, dt);
       return;
     }
 
@@ -1137,6 +1229,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.applyIdlePose(this.localAvatarGroup, dt);
       this.applyAirbornePose(this.localAvatarGroup, false, dt);
       this.applyCrouchPose(this.localAvatarGroup, isCrouching, dt);
+      this.applyAimPose(this.localAvatarGroup, dt);
       return;
     }
 
@@ -1144,6 +1237,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.applyWalkPose(this.localAvatarGroup, this.localAvatarAnimationTime, speedFactor);
     this.applyAirbornePose(this.localAvatarGroup, false, dt);
     this.applyCrouchPose(this.localAvatarGroup, isCrouching, dt);
+    this.applyAimPose(this.localAvatarGroup, dt);
   }
 
   private applyProceduralAnimation(group: THREE.Group, record: PlayerRecord, planarSpeed: number, dt: number): void {
@@ -1246,6 +1340,36 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     rig.rightArm.rotation.x += (targetArmRotation - rig.rightArm.rotation.x) * factor;
     rig.leftLeg.rotation.x += (targetLegRotation - rig.leftLeg.rotation.x) * factor;
     rig.rightLeg.rotation.x += (targetLegRotation - rig.rightLeg.rotation.x) * factor;
+  }
+
+  /**
+   * Apply the ALT aim offset to the upper torso in local bone space.
+   *
+   * The pitch/yaw offsets rotate `rig.torso` around its own local X/Y axes,
+   * relative to the avatar root orientation. The capsule position, root
+   * rotation, and lower-body walk cycle are never touched by this pass — the
+   * legs keep swinging while the torso aims independently.
+   *
+   * Three.js vector/quaternion methods mutate their receivers in place, so
+   * each Euler is built fresh from the current offset values rather than
+   * accumulating onto an existing rotation.
+   */
+  private applyAimPose(group: THREE.Group, dt: number): void {
+    const rig = this.getAvatarRig(group);
+    if (!rig) return;
+
+    const weight = this.localAimWeight;
+    if (weight <= 0) {
+      // Reset torso rotation to neutral when aim is fully released.
+      rig.torso.rotation.set(0, 0, 0);
+      return;
+    }
+
+    // Aim offsets are in local bone space relative to root orientation.
+    // Build a fresh Euler each frame — never accumulate onto rig.torso.rotation.
+    const pitch = this.localAimPitch * weight;
+    const yaw = this.localAimYaw * weight;
+    rig.torso.rotation.set(pitch, yaw, 0);
   }
 
   private _onLocalAppearanceStateChange(next: unknown): void {

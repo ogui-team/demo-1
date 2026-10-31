@@ -1359,6 +1359,59 @@ export class AureliaFrontierRuntimeDirector {
       // rebuilt per play session, so it is read off `config` on every call rather
       // than captured where this port object is built.
       addItem: (itemId, quantity) => this.config.inventoryGrid?.addItemLocal(itemId, quantity) ?? 0,
+      resolveItemModel: (itemId) => {
+        const rt = this.config.worldRuntime as unknown as { prefabSystem?: { listPrefabs?: () => string[]; getPrefab?: (name: string) => { assetKey?: string; pickup?: { itemId?: string }; interactable?: { itemId?: string } } | undefined } };
+        const prefabSystem = rt?.prefabSystem;
+        if (!prefabSystem?.getPrefab || !prefabSystem?.listPrefabs) return null;
+        // Build a reverse index from item id -> prefab assetKey. Naming between
+        // item ids (camelCase) and prefab ids (snake_case) is not uniform, so
+        // scan aliases rather than guessing string transforms.
+        const names = prefabSystem.listPrefabs();
+        for (const name of names) {
+          const prefab = prefabSystem.getPrefab(name);
+          if (!prefab?.assetKey) continue;
+          const aliasItem = prefab.pickup?.itemId ?? prefab.interactable?.itemId;
+          if (aliasItem === itemId) return { assetKey: prefab.assetKey };
+        }
+        // Fallbacks by category for items with no dedicated prefab/model.
+        if (itemId.startsWith('ammo_')) {
+          const p = prefabSystem.getPrefab('pickup_ammo_box');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId === 'bandage' || itemId.startsWith('health_')) {
+          const p = prefabSystem.getPrefab('pickup_medkit');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('tome_')) {
+          const p = prefabSystem.getPrefab('pickup_tome_necromancy');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('charm_') || itemId.startsWith('material_') || itemId.startsWith('rune_')) {
+          const p = prefabSystem.getPrefab('pickup_ring_dash') ?? prefabSystem.getPrefab('pickup_prism_guardian');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('armor_')) {
+          const p = prefabSystem.getPrefab('pickup_armor_chain');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('weapon_')) {
+          const p = prefabSystem.getPrefab('pickup_pistol') ?? prefabSystem.getPrefab('pickup_weapon_dawn_shortsword');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('potion_')) {
+          const p = prefabSystem.getPrefab('pickup_potion_heal');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId === 'frontier_elixir' || itemId === 'stamina_tonic' || itemId === 'stim_pack' || itemId === 'antivenin') {
+          const p = prefabSystem.getPrefab('pickup_medkit');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        if (itemId.startsWith('debug_')) {
+          const p = prefabSystem.getPrefab('pickup_debug_fireball');
+          if (p?.assetKey) return { assetKey: p.assetKey };
+        }
+        return null;
+      },
       applyAffixes: (affixIds) => this.applyLootAffixes(affixIds),
       notify: (message, seconds) => this.notifyPlayer(message, seconds),
     });

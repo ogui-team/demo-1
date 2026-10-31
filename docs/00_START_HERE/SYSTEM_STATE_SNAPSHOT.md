@@ -56,7 +56,7 @@ Files:
   - bootstrapFreeplayRuntime.ts (export: initializeMode)
 
 Function: Load mode-specific systems after chunk loads
-Status: ✅ Complete (stubs ready for full implementation)
+Status: ❌ INCOMPLETE (stub ready, but full implementation pending)
 ```
 
 ### 4. Lazy-Load Debug Script

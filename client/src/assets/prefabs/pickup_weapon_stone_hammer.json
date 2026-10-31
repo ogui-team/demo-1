@@ -1,0 +1,34 @@
+{
+  "name": "pickup_weapon_stone_hammer",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_maul_driftwood_anchor",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "weapon",
+    "itemId": "weapon_stoneHammer",
+    "weaponName": "stoneHammer",
+    "autoEquip": true,
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "weapon_stoneHammer",
+    "quantity": 1,
+    "prompt": "WEAPON_STONE HAMMER"
+  },
+  "tags": [
+    "pickup",
+    "weapon"
+  ]
+}

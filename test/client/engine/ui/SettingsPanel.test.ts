@@ -170,6 +170,40 @@ describe('SettingsPanel — mouse settings actually apply', () => {
     invalidateSettingsCache()
     expect(loadSettingsState().mouseSensitivity).toBeCloseTo(2.5, 5)
   })
+
+  it('defaults camera mode to firstperson', () => {
+    expect(panel.getState().cameraMode).toBe('firstperson')
+  })
+
+  it('cycles camera mode through firstperson → thirdperson → hybrid → firstperson', () => {
+    const cycle = Array.from(panel.element.querySelectorAll('button')).find(
+      (button) => button.textContent === 'firstperson',
+    )
+    expect(cycle).toBeDefined()
+
+    cycle!.click()
+    expect(panel.getState().cameraMode).toBe('thirdperson')
+    expect(cycle!.textContent).toBe('thirdperson')
+
+    cycle!.click()
+    expect(panel.getState().cameraMode).toBe('hybrid')
+    expect(cycle!.textContent).toBe('hybrid')
+
+    cycle!.click()
+    expect(panel.getState().cameraMode).toBe('firstperson')
+    expect(cycle!.textContent).toBe('firstperson')
+  })
+
+  it('persists camera mode to localStorage', () => {
+    const cycle = Array.from(panel.element.querySelectorAll('button')).find(
+      (button) => button.textContent === 'firstperson',
+    )
+    cycle!.click()
+    expect(panel.getState().cameraMode).toBe('thirdperson')
+
+    invalidateSettingsCache()
+    expect(loadSettingsState().cameraMode).toBe('thirdperson')
+  })
 })
 
 describe('SettingsPanel — key rebinding', () => {

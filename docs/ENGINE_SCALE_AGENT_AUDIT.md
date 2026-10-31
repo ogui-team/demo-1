@@ -41,7 +41,7 @@ Dieses Dokument ist die Referenz für die Skalierungsarbeit. Jede Aussage ist mi
 
 ### 2.1 Die Streaming-/Scale-Tests testen nicht die Engine
 
-`npm run validate:streaming` und `validate:scale` sind grün, **per Konstruktion**:
+`npm run validate:streaming` und `validate:scale` sind grün — **aber per Konstruktion** (die Streaming-/Scale-Tests füttern Literal-Fixtures, nicht die Engine; siehe §2.1). Die Grün ist also keine Abdeckungs-Sicherheit.
 
 - `test/client/runtime/StreamingStability.test.ts:2` — einziger Engine-Import ist `import type { RuntimeDeterminismTrace }`, ein reiner Typimport.
 - `:36-158` — `LifecycleLeakDetector` und `OrphanedJobDetector` sind **innerhalb der Testdatei** definiert.

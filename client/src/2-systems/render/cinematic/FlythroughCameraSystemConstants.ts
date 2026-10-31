@@ -41,14 +41,14 @@ export const MAX_SPEED_MULTIPLIER = 4;
 export const DEFAULT_SHOWCASE_LOAD: ShowcaseLoadConfig = {
   sizeMetres: 12288,
   segments: 600,
-  rockCount: 9000,
-  treeCount: 2600,
+  rockCount: 24000,
+  treeCount: 24000,
   peakMetres: scaledPeakMetres(12288),
 };
 
 /** Field sizes the `↑` / `↓` knob steps through, in metres. */
 export const FIELD_SIZE_STEPS: readonly number[] = [
-  4608, 8192, 12288, 18432, 24576, 36864, 49152,
+  4608, 8192, 12288, 18432, 24576, 36864, 49152, 102400,
 ];
 
 /**
@@ -84,6 +84,12 @@ export const STREAMED_MEASUREMENT_WINDOW_METRES = 24576;
  */
 export const SWARM_STEPS: readonly number[] = [0, 1000, 5000, 12000, 25000, 60000];
 
+/** Density ladder for the showcase's per-instance props, in instances. */
+export const TREE_STEPS: readonly number[] = [0, 1000, 3000, 9000, 24000, 60000, 240000];
+export const ROCK_STEPS: readonly number[] = [0, 3000, 9000, 24000, 60000, 120000, 240000];
+
+/** Sky islands stay tiny: one to five, never a whole archipelago. */
+export const ISLAND_STEPS: readonly number[] = [0, 1, 2, 3, 4, 5];
 /** Index into {@link SWARM_STEPS} the demo starts at: 5 000 birds. */
 export const SWARM_DEFAULT_STEP = 2;
 

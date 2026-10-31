@@ -190,7 +190,10 @@ export class StreamedTerrain {
       policy: new TerrainResidencyPolicy({
         rings: DEMO_LOD_RINGS,
         evictHysteresisFactor: DEFAULT_EVICT_HYSTERESIS,
-        requestBudget: 0,
+        // A fly-through can cross several sectors per frame, so the scheduler must be
+      // allowed to request every candidate in a single plan, or the streamed stage
+      // renders only sky until enough frames have elapsed.
+      requestBudget: 128,
       }),
       // Structural stand-in for `RenderOriginShift`, reading the engine's origin
       // rather than owning one. See the file header.

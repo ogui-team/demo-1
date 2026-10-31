@@ -9,7 +9,7 @@
 | **Version** | v0.3.2 | SystemContract architecture live |
 | **Kernel Tests** | ✅ 88/88 GREEN | Multi-instance + teardown isolation included |
 | **Camera** | ✅ FUNCTIONAL | Editor ↔ game authority switching via EngineController/ModeManager |
-| **Global Pollution** | ✅ ELIMINATED | No system-access globals; silent IEngineLogger; no corridor global sniffing |
+| **Global Pollution** | ⚠️ LIMITED | `__Engine` proxy exists for debug/lifecycle (set in bootstrap, read via EngineGlobals); not a system-access global. Systems must use SystemContext / IEngineLogger. No `__bootstrapState` sniffing. |
 | **Build Status** | ✅ Zero errors | Layer boundaries enforced (`npm run validate:architecture`) |
 | **Deployment Risk** | 🟢 LOW | Deterministic bootstrap, idempotent phases, teardown guarantees |
 

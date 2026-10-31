@@ -715,6 +715,14 @@ export class StatePersistenceService implements IStatePersistenceService {
     return success;
   }
 
+  exportMap(name?: string): string {
+    return this.exportWorld(name);
+  }
+
+  importMap(json: string, name?: string): StateImportResult {
+    return this.importWorld(json, name);
+  }
+
   exportWorld(name?: string): string {
     const exported = this.getManager()?.exportMap(name) ?? '';
     this.context.gameBus.emit('plugin:state-persistence:exported', {

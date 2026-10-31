@@ -112,10 +112,10 @@ Final verification, documentation, sign-off.
 | Metric | Value |
 |--------|-------|
 | **Timeline** | 4-7 weeks (4 weeks if smooth) |
-| **Team** | 3-4 engineers (full-time) |
+| **Team** | 1 full-time lead + agents (2026-04 memo predates the multi-agent era); 3-4 was aspirational, not staffing |
 | **Augmentation overhead** | 6 hours (spread across weeks) |
-| **Stress test coverage** | 95%+ of likely failure modes |
-| **Success probability** | 95%+ with discipline |
+| **Stress test coverage** | 95%+ aspirational (pre-multi-agent memo); the shipped stress harness is `scripts/stress-test.mjs` over `scripts/load-harness/` |
+| **Success probability** | 95%+ aspirational (pre-multi-agent memo); disposition tracking via `scripts/load-harness/` |
 
 ---
 

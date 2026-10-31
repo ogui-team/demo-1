@@ -87,7 +87,7 @@ export const FLYTHROUGH_KEYMAP: readonly KeymapGroup[] = [
     heading: 'FREE CAMERA',
     bindings: [
       { keys: 'G', action: 'take the camera — G hands it back at the current shot point' },
-      { keys: '↑ ↓ ← →', action: 'move' },
+      { keys: 'W A S D', action: 'move' },
       { keys: 'PgUp / PgDn', action: 'climb and descend — the only way to reach an island' },
       { keys: 'Mouse', action: 'look — click the canvas to capture the pointer' },
       { keys: 'Shift', action: 'sprint, held' },

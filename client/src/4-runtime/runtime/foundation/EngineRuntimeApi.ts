@@ -712,6 +712,21 @@ export function snapshotEngineSceneRoot(filter?: (object: THREE.Object3D) => boo
 
 export function setSceneRoot(root: THREE.Object3D): void {
   replaceSceneRoot(root);
+  // THE FUNNEL OWNS THE INVARIANT: every mount detaches the entity root the
+  // renderer held since bootstrap, so no call site may leave with a stale
+  // render root. All production scene-root swaps go through this function —
+  // WorldBuildService's apply/restore, and any future mount — and the render
+  // root is re-pointed here before the caller proceeds. `rebindSceneMeshes`
+  // binds the mounted `entity_<id>` clones by name and is idempotent, so the
+  // WorldBuildService sites re-running it after their own mount is harmless
+  // rather than a second owner: those sites carry the deserialize-ordering
+  // reason, this one carries the invariant.
+  const scene = getScene();
+  if (!scene) return;
+  const entityRenderer = getEntityRenderer();
+  if (entityRenderer) {
+    entityRenderer.rebindSceneMeshes(scene);
+  }
 }
 
 export function getEngineCamera(): THREE.PerspectiveCamera | null {

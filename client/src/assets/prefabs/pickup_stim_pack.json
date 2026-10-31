@@ -1,0 +1,32 @@
+{
+  "name": "pickup_stim_pack",
+  "entityType": "Prefab_PickupItem",
+  "assetKey": "model_medkit_pickup",
+  "color": 16777215,
+  "networked": true,
+  "collider": {
+    "shape": "box",
+    "size": {
+      "width": 0.8,
+      "height": 0.4,
+      "depth": 0.4
+    }
+  },
+  "pickup": {
+    "pickupKind": "item",
+    "itemId": "stim_pack",
+    "autoPickup": true
+  },
+  "interactable": {
+    "interactionType": "item",
+    "pickupable": true,
+    "highlightable": true,
+    "itemId": "stim_pack",
+    "quantity": 1,
+    "prompt": "STIM_PACK"
+  },
+  "tags": [
+    "pickup",
+    "item"
+  ]
+}

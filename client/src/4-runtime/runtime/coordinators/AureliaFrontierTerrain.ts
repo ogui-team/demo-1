@@ -217,7 +217,7 @@ export function getAureliaTerrainHeight(x: number, z: number): number {
     const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
-    const computed = getAureliaWalkableSurfaceHeightAt(x, z);
+    const computed = getAureliaSurfaceHeight(x, z);
     memo.set(key, computed);
     return computed;
   }
@@ -226,11 +226,11 @@ export function getAureliaTerrainHeight(x: number, z: number): number {
     const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = runtimeTerrainHeightCache.get(key);
     if (hit !== undefined) return hit;
-    const computed = getAureliaWalkableSurfaceHeightAt(x, z);
+    const computed = getAureliaSurfaceHeight(x, z);
     runtimeTerrainHeightCache.set(key, computed);
     return computed;
   }
-  return getAureliaWalkableSurfaceHeightAt(x, z);
+  return getAureliaSurfaceHeight(x, z);
 }
 
 /** True when the sample point is below the water line (open ocean). */
