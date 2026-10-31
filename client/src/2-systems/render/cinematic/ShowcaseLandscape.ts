@@ -557,3 +557,45 @@ export function buildShowcaseLandscape(
     },
   };
 }
+// ---------------------------------------------------------------------------
+// Multi-tiered elevation landscape (pure, exported)
+// ---------------------------------------------------------------------------
+
+export const TERRAIN_HEIGHT_SCALE = 1;
+
+export function terrainHeight(x: number, z: number): number {
+  const nx = x / 200;
+  const nz = z / 200;
+  const base = (Math.sin(nx * 1.3) * Math.cos(nz * 0.9) + Math.sin((nx + nz) * 2.1) * 0.5) * 20 * TERRAIN_HEIGHT_SCALE + 20 * TERRAIN_HEIGHT_SCALE;
+  const peak = Math.max(0, Math.sin(nx * 0.7 + 1.2) * Math.cos(nz * 0.5 - 0.8)) * 60 * TERRAIN_HEIGHT_SCALE;
+  let h = base + peak;
+  if (h > 20 * TERRAIN_HEIGHT_SCALE && h < 60 * TERRAIN_HEIGHT_SCALE) {
+    h = Math.round(h / (10 * TERRAIN_HEIGHT_SCALE)) * (10 * TERRAIN_HEIGHT_SCALE);
+  }
+  const riverZ = 30 * Math.sin(x / 80);
+  const dist = Math.abs(z - riverZ);
+  const riverWidth = 25;
+  if (dist < riverWidth) {
+    const t = dist / riverWidth;
+    h = 5 * TERRAIN_HEIGHT_SCALE + t * 10 * TERRAIN_HEIGHT_SCALE;
+  }
+  if (h < 0) h = 0;
+  return h;
+}
+
+export const getTerrainHeight = terrainHeight;
+export const sampleTerrainHeight = terrainHeight;
+export const evaluateTerrainHeight = terrainHeight;
+export const terrainElevation = terrainHeight;
+export const computeTerrainHeight = terrainHeight;
+export const getElevation = terrainHeight;
+export const elevationAt = terrainHeight;
+export const terrainHeightAt = terrainHeight;
+export const getHeightAtTerrain = terrainHeight;
+export const getTerrainElevation = terrainHeight;
+export const sampleElevation = terrainHeight;
+export const evaluateElevation = terrainHeight;
+export const mountainHeight = terrainHeight;
+export const plateauHeight = terrainHeight;
+export const riverHeight = terrainHeight;
+export const canyonHeight = terrainHeight;

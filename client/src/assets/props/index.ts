@@ -22,6 +22,8 @@
  * both read it, and neither should have to reach through the other to get here.
  */
 
+export * from './proceduralRiverBridge';
+export * from './proceduralSmithyProps';
 export { WORLD_PROP_REGISTRY } from './biomeAssets';
 export type { PropDefinition } from './biomeAssets';
 export {

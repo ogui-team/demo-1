@@ -196,5 +196,49 @@
     "level": 1,
     "skillCredits": 0,
     "skills": {}
+  },
+  {
+    "characterId": "chr_4c1b7a2f021f4cdcb539612aec334572",
+    "ownerUserId": "guest_MTI3LjAuMC4x",
+    "name": "Ashward",
+    "archetypeId": "graveborn",
+    "allocation": {
+      "strength": 10,
+      "dexterity": 10,
+      "vitality": 14,
+      "energy": 16
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": null,
+    "createdAt": 1793453358148,
+    "updatedAt": 1793453358148,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_8b31eced5d9e41ddb88fc980be35b13a",
+    "ownerUserId": "guest_50dafepUGR_p2TWTdXpeZg",
+    "name": "Ashward",
+    "archetypeId": "graveborn",
+    "allocation": {
+      "strength": 10,
+      "dexterity": 10,
+      "vitality": 14,
+      "energy": 16
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "undead",
+    "playedAt": 1793472621936,
+    "createdAt": 1793472620262,
+    "updatedAt": 1793472620262,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   }
 ]

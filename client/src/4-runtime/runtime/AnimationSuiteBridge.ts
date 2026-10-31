@@ -52,14 +52,14 @@ import type {
 
 /** Public event bus channels the suite can subscribe to / emit on. */
 export const ANIMATION_SUITE_SERVICE_ID = 'animation_suite';
-export const EVENT_EXPORT_REQUEST = 'animationSuite:exportRequest';
-export const EVENT_EXPORTED = 'animationSuite:exported';
-export const EVENT_IMPORT = 'animationSuite:import';
-export const EVENT_IMPORTED = 'animationSuite:imported';
-export const EVENT_REGISTER_CLIPS = 'animationSuite:registerClips';
-export const EVENT_REGISTERED_CLIPS = 'animationSuite:registeredClips';
-export const EVENT_SET_CLIP = 'animationSuite:setClip';
-export const EVENT_CLIP_SET = 'animationSuite:clipSet';
+export const EVENT_EXPORT_REQUEST = 'plugin:animationSuite:exportRequest';
+export const EVENT_EXPORTED = 'plugin:animationSuite:exported';
+export const EVENT_IMPORT = 'plugin:animationSuite:import';
+export const EVENT_IMPORTED = 'plugin:animationSuite:imported';
+export const EVENT_REGISTER_CLIPS = 'plugin:animationSuite:registerClips';
+export const EVENT_REGISTERED_CLIPS = 'plugin:animationSuite:registeredClips';
+export const EVENT_SET_CLIP = 'plugin:animationSuite:setClip';
+export const EVENT_CLIP_SET = 'plugin:animationSuite:clipSet';
 
 /** Default rest transform for prefabs that author none. */
 const DEFAULT_REST: Required<AnimationSuiteEnemyEntry['rest']> = {
@@ -351,3 +351,4 @@ export function deserializeImportPayload(json: string): { payload: unknown; erro
     return { payload: null, error: `Invalid animation suite import JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
+

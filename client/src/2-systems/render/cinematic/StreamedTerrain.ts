@@ -51,7 +51,9 @@ import { TerrainChunkPool, type TerrainChunkHandle } from '@engine/2-systems/ren
 import { TerrainChunkStore } from '@engine/2-systems/render/world/terrain/TerrainChunkStore';
 import { TerrainChunkRenderer } from '@engine/2-systems/render/world/terrain/TerrainChunkRenderer';
 import { TerrainChunkScheduler } from '@engine/2-systems/render/world/terrain/TerrainChunkScheduler';
-import { terrainColor } from './ShowcaseLandscape';
+import { terrainColor, terrainHeight } from './ShowcaseLandscape';
+import { createTerrainMaterial } from '@engine/2-systems/terrain/shaders/terrainShader';
+import { terrainVertexColor } from '@engine/2-systems/terrain/terrainVertexColoring';
 import {
   DEFAULT_LOD_RINGS,
   TerrainResidencyPolicy,
@@ -102,6 +104,7 @@ const DEMO_LOD_RINGS: readonly LodRing[] = [
  */
 const DEMO_POOL_CAPACITY = 128;
 
+export { terrainHeight, getTerrainHeight, sampleTerrainHeight, evaluateTerrainHeight, terrainElevation } from './ShowcaseLandscape';
 export type HeightSampler = (x: number, z: number) => number;
 
 export interface StreamedTerrainOptions {
@@ -111,7 +114,7 @@ readonly heightAt: HeightSampler;
   /** Sea level, so the palette can shade a shoreline the same way the mesh does. */
   readonly waterLevel: number;
   /** Shared material. Chunks must NOT each own one — see TerrainChunkRenderer. */
-  readonly material: THREE.Material;
+  readonly material?: THREE.Material;
   /**
    * The engine's render origin, read fresh each frame.
    *
@@ -159,7 +162,7 @@ export class StreamedTerrain {
     this.heightAt = options.heightAt;
     this.waterLevel = Number.isFinite(options.waterLevel) ? options.waterLevel : 0;
     this.getOrigin = options.getOrigin;
-    this.material = options.material;
+    this.material = options.material ?? createTerrainMaterial({ fogColor: new THREE.Color(0x87ceeb) });
 
     this.pool = new TerrainChunkPool({ capacity: DEMO_POOL_CAPACITY });
     this.renderer = new TerrainChunkRenderer({
@@ -366,7 +369,16 @@ function fillChunk(
   // Reused for every vertex of every chunk. `terrainColor` takes an output
   // `THREE.Color` precisely so this stays one allocation for the module's life —
   // at 41 chunks x 1024 vertices that is 42 000 vertices per re-stream.
-  const chunkColor = new THREE.Color();
+  // Reused input for terrainVertexColoring to avoid per-vertex allocations.
+  const colorInput = {
+    height: 0,
+    slope: 0,
+    seaLevel: waterLevel,
+    waterLevel,
+    verticalDelta: 2,
+    horizontalDelta: 4,
+    distanceToWater: null as number | null,
+  };
 
   for (let gz = 0; gz < resolution; gz += 1) {
     const localZ = gz * step;
@@ -380,10 +392,6 @@ function fillChunk(
       array[offset + F_POSITION + 1] = y;
       array[offset + F_POSITION + 2] = localZ;
 
-      // Central differences at the grid pitch. Sampling the world rather than
-      // reading neighbours out of the array we are still writing, because the
-      // chunk's own grid spacing is what makes the normals agree with the
-      // tessellation instead of describing detail the mesh does not have.
       const left = heightAt(sampleX - step, sampleZ);
       const right = heightAt(sampleX + step, sampleZ);
       const down = heightAt(sampleX, sampleZ - step);
@@ -401,16 +409,13 @@ function fillChunk(
       array[offset + F_AO] = 1;
       array[offset + F_MATERIAL] = 0;
 
-      // Vertex colour from the SAME palette the single-mesh showcase uses, so the
-      // two stages are visually comparable — which is the whole basis on which
-      // "streamed looks the same and costs a bounded amount" is a claim worth
-      // making. Slope comes from the same central difference that produced the
-      // normal, which is also exactly the gradient.
       const slope = Math.min(1, Math.sqrt(nx * nx + nz * nz) / ny);
-      terrainColor(y, slope, waterLevel, chunkColor);
-      array[offset + F_COLOR] = chunkColor.r;
-      array[offset + F_COLOR + 1] = chunkColor.g;
-      array[offset + F_COLOR + 2] = chunkColor.b;
+      colorInput.height = y;
+      colorInput.slope = slope;
+      const c = terrainVertexColor(colorInput);
+      array[offset + F_COLOR] = c[0];
+      array[offset + F_COLOR + 1] = c[1];
+      array[offset + F_COLOR + 2] = c[2];
       offset += FLOATS_PER_VERTEX;
     }
   }

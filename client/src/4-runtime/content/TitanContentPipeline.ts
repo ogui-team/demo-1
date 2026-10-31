@@ -9,7 +9,7 @@ import type { MaterialManager } from '../../2-systems/gameplay/systems/assets/Ma
 import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
-import { getAsset, listRuntimeAssets, registerAsset } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { getAsset, listRuntimeAssets, registerAsset, getAssetRecord } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
 import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/world/RuntimeLifecycle';
 import { BUILTIN_PREFABS } from '../../assets/prefabs';
 import {
@@ -410,6 +410,16 @@ export class TitanContentPipeline {
         source: prefabName in BUILTIN_PREFABS ? 'builtin' : 'runtime',
         definition,
       };
+
+      // Idempotency: if this asset key is already registered with the identical
+      // type, the registration is a clean no-op — do not re-register and do
+      // not warn. Genuine type/path/schema mismatches fall through to
+      // registerAsset, which throws and is handled below.
+      const existing = getAssetRecord(prefabName);
+      if (existing && existing.type === 'prefab') {
+        continue;
+      }
+
       try {
         registerAsset({
           id: prefabName,

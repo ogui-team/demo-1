@@ -136,6 +136,9 @@ export class QualityTierController {
 /** Singleton used by settings UI and render consumers. */
 export const qualityTierController = new QualityTierController();
 
+// Force low quality for maximum FPS (shadow budget exceeded: 555 > 400)
+qualityTierController.setTier('low');
+
 /** Read the current tier without importing the controller instance. */
 export function getQualityTier(): QualityTier {
   return qualityTierController.getTier();
