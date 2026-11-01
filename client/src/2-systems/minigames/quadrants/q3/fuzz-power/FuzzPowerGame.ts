@@ -1,72 +1,86 @@
 /**
  * 2-systems/minigames/quadrants/q3/fuzz-power/FuzzPowerGame.ts
- * Game 31 — Fuzz Power. Zap enemies with electric fuzz.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 31 — Fuzz Power. Guide the fuzzy ball through obstacles.
+ * Move: arrows/WASD.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const PLAYER_COLOR = 0x00ffff;
-const ENEMY_COLOR = 0xff00ff;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class FuzzPowerGame implements Minigame {
   readonly id = minigameId('q3_fuzz_power');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
-  private enemies: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
+  private fuzzy: THREE.Mesh | null = null;
+  private obstacles: THREE.Mesh[] = [];
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-    const pMat = new THREE.MeshLambertMaterial({ color: PLAYER_COLOR });
-    this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.25, 0);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 8; i++) {
-      const eGeo = new THREE.SphereGeometry(0.4, 12, 12);
-      const eMat = new THREE.MeshLambertMaterial({ color: ENEMY_COLOR });
-      const enemy = new THREE.Mesh(eGeo, eMat);
-      enemy.position.set((Math.random() - 0.5) * 12, 0.5, (Math.random() - 0.5) * 12);
-      ctx.scene.add(enemy);
-      ctx.registerTeardown(eGeo);
-      ctx.registerTeardown(eMat);
-      this.enemies.push(enemy);
+    const fGeo = new THREE.SphereGeometry(0.4, 14, 14);
+    const fMat = glowMaterial(PALETTE.neonPink, 1.2);
+    this.fuzzy = new THREE.Mesh(fGeo, fMat);
+    this.fuzzy.position.set(0, 0.5, 0);
+    ctx.scene.add(this.fuzzy);
+    ctx.registerTeardown(fGeo);
+    ctx.registerTeardown(fMat);
+
+    for (let i = 0; i < 12; i++) {
+      const oGeo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+      const oMat = mat(PALETTE.neonOrange);
+      const obs = new THREE.Mesh(oGeo, oMat);
+      obs.position.set(-7 + Math.random() * 14, 0.6, -7 + Math.random() * 14);
+      ctx.scene.add(obs);
+      ctx.registerTeardown(oGeo);
+      ctx.registerTeardown(oMat);
+      this.obstacles.push(obs);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.player) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.player.position.x += this.moveX * 4 * dt;
-    this.player.position.z += this.moveZ * 4 * dt;
-    this.player.position.x = Math.min(Math.max(this.player.position.x, -6), 6);
-    this.player.position.z = Math.min(Math.max(this.player.position.z, -6), 6);
+    if (this.fuzzy) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.fuzzy.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.fuzzy.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.fuzzy.position.x = Math.min(Math.max(this.fuzzy.position.x, -7), 7);
+      this.fuzzy.position.z = Math.min(Math.max(this.fuzzy.position.z, -7), 7);
+      this.fuzzy.position.y = 0.5 + bob(this.time, 4, 0.12);
+      spin(this.fuzzy, dt, 2);
+    }
 
-    const playerBox = new THREE.Box3().setFromObject(this.player);
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const enemy = this.enemies[i];
-      if (playerBox.intersectsBox(new THREE.Box3().setFromObject(enemy))) {
-        this.scene?.remove(enemy);
-        this.enemies.splice(i, 1);
+    const fbox = new THREE.Box3().setFromObject(this.fuzzy!);
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const o = this.obstacles[i];
+      spin(o, dt, 0.8);
+      o.position.y = 0.6 + Math.sin(this.time + i) * 0.1;
+      if (fbox.intersectsBox(new THREE.Box3().setFromObject(o))) {
         this.score++;
+        o.position.set(-7 + Math.random() * 14, 0.6, -7 + Math.random() * 14);
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const enemy of this.enemies) {
-      ctx.scene?.remove(enemy);
-    }
-    this.enemies = [];
+    if (this.fuzzy) { ctx.scene?.remove(this.fuzzy); this.fuzzy = null; }
+    for (const o of this.obstacles) ctx.scene?.remove(o);
+    this.obstacles = [];
   }
 }

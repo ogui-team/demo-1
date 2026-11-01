@@ -1,72 +1,95 @@
 /**
  * 2-systems/minigames/quadrants/q2/micro-mike/MicroMikeGame.ts
- * Game 24 — Micro Mike. A tiny adventurer collects coins.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 24 — Micro Mike. Navigate the micro-sub through cells.
+ * Move: arrows/WASD. Collect cells.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const MIKE_COLOR = 0x00ffff;
-const COIN_COLOR = 0xffd700;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class MicroMikeGame implements Minigame {
   readonly id = minigameId('q2_micro_mike');
 
   private scene: THREE.Group | null = null;
-  private mike: THREE.Mesh | null = null;
-  private coins: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
+  private sub: THREE.Mesh | null = null;
+  private cells: THREE.Mesh[] = [];
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const mGeo = new THREE.BoxGeometry(0.4, 0.6, 0.4);
-    const mMat = new THREE.MeshLambertMaterial({ color: MIKE_COLOR });
-    this.mike = new THREE.Mesh(mGeo, mMat);
-    this.mike.position.set(0, 0.3, 0);
-    ctx.scene.add(this.mike);
-    ctx.registerTeardown(mGeo);
-    ctx.registerTeardown(mMat);
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 20; i++) {
-      const cGeo = new THREE.SphereGeometry(0.15, 12, 12);
-      const cMat = new THREE.MeshLambertMaterial({ color: COIN_COLOR });
-      const coin = new THREE.Mesh(cGeo, cMat);
-      coin.position.set((Math.random() - 0.5) * 14, 0.2, (Math.random() - 0.5) * 14);
-      ctx.scene.add(coin);
+    const sGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.8, 8);
+    const sMat = glowMaterial(PALETTE.neonCyan, 1.2);
+    this.sub = new THREE.Mesh(sGeo, sMat);
+    this.sub.position.set(0, 0.5, 0);
+    ctx.scene.add(this.sub);
+    ctx.registerTeardown(sGeo);
+    ctx.registerTeardown(sMat);
+
+    for (let i = 0; i < 10; i++) {
+      const cGeo = new THREE.SphereGeometry(0.2, 8, 8);
+      const cMat = glowMaterial(PALETTE.neonGreen, 1);
+      const cell = new THREE.Mesh(cGeo, cMat);
+      cell.position.set(-8 + Math.random() * 16, 0.4 + Math.random() * 2, -8 + Math.random() * 16);
+      ctx.scene.add(cell);
       ctx.registerTeardown(cGeo);
       ctx.registerTeardown(cMat);
-      this.coins.push(coin);
+      this.cells.push(cell);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.mike) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.mike.position.x += this.moveX * 4 * dt;
-    this.mike.position.z += this.moveZ * 4 * dt;
-    this.mike.position.x = Math.min(Math.max(this.mike.position.x, -7), 7);
-    this.mike.position.z = Math.min(Math.max(this.mike.position.z, -7), 7);
+    if (this.sub) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.sub.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 6 * dt;
+      this.sub.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 6 * dt;
+      this.sub.position.x = Math.min(Math.max(this.sub.position.x, -9), 9);
+      this.sub.position.z = Math.min(Math.max(this.sub.position.z, -9), 9);
+      this.sub.position.y = 0.5 + bob(this.time, 3, 0.1);
+      spin(this.sub, dt, 2);
+    }
 
-    const mikeBox = new THREE.Box3().setFromObject(this.mike);
-    for (let i = this.coins.length - 1; i >= 0; i--) {
-      const coin = this.coins[i];
-      if (mikeBox.intersectsBox(new THREE.Box3().setFromObject(coin))) {
-        this.scene?.remove(coin);
-        this.coins.splice(i, 1);
+    const sbox = new THREE.Box3().setFromObject(this.sub!);
+    for (let i = this.cells.length - 1; i >= 0; i--) {
+      const c = this.cells[i];
+      spin(c, dt, 1.5);
+      c.position.y = 0.4 + Math.sin(this.time + i) * 0.1;
+      if (sbox.intersectsBox(new THREE.Box3().setFromObject(c))) {
+        this.scene?.remove(c);
+        this.cells.splice(i, 1);
         this.score++;
+        const cGeo = new THREE.SphereGeometry(0.2, 8, 8);
+        const cMat = glowMaterial(PALETTE.neonGreen, 1);
+        const nc = new THREE.Mesh(cGeo, cMat);
+        nc.position.set(-8 + Math.random() * 16, 0.4 + Math.random() * 2, -8 + Math.random() * 16);
+        ctx.scene.add(nc);
+        ctx.registerTeardown(cGeo);
+        ctx.registerTeardown(cMat);
+        this.cells.push(nc);
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.mike) { ctx.scene?.remove(this.mike); this.mike = null; }
-    for (const coin of this.coins) {
-      ctx.scene?.remove(coin);
-    }
-    this.coins = [];
+    if (this.sub) { ctx.scene?.remove(this.sub); this.sub = null; }
+    for (const c of this.cells) ctx.scene?.remove(c);
+    this.cells = [];
   }
 }

@@ -1,96 +1,106 @@
 /**
  * 2-systems/minigames/quadrants/q3/mash-man/MashManGame.ts
- * Game 37 — Mash Man. Navigate a maze and collect items.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 37 — Mash Man. Mash the buttons as they light up.
+ * Move cursor: arrows/WASD. Mash lit button: Space/pointer.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const MAN_COLOR = 0xff6600;
-const ITEM_COLOR = 0x00ffff;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class MashManGame implements Minigame {
   readonly id = minigameId('q3_mash_man');
 
   private scene: THREE.Group | null = null;
-  private man: THREE.Mesh | null = null;
-  private items: THREE.Mesh[] = [];
-  private walls: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
+  private cursor: THREE.Mesh | null = null;
+  private buttons: THREE.Mesh[] = [];
+  private litIndex = -1;
+  private litTimer = 0;
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const mGeo = new THREE.BoxGeometry(0.5, 0.8, 0.5);
-    const mMat = new THREE.MeshLambertMaterial({ color: MAN_COLOR });
-    this.man = new THREE.Mesh(mGeo, mMat);
-    this.man.position.set(0, 0.4, 0);
-    ctx.scene.add(this.man);
-    ctx.registerTeardown(mGeo);
-    ctx.registerTeardown(mMat);
+    const floorGeo = new THREE.PlaneGeometry(20, 20);
+    const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    // Items
-    for (let i = 0; i < 10; i++) {
-      const iGeo = new THREE.SphereGeometry(0.2, 12, 12);
-      const iMat = new THREE.MeshLambertMaterial({ color: ITEM_COLOR });
-      const item = new THREE.Mesh(iGeo, iMat);
-      item.position.set((Math.random() - 0.5) * 10, 0.3, (Math.random() - 0.5) * 10);
-      ctx.scene.add(item);
-      ctx.registerTeardown(iGeo);
-      ctx.registerTeardown(iMat);
-      this.items.push(item);
-    }
+    const cGeo = new THREE.SphereGeometry(0.25, 8, 8);
+    const cMat = mat(PALETTE.neonCyan);
+    this.cursor = new THREE.Mesh(cGeo, cMat);
+    this.cursor.position.set(0, 0.4, 0);
+    ctx.scene.add(this.cursor);
+    ctx.registerTeardown(cGeo);
+    ctx.registerTeardown(cMat);
 
-    // Walls
-    for (let i = 0; i < 15; i++) {
-      const wGeo = new THREE.BoxGeometry(1, 1, 1);
-      const wMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
-      const wall = new THREE.Mesh(wGeo, wMat);
-      wall.position.set((Math.random() - 0.5) * 8, 0.5, (Math.random() - 0.5) * 8);
-      ctx.scene.add(wall);
-      ctx.registerTeardown(wGeo);
-      ctx.registerTeardown(wMat);
-      this.walls.push(wall);
+    const positions = [
+      [-2, 2], [0, 2], [2, 2], [-2, 0], [0, 0], [2, 0], [-2, -2], [0, -2], [2, -2],
+    ];
+    for (let i = 0; i < 9; i++) {
+      const bGeo = new THREE.BoxGeometry(0.7, 0.2, 0.7);
+      const bMat = mat(PALETTE.slateGray);
+      const btn = new THREE.Mesh(bGeo, bMat);
+      btn.position.set(positions[i][0], 0.15, positions[i][1]);
+      ctx.scene.add(btn);
+      ctx.registerTeardown(bGeo);
+      ctx.registerTeardown(bMat);
+      this.buttons.push(btn);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.man) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.man.position.x += this.moveX * 4 * dt;
-    this.man.position.z += this.moveZ * 4 * dt;
-    this.man.position.x = Math.min(Math.max(this.man.position.x, -5), 5);
-    this.man.position.z = Math.min(Math.max(this.man.position.z, -5), 5);
+    if (this.cursor) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.cursor.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 6 * dt;
+      this.cursor.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 6 * dt;
+      this.cursor.position.x = Math.min(Math.max(this.cursor.position.x, -2.6), 2.6);
+      this.cursor.position.z = Math.min(Math.max(this.cursor.position.z, -2.6), 2.6);
+      this.cursor.position.y = 0.4 + bob(this.time, 3, 0.05);
+    }
 
-    const manBox = new THREE.Box3().setFromObject(this.man);
+    this.litTimer += dt;
+    if (this.litTimer > 1) {
+      this.litTimer = 0;
+      this.litIndex = Math.floor(Math.random() * this.buttons.length);
+      for (let i = 0; i < this.buttons.length; i++) {
+        if (i === this.litIndex) {
+          (this.buttons[i].material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonGreen);
+          (this.buttons[i].material as THREE.MeshLambertMaterial).emissive = new THREE.Color(PALETTE.neonGreen);
+        } else {
+          (this.buttons[i].material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
+          (this.buttons[i].material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
+        }
+      }
+    }
 
-    for (const item of this.items) {
-      if (manBox.intersectsBox(new THREE.Box3().setFromObject(item))) {
-        this.scene?.remove(item);
-        this.items.splice(this.items.indexOf(item), 1);
+    const cbox = new THREE.Box3().setFromObject(this.cursor!);
+    if ((keys.has('Space') || input?.pointerDown === true) && this.litIndex >= 0) {
+      const btn = this.buttons[this.litIndex];
+      if (cbox.intersectsBox(new THREE.Box3().setFromObject(btn))) {
         this.score++;
+        this.litIndex = -1;
+        (btn.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
+        (btn.material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
       }
     }
-
-    for (const wall of this.walls) {
-      if (manBox.intersectsBox(new THREE.Box3().setFromObject(wall))) {
-        this.score--;
-      }
-    }
+    spin(this.cursor, dt, 2);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.man) { ctx.scene?.remove(this.man); this.man = null; }
-    for (const item of this.items) {
-      ctx.scene?.remove(item);
-    }
-    this.items = [];
-    for (const wall of this.walls) {
-      ctx.scene?.remove(wall);
-    }
-    this.walls = [];
+    if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
+    for (const b of this.buttons) ctx.scene?.remove(b);
+    this.buttons = [];
   }
 }

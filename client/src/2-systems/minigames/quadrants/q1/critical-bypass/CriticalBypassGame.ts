@@ -1,73 +1,86 @@
 /**
  * 2-systems/minigames/quadrants/q1/critical-bypass/CriticalBypassGame.ts
- * Game 07 — Critical Bypass. Navigate through gates.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 07 — Critical Bypass. Route power through nodes to reach the core.
+ * Click nodes to activate. Move camera with arrows/WASD.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const PLAYER_COLOR = 0x00ffff;
-const GATE_COLOR = 0xffff00;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class CriticalBypassGame implements Minigame {
   readonly id = minigameId('q1_critical_bypass');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
-  private gates: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
-  private currentGate = 0;
-  private score = 0;
+  private core: THREE.Mesh | null = null;
+  private nodes: THREE.Mesh[] = [];
+  private active = 0;
+  private time = 0;
+  private camX = 0;
+  private camZ = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const pGeo = new THREE.SphereGeometry(0.3, 12, 12);
-    const pMat = new THREE.MeshLambertMaterial({ color: PLAYER_COLOR });
-    this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.3, -6);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.deepBlack, 0.7);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 6; i++) {
-      const gGeo = new THREE.TorusGeometry(1, 0.1, 8, 16);
-      const gMat = new THREE.MeshLambertMaterial({ color: GATE_COLOR });
-      const gate = new THREE.Mesh(gGeo, gMat);
-      gate.position.set(0, 0.3, -12 - i * 6);
-      gate.rotation.x = Math.PI / 2;
-      ctx.scene.add(gate);
-      ctx.registerTeardown(gGeo);
-      ctx.registerTeardown(gMat);
-      this.gates.push(gate);
+    const cGeo = new THREE.SphereGeometry(0.8, 16, 16);
+    const cMat = glowMaterial(PALETTE.neonPurple, 2);
+    this.core = new THREE.Mesh(cGeo, cMat);
+    this.core.position.set(0, 1, 0);
+    ctx.scene.add(this.core);
+    ctx.registerTeardown(cGeo);
+    ctx.registerTeardown(cMat);
+
+    for (let i = 0; i < 8; i++) {
+      const nGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+      const nMat = mat(PALETTE.slateGray);
+      const node = new THREE.Mesh(nGeo, nMat);
+      node.position.set(-6 + Math.random() * 12, 0.5, -6 + Math.random() * 12);
+      (node.userData as { active: boolean }).active = false;
+      ctx.scene.add(node);
+      ctx.registerTeardown(nGeo);
+      ctx.registerTeardown(nMat);
+      this.nodes.push(node);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.player) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.player.position.x += this.moveX * 5 * dt;
-    this.player.position.z += this.moveZ * 5 * dt;
-    this.player.position.x = Math.min(Math.max(this.player.position.x, -6), 6);
-    this.player.position.z = Math.min(Math.max(this.player.position.z, -8), -4);
+    const left = keys.has('ArrowLeft') || keys.has('KeyA');
+    const right = keys.has('ArrowRight') || keys.has('KeyD');
+    const up = keys.has('ArrowUp') || keys.has('KeyW');
+    const down = keys.has('ArrowDown') || keys.has('KeyS');
+    this.camX += ((right ? 1 : 0) - (left ? 1 : 0)) * 3 * dt;
+    this.camZ += ((down ? 1 : 0) - (up ? 1 : 0)) * 3 * dt;
 
-    if (this.currentGate < this.gates.length) {
-      const gate = this.gates[this.currentGate];
-      const dist = this.player.position.distanceTo(gate.position);
-      if (dist < 1.2) {
-        this.currentGate++;
-        this.score++;
+    if (this.core) {
+      this.core.position.y = 1 + bob(this.time, 2, 0.15);
+      spin(this.core, dt, 1);
+      (this.core.material as THREE.MeshPhongMaterial).emissiveIntensity = pulse(this.time, 3, 1, 2.5);
+    }
+
+    for (const node of this.nodes) {
+      spin(node, dt, 0.7);
+      if ((node.userData as { active: boolean }).active) {
+        (node.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonGreen);
+        (node.material as THREE.MeshLambertMaterial).emissive = new THREE.Color(PALETTE.neonGreen);
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const gate of this.gates) {
-      ctx.scene?.remove(gate);
-    }
-    this.gates = [];
+    if (this.core) { ctx.scene?.remove(this.core); this.core = null; }
+    for (const n of this.nodes) ctx.scene?.remove(n);
+    this.nodes = [];
   }
 }

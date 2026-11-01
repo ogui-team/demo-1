@@ -1,70 +1,84 @@
 /**
  * 2-systems/minigames/quadrants/q2/atmos-quake/AtmosQuakeGame.ts
- * Game 18 — Atmos Quake. Fly through an atmospheric tunnel.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 18 — Atmos Quake. Stay on the shifting platform as it quakes.
+ * Move: arrows/WASD to balance.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const SHIP_COLOR = 0x00ffff;
-const WALL_COLOR = 0x888888;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class AtmosQuakeGame implements Minigame {
   readonly id = minigameId('q2_atmos_quake');
 
   private scene: THREE.Group | null = null;
-  private ship: THREE.Mesh | null = null;
-  private walls: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
+  private player: THREE.Mesh | null = null;
+  private platform: THREE.Mesh | null = null;
   private score = 0;
+  private time = 0;
+  private shake = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const sGeo = new THREE.ConeGeometry(0.3, 0.8, 4);
-    const sMat = new THREE.MeshLambertMaterial({ color: SHIP_COLOR });
-    this.ship = new THREE.Mesh(sGeo, sMat);
-    this.ship.position.set(-8, 0, 0);
-    this.ship.rotation.z = Math.PI / 2;
-    ctx.scene.add(this.ship);
-    ctx.registerTeardown(sGeo);
-    ctx.registerTeardown(sMat);
+    const floorGeo = new THREE.PlaneGeometry(40, 40);
+    const floorMat = ghostMat(PALETTE.deepBlack, 0.5);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 15; i++) {
-      const wGeo = new THREE.BoxGeometry(0.5, 0.5, 20);
-      const wMat = new THREE.MeshLambertMaterial({ color: WALL_COLOR });
-      const wall = new THREE.Mesh(wGeo, wMat);
-      wall.position.set((Math.random() - 0.5) * 6, 0, -4 - i * 2);
-      ctx.scene.add(wall);
-      ctx.registerTeardown(wGeo);
-      ctx.registerTeardown(wMat);
-      this.walls.push(wall);
-    }
+    const pGeo = new THREE.BoxGeometry(6, 0.3, 6);
+    const pMat = glowMaterial(PALETTE.neonOrange, 1);
+    this.platform = new THREE.Mesh(pGeo, pMat);
+    this.platform.position.set(0, 0.4, 0);
+    ctx.scene.add(this.platform);
+    ctx.registerTeardown(pGeo);
+    ctx.registerTeardown(pMat);
+
+    const plGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8);
+    const plMat = mat(PALETTE.neonCyan);
+    this.player = new THREE.Mesh(plGeo, plMat);
+    this.player.position.set(0, 1, 0);
+    ctx.scene.add(this.player);
+    ctx.registerTeardown(plGeo);
+    ctx.registerTeardown(plMat);
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.ship) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.ship.position.x += this.moveX * 5 * dt;
-    this.ship.position.z += this.moveZ * 5 * dt;
-    this.ship.position.x = Math.min(Math.max(this.ship.position.x, -9), 9);
-    this.ship.position.z = Math.min(Math.max(this.ship.position.z, -9), 9);
-
-    const shipBox = new THREE.Box3().setFromObject(this.ship);
-    for (const wall of this.walls) {
-      if (shipBox.intersectsBox(new THREE.Box3().setFromObject(wall))) {
-        this.score++;
-      }
+    this.shake += dt * 3;
+    const sx = Math.sin(this.shake) * 0.4;
+    const sz = Math.cos(this.shake * 1.3) * 0.4;
+    if (this.platform) {
+      this.platform.position.x = sx;
+      this.platform.position.z = sz;
+      this.platform.position.y = 0.4 + Math.sin(this.shake * 2) * 0.1;
+      spin(this.platform, dt, 0.5);
     }
+
+    if (this.player) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.player.position.x = Math.min(Math.max(this.player.position.x, -2.5), 2.5);
+      this.player.position.z = Math.min(Math.max(this.player.position.z, -2.5), 2.5);
+      this.player.position.y = 1 + bob(this.time, 3, 0.05);
+      spin(this.player, dt, 1.5);
+    }
+
+    this.score += dt;
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.ship) { ctx.scene?.remove(this.ship); this.ship = null; }
-    for (const wall of this.walls) {
-      ctx.scene?.remove(wall);
-    }
-    this.walls = [];
+    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
+    if (this.platform) { ctx.scene?.remove(this.platform); this.platform = null; }
   }
 }

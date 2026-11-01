@@ -1,74 +1,99 @@
 /**
  * 2-systems/minigames/quadrants/q3/sombreros/SombrerosGame.ts
- * Game 35 — Sombreros. Collect falling sombreros.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 35 — Sombreros. Catch sombreros on your head.
+ * Move: arrows/WASD.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const PLAYER_COLOR = 0xffa500;
-const SOMBRERO_COLOR = 0xff6600;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class SombrerosGame implements Minigame {
   readonly id = minigameId('q3_sombreros');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
-  private sombreros: THREE.Mesh[] = [];
-  private moveX = 0;
+  private dude: THREE.Mesh | null = null;
+  private hats: THREE.Mesh[] = [];
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const pGeo = new THREE.BoxGeometry(0.6, 0.4, 0.6);
-    const pMat = new THREE.MeshLambertMaterial({ color: PLAYER_COLOR });
-    this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.2, 0);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 15; i++) {
-      const sGeo = new THREE.SphereGeometry(0.3, 12, 12);
-      const sMat = new THREE.MeshLambertMaterial({ color: SOMBRERO_COLOR });
-      const sombrero = new THREE.Mesh(sGeo, sMat);
-      sombrero.position.set((Math.random() - 0.5) * 14, 6 + i * 1.5, 0);
-      ctx.scene.add(sombrero);
-      ctx.registerTeardown(sGeo);
-      ctx.registerTeardown(sMat);
-      this.sombreros.push(sombrero);
+    const dGeo = new THREE.CapsuleGeometry(0.3, 0.9, 4, 8);
+    const dMat = mat(PALETTE.silver);
+    this.dude = new THREE.Mesh(dGeo, dMat);
+    this.dude.position.set(0, 0.6, 0);
+    ctx.scene.add(this.dude);
+    ctx.registerTeardown(dGeo);
+    ctx.registerTeardown(dMat);
+
+    for (let i = 0; i < 8; i++) {
+      const hGeo = new THREE.ConeGeometry(0.5, 0.4, 8);
+      const hMat = mat(PALETTE.neonRed);
+      const hat = new THREE.Mesh(hGeo, hMat);
+      hat.position.set(-7 + Math.random() * 14, 6, -7 + Math.random() * 14);
+      ctx.scene.add(hat);
+      ctx.registerTeardown(hGeo);
+      ctx.registerTeardown(hMat);
+      this.hats.push(hat);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.player) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.player.position.x += this.moveX * 4 * dt;
-    this.player.position.x = Math.min(Math.max(this.player.position.x, -7), 7);
+    if (this.dude) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.dude.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.dude.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.dude.position.x = Math.min(Math.max(this.dude.position.x, -7), 7);
+      this.dude.position.z = Math.min(Math.max(this.dude.position.z, -7), 7);
+      this.dude.position.y = 0.6 + bob(this.time, 3, 0.08);
+      spin(this.dude, dt, 1);
+    }
 
-    const playerBox = new THREE.Box3().setFromObject(this.player);
-    for (let i = this.sombreros.length - 1; i >= 0; i--) {
-      const s = this.sombreros[i];
-      s.position.y -= 2.5 * dt;
-      if (s.position.y < -2) {
-        s.position.y = 8;
-        s.position.x = (Math.random() - 0.5) * 14;
+    const dbox = new THREE.Box3().setFromObject(this.dude!);
+    for (let i = this.hats.length - 1; i >= 0; i--) {
+      const h = this.hats[i];
+      h.position.y -= 3 * dt;
+      spin(h, dt, 2);
+      if (h.position.y < 0.4) {
+        h.position.y = 6;
+        h.position.x = -7 + Math.random() * 14;
       }
-      if (playerBox.intersectsBox(new THREE.Box3().setFromObject(s))) {
-        this.scene?.remove(s);
-        this.sombreros.splice(i, 1);
+      if (dbox.intersectsBox(new THREE.Box3().setFromObject(h))) {
+        this.scene?.remove(h);
+        this.hats.splice(i, 1);
         this.score++;
+        const hGeo = new THREE.ConeGeometry(0.5, 0.4, 8);
+        const hMat = mat(PALETTE.neonRed);
+        const nh = new THREE.Mesh(hGeo, hMat);
+        nh.position.set(-7 + Math.random() * 14, 6, -7 + Math.random() * 14);
+        ctx.scene.add(nh);
+        ctx.registerTeardown(hGeo);
+        ctx.registerTeardown(hMat);
+        this.hats.push(nh);
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const s of this.sombreros) {
-      ctx.scene?.remove(s);
-    }
-    this.sombreros = [];
+    if (this.dude) { ctx.scene?.remove(this.dude); this.dude = null; }
+    for (const h of this.hats) ctx.scene?.remove(h);
+    this.hats = [];
   }
 }

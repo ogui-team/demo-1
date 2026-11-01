@@ -1,14 +1,12 @@
 /**
  * 2-systems/minigames/quadrants/q2/bubblegum-rosie/BubblegumRosieGame.ts
- * Game 23 — Bubblegum Rosie. Catch bubbles as they float by.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 23 — Bubblegum Rosie. Blow bubbles, pop them before they hit the ceiling.
+ * Move: arrows/WASD. Blow: Space/pointer.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const ROSIE_COLOR = 0xff69b4;
-const BUBBLE_COLOR = 0x00bfff;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class BubblegumRosieGame implements Minigame {
   readonly id = minigameId('q2_bubblegum_rosie');
@@ -16,48 +14,74 @@ export class BubblegumRosieGame implements Minigame {
   private scene: THREE.Group | null = null;
   private rosie: THREE.Mesh | null = null;
   private bubbles: THREE.Mesh[] = [];
-  private moveX = 0;
+  private blowTimer = 0;
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const rGeo = new THREE.BoxGeometry(0.6, 0.8, 0.6);
-    const rMat = new THREE.MeshLambertMaterial({ color: ROSIE_COLOR });
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
+
+    const rGeo = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
+    const rMat = glowMaterial(PALETTE.neonPink, 1.2);
     this.rosie = new THREE.Mesh(rGeo, rMat);
-    this.rosie.position.set(0, 0.4, 0);
+    this.rosie.position.set(0, 0.6, 0);
     ctx.scene.add(this.rosie);
     ctx.registerTeardown(rGeo);
     ctx.registerTeardown(rMat);
+  }
 
-    for (let i = 0; i < 15; i++) {
-      const bGeo = new THREE.SphereGeometry(0.2, 12, 12);
-      const bMat = new THREE.MeshLambertMaterial({ color: BUBBLE_COLOR });
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
+
+    if (this.rosie) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.rosie.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.rosie.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.rosie.position.x = Math.min(Math.max(this.rosie.position.x, -8), 8);
+      this.rosie.position.z = Math.min(Math.max(this.rosie.position.z, -8), 8);
+      this.rosie.position.y = 0.6 + bob(this.time, 2, 0.08);
+      spin(this.rosie, dt, 1);
+    }
+
+    this.blowTimer += dt;
+    if ((keys.has('Space') || input?.pointerDown === true) && this.blowTimer > 0.3 && this.rosie) {
+      this.blowTimer = 0;
+      const bGeo = new THREE.SphereGeometry(0.25, 8, 8);
+      const bMat = mat(PALETTE.neonPink);
       const bubble = new THREE.Mesh(bGeo, bMat);
-      bubble.position.set((Math.random() - 0.5) * 14, 6 + i * 1.5, 0);
+      bubble.position.copy(this.rosie.position);
+      bubble.position.y = 0.6;
+      (bubble.userData as { vy: number }).vy = 1.5 + Math.random();
       ctx.scene.add(bubble);
       ctx.registerTeardown(bGeo);
       ctx.registerTeardown(bMat);
       this.bubbles.push(bubble);
     }
-  }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.rosie) return;
-
-    this.rosie.position.x += this.moveX * 4 * dt;
-    this.rosie.position.x = Math.min(Math.max(this.rosie.position.x, -7), 7);
-
-    const rosieBox = new THREE.Box3().setFromObject(this.rosie);
     for (let i = this.bubbles.length - 1; i >= 0; i--) {
-      const bubble = this.bubbles[i];
-      bubble.position.y -= 2.5 * dt;
-      if (bubble.position.y < -2) {
-        bubble.position.y = 8;
-        bubble.position.x = (Math.random() - 0.5) * 14;
+      const b = this.bubbles[i];
+      b.position.y += (b.userData as { vy: number }).vy * dt;
+      b.position.x += Math.sin(this.time + i) * dt * 0.5;
+      spin(b, dt, 2);
+      if (b.position.y > 4) {
+        ctx.scene?.remove(b);
+        this.bubbles.splice(i, 1);
       }
-      if (rosieBox.intersectsBox(new THREE.Box3().setFromObject(bubble))) {
-        this.scene?.remove(bubble);
+      if (this.rosie && b.position.distanceTo(this.rosie.position) < 0.5 && b.position.y < this.rosie.position.y + 1) {
+        ctx.scene?.remove(b);
         this.bubbles.splice(i, 1);
         this.score++;
       }
@@ -66,9 +90,7 @@ export class BubblegumRosieGame implements Minigame {
 
   teardown(ctx: MinigameContext): void {
     if (this.rosie) { ctx.scene?.remove(this.rosie); this.rosie = null; }
-    for (const bubble of this.bubbles) {
-      ctx.scene?.remove(bubble);
-    }
+    for (const b of this.bubbles) ctx.scene?.remove(b);
     this.bubbles = [];
   }
 }

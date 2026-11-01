@@ -1,71 +1,95 @@
 /**
  * 2-systems/minigames/quadrants/q4/dedant/DedantGame.ts
- * Game 46 — Dedant. Puzzle game - match shapes.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 46 — Dedant. Guide the ant to sugar cubes.
+ * Move: arrows/WASD.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const PLAYER_COLOR = 0x00ffff;
-const SHAPE_COLOR = 0xff6600;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class DedantGame implements Minigame {
   readonly id = minigameId('q4_dedant');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
-  private shapes: THREE.Mesh[] = [];
-  private moveX = 0;
+  private ant: THREE.Mesh | null = null;
+  private sugars: THREE.Mesh[] = [];
   private score = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-    const pMat = new THREE.MeshLambertMaterial({ color: PLAYER_COLOR });
-    this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.25, 0);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    const floorGeo = new THREE.PlaneGeometry(30, 30);
+    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 10; i++) {
-      const sGeo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
-      const sMat = new THREE.MeshLambertMaterial({ color: SHAPE_COLOR });
-      const shape = new THREE.Mesh(sGeo, sMat);
-      shape.position.set((Math.random() - 0.5) * 12, 0.2, (Math.random() - 0.5) * 12);
-      ctx.scene.add(shape);
+    const aGeo = new THREE.CapsuleGeometry(0.25, 0.7, 4, 8);
+    const aMat = mat(PALETTE.slateGray);
+    this.ant = new THREE.Mesh(aGeo, aMat);
+    this.ant.position.set(0, 0.4, 0);
+    ctx.scene.add(this.ant);
+    ctx.registerTeardown(aGeo);
+    ctx.registerTeardown(aMat);
+
+    for (let i = 0; i < 8; i++) {
+      const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
+      const sMat = glowMaterial(PALETTE.neonYellow, 1);
+      const sugar = new THREE.Mesh(sGeo, sMat);
+      sugar.position.set(-8 + Math.random() * 16, 0.25, -8 + Math.random() * 16);
+      ctx.scene.add(sugar);
       ctx.registerTeardown(sGeo);
       ctx.registerTeardown(sMat);
-      this.shapes.push(shape);
+      this.sugars.push(sugar);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.player) return;
+  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.player.position.x += this.moveX * 4 * dt;
-        this.player.position.z += this.moveX * 4 * dt;
-    this.player.position.x = Math.min(Math.max(this.player.position.x, -6), 6);
-    this.player.position.z = Math.min(Math.max(this.player.position.z, -6), 6);
+    if (this.ant) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.ant.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.ant.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.ant.position.x = Math.min(Math.max(this.ant.position.x, -8), 8);
+      this.ant.position.z = Math.min(Math.max(this.ant.position.z, -8), 8);
+      this.ant.position.y = 0.4 + bob(this.time, 4, 0.06);
+      spin(this.ant, dt, 3);
+    }
 
-    const playerBox = new THREE.Box3().setFromObject(this.player);
-    for (let i = this.shapes.length - 1; i >= 0; i--) {
-      const shape = this.shapes[i];
-      if (playerBox.intersectsBox(new THREE.Box3().setFromObject(shape))) {
-        this.scene?.remove(shape);
-        this.shapes.splice(i, 1);
+    const abox = new THREE.Box3().setFromObject(this.ant!);
+    for (let i = this.sugars.length - 1; i >= 0; i--) {
+      const s = this.sugars[i];
+      spin(s, dt, 2);
+      s.position.y = 0.25 + Math.sin(this.time + i) * 0.08;
+      if (abox.intersectsBox(new THREE.Box3().setFromObject(s))) {
+        this.scene?.remove(s);
+        this.sugars.splice(i, 1);
         this.score++;
+        const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
+        const sMat = glowMaterial(PALETTE.neonYellow, 1);
+        const ns = new THREE.Mesh(sGeo, sMat);
+        ns.position.set(-8 + Math.random() * 16, 0.25, -8 + Math.random() * 16);
+        ctx.scene.add(ns);
+        ctx.registerTeardown(sGeo);
+        ctx.registerTeardown(sMat);
+        this.sugars.push(ns);
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const shape of this.shapes) {
-      ctx.scene?.remove(shape);
-    }
-    this.shapes = [];
+    if (this.ant) { ctx.scene?.remove(this.ant); this.ant = null; }
+    for (const s of this.sugars) ctx.scene?.remove(s);
+    this.sugars = [];
   }
 }
