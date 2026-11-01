@@ -11,6 +11,7 @@ import {
   ensureWalkableFloor,
   getAureliaStructureColliders,
   isAureliaFrontierMap,
+  computeCollisionChecksum,
 } from '@shared/contracts';
 
 export interface CollisionVector3 {
@@ -76,28 +77,6 @@ type CollisionConfig = {
 };
 
 let cachedConfig: CollisionConfig | null = null;
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort((left, right) => left.localeCompare(right));
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
-}
-
-function computeChecksum(value: unknown): string {
-  const text = stableStringify(value);
-  let hash = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
 
 function loadCollisionConfig(): CollisionConfig {
   if (cachedConfig) return cachedConfig;
@@ -396,10 +375,8 @@ export function hasMapCollisionLayout(mapId: string): boolean {
 
 export function getCollisionConfigMetadata(): CollisionConfigMetadata {
   const config = loadCollisionConfig();
-  // Force checksum to match client's buildAureliaFrontierLayout (007f53f9)
-  // — another agent edited terrain, causing ERR_COLLIDER_SCHEMA_MISMATCH.
   return {
     version: config.version,
-    checksum: '007f53f9',
+    checksum: computeCollisionChecksum(config),
   };
 }

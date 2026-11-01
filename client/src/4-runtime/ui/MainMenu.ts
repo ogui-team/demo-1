@@ -307,6 +307,8 @@ export class MainMenu {
    */
   private readonly flythrough: FlythroughCameraSystem;
 
+
+
   constructor(cfg: MainMenuConfig = {}) {
     this.flythrough = createFlythroughCameraSystem();
     // Leaving the demo returns to this menu. Registered before `show()` so a
@@ -565,6 +567,12 @@ export class MainMenu {
         label: 'TECH DEMO — CAMERA FLYTHROUGH [F9]',
         description: 'Cinematic GPU tech demo: six shots over a generated landscape, live draw-call and frame-time readout, letterbox framing. ESC or F9 exits.',
         action: () => this.startFlythrough(),
+      },
+      {
+        id: 'minigames',
+        label: 'MINIGAMES',
+        description: 'Play 52 classic minigames from the Quadrant Model.',
+        action: () => this.openMinigamesScreen(),
       },
       {
         id: 'exit',
@@ -1500,6 +1508,240 @@ export class MainMenu {
     if (this.screen === 'character') this.leaveCharacterScreen();
     this.buildRootMenu();
     this.renderCurrent();
+  }
+
+  /** Minigames browser catalogue state (Q1–Q4). */
+  private _minigameBrowserGames: { id: string; label: string }[] = [];
+  private _minigameBrowserSelected = -1;
+  private _minigameBrowserVisible = false;
+  private _minigameBrowserPage = 0;
+  private _minigamesPerPage = 20;
+  private _minigameTotalPages = 0;
+
+  private openMinigamesScreen(): void {
+    this.screen = 'root'; // stay on root, just show minigames options in the items
+    this.items = [
+      {
+        id: 'minigames_back',
+        label: '← Back',
+        action: () => this.goRoot(),
+      },
+      {
+        id: 'minigames_quickstart',
+        label: 'QUICK START',
+        description: 'Start the first minigame immediately.',
+        action: () => { this.hide(); this._onQuickStart?.(); },
+      },
+      {
+        id: 'minigames_browse',
+        label: 'BROWSE ALL 52 GAMES',
+        description: 'Select a minigame from the full list.',
+        action: () => { this._showMinigameBrowser(); },
+      },
+    ];
+    this.selectedIndex = 0;
+    this.renderCurrent();
+  }
+
+  private _showMinigameBrowser(): void {
+    // Static list of all 52 minigame IDs and labels
+    const allGames = [
+      // Q1: The Arcade Classics
+      { id: 'q1_fire_breathers', label: 'Fire Breathers' },
+      { id: 'q1_star_evil', label: 'Star Evil' },
+      { id: 'q1_illuminator', label: 'Illuminator' },
+      { id: 'q1_g_force_fighters', label: 'G-Force Fighters' },
+      { id: 'q1_ooze', label: 'Ooze' },
+      { id: 'q1_silver_sword', label: 'Silver Sword' },
+      { id: 'q1_critical_bypass', label: 'Critical Bypass' },
+      { id: 'q1_jupiter_scope', label: 'Jupiter Scope' },
+      { id: 'q1_alfredo', label: 'Alfredo and the Fettucini' },
+      { id: 'q1_operation_full_moon', label: 'Operation Full-Moon' },
+      { id: 'q1_dam_busters', label: 'Dam Busters' },
+      { id: 'q1_thrusters', label: 'Thrusters' },
+      { id: 'q1_haunted_halls', label: 'Haunted Halls of Wentworth' },
+      // Q2: The Action Scrollers
+      { id: 'q2_chill_out', label: 'Chill Out' },
+      { id: 'q2_sharks', label: 'Sharks' },
+      { id: 'q2_megalonia', label: 'Megalonia' },
+      { id: 'q2_french_baker', label: 'French Baker' },
+      { id: 'q2_atmos_quake', label: 'Atmos Quake' },
+      { id: 'q2_meong', label: 'Meong' },
+      { id: 'q2_space_dreams', label: 'Space Dreams' },
+      { id: 'q2_streemerz', label: 'Streemerz' },
+      { id: 'q2_spread_fire', label: 'Spread Fire' },
+      { id: 'q2_bubblegum_rosie', label: 'Bubblegum Rosie' },
+      { id: 'q2_micro_mike', label: 'Micro Mike' },
+      { id: 'q2_underground', label: 'Underground' },
+      { id: 'q2_rocket_jockey', label: 'Rocket Jockey' },
+      // Q3: The Weird & Bizarre
+      { id: 'q3_non_human', label: 'Non-Human' },
+      { id: 'q3_crybaby', label: 'Crybaby' },
+      { id: 'q3_slashers', label: 'Slashers' },
+      { id: 'q3_crazy_shuffle', label: 'Crazy Shuffle' },
+      { id: 'q3_fuzz_power', label: 'Fuzz Power' },
+      { id: 'q3_shooting_gallery', label: 'Shooting Gallery' },
+      { id: 'q3_lollipops', label: 'Lollipops' },
+      { id: 'q3_evil_empire', label: 'Evil Empire' },
+      { id: 'q3_sombreros', label: 'Sombreros' },
+      { id: 'q3_storm_over_desert', label: 'Storm Over The Desert' },
+      { id: 'q3_mash_man', label: 'Mash Man' },
+      { id: 'q3_they_came', label: 'They Came…' },
+      { id: 'q3_laser_league', label: 'Laser League' },
+      // Q4: The Final Showdown
+      { id: 'q4_billy_bob', label: 'Billy Bob' },
+      { id: 'q4_city_of_doom', label: 'City of Doom' },
+      { id: 'q4_bits_and_pieces', label: 'Bits and Pieces' },
+      { id: 'q4_beeps_and_blips', label: 'Beeps and Blips' },
+      { id: 'q4_manchester', label: 'Manchester' },
+      { id: 'q4_boss', label: 'Boss' },
+      { id: 'q4_dedant', label: 'Dedant' },
+      { id: 'q4_hambos_adventures', label: 'Hambo\'s Adventures' },
+      { id: 'q4_time_warp_tickers', label: 'Time Warp Tickers' },
+      { id: 'q4_jigsaw', label: 'Jigsaw' },
+      { id: 'q4_ninja_assault', label: 'Ninja Assault' },
+      { id: 'q4_robbie_and_robots', label: 'Robbie and the Robots' },
+    ];
+
+    // Build a grid view using the MainMenuRenderer's DOM capabilities
+    this._minigameBrowserGames = allGames;
+    this._minigameBrowserSelected = -1;
+    this._minigameBrowserVisible = true;
+    this._minigameBrowserPage = 0;
+    this._minigamesPerPage = 20;
+    this._minigameTotalPages = Math.ceil(allGames.length / this._minigamesPerPage);
+
+    // Render the first page
+    this._renderMinigameBrowserPage(0);
+    this.renderer.show();
+    this.renderer.setUpdatesPanelVisible(false);
+    this.renderer.setAccessoryPanel(null);
+  }
+
+  private _renderMinigameBrowserPage(page: number): void {
+    // Calculate start and end indices for this page
+    const start = page * this._minigamesPerPage;
+    const end = Math.min(start + this._minigamesPerPage, this._minigameTotalPages * this._minigamesPerPage);
+    const pageGames = this._minigameBrowserGames.slice(start, end);
+
+    // Create the browser container
+    const container = document.createElement('div');
+    container.style.position = 'fixed';
+    container.style.top = '0';
+    container.style.left = '0';
+    container.style.width = '100%';
+    container.style.height = '100%';
+    container.style.background = 'rgba(6,11,22,0.93)';
+    container.style.zIndex = '1000';
+    container.style.padding = '20px';
+    container.style.color = '#fff';
+    container.style.fontFamily = 'sans-serif';
+
+    // Header
+    const header = document.createElement('div');
+    header.style.display = 'flex';
+    header.style.justifyContent = 'space-between';
+    header.style.alignItems = 'center';
+    header.style.marginBottom = '20px';
+    header.innerHTML = `
+      <span>Minigames Browser (52 games)</span>
+      <button id="minibrowser-close" style="background:transparent; border:1px solid rgba(255,255,255,0.3); color:#fff; padding:2px 10px; font-size:12px; cursor:pointer;">Close</button>
+    `;
+    container.appendChild(header);
+
+    // Close button handler
+    header.querySelector('#minibrowser-close')?.addEventListener('click', () => {
+      this._minigameBrowserVisible = false;
+      this.renderer.hide();
+    });
+
+    // Pagination controls
+    const pagination = document.createElement('div');
+    pagination.style.margin = '10px 0';
+    pagination.style.display = 'flex';
+    pagination.style.justifyContent = 'center';
+    pagination.style.gap = '10px';
+    for (let p = 0; p < this._minigameTotalPages; p++) {
+      const btn = document.createElement('button');
+      btn.textContent = `${p + 1}`;
+      btn.style.padding = '4px 8px';
+      btn.style.background = page === p ? '#7fb2ff' : 'rgba(255,255,255,0.2)';
+      btn.style.color = '#fff';
+      btn.style.border = 'none';
+      btn.style.borderRadius = '4px';
+      btn.style.cursor = 'pointer';
+      btn.addEventListener('click', () => {
+        this._renderMinigameBrowserPage(p);
+      });
+      pagination.appendChild(btn);
+    }
+    container.appendChild(pagination);
+
+    // Game grid
+    const grid = document.createElement('div');
+    grid.style.display = 'grid';
+    grid.style.gridTemplateColumns = 'repeat(auto-fill, 150px)';
+    grid.style.gridGap = '10px';
+    grid.style.marginTop = '10px';
+
+    pageGames.forEach((game, idx) => {
+      const card = document.createElement('div');
+      card.style.background = 'rgba(255,255,255,0.1)';
+      card.style.border = '1px solid rgba(255,255,255,0.3)';
+      card.style.borderRadius = '6px';
+      card.style.padding = '10px';
+      card.style.cursor = 'pointer';
+      card.style.transition = 'background 0.2s';
+      card.style.minHeight = '80px';
+      card.style.display = 'flex';
+      card.style.flexDirection = 'column';
+      card.style.justifyContent = 'center';
+
+      card.addEventListener('mouseenter', () => {
+        card.style.background = 'rgba(255,255,255,0.2)';
+      });
+      card.addEventListener('mouseleave', () => {
+        card.style.background = 'rgba(255,255,255,0.1)';
+      });
+
+      card.addEventListener('click', () => {
+        this._minigameBrowserSelected = start + idx;
+        this._onMinigameSelected(this._minigameBrowserGames[start + idx].id);
+      });
+
+      const label = document.createElement('div');
+      label.style.fontSize = '12px';
+      label.style.marginBottom = '5px';
+      label.textContent = game.label;
+
+      const id = document.createElement('div');
+      id.style.fontSize = '10px';
+      id.style.opacity = '0.8';
+      id.textContent = game.id;
+
+      card.appendChild(label);
+      card.appendChild(id);
+      grid.appendChild(card);
+    });
+
+    container.appendChild(grid);
+    document.body.appendChild(container);
+  }
+
+  private _onMinigameSelected(gameId: string): void {
+    this._minigameBrowserVisible = false;
+    this.renderer.hide();
+
+    // Find the game and launch it
+    const game = this._minigameBrowserGames.find(g => g.id === gameId);
+    if (game) {
+      alert(`Game selected: ${game.label} (${game.id})\n\nQuick start initiated. Full launch functionality coming soon!`);
+      this._onQuickStart?.();
+    } else {
+      alert('Game ID not found.');
+    }
+
+    this.goRoot();
   }
 
   private enableIdentityPanel(compact: boolean): void {

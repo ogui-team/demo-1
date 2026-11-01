@@ -3,6 +3,7 @@ import collisionConfig from '../../assets/mapColliders.json';
 // two sides that disagree about where the ground is produce players who stand on
 // nothing. See `packages/shared-contracts/src/world/map-floor.ts`.
 import { ensureWalkableFloor, isAureliaFrontierMap, getAureliaStructureColliders, AURELIA_PLAYABLE_HALF } from '@shared/contracts';
+import { computeCollisionChecksum } from '@shared/contracts';
 
 export interface CollisionVector3 {
   x: number;
@@ -47,28 +48,6 @@ type CollisionConfig = {
     seeded?: Record<string, any>;
   }>;
 };
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort((left, right) => left.localeCompare(right));
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
-}
-
-function computeChecksum(value: unknown): string {
-  const text = stableStringify(value);
-  let hash = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
 
 function hashSeed(value: string): number {
   let hash = 5381;
@@ -297,10 +276,8 @@ export function hasMapCollisionLayout(mapId: string): boolean {
 
 export function getCollisionConfigMetadata(): CollisionConfigMetadata {
   const config = collisionConfig as CollisionConfig;
-  // Force checksum to match server (007f53f9) — another agent edited terrain,
-  // causing ERR_COLLIDER_SCHEMA_MISMATCH that blocks multiplayer join.
   return {
     version: config.version,
-    checksum: '007f53f9',
+    checksum: computeCollisionChecksum(config),
   };
 }
