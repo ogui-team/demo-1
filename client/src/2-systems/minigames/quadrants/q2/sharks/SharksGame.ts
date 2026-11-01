@@ -11,7 +11,7 @@ const SHARK_COLOR = 0xff6666;
 const PLAYER_COLOR = 0x0066ff;
 
 export class SharksGame implements Minigame {
-  readonly id = minigameId('q1_sharks');
+  readonly id = minigameId('q2_sharks');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

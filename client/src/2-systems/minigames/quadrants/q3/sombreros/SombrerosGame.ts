@@ -11,7 +11,7 @@ const PLAYER_COLOR = 0xffa500;
 const SOMBRERO_COLOR = 0xff6600;
 
 export class SombrerosGame implements Minigame {
-  readonly id = minigameId('q1_sombreros');
+  readonly id = minigameId('q3_sombreros');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

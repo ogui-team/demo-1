@@ -11,7 +11,7 @@ const MAN_COLOR = 0xff6600;
 const ITEM_COLOR = 0x00ffff;
 
 export class MashManGame implements Minigame {
-  readonly id = minigameId('q1_mash_man');
+  readonly id = minigameId('q3_mash_man');
 
   private scene: THREE.Group | null = null;
   private man: THREE.Mesh | null = null;

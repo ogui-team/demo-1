@@ -11,7 +11,7 @@ const ALIEN_COLOR = 0x00ffff;
 const INVADER_COLOR = 0xff00ff;
 
 export class TheyCameGame implements Minigame {
-  readonly id = minigameId('q1_they_came');
+  readonly id = minigameId('q3_they_came');
 
   private scene: THREE.Group | null = null;
   private invader: THREE.Mesh | null = null;

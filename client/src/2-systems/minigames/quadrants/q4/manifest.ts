@@ -2,11 +2,11 @@
  * 2-systems/minigames/quadrants/q4/manifest.ts
  * Quadrant Q4 — The Final Showdown (Games 40–51).
  *
- * Exports Q4_GAMES: the self-contained manifest of all 12 Q4 minigame
- * factories. Disjoint from q1/q2/q3 — zero-collision partition.
+ * One {@link MinigameCatalogueEntry} per game: id, label and factory in a single
+ * record. Games 40–51 here plus the Cheetahmen flagship are the 52.
  */
 
-import type { MinigameFactory } from '../../types';
+import { minigameId, type MinigameCatalogueEntry } from '../../types';
 import { BillyBobGame } from './billy-bob/BillyBobGame';
 import { CityOfDoomGame } from './city-of-doom/CityOfDoomGame';
 import { BitsAndPiecesGame } from './bits-and-pieces/BitsAndPiecesGame';
@@ -20,32 +20,20 @@ import { JigsawGame } from './jigsaw/JigsawGame';
 import { NinjaAssaultGame } from './ninja-assault/NinjaAssaultGame';
 import { RobbieAndRobotsGame } from './robbie-and-robots/RobbieAndRobotsGame';
 
-export const Q4_GAMES: MinigameFactory[] = [
-  () => new BillyBobGame(),
-  () => new CityOfDoomGame(),
-  () => new BitsAndPiecesGame(),
-  () => new BeepsAndBlipsGame(),
-  () => new ManchesterGame(),
-  () => new BossGame(),
-  () => new DedantGame(),
-  () => new HambosAdventuresGame(),
-  () => new TimeWarpTickersGame(),
-  () => new JigsawGame(),
-  () => new NinjaAssaultGame(),
-  () => new RobbieAndRobotsGame(),
+export const Q4_GAMES: MinigameCatalogueEntry[] = [
+  { id: minigameId('q4_billy_bob'), label: 'Billy Bob', create: () => new BillyBobGame() },
+  { id: minigameId('q4_city_of_doom'), label: 'City of Doom', create: () => new CityOfDoomGame() },
+  { id: minigameId('q4_bits_and_pieces'), label: 'Bits and Pieces', create: () => new BitsAndPiecesGame() },
+  { id: minigameId('q4_beeps_and_blips'), label: 'Beeps and Blips', create: () => new BeepsAndBlipsGame() },
+  { id: minigameId('q4_manchester'), label: 'Manchester', create: () => new ManchesterGame() },
+  { id: minigameId('q4_boss'), label: 'Boss', create: () => new BossGame() },
+  { id: minigameId('q4_dedant'), label: 'Dedant', create: () => new DedantGame() },
+  { id: minigameId('q4_hambos_adventures'), label: "Hambo's Adventures", create: () => new HambosAdventuresGame() },
+  { id: minigameId('q4_time_warp_tickers'), label: 'Time Warp Tickers', create: () => new TimeWarpTickersGame() },
+  { id: minigameId('q4_jigsaw'), label: 'Jigsaw', create: () => new JigsawGame() },
+  { id: minigameId('q4_ninja_assault'), label: 'Ninja Assault', create: () => new NinjaAssaultGame() },
+  { id: minigameId('q4_robbie_and_robots'), label: 'Robbie and the Robots', create: () => new RobbieAndRobotsGame() },
 ];
 
-export const Q4_GAME_IDS = [
-  'q4_billy_bob',
-  'q4_city_of_doom',
-  'q4_bits_and_pieces',
-  'q4_beeps_and_blips',
-  'q4_manchester',
-  'q4_boss',
-  'q4_dedant',
-  'q4_hambos_adventures',
-  'q4_time_warp_tickers',
-  'q4_jigsaw',
-  'q4_ninja_assault',
-  'q4_robbie_and_robots',
-] as const;
+/** Ids in catalogue order, DERIVED so there is no second list to keep in sync. */
+export const Q4_GAME_IDS = Q4_GAMES.map((game) => game.id);

@@ -11,7 +11,7 @@ const CAT_COLOR = 0xff6600;
 const OBJECT_COLOR = 0xffd700;
 
 export class MeongGame implements Minigame {
-  readonly id = minigameId('q1_meong');
+  readonly id = minigameId('q2_meong');
 
   private scene: THREE.Group | null = null;
   private cat: THREE.Mesh | null = null;

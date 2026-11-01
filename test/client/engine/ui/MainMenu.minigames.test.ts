@@ -1,0 +1,171 @@
+// @vitest-environment happy-dom
+//
+// The minigame browser is real DOM and the launch path builds a real three.js
+// scene, so this file needs both a document and an engine scene it can inspect.
+// The renderer is mocked because the real one owns a canvas; everything else on
+// the path (catalogue, registry, harness, games) is the production code.
+
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import * as THREE from 'three'
+
+vi.mock('../../../../client/src/4-runtime/ui/MainMenuRenderer', () => ({
+  MainMenuRenderer: class {
+    onHover: ((index: number) => void) | null = null
+    onClick: ((index: number) => void) | null = null
+    onClose: (() => void) | null = null
+    setUpdatesPanelVisible = vi.fn()
+    setAccessoryPanel = vi.fn()
+    setFooter = vi.fn()
+    setVistaBackdrop = vi.fn()
+    clearBottomPanel = vi.fn()
+    setBottomPanel = vi.fn()
+    updateSelection = vi.fn()
+    render = vi.fn()
+    show = vi.fn()
+    hide = vi.fn()
+    destroy = vi.fn()
+  },
+}))
+
+vi.mock('../../../../client/src/2-systems/gameplay/modes/ModeManager', () => ({
+  getModeManager: vi.fn(() => ({
+    setMenuPreviewActive: vi.fn(),
+    setMode: vi.fn(),
+    isPlayMode: vi.fn(() => false),
+  })),
+}))
+
+const engineRefs = vi.hoisted(() => ({
+  scene: null as unknown,
+  camera: null as unknown,
+}))
+
+vi.mock('@engine/4-runtime/runtime/foundation/EngineRuntimeApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@engine/4-runtime/runtime/foundation/EngineRuntimeApi')>()),
+  getEngineScene: () => engineRefs.scene,
+  getEngineCamera: () => engineRefs.camera,
+}))
+
+vi.mock('@engine/core/public-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@engine/core/public-api')>()),
+  setContext: vi.fn(),
+}))
+
+import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
+import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES'
+import type { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness'
+
+function browserOverlays(): NodeListOf<HTMLElement> {
+  return document.querySelectorAll<HTMLElement>('#minibrowser-close')
+}
+
+function gameCards(): NodeListOf<HTMLElement> {
+  return document.querySelectorAll<HTMLElement>('[data-game-id]')
+}
+
+describe('MainMenu minigames', () => {
+  let menu: MainMenu
+  let scene: THREE.Scene
+  let camera: THREE.PerspectiveCamera
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    scene = new THREE.Scene()
+    camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
+    engineRefs.scene = scene
+    engineRefs.camera = camera
+    menu = new MainMenu({ showOnCreate: false })
+    menu.show()
+  })
+
+  afterEach(() => {
+    menu.destroy()
+    engineRefs.scene = null
+    engineRefs.camera = null
+  })
+
+  function openBrowser(): void {
+    const index = menu['items'].findIndex((item) => item.id === 'minigames')
+    expect(index).toBeGreaterThanOrEqual(0)
+    menu.clickIndex(index)
+    const browse = menu['items'].findIndex((item) => item.id === 'minigames_browse')
+    expect(browse).toBeGreaterThanOrEqual(0)
+    menu.clickIndex(browse)
+  }
+
+  it('browses the whole 52-game catalogue, not a hand-written subset', () => {
+    openBrowser()
+    // The catalogue is the owner. The menu's old list had 51 entries (no
+    // Cheetahmen) while the screen claimed 52.
+    expect(menu['_minigameBrowserRows']).toHaveLength(ALL_ACTION_52_GAMES.length)
+    expect(menu['_minigameBrowserRows']).toHaveLength(52)
+    // Page one is a slice, so the first page cannot show all 52.
+    expect(gameCards()).toHaveLength(20)
+  })
+
+  it('replaces the browser overlay when paging instead of stacking a new one', () => {
+    openBrowser()
+    menu['_renderMinigameBrowserPage'](1)
+    menu['_renderMinigameBrowserPage'](2)
+    // The old implementation appended a full-screen container per page and never
+    // removed the previous one, so this count grew with every page press.
+    expect(browserOverlays()).toHaveLength(1)
+    expect(menu['_minigameBrowserEl']).not.toBeNull()
+  })
+
+  it('reaches every one of the 52 games by paging', () => {
+    openBrowser()
+    const seen = new Set<string>()
+    for (let page = 0; page < menu['_minigameTotalPages']; page++) {
+      menu['_renderMinigameBrowserPage'](page)
+      for (const card of gameCards()) {
+        seen.add(card.dataset.gameId as string)
+      }
+    }
+    expect([...seen].sort()).toEqual(ALL_ACTION_52_GAMES.map((entry) => entry.id).sort())
+  })
+
+  it('launches a game into the scene, ticks it, and gives the menu back on Escape', () => {
+    openBrowser()
+    const card = document.querySelector<HTMLElement>('[data-game-id="q1_fire_breathers"]')
+    expect(card).not.toBeNull()
+    card!.click()
+
+    const stage = scene.children.find((child) => child.name === 'minigame_stage')
+    expect(stage).toBeDefined()
+    expect(stage!.children.length).toBeGreaterThan(0)
+    // The menu is out of the way and the game is a real active harness session.
+    expect(menu.isVisible()).toBe(false)
+    const harness = menu['_minigameHarness'] as MinigameHarness | null
+    expect(harness).not.toBeNull()
+    expect(harness!.getActiveId()).toBe('q1_fire_breathers')
+    expect(menu['_minigameActive']).toBe(true)
+    expect(menu['renderer'].setFooter).toHaveBeenCalledWith(
+      expect.stringContaining('Fire Breathers'),
+    )
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(menu['_minigameActive']).toBe(false)
+    expect(menu['_minigameHarness']).toBeNull()
+    expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
+    expect(menu.isVisible()).toBe(true)
+  })
+
+  it('tears the live game down when the menu is hidden or destroyed', () => {
+    openBrowser()
+    document.querySelector<HTMLElement>('[data-game-id="q2_chill_out"]')!.click()
+    expect(menu['_minigameActive']).toBe(true)
+
+    menu.hide()
+    menu.show()
+    expect(menu['_minigameActive']).toBe(false)
+    expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
+
+    // And a destroyed menu leaves neither a scene group nor an overlay behind.
+    openBrowser()
+    menu.destroy()
+    expect(browserOverlays()).toHaveLength(0)
+    expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
+  })
+})

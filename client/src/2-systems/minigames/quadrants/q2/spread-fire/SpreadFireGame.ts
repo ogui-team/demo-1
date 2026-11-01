@@ -11,7 +11,7 @@ const FIRE_COLOR = 0xff6600;
 const SAFE_COLOR = 0x00ff00;
 
 export class SpreadFireGame implements Minigame {
-  readonly id = minigameId('q1_spread_fire');
+  readonly id = minigameId('q2_spread_fire');
 
   private scene: THREE.Group | null = null;
   private fire: THREE.Mesh | null = null;

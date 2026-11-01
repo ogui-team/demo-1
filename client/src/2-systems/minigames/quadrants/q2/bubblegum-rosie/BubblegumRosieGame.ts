@@ -11,7 +11,7 @@ const ROSIE_COLOR = 0xff69b4;
 const BUBBLE_COLOR = 0x00bfff;
 
 export class BubblegumRosieGame implements Minigame {
-  readonly id = minigameId('q1_bubblegum_rosie');
+  readonly id = minigameId('q2_bubblegum_rosie');
 
   private scene: THREE.Group | null = null;
   private rosie: THREE.Mesh | null = null;

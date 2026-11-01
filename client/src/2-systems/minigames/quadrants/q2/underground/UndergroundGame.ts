@@ -12,7 +12,7 @@ const GEM_COLOR = 0x00ff00;
 const ROCK_COLOR = 0x888888;
 
 export class UndergroundGame implements Minigame {
-  readonly id = minigameId('q1_underground');
+  readonly id = minigameId('q2_underground');
 
   private scene: THREE.Group | null = null;
   private miner: THREE.Mesh | null = null;

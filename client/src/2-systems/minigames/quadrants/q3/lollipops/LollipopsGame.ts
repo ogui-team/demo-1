@@ -11,7 +11,7 @@ const PLAYER_COLOR = 0xff6600;
 const LOLLIPOP_COLOR = 0xff00ff;
 
 export class LollipopsGame implements Minigame {
-  readonly id = minigameId('q1_lollipops');
+  readonly id = minigameId('q3_lollipops');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

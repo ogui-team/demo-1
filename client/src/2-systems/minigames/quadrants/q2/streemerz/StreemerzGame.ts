@@ -11,7 +11,7 @@ const TUNNEL_COLOR = 0x00ffff;
 const BEAM_COLOR = 0xff00ff;
 
 export class StreemerzGame implements Minigame {
-  readonly id = minigameId('q1_streemerz');
+  readonly id = minigameId('q2_streemerz');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

@@ -11,7 +11,7 @@ const CROSSHAIR_COLOR = 0xff0000;
 const TARGET_COLOR = 0x00ff00;
 
 export class ShootingGalleryGame implements Minigame {
-  readonly id = minigameId('q1_shooting_gallery');
+  readonly id = minigameId('q3_shooting_gallery');
 
   private scene: THREE.Group | null = null;
   private crosshair: THREE.Mesh | null = null;

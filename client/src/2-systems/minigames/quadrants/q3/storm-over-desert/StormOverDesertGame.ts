@@ -11,7 +11,7 @@ const PLANE_COLOR = 0x00ffff;
 const STORM_COLOR = 0xff6600;
 
 export class StormOverDesertGame implements Minigame {
-  readonly id = minigameId('q1_storm_over_desert');
+  readonly id = minigameId('q3_storm_over_desert');
 
   private scene: THREE.Group | null = null;
   private plane: THREE.Mesh | null = null;

@@ -11,7 +11,7 @@ const SWORD_COLOR = 0xc0c0c0;
 const ENEMY_COLOR = 0xff0000;
 
 export class SlashersGame implements Minigame {
-  readonly id = minigameId('q1_slashers');
+  readonly id = minigameId('q3_slashers');
 
   private scene: THREE.Group | null = null;
   private sword: THREE.Mesh | null = null;

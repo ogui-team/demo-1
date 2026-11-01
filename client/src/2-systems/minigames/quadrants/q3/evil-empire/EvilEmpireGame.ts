@@ -11,7 +11,7 @@ const SHIP_COLOR = 0xff6666;
 const DEFENSE_COLOR = 0x00ffff;
 
 export class EvilEmpireGame implements Minigame {
-  readonly id = minigameId('q1_evil_empire');
+  readonly id = minigameId('q3_evil_empire');
 
   private scene: THREE.Group | null = null;
   private base: THREE.Mesh | null = null;

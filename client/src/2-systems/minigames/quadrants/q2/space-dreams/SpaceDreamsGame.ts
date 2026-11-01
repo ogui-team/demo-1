@@ -11,7 +11,7 @@ const SHIP_COLOR = 0x00ffff;
 const POWERUP_COLOR = 0xffd700;
 
 export class SpaceDreamsGame implements Minigame {
-  readonly id = minigameId('q1_space_dreams');
+  readonly id = minigameId('q2_space_dreams');
 
   private scene: THREE.Group | null = null;
   private ship: THREE.Mesh | null = null;

@@ -11,7 +11,7 @@ const MIKE_COLOR = 0x00ffff;
 const COIN_COLOR = 0xffd700;
 
 export class MicroMikeGame implements Minigame {
-  readonly id = minigameId('q1_micro_mike');
+  readonly id = minigameId('q2_micro_mike');
 
   private scene: THREE.Group | null = null;
   private mike: THREE.Mesh | null = null;

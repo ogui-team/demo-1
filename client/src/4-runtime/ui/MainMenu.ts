@@ -30,10 +30,20 @@ import {
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
+import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
+import {
+  MINIGAME_QUADRANTS,
+  createAction52Registry,
+} from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
+import type { MinigameCatalogueEntry } from '@engine/2-systems/minigames/types';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
 const _STATIC_LOOKAT = new THREE.Vector3();
 const _STATIC_PLAYER_POS = new THREE.Vector3(0, 1.35, 0);
+// Minigame camera framing. Written only on launch, kept here so the measurement
+// does not allocate a pair of vectors per game.
+const _STATIC_FRAME_SIZE = new THREE.Vector3();
+const _STATIC_FRAME_CENTRE = new THREE.Vector3();
 
 // THE MENU'S FRAME
 // -----------------
@@ -483,6 +493,10 @@ export class MainMenu {
 
   hide(options?: { preserveInputContext?: boolean }): void {
     const wasVisible = this._visible;
+    // A live minigame owns the camera, a rAF loop and a scene group. Stand it
+    // down before anything else runs, or hiding the menu leaves all three alive.
+    this._teardownMinigame();
+    this._removeMinigameBrowser();
     this._visible = false;
     if (this.screen === 'character') this.leaveCharacterScreen();
     this.renderer.hide();
@@ -1510,13 +1524,32 @@ export class MainMenu {
     this.renderCurrent();
   }
 
-  /** Minigames browser catalogue state (Q1–Q4). */
-  private _minigameBrowserGames: { id: string; label: string }[] = [];
-  private _minigameBrowserSelected = -1;
-  private _minigameBrowserVisible = false;
+  // ─── Minigames (52 action games) ─────────────────────────────────
+
+  /**
+   * Browser rows. COPIED from MINIGAME_QUADRANTS when the browser opens and never
+   * authored here: the hand-written 51-entry list this replaces was a second owner
+   * of the catalogue, so it disagreed with it in both directions — it omitted the
+   * Cheetahmen and still advertised 52.
+   */
+  private _minigameBrowserRows: { entry: MinigameCatalogueEntry; group: string }[] = [];
   private _minigameBrowserPage = 0;
   private _minigamesPerPage = 20;
   private _minigameTotalPages = 0;
+  /**
+   * The mounted browser overlay, owned here so re-paging REPLACES it. The old
+   * version appended a fresh full-screen container per page and never removed the
+   * previous one, so paging left a stack of overlays and closed only the top.
+   */
+  private _minigameBrowserEl: HTMLDivElement | null = null;
+
+  /* ── Live minigame session: owns a rAF loop, a key listener and a scene group ── */
+  private _minigameHarness: MinigameHarness | null = null;
+  private _minigameGroup: THREE.Group | null = null;
+  private _minigameRafId: number | null = null;
+  private _minigameKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private _minigameLastTime = 0;
+  private _minigameActive = false;
 
   private openMinigamesScreen(): void {
     this.screen = 'root'; // stay on root, just show minigames options in the items
@@ -1530,12 +1563,15 @@ export class MainMenu {
         id: 'minigames_quickstart',
         label: 'QUICK START',
         description: 'Start the first minigame immediately.',
-        action: () => { this.hide(); this._onQuickStart?.(); },
+        action: () => {
+          const first = MINIGAME_QUADRANTS[0]?.games[0];
+          if (first) this._launchMinigame(first);
+        },
       },
       {
         id: 'minigames_browse',
         label: 'BROWSE ALL 52 GAMES',
-        description: 'Select a minigame from the full list.',
+        description: 'Pick any of the 52 action games and play it here.',
         action: () => { this._showMinigameBrowser(); },
       },
     ];
@@ -1544,74 +1580,14 @@ export class MainMenu {
   }
 
   private _showMinigameBrowser(): void {
-    // Static list of all 52 minigame IDs and labels
-    const allGames = [
-      // Q1: The Arcade Classics
-      { id: 'q1_fire_breathers', label: 'Fire Breathers' },
-      { id: 'q1_star_evil', label: 'Star Evil' },
-      { id: 'q1_illuminator', label: 'Illuminator' },
-      { id: 'q1_g_force_fighters', label: 'G-Force Fighters' },
-      { id: 'q1_ooze', label: 'Ooze' },
-      { id: 'q1_silver_sword', label: 'Silver Sword' },
-      { id: 'q1_critical_bypass', label: 'Critical Bypass' },
-      { id: 'q1_jupiter_scope', label: 'Jupiter Scope' },
-      { id: 'q1_alfredo', label: 'Alfredo and the Fettucini' },
-      { id: 'q1_operation_full_moon', label: 'Operation Full-Moon' },
-      { id: 'q1_dam_busters', label: 'Dam Busters' },
-      { id: 'q1_thrusters', label: 'Thrusters' },
-      { id: 'q1_haunted_halls', label: 'Haunted Halls of Wentworth' },
-      // Q2: The Action Scrollers
-      { id: 'q2_chill_out', label: 'Chill Out' },
-      { id: 'q2_sharks', label: 'Sharks' },
-      { id: 'q2_megalonia', label: 'Megalonia' },
-      { id: 'q2_french_baker', label: 'French Baker' },
-      { id: 'q2_atmos_quake', label: 'Atmos Quake' },
-      { id: 'q2_meong', label: 'Meong' },
-      { id: 'q2_space_dreams', label: 'Space Dreams' },
-      { id: 'q2_streemerz', label: 'Streemerz' },
-      { id: 'q2_spread_fire', label: 'Spread Fire' },
-      { id: 'q2_bubblegum_rosie', label: 'Bubblegum Rosie' },
-      { id: 'q2_micro_mike', label: 'Micro Mike' },
-      { id: 'q2_underground', label: 'Underground' },
-      { id: 'q2_rocket_jockey', label: 'Rocket Jockey' },
-      // Q3: The Weird & Bizarre
-      { id: 'q3_non_human', label: 'Non-Human' },
-      { id: 'q3_crybaby', label: 'Crybaby' },
-      { id: 'q3_slashers', label: 'Slashers' },
-      { id: 'q3_crazy_shuffle', label: 'Crazy Shuffle' },
-      { id: 'q3_fuzz_power', label: 'Fuzz Power' },
-      { id: 'q3_shooting_gallery', label: 'Shooting Gallery' },
-      { id: 'q3_lollipops', label: 'Lollipops' },
-      { id: 'q3_evil_empire', label: 'Evil Empire' },
-      { id: 'q3_sombreros', label: 'Sombreros' },
-      { id: 'q3_storm_over_desert', label: 'Storm Over The Desert' },
-      { id: 'q3_mash_man', label: 'Mash Man' },
-      { id: 'q3_they_came', label: 'They Came…' },
-      { id: 'q3_laser_league', label: 'Laser League' },
-      // Q4: The Final Showdown
-      { id: 'q4_billy_bob', label: 'Billy Bob' },
-      { id: 'q4_city_of_doom', label: 'City of Doom' },
-      { id: 'q4_bits_and_pieces', label: 'Bits and Pieces' },
-      { id: 'q4_beeps_and_blips', label: 'Beeps and Blips' },
-      { id: 'q4_manchester', label: 'Manchester' },
-      { id: 'q4_boss', label: 'Boss' },
-      { id: 'q4_dedant', label: 'Dedant' },
-      { id: 'q4_hambos_adventures', label: 'Hambo\'s Adventures' },
-      { id: 'q4_time_warp_tickers', label: 'Time Warp Tickers' },
-      { id: 'q4_jigsaw', label: 'Jigsaw' },
-      { id: 'q4_ninja_assault', label: 'Ninja Assault' },
-      { id: 'q4_robbie_and_robots', label: 'Robbie and the Robots' },
-    ];
-
-    // Build a grid view using the MainMenuRenderer's DOM capabilities
-    this._minigameBrowserGames = allGames;
-    this._minigameBrowserSelected = -1;
-    this._minigameBrowserVisible = true;
+    this._minigameBrowserRows = MINIGAME_QUADRANTS.flatMap((quadrant) =>
+      quadrant.games.map((entry) => ({ entry, group: quadrant.title })),
+    );
     this._minigameBrowserPage = 0;
-    this._minigamesPerPage = 20;
-    this._minigameTotalPages = Math.ceil(allGames.length / this._minigamesPerPage);
-
-    // Render the first page
+    this._minigameTotalPages = Math.max(
+      1,
+      Math.ceil(this._minigameBrowserRows.length / this._minigamesPerPage),
+    );
     this._renderMinigameBrowserPage(0);
     this.renderer.show();
     this.renderer.setUpdatesPanelVisible(false);
@@ -1619,129 +1595,243 @@ export class MainMenu {
   }
 
   private _renderMinigameBrowserPage(page: number): void {
-    // Calculate start and end indices for this page
-    const start = page * this._minigamesPerPage;
-    const end = Math.min(start + this._minigamesPerPage, this._minigameTotalPages * this._minigamesPerPage);
-    const pageGames = this._minigameBrowserGames.slice(start, end);
+    // Replace, do not stack. See `_minigameBrowserEl`.
+    this._removeMinigameBrowser();
+    this._minigameBrowserPage = page;
 
-    // Create the browser container
+    const start = page * this._minigamesPerPage;
+    const pageRows = this._minigameBrowserRows.slice(start, start + this._minigamesPerPage);
+
     const container = document.createElement('div');
     container.style.position = 'fixed';
     container.style.top = '0';
     container.style.left = '0';
     container.style.width = '100%';
     container.style.height = '100%';
+    container.style.overflowY = 'auto';
+    container.style.boxSizing = 'border-box';
     container.style.background = 'rgba(6,11,22,0.93)';
     container.style.zIndex = '1000';
     container.style.padding = '20px';
     container.style.color = '#fff';
     container.style.fontFamily = 'sans-serif';
+    this._minigameBrowserEl = container;
 
-    // Header
     const header = document.createElement('div');
     header.style.display = 'flex';
     header.style.justifyContent = 'space-between';
     header.style.alignItems = 'center';
     header.style.marginBottom = '20px';
-    header.innerHTML = `
-      <span>Minigames Browser (52 games)</span>
-      <button id="minibrowser-close" style="background:transparent; border:1px solid rgba(255,255,255,0.3); color:#fff; padding:2px 10px; font-size:12px; cursor:pointer;">Close</button>
-    `;
+
+    const title = document.createElement('span');
+    title.textContent = `Minigames Browser (${this._minigameBrowserRows.length} games)`;
+    header.appendChild(title);
+
+    const close = document.createElement('button');
+    close.id = 'minibrowser-close';
+    close.textContent = 'Close';
+    close.style.cssText =
+      'background:transparent; border:1px solid rgba(255,255,255,0.3); color:#fff; padding:2px 10px; font-size:12px; cursor:pointer;';
+    close.addEventListener('click', () => this._closeMinigameBrowser());
+    header.appendChild(close);
     container.appendChild(header);
 
-    // Close button handler
-    header.querySelector('#minibrowser-close')?.addEventListener('click', () => {
-      this._minigameBrowserVisible = false;
-      this.renderer.hide();
-    });
-
-    // Pagination controls
-    const pagination = document.createElement('div');
-    pagination.style.margin = '10px 0';
-    pagination.style.display = 'flex';
-    pagination.style.justifyContent = 'center';
-    pagination.style.gap = '10px';
-    for (let p = 0; p < this._minigameTotalPages; p++) {
-      const btn = document.createElement('button');
-      btn.textContent = `${p + 1}`;
-      btn.style.padding = '4px 8px';
-      btn.style.background = page === p ? '#7fb2ff' : 'rgba(255,255,255,0.2)';
-      btn.style.color = '#fff';
-      btn.style.border = 'none';
-      btn.style.borderRadius = '4px';
-      btn.style.cursor = 'pointer';
-      btn.addEventListener('click', () => {
-        this._renderMinigameBrowserPage(p);
-      });
-      pagination.appendChild(btn);
+    if (this._minigameTotalPages > 1) {
+      const pagination = document.createElement('div');
+      pagination.style.margin = '10px 0';
+      pagination.style.display = 'flex';
+      pagination.style.justifyContent = 'center';
+      pagination.style.gap = '10px';
+      for (let p = 0; p < this._minigameTotalPages; p++) {
+        const btn = document.createElement('button');
+        btn.textContent = `${p + 1}`;
+        btn.style.cssText = `padding:4px 8px; border:none; border-radius:4px; color:#fff; cursor:pointer; background:${
+          page === p ? '#7fb2ff' : 'rgba(255,255,255,0.2)'
+        };`;
+        btn.addEventListener('click', () => {
+          this._renderMinigameBrowserPage(p);
+        });
+        pagination.appendChild(btn);
+      }
+      container.appendChild(pagination);
     }
-    container.appendChild(pagination);
 
-    // Game grid
     const grid = document.createElement('div');
     grid.style.display = 'grid';
-    grid.style.gridTemplateColumns = 'repeat(auto-fill, 150px)';
+    grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(150px, 1fr))';
     grid.style.gridGap = '10px';
     grid.style.marginTop = '10px';
 
-    pageGames.forEach((game, idx) => {
-      const card = document.createElement('div');
-      card.style.background = 'rgba(255,255,255,0.1)';
-      card.style.border = '1px solid rgba(255,255,255,0.3)';
-      card.style.borderRadius = '6px';
-      card.style.padding = '10px';
-      card.style.cursor = 'pointer';
-      card.style.transition = 'background 0.2s';
-      card.style.minHeight = '80px';
-      card.style.display = 'flex';
-      card.style.flexDirection = 'column';
-      card.style.justifyContent = 'center';
-
+    for (const row of pageRows) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset.gameId = row.entry.id;
+      card.style.cssText =
+        'background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.3); border-radius:6px; padding:10px; cursor:pointer; min-height:80px; display:flex; flex-direction:column; justify-content:center; gap:4px; color:#fff; text-align:left; font:inherit;';
       card.addEventListener('mouseenter', () => {
         card.style.background = 'rgba(255,255,255,0.2)';
       });
       card.addEventListener('mouseleave', () => {
         card.style.background = 'rgba(255,255,255,0.1)';
       });
+      card.addEventListener('click', () => this._launchMinigame(row.entry));
 
-      card.addEventListener('click', () => {
-        this._minigameBrowserSelected = start + idx;
-        this._onMinigameSelected(this._minigameBrowserGames[start + idx].id);
-      });
-
-      const label = document.createElement('div');
-      label.style.fontSize = '12px';
-      label.style.marginBottom = '5px';
-      label.textContent = game.label;
-
-      const id = document.createElement('div');
-      id.style.fontSize = '10px';
-      id.style.opacity = '0.8';
-      id.textContent = game.id;
-
+      const label = document.createElement('span');
+      label.style.fontSize = '13px';
+      label.textContent = row.entry.label;
       card.appendChild(label);
+
+      const group = document.createElement('span');
+      group.style.fontSize = '10px';
+      group.style.opacity = '0.7';
+      group.textContent = row.group;
+      card.appendChild(group);
+
+      const id = document.createElement('span');
+      id.style.fontSize = '10px';
+      id.style.opacity = '0.55';
+      id.textContent = row.entry.id;
       card.appendChild(id);
+
       grid.appendChild(card);
-    });
+    }
 
     container.appendChild(grid);
     document.body.appendChild(container);
   }
 
-  private _onMinigameSelected(gameId: string): void {
-    this._minigameBrowserVisible = false;
-    this.renderer.hide();
+  private _closeMinigameBrowser(): void {
+    this._removeMinigameBrowser();
+    this.openMinigamesScreen();
+  }
 
-    // Find the game and launch it
-    const game = this._minigameBrowserGames.find(g => g.id === gameId);
-    if (game) {
-      alert(`Game selected: ${game.label} (${game.id})\n\nQuick start initiated. Full launch functionality coming soon!`);
-      this._onQuickStart?.();
-    } else {
-      alert('Game ID not found.');
+  private _removeMinigameBrowser(): void {
+    this._minigameBrowserEl?.remove();
+    this._minigameBrowserEl = null;
+  }
+
+  /**
+   * Play one catalogue game inside the menu.
+   *
+   * The game is a real, ticked harness session — not a menu item that says one is
+   * coming. `createAction52Registry()` is the same registry the catalogue test
+   * walks, so an id that resolves here is the id that was authored.
+   */
+  private _launchMinigame(entry: MinigameCatalogueEntry): void {
+    this._removeMinigameBrowser();
+    this.hide({ preserveInputContext: true });
+
+    const scene = Engine.getEngineScene();
+    const camera = Engine.getEngineCamera();
+    if (!scene || !camera) {
+      console.warn('[MainMenu] Minigame launch failed: engine scene not ready');
+      this.show();
+      return;
     }
 
-    this.goRoot();
+    // Anchor the game to the pose the menu was already framing: the world
+    // backdrop stays where the player left it and the game lands in shot.
+    const group = new THREE.Group();
+    group.position.copy(this.findMenuPlayerPosition());
+
+    // The harness names the container it is handed (`minigame_harness_scene`), so
+    // the menu's name for its own stage is written AFTER construction — before it,
+    // the harness silently wins and the scene graph reads as if the menu never
+    // owned a group.
+    const harness = new MinigameHarness(createAction52Registry(), group);
+    group.name = 'minigame_stage';
+    scene.add(group);
+
+    try {
+      harness.switchTo(entry.id);
+    } catch (error) {
+      console.error(`[MainMenu] Minigame "${entry.id}" failed to start:`, error);
+      harness.dispose();
+      scene.remove(group);
+      this.show();
+      return;
+    }
+
+    this._minigameGroup = group;
+    this._minigameHarness = harness;
+    this._minigameActive = true;
+    this._frameMinigameCamera(group);
+
+    this._minigameLastTime = performance.now();
+    const tick = (time: number): void => {
+      if (!this._minigameActive) return;
+      // Clamp dt so a tab that was backgrounded does not step every mover through
+      // a quarter second of simulation on its first frame back.
+      const dt = Math.min((time - this._minigameLastTime) / 1000, 0.1);
+      this._minigameLastTime = time;
+      this._minigameHarness?.tick(dt);
+      this._minigameRafId = requestAnimationFrame(tick);
+    };
+    this._minigameRafId = requestAnimationFrame(tick);
+
+    this._minigameKeyHandler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Swallowed in the capture phase: the menu's own key handler is still bound,
+      // and Escape must close the minigame, not the menu behind it.
+      e.preventDefault();
+      e.stopPropagation();
+      this.exitMinigame();
+    };
+    window.addEventListener('keydown', this._minigameKeyHandler, true);
+    this.renderer.setFooter(`MINIGAME — ${entry.label}    [ ESC ] back to menu`);
+  }
+
+  /**
+   * Frame the game from what it actually built.
+   *
+   * A fit is a statement about a body: these 52 games author wildly different
+   * extents, so a fixed camera distance that framed the widest one would leave
+   * most of them a dot. One measurement after setup, one camera write.
+   */
+  private _frameMinigameCamera(group: THREE.Group): void {
+    const camera = Engine.getEngineCamera();
+    if (!camera) return;
+    const box = new THREE.Box3().setFromObject(group);
+    if (box.isEmpty()) return;
+    const size = box.getSize(_STATIC_FRAME_SIZE);
+    const centre = box.getCenter(_STATIC_FRAME_CENTRE);
+    const verticalFov = THREE.MathUtils.degToRad(camera.fov);
+    const halfExtent = Math.max(size.x / Math.max(camera.aspect, 0.1), size.y) * 0.5;
+    const distance = (halfExtent / Math.tan(verticalFov / 2)) * 1.35;
+    camera.position.set(centre.x, centre.y + size.y * 0.5, centre.z + distance);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(centre);
+    camera.updateMatrixWorld();
+  }
+
+  private exitMinigame(): void {
+    this._teardownMinigame();
+    this.show();
+  }
+
+  /**
+   * Stand the live session down. Idempotent and safe when nothing is running:
+   * `hide()` and `destroy()` both call it, and a launch calls `hide()` before it
+   * has created anything.
+   */
+  private _teardownMinigame(): void {
+    const wasActive = this._minigameActive;
+    this._minigameActive = false;
+    if (this._minigameRafId !== null) {
+      cancelAnimationFrame(this._minigameRafId);
+      this._minigameRafId = null;
+    }
+    if (this._minigameKeyHandler) {
+      window.removeEventListener('keydown', this._minigameKeyHandler, true);
+      this._minigameKeyHandler = null;
+    }
+    this._minigameHarness?.dispose();
+    this._minigameHarness = null;
+    if (this._minigameGroup) {
+      Engine.getEngineScene()?.remove(this._minigameGroup);
+      this._minigameGroup = null;
+    }
+    if (wasActive) this.renderer.setFooter('');
   }
 
   private enableIdentityPanel(compact: boolean): void {
@@ -2077,6 +2167,10 @@ export class MainMenu {
   // ─── Cleanup ─────────────────────────────────────────────────────
 
   destroy(): void {
+    // A destroyed menu must not leave a minigame ticking into a scene it no
+    // longer owns, nor a browser overlay on the document body.
+    this._teardownMinigame();
+    this._removeMinigameBrowser();
     // Stand down rather than restore. There is no loop to cancel and nothing this menu
     // captured to put back, so the only thing left is to make sure a destroyed menu is
     // not still holding the camera — otherwise the next menu's first frame is written

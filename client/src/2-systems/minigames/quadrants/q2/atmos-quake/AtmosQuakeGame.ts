@@ -11,7 +11,7 @@ const SHIP_COLOR = 0x00ffff;
 const WALL_COLOR = 0x888888;
 
 export class AtmosQuakeGame implements Minigame {
-  readonly id = minigameId('q1_atmos_quake');
+  readonly id = minigameId('q2_atmos_quake');
 
   private scene: THREE.Group | null = null;
   private ship: THREE.Mesh | null = null;

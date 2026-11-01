@@ -11,7 +11,7 @@ const ROCKET_COLOR = 0xff6600;
 const HOOP_COLOR = 0x00ffff;
 
 export class RocketJockeyGame implements Minigame {
-  readonly id = minigameId('q1_rocket_jockey');
+  readonly id = minigameId('q2_rocket_jockey');
 
   private scene: THREE.Group | null = null;
   private rocket: THREE.Mesh | null = null;

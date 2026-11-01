@@ -11,7 +11,7 @@ const SKATER_COLOR = 0x00ffff;
 const ICE_COLOR = 0x88ffff;
 
 export class ChillOutGame implements Minigame {
-  readonly id = minigameId('q1_chill_out');
+  readonly id = minigameId('q2_chill_out');
 
   private scene: THREE.Group | null = null;
   private skater: THREE.Mesh | null = null;

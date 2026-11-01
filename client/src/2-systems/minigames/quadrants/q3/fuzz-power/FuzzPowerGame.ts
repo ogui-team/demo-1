@@ -11,7 +11,7 @@ const PLAYER_COLOR = 0x00ffff;
 const ENEMY_COLOR = 0xff00ff;
 
 export class FuzzPowerGame implements Minigame {
-  readonly id = minigameId('q1_fuzz_power');
+  readonly id = minigameId('q3_fuzz_power');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

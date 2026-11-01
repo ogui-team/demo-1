@@ -11,7 +11,7 @@ const BAKER_COLOR = 0xffd700;
 const INGREDIENT_COLOR = 0xff69b4;
 
 export class FrenchBakerGame implements Minigame {
-  readonly id = minigameId('q1_french_baker');
+  readonly id = minigameId('q2_french_baker');
 
   private scene: THREE.Group | null = null;
   private baker: THREE.Mesh | null = null;

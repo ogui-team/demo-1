@@ -11,7 +11,7 @@ const ROBOT_COLOR = 0x00ffff;
 const WALL_COLOR = 0x888888;
 
 export class NonHumanGame implements Minigame {
-  readonly id = minigameId('q1_non_human');
+  readonly id = minigameId('q3_non_human');
 
   private scene: THREE.Group | null = null;
   private robot: THREE.Mesh | null = null;

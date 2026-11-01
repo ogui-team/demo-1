@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+//
+// The games build three.js geometry and the Cheetahmen binds key listeners through
+// the harness context, so this suite needs a DOM for the same reason
+// `MinigameRegistry.test.ts` does.
+
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import {
+  ALL_ACTION_52_GAMES,
+  ALL_ACTION_52_GAME_IDS,
+  MINIGAME_QUADRANTS,
+  createAction52Registry,
+} from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
+import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
+
+describe('the 52-game catalogue', () => {
+  it('holds 52 games with 52 unique ids', () => {
+    expect(ALL_ACTION_52_GAMES).toHaveLength(52);
+    expect(ALL_ACTION_52_GAME_IDS).toHaveLength(52);
+    expect(new Set(ALL_ACTION_52_GAME_IDS).size).toBe(52);
+  });
+
+  it('keeps each quadrant\u2019s ids inside that quadrant', () => {
+    // Two owners of one mapping: the manifests said q2_/q3_ while every Q2 and Q3
+    // instance said q1_. Both lists were internally plausible, so nothing failed
+    // until something resolved an id. This asserts the two halves agree.
+    for (const quadrant of MINIGAME_QUADRANTS) {
+      if (quadrant.key === 'flagship') continue;
+      for (const game of quadrant.games) {
+        expect(game.id.startsWith(`${quadrant.key}_`), game.id).toBe(true);
+      }
+    }
+  });
+
+  it('creates an instance whose own id is the id it is registered under', () => {
+    // THE REGRESSION THIS PINS. 26 games (all of Q2 + Q3) were authored with a
+    // `q1_` prefix, so a registry lookup by the manifest id threw "Unknown
+    // minigame id" for half the catalogue — and the old menu, which used its own
+    // hand-written list, could not have noticed either.
+    for (const entry of ALL_ACTION_52_GAMES) {
+      expect(entry.create().id, entry.id).toBe(entry.id);
+    }
+  });
+
+  it('gives every game a non-empty, unique player-facing label', () => {
+    const labels = ALL_ACTION_52_GAMES.map((entry) => entry.label);
+    for (const [index, label] of labels.entries()) {
+      expect(label.trim().length, ALL_ACTION_52_GAME_IDS[index]).toBeGreaterThan(0);
+    }
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it('registers every catalogue id in one registry', () => {
+    const registry = createAction52Registry();
+    expect(registry.size).toBe(52);
+    for (const id of ALL_ACTION_52_GAME_IDS) {
+      expect(registry.has(id), id).toBe(true);
+      expect(registry.create(id).id).toBe(id);
+    }
+  });
+
+  it('sets up, ticks and disposes every game, leaving its container empty', () => {
+    // Disposal ownership: the harness owns the group, the game owns what it adds
+    // to it. A game that leaks a mesh across the 52 swaps is invisible until the
+    // player has played enough of them.
+    for (const entry of ALL_ACTION_52_GAMES) {
+      const group = new THREE.Group();
+      const harness = new MinigameHarness(createAction52Registry(), group);
+
+      harness.switchTo(entry.id);
+      expect(harness.getActiveId(), entry.id).toBe(entry.id);
+      expect(group.children.length, entry.id).toBeGreaterThan(0);
+
+      harness.tick(1 / 60);
+      harness.dispose();
+
+      expect(group.children.length, entry.id).toBe(0);
+      expect(harness.getActiveId()).toBeNull();
+    }
+  });
+});

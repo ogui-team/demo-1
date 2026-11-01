@@ -13,7 +13,7 @@ const COLOR3 = 0x0000ff;
 const COLOR4 = 0xffff00;
 
 export class CrazyShuffleGame implements Minigame {
-  readonly id = minigameId('q1_crazy_shuffle');
+  readonly id = minigameId('q3_crazy_shuffle');
 
   private scene: THREE.Group | null = null;
   private segments: THREE.Mesh[] = [];

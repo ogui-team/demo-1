@@ -11,7 +11,7 @@ const CLOUD_COLOR = 0x88b8ff;
 const TEAR_COLOR = 0x00aaff;
 
 export class CrybabyGame implements Minigame {
-  readonly id = minigameId('q1_crybaby');
+  readonly id = minigameId('q3_crybaby');
 
   private scene: THREE.Group | null = null;
   private cloud: THREE.Mesh | null = null;

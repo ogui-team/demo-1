@@ -11,7 +11,7 @@ const PLAYER_COLOR = 0xff6600;
 const MONSTER_COLOR = 0xff00ff;
 
 export class MegaloniaGame implements Minigame {
-  readonly id = minigameId('q1_megalonia');
+  readonly id = minigameId('q2_megalonia');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;

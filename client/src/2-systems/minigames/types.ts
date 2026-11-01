@@ -67,6 +67,35 @@ export interface MinigameFactory {
 }
 
 /**
+ * One selectable entry in a quadrant manifest: the id the registry registers, the
+ * label the menu shows, and the factory that builds a fresh instance.
+ *
+ * ONE RECORD PER GAME, NOT PARALLEL ARRAYS. The previous shape kept
+ * `Q*_GAMES[i]` beside `Q*_GAME_IDS[i]` — two owners of one mapping that drift
+ * silently the moment either list is edited alone. They did: every Q2 and Q3
+ * game was authored with a `q1_` id, so 26 of the 52 entries could never resolve
+ * through their own manifest. An entry cannot disagree with itself, and
+ * {@link MinigameCatalogueEntry.id} is the same string the instance returns from
+ * `id`, which is what the catalogue test pins.
+ */
+export interface MinigameCatalogueEntry {
+  readonly id: MinigameId;
+  /** Player-facing name. Owned here so the menu never keeps a second id→label map. */
+  readonly label: string;
+  readonly create: MinigameFactory;
+}
+
+/**
+ * A named group of catalogue entries. The menu renders these as sections and the
+ * flat 52-game list is derived from them — never maintained beside them.
+ */
+export interface MinigameQuadrant {
+  readonly key: string;
+  readonly title: string;
+  readonly games: readonly MinigameCatalogueEntry[];
+}
+
+/**
  * Events the harness publishes. UI (and other layers) subscribe through
  * `MinigameHarness.on()` — there is no direct coupling to UI modules.
  */

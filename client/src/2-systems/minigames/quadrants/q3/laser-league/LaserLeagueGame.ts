@@ -11,7 +11,7 @@ const ARENA_COLOR = 0x888888;
 const LASER_COLOR = 0xff0000;
 
 export class LaserLeagueGame implements Minigame {
-  readonly id = minigameId('q1_laser_league');
+  readonly id = minigameId('q3_laser_league');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Mesh | null = null;
