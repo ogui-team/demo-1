@@ -49,7 +49,7 @@ export class MegaloniaGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -67,6 +67,7 @@ export class MegaloniaGame implements Minigame {
     }
 
     const pbox = new THREE.Box3().setFromObject(this.player!);
+    const playerBox = new THREE.Box3().setFromObject(this.player!);
     for (let i = this.monsters.length - 1; i >= 0; i--) {
       const monster = this.monsters[i];
       spin(monster, dt, 1);

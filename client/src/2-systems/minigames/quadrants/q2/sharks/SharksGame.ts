@@ -49,7 +49,7 @@ export class SharksGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     if (this.gameOver || !this.player) return;
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();

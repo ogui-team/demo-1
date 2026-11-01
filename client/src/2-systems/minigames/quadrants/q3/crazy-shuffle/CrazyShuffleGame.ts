@@ -12,6 +12,7 @@ export class CrazyShuffleGame implements Minigame {
   readonly id = minigameId('q3_crazy_shuffle');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private wheel: THREE.Group | null = null;
   private segments: THREE.Mesh[] = [];
   private selector: THREE.Mesh | null = null;
@@ -27,12 +28,13 @@ export class CrazyShuffleGame implements Minigame {
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
     this.wheel = new THREE.Group();
-    const colors = [PALETTE.neonRed, PALETTE.neonGreen, PALETTE.neonBlue ?? 0x0000ff, PALETTE.neonYellow];
+    const colors = [PALETTE.neonRed, PALETTE.neonGreen, PALETTE.neonCyan, PALETTE.neonYellow];
     for (let i = 0; i < 4; i++) {
       const geo = new THREE.CylinderGeometry(0.7, 0.7, 0.2, 12);
       const mat = glowMaterial(colors[i], 1);
@@ -58,7 +60,7 @@ export class CrazyShuffleGame implements Minigame {
     ctx.registerTeardown(sMat);
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -89,6 +91,7 @@ export class CrazyShuffleGame implements Minigame {
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.wheel) ctx.scene?.remove(this.wheel);
     if (this.selector) { ctx.scene?.remove(this.selector); this.selector = null; }
     for (const s of this.segments) ctx.scene?.remove(s);

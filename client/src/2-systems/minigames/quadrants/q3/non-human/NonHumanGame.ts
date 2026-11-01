@@ -12,6 +12,7 @@ export class NonHumanGame implements Minigame {
   readonly id = minigameId('q3_non_human');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private robot: THREE.Mesh | null = null;
   private walls: THREE.Mesh[] = [];
   private moveX = 0;
@@ -27,6 +28,7 @@ export class NonHumanGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -51,7 +53,7 @@ export class NonHumanGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -68,17 +70,20 @@ export class NonHumanGame implements Minigame {
       spin(this.robot, dt, 1);
     }
 
-    const robotBox = new THREE.Box3().setFromObject(this.robot!);
-    for (const wall of this.walls) {
-      if (robotBox.intersectsBox(new THREE.Box3().setFromObject(wall))) {
-        this.score++;
-        wall.position.set((Math.random() - 0.5) * 10, 0.5, (Math.random() - 0.5) * 10);
+    if (this.robot) {
+      const robotBox = new THREE.Box3().setFromObject(this.robot);
+      for (const wall of this.walls) {
+        if (robotBox.intersectsBox(new THREE.Box3().setFromObject(wall))) {
+          this.score++;
+          wall.position.set((Math.random() - 0.5) * 10, 0.5, (Math.random() - 0.5) * 10);
+        }
+        spin(wall, dt, 0.5);
       }
-      spin(wall, dt, 0.5);
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.robot) { ctx.scene?.remove(this.robot); this.robot = null; }
     for (const wall of this.walls) ctx.scene?.remove(wall);
     this.walls = [];

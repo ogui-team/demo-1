@@ -47,7 +47,7 @@ export class AtmosQuakeGame implements Minigame {
     ctx.registerTeardown(plMat);
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 

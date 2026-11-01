@@ -36,7 +36,7 @@ export class BouncingPrismDemo implements Minigame {
     });
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
+  tick(ctx: MinigameContext, dt: number): void {
     this.time += dt;
     if (!this.mesh) return;
     this.mesh.position.y = 0.6 + Math.sin(this.time * 2.5) * 0.35;

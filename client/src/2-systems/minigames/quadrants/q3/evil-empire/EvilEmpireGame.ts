@@ -12,6 +12,7 @@ export class EvilEmpireGame implements Minigame {
   readonly id = minigameId('q3_evil_empire');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private base: THREE.Mesh | null = null;
   private ships: THREE.Mesh[] = [];
   private shots: THREE.Mesh[] = [];
@@ -27,6 +28,7 @@ export class EvilEmpireGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -51,7 +53,7 @@ export class EvilEmpireGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -107,6 +109,7 @@ export class EvilEmpireGame implements Minigame {
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.base) { ctx.scene?.remove(this.base); this.base = null; }
     for (const s of this.shots) ctx.scene?.remove(s);
     this.shots = [];

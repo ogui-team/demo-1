@@ -12,6 +12,7 @@ export class FuzzPowerGame implements Minigame {
   readonly id = minigameId('q3_fuzz_power');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private fuzzy: THREE.Mesh | null = null;
   private obstacles: THREE.Mesh[] = [];
   private score = 0;
@@ -25,6 +26,7 @@ export class FuzzPowerGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -49,7 +51,7 @@ export class FuzzPowerGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -66,19 +68,22 @@ export class FuzzPowerGame implements Minigame {
       spin(this.fuzzy, dt, 2);
     }
 
-    const fbox = new THREE.Box3().setFromObject(this.fuzzy!);
-    for (let i = this.obstacles.length - 1; i >= 0; i--) {
-      const o = this.obstacles[i];
-      spin(o, dt, 0.8);
-      o.position.y = 0.6 + Math.sin(this.time + i) * 0.1;
-      if (fbox.intersectsBox(new THREE.Box3().setFromObject(o))) {
-        this.score++;
-        o.position.set(-7 + Math.random() * 14, 0.6, -7 + Math.random() * 14);
+    if (this.fuzzy) {
+      const fbox = new THREE.Box3().setFromObject(this.fuzzy);
+      for (let i = this.obstacles.length - 1; i >= 0; i--) {
+        const o = this.obstacles[i];
+        spin(o, dt, 0.8);
+        o.position.y = 0.6 + Math.sin(this.time + i) * 0.1;
+        if (fbox.intersectsBox(new THREE.Box3().setFromObject(o))) {
+          this.score++;
+          o.position.set(-7 + Math.random() * 14, 0.6, -7 + Math.random() * 14);
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.fuzzy) { ctx.scene?.remove(this.fuzzy); this.fuzzy = null; }
     for (const o of this.obstacles) ctx.scene?.remove(o);
     this.obstacles = [];

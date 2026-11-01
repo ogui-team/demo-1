@@ -327,7 +327,7 @@ export class CheetahmenGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
+  tick(ctx: MinigameContext, dt: number): void {
     this.gameTime += dt;
     const brother = this.activeBrother;
     if (!brother) return;
@@ -349,7 +349,7 @@ export class CheetahmenGame implements Minigame {
     }
 
     this.updateAnimations(dt);
-    this.updateEnemies(_ctx, dt);
+    this.updateEnemies(ctx, dt);
     this.updateProjectiles(dt);
   }
 

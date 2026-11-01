@@ -51,7 +51,7 @@ export class LaserLeagueGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -68,15 +68,17 @@ export class LaserLeagueGame implements Minigame {
       spin(this.player, dt, 2);
     }
 
-    const pbox = new THREE.Box3().setFromObject(this.player!);
-    for (let i = this.lasers.length - 1; i >= 0; i--) {
-      const laser = this.lasers[i];
-      laser.rotation.z += dt * 2;
-      if (pbox.intersectsBox(new THREE.Box3().setFromObject(laser))) {
-        this.score = Math.max(0, this.score - 1);
-        laser.position.set((Math.random() - 0.5) * 8, 2.5, -2 - i * 1.5);
+    if (this.player) {
+      const pbox = new THREE.Box3().setFromObject(this.player);
+      for (let i = this.lasers.length - 1; i >= 0; i--) {
+        const laser = this.lasers[i];
+        laser.rotation.z += dt * 2;
+        if (pbox.intersectsBox(new THREE.Box3().setFromObject(laser))) {
+          this.score = Math.max(0, this.score - 1);
+          laser.position.set((Math.random() - 0.5) * 8, 2.5, -2 - i * 1.5);
+        }
+        this.score += dt * 0.1;
       }
-      this.score += dt * 0.1;
     }
   }
 

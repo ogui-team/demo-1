@@ -1,69 +1,114 @@
 /**
  * 2-systems/minigames/quadrants/q4/jigsaw/JigsawGame.ts
- * Game 49 — Jigsaw. Solve a jigsaw puzzle.
- * Implements Minigame with full teardown disposal (Doctrine #10).
+ * Game 49 — Jigsaw. Arrange pieces into the glowing zone.
+ * Move cursor: arrows/WASD. Grab/release: Space/pointer.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-
-const PLAYER_COLOR = 0xff6600;
-const PIECE_COLOR = 0x00ffff;
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
 
 export class JigsawGame implements Minigame {
   readonly id = minigameId('q4_jigsaw');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
+  private cursor: THREE.Mesh | null = null;
   private pieces: THREE.Mesh[] = [];
-  private moveX = 0;
-  private moveZ = 0;
-  private score = 0;
+  private held: THREE.Mesh | null = null;
+  private zone: THREE.Mesh | null = null;
+  private placed = 0;
+  private time = 0;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-    const pMat = new THREE.MeshLambertMaterial({ color: PLAYER_COLOR });
-    this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.25, 0);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    const floorGeo = new THREE.PlaneGeometry(20, 20);
+    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.5;
+    ctx.scene.add(floor);
+    ctx.registerTeardown(floorGeo);
+    ctx.registerTeardown(floorMat);
 
-    for (let i = 0; i < 30; i++) {
-      const piGeo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
-      const piMat = new THREE.MeshLambertMaterial({ color: PIECE_COLOR });
-      const piece = new THREE.Mesh(piGeo, piMat);
-      piece.position.set((Math.random() - 0.5) * 10, 0.15, (Math.random() - 0.5) * 10);
+    const cGeo = new THREE.CircleGeometry(1.2, 12);
+    const cMat = glowMaterial(PALETTE.neonCyan, 1);
+    this.zone = new THREE.Mesh(cGeo, cMat);
+    this.zone.rotation.x = -Math.PI / 2;
+    this.zone.position.set(0, 0.06, 0);
+    ctx.scene.add(this.zone);
+    ctx.registerTeardown(cGeo);
+    ctx.registerTeardown(cMat);
+
+    const cuGeo = new THREE.SphereGeometry(0.2, 8, 8);
+    const cuMat = mat(PALETTE.neonYellow);
+    this.cursor = new THREE.Mesh(cuGeo, cuMat);
+    this.cursor.position.set(0, 0.4, 0);
+    ctx.scene.add(this.cursor);
+    ctx.registerTeardown(cuGeo);
+    ctx.registerTeardown(cuMat);
+
+    for (let i = 0; i < 6; i++) {
+      const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+      const pMat = mat(PALETTE.slateGray);
+      const piece = new THREE.Mesh(pGeo, pMat);
+      piece.position.set(-2 + i * 1.5, 0.4, 0);
       ctx.scene.add(piece);
-      ctx.registerTeardown(piGeo);
-      ctx.registerTeardown(piMat);
+      ctx.registerTeardown(pGeo);
+      ctx.registerTeardown(pMat);
       this.pieces.push(piece);
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
-    if (!this.player) return;
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+    this.time += dt;
+    const keys = input?.keys ?? new Set<string>();
 
-    this.player.position.x += this.moveX * 3 * dt;
-    this.player.position.z += this.moveZ * 3 * dt;
-    this.player.position.x = Math.min(Math.max(this.player.position.x, -5), 5);
-    this.player.position.z = Math.min(Math.max(this.player.position.z, -5), 5);
+    if (this.cursor) {
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.cursor.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
+      this.cursor.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.cursor.position.x = Math.min(Math.max(this.cursor.position.x, -3), 3);
+      this.cursor.position.z = Math.min(Math.max(this.cursor.position.z, -3), 3);
+      this.cursor.position.y = 0.4 + bob(this.time, 3, 0.05);
+    }
 
-    const playerBox = new THREE.Box3().setFromObject(this.player);
-    for (const piece of this.pieces) {
-      if (playerBox.intersectsBox(new THREE.Box3().setFromObject(piece))) {
-        this.score++;
+    if ((keys.has('Space') || input?.pointerDown === true) && !this.held) {
+      for (const p of this.pieces) {
+        if (this.cursor && this.cursor.position.distanceTo(p.position) < 0.8) {
+          this.held = p;
+          (p.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonCyan);
+          break;
+        }
       }
     }
+    if (!(keys.has('Space') || input?.pointerDown === true) && this.held) {
+      (this.held.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
+      this.held = null;
+    }
+
+    if (this.held && this.cursor) {
+      this.held.position.x = this.cursor.position.x;
+      this.held.position.z = this.cursor.position.z;
+      this.held.position.y = 0.4;
+      if (this.zone && this.held.position.distanceTo(this.zone.position) < 1) {
+        this.scene?.remove(this.held);
+        this.pieces = this.pieces.filter(p => p !== this.held);
+        this.placed++;
+        this.held = null;
+      }
+    }
+    if (this.cursor) spin(this.cursor, dt, 2);
+    for (const p of this.pieces) spin(p, dt, 1);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const piece of this.pieces) {
-      ctx.scene?.remove(piece);
-    }
+    if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
+    if (this.zone) { ctx.scene?.remove(this.zone); this.zone = null; }
+    for (const p of this.pieces) ctx.scene?.remove(p);
     this.pieces = [];
   }
 }

@@ -12,6 +12,7 @@ export class ShootingGalleryGame implements Minigame {
   readonly id = minigameId('q3_shooting_gallery');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private aim: THREE.Mesh | null = null;
   private targets: THREE.Mesh[] = [];
   private score = 0;
@@ -25,6 +26,7 @@ export class ShootingGalleryGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -49,7 +51,7 @@ export class ShootingGalleryGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -66,28 +68,31 @@ export class ShootingGalleryGame implements Minigame {
       spin(this.aim, dt, 2);
     }
 
-    const abox = new THREE.Box3().setFromObject(this.aim!);
-    for (let i = this.targets.length - 1; i >= 0; i--) {
-      const t = this.targets[i];
-      spin(t, dt, 1.5);
-      t.position.y = 1 + Math.sin(this.time + i) * 0.15;
-      if ((keys.has('Space') || input?.pointerDown === true) && abox.intersectsBox(new THREE.Box3().setFromObject(t))) {
-        this.scene?.remove(t);
-        this.targets.splice(i, 1);
-        this.score++;
-        const tGeo = new THREE.SphereGeometry(0.35, 10, 10);
-        const tMat = glowMaterial(PALETTE.neonRed, 1);
-        const nt = new THREE.Mesh(tGeo, tMat);
-        nt.position.set(-6 + Math.random() * 12, 1, -4 + Math.random() * 8);
-        ctx.scene.add(nt);
-        ctx.registerTeardown(tGeo);
-        ctx.registerTeardown(tMat);
-        this.targets.push(nt);
+    if (this.aim) {
+      const abox = new THREE.Box3().setFromObject(this.aim);
+      for (let i = this.targets.length - 1; i >= 0; i--) {
+        const t = this.targets[i];
+        spin(t, dt, 1.5);
+        t.position.y = 1 + Math.sin(this.time + i) * 0.15;
+        if ((keys.has('Space') || input?.pointerDown === true) && abox.intersectsBox(new THREE.Box3().setFromObject(t))) {
+          this.scene?.remove(t);
+          this.targets.splice(i, 1);
+          this.score++;
+          const tGeo = new THREE.SphereGeometry(0.35, 10, 10);
+          const tMat = glowMaterial(PALETTE.neonRed, 1);
+          const nt = new THREE.Mesh(tGeo, tMat);
+          nt.position.set(-6 + Math.random() * 12, 1, -4 + Math.random() * 8);
+          ctx.scene.add(nt);
+          ctx.registerTeardown(tGeo);
+          ctx.registerTeardown(tMat);
+          this.targets.push(nt);
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.aim) { ctx.scene?.remove(this.aim); this.aim = null; }
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];

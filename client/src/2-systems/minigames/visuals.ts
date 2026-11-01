@@ -70,7 +70,7 @@ export function burst(
   cz: number,
   color: number,
   count = 8,
-): THREE.Mesh[] {
+): { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry } {
   const meshes: THREE.Mesh[] = [];
   const geo = new THREE.SphereGeometry(0.12, 6, 6);
   for (let i = 0; i < count; i++) {

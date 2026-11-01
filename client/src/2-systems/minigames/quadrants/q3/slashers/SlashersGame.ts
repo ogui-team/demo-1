@@ -11,6 +11,7 @@ export class SlashersGame implements Minigame {
   readonly id = minigameId('q3_slashers');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private sword: THREE.Mesh | null = null;
   private enemies: THREE.Mesh[] = [];
   private score = 0;
@@ -24,6 +25,7 @@ export class SlashersGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -48,7 +50,7 @@ export class SlashersGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -65,29 +67,32 @@ export class SlashersGame implements Minigame {
       spin(this.sword, dt, 2);
     }
 
-    const swordBox = new THREE.Box3().setFromObject(this.sword!);
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const enemy = this.enemies[i];
-      spin(enemy, dt, 1);
-      enemy.position.x += (Math.random() - 0.5) * dt;
-      enemy.position.z += (Math.random() - 0.5) * dt;
-      if (swordBox.intersectsBox(new THREE.Box3().setFromObject(enemy))) {
-        this.scene?.remove(enemy);
-        this.enemies.splice(i, 1);
-        this.score++;
-        const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
-        const eMat = mat(PALETTE.neonRed);
-        const ne = new THREE.Mesh(eGeo, eMat);
-        ne.position.set((Math.random() - 0.5) * 14, 0.6, (Math.random() - 0.5) * 14);
-        ctx.scene.add(ne);
-        ctx.registerTeardown(eGeo);
-        ctx.registerTeardown(eMat);
-        this.enemies.push(ne);
+    if (this.sword) {
+      const swordBox = new THREE.Box3().setFromObject(this.sword);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        spin(enemy, dt, 1);
+        enemy.position.x += (Math.random() - 0.5) * dt;
+        enemy.position.z += (Math.random() - 0.5) * dt;
+        if (swordBox.intersectsBox(new THREE.Box3().setFromObject(enemy))) {
+          this.scene?.remove(enemy);
+          this.enemies.splice(i, 1);
+          this.score++;
+          const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
+          const eMat = mat(PALETTE.neonRed);
+          const ne = new THREE.Mesh(eGeo, eMat);
+          ne.position.set((Math.random() - 0.5) * 14, 0.6, (Math.random() - 0.5) * 14);
+          ctx.scene.add(ne);
+          ctx.registerTeardown(eGeo);
+          ctx.registerTeardown(eMat);
+          this.enemies.push(ne);
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }
     for (const enemy of this.enemies) ctx.scene?.remove(enemy);
     this.enemies = [];

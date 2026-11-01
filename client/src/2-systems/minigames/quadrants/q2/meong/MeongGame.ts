@@ -49,7 +49,7 @@ export class MeongGame implements Minigame {
     ctx.registerTeardown(fMat);
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -70,8 +70,10 @@ export class MeongGame implements Minigame {
         this.body[i].position.copy(prev.position);
       }
     }
-    spin(this.head, dt, 2);
-    this.head.position.y = 0.4 + bob(this.time, 3, 0.05);
+    if (this.head) {
+      spin(this.head, dt, 2);
+      this.head.position.y = 0.4 + bob(this.time, 3, 0.05);
+    }
 
     if (this.food && this.head) {
       if (this.head.position.distanceTo(this.food.position) < 0.5) {

@@ -11,6 +11,7 @@ export class CrybabyGame implements Minigame {
   readonly id = minigameId('q3_crybaby');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private cloud: THREE.Mesh | null = null;
   private tears: THREE.Mesh[] = [];
   private score = 0;
@@ -24,6 +25,7 @@ export class CrybabyGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -48,7 +50,7 @@ export class CrybabyGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -63,33 +65,36 @@ export class CrybabyGame implements Minigame {
       spin(this.cloud, dt, 1);
     }
 
-    const cloudBox = new THREE.Box3().setFromObject(this.cloud!);
-    for (let i = this.tears.length - 1; i >= 0; i--) {
-      const tear = this.tears[i];
-      tear.position.y -= 3 * dt;
-      tear.position.x += Math.sin(this.time + i) * dt * 0.5;
-      spin(tear, dt, 2);
-      if (tear.position.y < -2) {
-        tear.position.y = 8;
-        tear.position.x = (Math.random() - 0.5) * 14;
-      }
-      if (cloudBox.intersectsBox(new THREE.Box3().setFromObject(tear))) {
-        this.scene?.remove(tear);
-        this.tears.splice(i, 1);
-        this.score++;
-        const tGeo = new THREE.SphereGeometry(0.12, 8, 8);
-        const tMat = glowMaterial(PALETTE.neonCyan, 1);
-        const nt = new THREE.Mesh(tGeo, tMat);
-        nt.position.set((Math.random() - 0.5) * 14, 8, 0);
-        ctx.scene.add(nt);
-        ctx.registerTeardown(tGeo);
-        ctx.registerTeardown(tMat);
-        this.tears.push(nt);
+    if (this.cloud) {
+      const cloudBox = new THREE.Box3().setFromObject(this.cloud);
+      for (let i = this.tears.length - 1; i >= 0; i--) {
+        const tear = this.tears[i];
+        tear.position.y -= 3 * dt;
+        tear.position.x += Math.sin(this.time + i) * dt * 0.5;
+        spin(tear, dt, 2);
+        if (tear.position.y < -2) {
+          tear.position.y = 8;
+          tear.position.x = (Math.random() - 0.5) * 14;
+        }
+        if (cloudBox.intersectsBox(new THREE.Box3().setFromObject(tear))) {
+          this.scene?.remove(tear);
+          this.tears.splice(i, 1);
+          this.score++;
+          const tGeo = new THREE.SphereGeometry(0.12, 8, 8);
+          const tMat = glowMaterial(PALETTE.neonCyan, 1);
+          const nt = new THREE.Mesh(tGeo, tMat);
+          nt.position.set((Math.random() - 0.5) * 14, 8, 0);
+          ctx.scene.add(nt);
+          ctx.registerTeardown(tGeo);
+          ctx.registerTeardown(tMat);
+          this.tears.push(nt);
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.cloud) { ctx.scene?.remove(this.cloud); this.cloud = null; }
     for (const tear of this.tears) ctx.scene?.remove(tear);
     this.tears = [];

@@ -12,6 +12,7 @@ export class LollipopsGame implements Minigame {
   readonly id = minigameId('q3_lollipops');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private kid: THREE.Mesh | null = null;
   private lollipops: THREE.Mesh[] = [];
   private broccoli: THREE.Mesh[] = [];
@@ -26,6 +27,7 @@ export class LollipopsGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -60,7 +62,7 @@ export class LollipopsGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -77,34 +79,37 @@ export class LollipopsGame implements Minigame {
       spin(this.kid, dt, 1.5);
     }
 
-    const kbox = new THREE.Box3().setFromObject(this.kid!);
-    for (let i = this.lollipops.length - 1; i >= 0; i--) {
-      const l = this.lollipops[i];
-      spin(l, dt, 1.5);
-      if (kbox.intersectsBox(new THREE.Box3().setFromObject(l))) {
-        this.scene?.remove(l);
-        this.lollipops.splice(i, 1);
-        this.score += 2;
-        const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
-        const lMat = glowMaterial(PALETTE.neonPink, 1);
-        const nl = new THREE.Mesh(lGeo, lMat);
-        nl.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
-        ctx.scene.add(nl);
-        ctx.registerTeardown(lGeo);
-        ctx.registerTeardown(lMat);
-        this.lollipops.push(nl);
+    if (this.kid) {
+      const kbox = new THREE.Box3().setFromObject(this.kid);
+      for (let i = this.lollipops.length - 1; i >= 0; i--) {
+        const l = this.lollipops[i];
+        spin(l, dt, 1.5);
+        if (kbox.intersectsBox(new THREE.Box3().setFromObject(l))) {
+          this.scene?.remove(l);
+          this.lollipops.splice(i, 1);
+          this.score += 2;
+          const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
+          const lMat = glowMaterial(PALETTE.neonPink, 1);
+          const nl = new THREE.Mesh(lGeo, lMat);
+          nl.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
+          ctx.scene.add(nl);
+          ctx.registerTeardown(lGeo);
+          ctx.registerTeardown(lMat);
+          this.lollipops.push(nl);
+        }
       }
-    }
-    for (const b of this.broccoli) {
-      spin(b, dt, 0.8);
-      if (kbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
-        this.score = Math.max(0, this.score - 1);
-        b.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
+      for (const b of this.broccoli) {
+        spin(b, dt, 0.8);
+        if (kbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
+          this.score = Math.max(0, this.score - 1);
+          b.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.kid) { ctx.scene?.remove(this.kid); this.kid = null; }
     for (const l of this.lollipops) ctx.scene?.remove(l);
     for (const b of this.broccoli) ctx.scene?.remove(b);

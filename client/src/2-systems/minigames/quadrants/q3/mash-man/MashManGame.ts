@@ -12,6 +12,7 @@ export class MashManGame implements Minigame {
   readonly id = minigameId('q3_mash_man');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private cursor: THREE.Mesh | null = null;
   private buttons: THREE.Mesh[] = [];
   private litIndex = -1;
@@ -27,6 +28,7 @@ export class MashManGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -54,7 +56,7 @@ export class MashManGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -85,20 +87,23 @@ export class MashManGame implements Minigame {
       }
     }
 
-    const cbox = new THREE.Box3().setFromObject(this.cursor!);
-    if ((keys.has('Space') || input?.pointerDown === true) && this.litIndex >= 0) {
-      const btn = this.buttons[this.litIndex];
-      if (cbox.intersectsBox(new THREE.Box3().setFromObject(btn))) {
-        this.score++;
-        this.litIndex = -1;
-        (btn.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
-        (btn.material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
+    if (this.cursor) {
+      const cbox = new THREE.Box3().setFromObject(this.cursor);
+      if ((keys.has('Space') || input?.pointerDown === true) && this.litIndex >= 0) {
+        const btn = this.buttons[this.litIndex];
+        if (cbox.intersectsBox(new THREE.Box3().setFromObject(btn))) {
+          this.score++;
+          this.litIndex = -1;
+          (btn.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
+          (btn.material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
+        }
       }
+      spin(this.cursor, dt, 2);
     }
-    spin(this.cursor, dt, 2);
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
     for (const b of this.buttons) ctx.scene?.remove(b);
     this.buttons = [];

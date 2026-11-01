@@ -55,7 +55,7 @@ export class VoidDodgerDemo implements Minigame {
     });
   }
 
-  tick(_ctx: MinigameContext, dt: number): void {
+  tick(ctx: MinigameContext, dt: number): void {
     if (this.gameOver || !this.player) return;
 
     const player = this.player;

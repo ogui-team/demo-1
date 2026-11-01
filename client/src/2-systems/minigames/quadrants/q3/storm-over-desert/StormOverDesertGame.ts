@@ -12,6 +12,7 @@ export class StormOverDesertGame implements Minigame {
   readonly id = minigameId('q3_storm_over_desert');
 
   private scene: THREE.Group | null = null;
+  private floor: THREE.Mesh | null = null;
   private plane: THREE.Mesh | null = null;
   private bolts: THREE.Mesh[] = [];
   private score = 0;
@@ -25,6 +26,7 @@ export class StormOverDesertGame implements Minigame {
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.5;
+    this.floor = floor;
     ctx.scene.add(floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
@@ -50,7 +52,7 @@ export class StormOverDesertGame implements Minigame {
     }
   }
 
-  tick(_ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
@@ -67,25 +69,28 @@ export class StormOverDesertGame implements Minigame {
       spin(this.plane, dt, 2);
     }
 
-    const pbox = new THREE.Box3().setFromObject(this.plane!);
-    for (const b of this.bolts) {
-      b.position.y -= 4 * dt;
-      if (b.position.y < -1) {
-        b.position.y = 6;
-        b.position.x = -8 + Math.random() * 16;
-        b.position.z = -8 + Math.random() * 16;
-        this.score++;
-      }
-      spin(b, dt, 1);
-      if (pbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
-        this.score = Math.max(0, this.score - 2);
-        b.position.y = 6;
-        b.position.x = -8 + Math.random() * 16;
+    if (this.plane) {
+      const pbox = new THREE.Box3().setFromObject(this.plane);
+      for (const b of this.bolts) {
+        b.position.y -= 4 * dt;
+        if (b.position.y < -1) {
+          b.position.y = 6;
+          b.position.x = -8 + Math.random() * 16;
+          b.position.z = -8 + Math.random() * 16;
+          this.score++;
+        }
+        spin(b, dt, 1);
+        if (pbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
+          this.score = Math.max(0, this.score - 2);
+          b.position.y = 6;
+          b.position.x = -8 + Math.random() * 16;
+        }
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.plane) { ctx.scene?.remove(this.plane); this.plane = null; }
     for (const b of this.bolts) ctx.scene?.remove(b);
     this.bolts = [];
