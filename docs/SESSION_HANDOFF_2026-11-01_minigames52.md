@@ -99,3 +99,66 @@ worth porting separately if that bug is still live.
 `main` is **24 commits ahead of `origin/main`** (4 pre-existing + 20 merged).
 Nothing was pushed. Pushing is the only step left for the games to exist on the
 remote.
+
+---
+
+## Follow-up: the games still did not load, and the test could not see it
+
+The wiring above was correct and every test passed, but opening the menu in a
+real browser showed the browser was not reachable. Two separate defects, both
+invisible to `happy-dom`, both found by driving Chromium.
+
+### 1. The browser rendered UNDER the menu (the blocking one)
+
+`_renderMinigameBrowserPage` set `container.style.zIndex = '1000'`. The menu
+root is `OGUI.zMenu` (9000) and paints an opaque scrim across the whole
+viewport, so the entire browser - header, pager and all 52 cards - was painted
+behind the menu. `elementFromPoint` at a card's centre returned the scrim, so a
+pointer press never reached a card. The suite's `card.click()` dispatches
+straight to the listener and cannot see stacking, which is why 5 green tests
+sat on top of a feature nobody could use.
+
+Fixed by deriving the layer from its owner instead of a literal:
+`String(OGUI.zDialog)` (9500), the menu's own "modal above the menu" token.
+
+### 2. The browser was not modal for the keyboard
+
+`_attachKeyboard`'s handler did not know the browser existed. With the overlay
+open, ArrowDown moved a selection nobody could see and Enter launched whatever
+was highlighted underneath; Escape hit `goRoot()`/`hide()` rather than closing
+the browser. Guarded at the top of the handler: browser open -> Escape closes
+it, every other key is ignored.
+
+### 3. The "press ESC" line was written to a hidden menu
+
+`renderer.setFooter()` writes into `#cs-main-menu`, which is `display:none` for
+the whole minigame session. A player who did not already know the key had no
+visible way out. `#minigame-hint` is now a real element in `document.body`,
+removed by `_teardownMinigame()`.
+
+### Evidence (real Chromium against `npm --prefix client run dev`)
+
+- 52/52 catalogue games: real pointer click on the card -> overlay removed, menu
+  hidden, footer set, `ESC` -> menu back, stage torn down. 0 page errors.
+- `hitIsCard: true` at a card's centre; overlay computed z-index `9500`.
+- Three games screenshotted 900 ms apart: frames differ, so the harness is
+  being ticked, not just constructed.
+- `npm run type-check` clean, `validate:architecture` 0 violations, doctrine OK,
+  `MainMenu.minigames.test.ts` + `Action52Catalogue.test.ts` 38 tests pass.
+- The two new guards are mutation-checked: restoring `zIndex = '1000'` fails
+  "sits above the menu chrome"; removing the modal guard fails "does not let the
+  menu answer keys behind the open browser".
+
+### Known, NOT fixed (pre-existing, unrelated to minigames)
+
+The fixed `LATEST UPDATES` panel (`MainMenuRenderer.applyUpdatesBelowStyle`,
+`bottom: 52px`, centred) overlaps the last two root-menu rows at 720p: it sits
+on top of MINIGAMES and EXIT / RELOAD and swallows their pointer events. The
+menu is still fully usable by keyboard, and the minimigames browser is above
+everything, so the 52-game path is unaffected - but a mouse player cannot click
+MINIGAMES until that panel and the menu column stop sharing the bottom band.
+That needs a measured reservation (panel height) or an in-flow re-layout, and
+`MainMenuRenderer` is a lead-only file - deliberately out of scope here.
+
+The 780 canvases reported at boot (`776` under one classless div) are also
+pre-existing and untouched by this work.

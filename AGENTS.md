@@ -602,6 +602,49 @@ Two lessons from writing them, both of which cost real time:
 
 ---
 
+And one from 2026-11-01, in the main menu, where the feature was complete and the
+button could not be pressed:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| "the 52 games don't load from the main menu" — clicking a card did nothing at all | the catalogue, the browser, the launch path and the teardown were correct, and every test passed | The browser overlay was `zIndex: 1000` while the menu root is `OGUI.zMenu` (9000) and paints an opaque full-viewport scrim. The browser was **painted underneath the menu**: visible as a dim ghost, and every pointer press landed on the scrim instead of a card. The suite clicked with `card.click()`, which dispatches straight to the listener and never hit-tests, so it could pass on a card no player could reach. |
+
+Three rules:
+
+- **A synthetic click proves a listener, not a reachable control.** `el.click()`
+  never asks what is on top. Anything whose whole job is "the player presses
+  this" owes at least one assertion about the layer it lives on — a z-index
+  compared against the chrome's own token, or a real-browser hit test. This is
+  the same family as the canvas-menu note in §7: a page that ignores synthetic
+  clicks is telling you the input path is the thing under test.
+- **A layer is owned by the one it must sit above.** `zDialog` is the menu's
+  token for "a modal over the menu"; a literal `1000` next to a `9000` root is a
+  second owner that silently disagrees. When an element is appended to `body`
+  and expected to cover a full-screen surface, its layer comes from that
+  surface's token, not from a round number.
+- **A modal must stop the thing behind it from answering.** The browser overlay
+  never told the menu it existed, so ArrowDown moved a hidden selection and
+  Enter launched the row underneath it; Escape hit `goRoot()` instead of
+  closing the overlay. A full-screen DOM surface is not modal because it covers
+  the pixels — it is modal when the keyboard owner knows it is there.
+
+And the same shape's small cousin: `renderer.setFooter('MINIGAME — … [ ESC ] back
+to menu')` wrote into `#cs-main-menu`, which is `display:none` for the whole
+session. The message existed, was correct, and was rendered nowhere. The hint is
+now its own `document.body` element, removed by `_teardownMinigame()`.
+
+Guards: two cases in `test/client/engine/ui/MainMenu.minigames.test.ts`
+(`Number(overlay.style.zIndex) > OGUI.zMenu`, and the modal-key case that also
+proves Escape returns to the minigames screen) plus the `#minigame-hint`
+existence/removal assertions in the launch case. Mutation-checked: restoring
+`zIndex = '1000'` fails the first with "expected 1000 to be greater than 9000";
+dropping the modal guard fails the second. The browser-level evidence - all 52
+cards launched by a real pointer click, 0 page errors - lives in the handover
+`docs/SESSION_HANDOFF_2026-11-01_minigames52.md`, because no CI suite has a
+compositor.
+
+---
+
 ## 4. The Doctrine Gate
 
 The doctrine is executable, not aspirational:

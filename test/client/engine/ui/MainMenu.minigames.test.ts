@@ -52,6 +52,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
 }))
 
 import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme'
 import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES'
 import type { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness'
 
@@ -113,6 +114,45 @@ describe('MainMenu minigames', () => {
     expect(menu['_minigameBrowserEl']).not.toBeNull()
   })
 
+  it('sits above the menu chrome, so a card is the element a click lands on', () => {
+    openBrowser()
+    const overlay = menu['_minigameBrowserEl']
+    expect(overlay).not.toBeNull()
+
+    // THE BUG THIS PINS: the overlay was `zIndex: 1000` while the menu root is
+    // `OGUI.zMenu` (9000) and paints an opaque full-viewport scrim. The browser
+    // rendered visibly UNDERNEATH the menu and every pointer press hit the scrim,
+    // so not one of the 52 cards could be clicked. The `.click()` calls elsewhere
+    // in this file dispatch straight to the listener and cannot see stacking.
+    //
+    // happy-dom has no hit testing, so the relationship is asserted against the
+    // token that owns the menu's layer. A real browser check is the only proof of
+    // the stack itself; this is the guard that keeps the numbers ordered.
+    expect(Number(overlay!.style.zIndex)).toBeGreaterThan(OGUI.zMenu)
+  })
+
+  it('does not let the menu answer keys behind the open browser', () => {
+    openBrowser()
+    expect(browserOverlays()).toHaveLength(1)
+
+    // ArrowDown + Enter used to reach the hidden menu: the selection moved to
+    // QUICK START and Enter launched a game, tearing the menu and the overlay
+    // down from under the player.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+
+    expect(menu.isVisible()).toBe(true)
+    expect(menu['_minigameActive']).toBe(false)
+    expect(browserOverlays()).toHaveLength(1)
+
+    // Escape belongs to the browser while it is open. Without the modal guard it
+    // fell through to the menu, which hid the whole front end.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(browserOverlays()).toHaveLength(0)
+    expect(menu.isVisible()).toBe(true)
+    expect(menu['items'].map((item) => item.id)).toContain('minigames_browse')
+  })
+
   it('reaches every one of the 52 games by paging', () => {
     openBrowser()
     const seen = new Set<string>()
@@ -143,6 +183,11 @@ describe('MainMenu minigames', () => {
     expect(menu['renderer'].setFooter).toHaveBeenCalledWith(
       expect.stringContaining('Fire Breathers'),
     )
+    // The menu is hidden for the whole session, so the footer is invisible: the
+    // hint that actually tells the player the way out has to be its own element.
+    const hint = document.querySelector('#minigame-hint')
+    expect(hint).not.toBeNull()
+    expect(hint!.textContent).toContain('ESC')
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
 
@@ -150,6 +195,7 @@ describe('MainMenu minigames', () => {
     expect(menu['_minigameHarness']).toBeNull()
     expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
     expect(menu.isVisible()).toBe(true)
+    expect(document.querySelector('#minigame-hint')).toBeNull()
   })
 
   it('tears the live game down when the menu is hidden or destroyed', () => {

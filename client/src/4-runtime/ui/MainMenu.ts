@@ -7,6 +7,7 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import * as THREE from 'three';
 import { MainMenuRenderer, SubMenuDef } from './MainMenuRenderer';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { setContext } from '@engine/1-kernel/core/public-api';
 import {
   createFlythroughCameraSystem,
@@ -1550,6 +1551,16 @@ export class MainMenu {
   private _minigameKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private _minigameLastTime = 0;
   private _minigameActive = false;
+  /**
+   * The only thing on screen that says how to leave a game.
+   *
+   * `renderer.setFooter()` writes into the menu, and the menu is `display:none`
+   * for the whole session, so the "press ESC" line was being written to a
+   * surface nobody could see. A player who did not already know the key was
+   * stuck. This element lives in `document.body` and is removed by
+   * `_teardownMinigame()`.
+   */
+  private _minigameHintEl: HTMLDivElement | null = null;
 
   private openMinigamesScreen(): void {
     this.screen = 'root'; // stay on root, just show minigames options in the items
@@ -1611,7 +1622,18 @@ export class MainMenu {
     container.style.overflowY = 'auto';
     container.style.boxSizing = 'border-box';
     container.style.background = 'rgba(6,11,22,0.93)';
-    container.style.zIndex = '1000';
+    // ABOVE the menu chrome, not merely above the canvas.
+    //
+    // The menu root is `OGUI.zMenu` (9000) and it paints an opaque scrim across
+    // the whole viewport. A literal `1000` here put every card UNDER that scrim:
+    // the browser looked dimmed behind the menu, and because the scrim is the
+    // thing the pointer actually landed on, no card was ever clickable. The
+    // synthetic `.click()` in the test dispatches straight to the handler, so it
+    // never saw the difference.
+    //
+    // `zDialog` is the menu's own token for "a modal above the menu", so the
+    // number has one owner and the two cannot drift apart again.
+    container.style.zIndex = String(OGUI.zDialog);
     container.style.padding = '20px';
     container.style.color = '#fff';
     container.style.fontFamily = 'sans-serif';
@@ -1779,6 +1801,40 @@ export class MainMenu {
     };
     window.addEventListener('keydown', this._minigameKeyHandler, true);
     this.renderer.setFooter(`MINIGAME — ${entry.label}    [ ESC ] back to menu`);
+    this._minigameHintEl = this._buildMinigameHint(entry.label);
+  }
+
+  /**
+   * The in-game hint, mounted above the canvas.
+   *
+   * Top-centre rather than bottom-centre: the engine's own debug bar
+   * (Menu / Control Tower / Debug / Editor / Play) already owns the bottom
+   * strip, and a second bar there would overlap it — the same "two owners of
+   * one band" shape as the updates panel over the menu rows.
+   */
+  private _buildMinigameHint(label: string): HTMLDivElement {
+    const hint = document.createElement('div');
+    hint.id = 'minigame-hint';
+    hint.textContent = `MINIGAME — ${label}    [ ESC ] back to menu`;
+    Object.assign(hint.style, {
+      position: 'fixed',
+      top: '16px',
+      left: '0',
+      right: '0',
+      width: 'fit-content',
+      margin: '0 auto',
+      padding: '6px 14px',
+      borderRadius: '8px',
+      background: 'rgba(8, 14, 26, 0.72)',
+      border: '1px solid rgba(255, 255, 255, 0.08)',
+      color: '#d6e2ff',
+      font: '12px Inter, system-ui, sans-serif',
+      letterSpacing: '1px',
+      pointerEvents: 'none',
+      zIndex: String(OGUI.zMenu),
+    } satisfies Partial<CSSStyleDeclaration>);
+    document.body.appendChild(hint);
+    return hint;
   }
 
   /**
@@ -1827,6 +1883,10 @@ export class MainMenu {
     }
     this._minigameHarness?.dispose();
     this._minigameHarness = null;
+    if (this._minigameHintEl) {
+      this._minigameHintEl.remove();
+      this._minigameHintEl = null;
+    }
     if (this._minigameGroup) {
       Engine.getEngineScene()?.remove(this._minigameGroup);
       this._minigameGroup = null;
@@ -2073,6 +2133,19 @@ export class MainMenu {
 
       if (document.activeElement instanceof HTMLInputElement ||
           document.activeElement instanceof HTMLTextAreaElement) return;
+
+      // The minigame browser is a DOM modal sitting ABOVE this menu. Its cards
+      // are the live controls, so the menu must not answer too: an ArrowDown
+      // would move a selection nobody can see and Enter would fire whatever was
+      // highlighted underneath the overlay. Escape is the one key it shares,
+      // and there it closes the browser rather than the menu behind it.
+      if (this._minigameBrowserEl) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this._closeMinigameBrowser();
+        }
+        return;
+      }
 
       switch (e.key) {
         case 'ArrowUp':
