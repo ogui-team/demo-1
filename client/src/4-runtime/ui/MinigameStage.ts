@@ -218,9 +218,10 @@ function measureStageBounds(group: THREE.Group, all: THREE.Box3, props: THREE.Bo
   for (const child of group.children) {
     _CHILD_BOUNDS.setFromObject(child);
     if (_CHILD_BOUNDS.isEmpty()) continue;
-    _CHILD_BOUNDS.applyMatrix4(_INVERSE_GROUP);
-    all.union(_CHILD_BOUNDS);
-    if (!isHorizontalPlane(child)) props.union(_CHILD_BOUNDS);
+    const transformed = _CHILD_BOUNDS.clone();
+    transformed.applyMatrix4(_INVERSE_GROUP);
+    all.union(transformed);
+    if (!isHorizontalPlane(child)) props.union(transformed);
   }
 }
 
@@ -601,15 +602,16 @@ export class MinigameStage {
     // through the group's matrix once, at the end.
     const group = this.group;
     if (group) {
-      _CAMERA_POSITION.applyMatrix4(group.matrixWorld);
-      _LOOK_AT.copy(centre).applyMatrix4(group.matrixWorld);
+      const camPos = _CAMERA_POSITION.clone().applyMatrix4(group.matrixWorld);
+      const lookAt = _LOOK_AT.clone().copy(centre).applyMatrix4(group.matrixWorld);
+      camera.position.copy(camPos);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(lookAt);
     } else {
-      _LOOK_AT.copy(centre);
+      camera.position.copy(_CAMERA_POSITION);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(centre);
     }
-
-    camera.position.copy(_CAMERA_POSITION);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(_LOOK_AT);
     camera.updateMatrixWorld();
     return distance;
   }
