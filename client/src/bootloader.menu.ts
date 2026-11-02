@@ -16,7 +16,8 @@
  */
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
-import { registerHmrBoundary } from './4-runtime/runtime/hmr/HmrBoundary';
+import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
+import type { GameModeLaunchOptions } from './4-runtime/ui/MainMenu';
 import './4-runtime/runtime/UpdateManager';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
@@ -547,26 +548,39 @@ export async function bootloader() {
     }
 
     // Wire menu actions to lazy-load the full game runtime.
-    const startGame = async () => {
+    const startGame = async (launchMode?: { modeId: string; options: GameModeLaunchOptions }) => {
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
       menu.hide();
+
+      if (launchMode) {
+        const roc = (window as any).__runtimeOverlayCoordinator;
+        if (roc) {
+          try {
+            const coordinator = await roc.ensureUiCompositionCoordinator();
+            const newMenu = await coordinator.ensureMainMenu();
+            newMenu.triggerLaunchMode(launchMode.modeId, launchMode.options as GameModeLaunchOptions);
+          } catch (e) {
+            console.error('[Bootloader] Failed to launch game:', e);
+          }
+        }
+      }
     };
 
     menu.onFreeplay(startGame);
     menu.onQuickStart(startGame);
-    menu.onLaunchMode((_modeId, _options) => {
-      void startGame();
+    menu.onLaunchMode((modeId, options) => {
+      void startGame({ modeId, options: options ?? {} });
     });
     // In the code-split flow, ENTER/HOST AURELIA HUB load the full runtime
-    // and enter the game directly (solo). The multiplayer join is available
-    // from the extended runtime's menu once the game is running.
+    // and enter the game directly. The multiplayer join is available from the
+    // extended runtime's menu once the game is running.
     menu.onJoinCharacter(() => {
-      void startGame();
+      void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
     });
     menu.onHostCharacter(() => {
-      void startGame();
+      void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
     });
     menu.onOpenMultiplayer(startGame);
 

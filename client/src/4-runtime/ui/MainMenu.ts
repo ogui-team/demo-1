@@ -378,6 +378,7 @@ export class MainMenu {
     this._onHostCharacter?.(profile);
   }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
+  triggerLaunchMode(modeId: string, options: GameModeLaunchOptions): void { this._onLaunchMode?.(modeId, options); }
   onCustomize(cb: () => void): void { this._onCustomize = cb; }
   onCustomizeExit(cb: () => void): void { this._onCustomizeExit = cb; }
   onLoadMap(cb: (name: string) => void): void { this._onLoadMap = cb; }
