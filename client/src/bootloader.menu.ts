@@ -549,7 +549,7 @@ export async function bootloader() {
     // Wire menu actions to lazy-load the full game runtime.
     const startGame = async () => {
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
-      const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime" */ './4-runtime/runtime/bootstrapClientRuntime');
+      const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
       menu.hide();
     };
