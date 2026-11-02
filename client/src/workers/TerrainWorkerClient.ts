@@ -91,7 +91,7 @@ export class TerrainWorkerClient {
 
     // Wait for the worker's 'ready' response (with timeout).
     const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('[TerrainWorkerClient] Worker init timeout')), 10000)
+      setTimeout(() => reject(new Error('[TerrainWorkerClient] Worker init timeout')), 30000)
     );
     while (!this.workerReady) {
       await Promise.race([new Promise((resolve) => setTimeout(resolve, 10)), timeout]);
