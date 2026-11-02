@@ -379,7 +379,7 @@ async function installMinecraftSliceWhenReady(attempts = 150): Promise<boolean> 
 
 
 
-export function bootstrapRuntime(config: ExtendedConfig = {}): void {
+export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<void> {
   // Only initialize once
   if (isRuntimeInitialized) {
     console.log('[Titan Engine] Runtime already initialized, skipping bootstrap');
@@ -1841,6 +1841,7 @@ void (async () => {
     auxiliaryAssemblyRef: () => auxiliaryAssembly,
     worldRuntime,
   });
+  if (typeof window !== 'undefined') (window as any).__runtimeOverlayCoordinator = runtimeOverlayCoordinator;
   runtimeTeardownRegistry.register(() => runtimeOverlayCoordinator.destroy());
 
   const hitFeedbackBridge = runtimeOverlayCoordinator.getHitFeedbackBridge();
@@ -4489,6 +4490,30 @@ const report = {
     });
   }
   console.log('[App] Application ready for authoritative multiplayer');
+
+  // Check for pending Aurelia character action from code-split menu.
+  // The minimal-runtime menu committed a profile and stored it here; the
+  // extended runtime is now ready, so trigger the join/host on the new menu.
+  const pendingProfile = (window as any).__pendingAureliaProfile;
+  const pendingAction = (window as any).__pendingAureliaAction;
+  if (pendingProfile && pendingAction) {
+    delete (window as any).__pendingAureliaProfile;
+    delete (window as any).__pendingAureliaAction;
+    const roc = (window as any).__runtimeOverlayCoordinator;
+    if (roc) {
+      try {
+        const coordinator = await roc.ensureUiCompositionCoordinator();
+        const newMenu = await coordinator.ensureMainMenu();
+        if (pendingAction === 'join') {
+          newMenu.triggerJoinCharacter(pendingProfile);
+        } else {
+          newMenu.triggerHostCharacter(pendingProfile);
+        }
+      } catch (e) {
+        console.error('[bootstrapRuntime] Failed to trigger Aurelia join:', e);
+      }
+    }
+  }
 }
 
 export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {

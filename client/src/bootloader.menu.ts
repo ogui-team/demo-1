@@ -547,7 +547,10 @@ export async function bootloader() {
     }
 
     // Wire menu actions to lazy-load the full game runtime.
-    const startGame = async () => {
+    const startGame = async (profile?: any) => {
+      if (profile) {
+        (window as any).__pendingAureliaProfile = profile;
+      }
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
@@ -559,8 +562,14 @@ export async function bootloader() {
     menu.onLaunchMode((_modeId, _options) => {
       void startGame();
     });
-    menu.onHostCharacter(startGame);
-    menu.onJoinCharacter(startGame);
+    menu.onJoinCharacter((profile) => {
+      (window as any).__pendingAureliaAction = 'join';
+      void startGame(profile);
+    });
+    menu.onHostCharacter((profile) => {
+      (window as any).__pendingAureliaAction = 'host';
+      void startGame(profile);
+    });
     menu.onOpenMultiplayer(startGame);
 
     // Start telemetry (gated on consent).

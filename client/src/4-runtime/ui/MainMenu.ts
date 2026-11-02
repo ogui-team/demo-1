@@ -370,6 +370,13 @@ export class MainMenu {
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
   onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
   onJoinCharacter(cb: (profile: ICharacterProfile) => void): void { this._onJoinCharacter = cb; }
+  triggerJoinCharacter(profile: ICharacterProfile): void {
+    this._onJoinCharacter?.(profile);
+  }
+
+  triggerHostCharacter(profile: ICharacterProfile): void {
+    this._onHostCharacter?.(profile);
+  }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
   onCustomize(cb: () => void): void { this._onCustomize = cb; }
   onCustomizeExit(cb: () => void): void { this._onCustomizeExit = cb; }
