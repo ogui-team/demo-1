@@ -13,7 +13,7 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
-import { SpatialHashGrid } from '../../../../gameplay/systems/world/SpatialHashGrid';
+
 
 export class GForceFightersGame implements Minigame {
   readonly id = minigameId('q1_g_force_fighters');
@@ -25,7 +25,7 @@ export class GForceFightersGame implements Minigame {
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
-  private spatialHash: SpatialHashGrid | null = null;
+
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -80,14 +80,7 @@ export class GForceFightersGame implements Minigame {
       ctx.registerTeardown(jetMat);
     }
 
-    this.spatialHash = new SpatialHashGrid({
-      cellSize: 2,
-      width: 20,
-      height: 20,
-    });
-    for (const e of this.enemies) {
-      this.spatialHash?.insert(e.position.x, e.position.z, e);
-    }
+
 
     // ── Enemies: tiki witchdoctor models ──
     for (let i = 0; i < 8; i++) {
@@ -129,7 +122,7 @@ export class GForceFightersGame implements Minigame {
     }
 
     if ((keys.has('Space') || input?.pointerDown === true) && this.jet && !this.locked) {
-      const nearby = this.spatialHash?.query(this.jet.position.x, this.jet.position.z, 4) ?? [];
+      const nearby = this.enemies;
       let nearest: THREE.Object3D | null = null;
       let nearestDist = 999;
       for (const e of nearby) {

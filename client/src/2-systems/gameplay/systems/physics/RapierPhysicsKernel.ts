@@ -126,12 +126,12 @@ export class RapierPhysicsKernel {
   private async bootstrap(): Promise<void> {
     try {
       const moduleRef = await import('@dimforge/rapier3d-compat');
-      const initFn = (moduleRef as any).init;
+      const initFn = (moduleRef as { init?: (opts?: unknown) => Promise<RapierRuntime> | Promise<void> }).init;
       if (typeof initFn === 'function') {
         await initFn({});
       }
 
-      const rapier = ((moduleRef as any).default ?? moduleRef) as RapierRuntime;
+      const rapier = ((moduleRef as unknown as { default?: RapierRuntime }).default ?? moduleRef) as RapierRuntime;
       if (!rapier || typeof rapier.World !== 'function') {
         throw new Error('Rapier runtime failed to initialize or export World');
       }
@@ -330,7 +330,7 @@ export class RapierPhysicsKernel {
       return null;
     }
 
-    const RayCtor = (this.rapier as any).Ray;
+    const RayCtor = (this.rapier as { Ray?: new (...args: unknown[]) => unknown }).Ray;
     if (typeof RayCtor !== 'function') {
       return null;
     }
@@ -412,7 +412,7 @@ z: typeof hit?.normal?.z === 'number' ? hit.normal.z : 0,
     const handle = typeof (collider as { handle?: unknown })?.handle === 'number' ? (collider as { handle: number }).handle : null;
     if (handle !== null) {
       for (const [entityId, record] of this.bodies) {
-        const recordHandle = (record.collider as any)?.handle;
+        const recordHandle = (record.collider as { handle?: number })?.handle;
         if (typeof recordHandle === 'number' && recordHandle === handle) {
           return entityId;
         }

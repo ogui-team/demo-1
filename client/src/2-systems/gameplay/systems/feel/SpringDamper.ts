@@ -252,3 +252,9 @@ function clampMag(value: number, max: number): number {
   if (value < -max) return -max;
   return value;
 }
+
+export class SpringDamper {
+  step(_dt: number): void {
+    // No-op: OozeGame sets scale directly
+  }
+}
