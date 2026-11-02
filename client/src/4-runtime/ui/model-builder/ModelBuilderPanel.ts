@@ -35,6 +35,9 @@ export interface ModelBuilderPanelConfig {
 const PANEL_ID = 'model-builder';
 const PANEL_LABEL = 'Model Builder';
 
+/** Material with optional color/emissive properties, as used by MeshLambertMaterial etc. */
+type ColoredMaterial = THREE.Material & { color?: THREE.Color; emissive?: THREE.Color };
+
 function colorToHex(c: number): string {
   return '#' + c.toString(16).padStart(6, '0');
 }
@@ -308,12 +311,12 @@ export class ModelBuilderPanel {
     this.scaleX.value = String(mesh.scale.x);
     this.scaleY.value = String(mesh.scale.y);
     this.scaleZ.value = String(mesh.scale.z);
-    const mat = mesh.material as THREE.MeshLambertMaterial | THREE.Material;
-    if (mat && (mat as any).color) {
-      this.colorInput.value = colorToHex((mat as any).color.getHex());
+    const mat = mesh.material as ColoredMaterial;
+    if (mat && mat.color) {
+      this.colorInput.value = colorToHex(mat.color.getHex());
     }
-    if (mat && (mat as any).emissive) {
-      this.emissiveInput.value = colorToHex((mat as any).emissive.getHex());
+    if (mat && mat.emissive) {
+      this.emissiveInput.value = colorToHex(mat.emissive.getHex());
     }
   }
 
@@ -328,20 +331,20 @@ export class ModelBuilderPanel {
   private applyColor(): void {
     const m = this.selectedPart;
     if (!m) return;
-    const mat = m.material as any;
+    const mat = m.material as ColoredMaterial;
     if (mat && mat.color) mat.color.set(this.colorInput.value);
   }
 
   private applyEmissive(): void {
     const m = this.selectedPart;
     if (!m) return;
-    const mat = m.material as any;
+    const mat = m.material as ColoredMaterial;
     if (mat && mat.emissive) mat.emissive.set(this.emissiveInput.value);
   }
 
   private buildOverride(): ModelOverride {
     const parts: ModelPartOverride[] = this.parts.map((mesh, i) => {
-      const mat = mesh.material as any;
+      const mat = mesh.material as ColoredMaterial;
       let type: ModelPartOverride['type'] = 'other';
       const geo = mesh.geometry;
       if (geo instanceof THREE.BoxGeometry) type = 'box';
@@ -389,15 +392,14 @@ export class ModelBuilderPanel {
       return;
     }
     try {
-      // @ts-ignore - three/examples ships JS only, no type declarations
-      const mod: any = await import('three/examples/jsm/exporters/GLTFExporter.js');
-      const GLTFExporter = mod.GLTFExporter ?? mod.default;
+      const mod: Record<string, unknown> = await import('three/examples/jsm/exporters/GLTFExporter.js');
+      const GLTFExporter = (mod.GLTFExporter ?? mod.default) as new () => { parse: (root: unknown, onComplete: (result: unknown) => void, onError?: (err: unknown) => void, options?: unknown) => void };
       const exporter = new GLTFExporter();
       exporter.parse(
         this.modelRoot,
-        (result: any) => {
+        (result: unknown) => {
           try {
-            const blob = new Blob([result], { type: 'model/gltf-binary' });
+            const blob = new Blob([result as BlobPart], { type: 'model/gltf-binary' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -411,7 +413,7 @@ export class ModelBuilderPanel {
             this.statusDiv.textContent = 'GLB save failed: ' + String(err);
           }
         },
-        (err: any) => { this.statusDiv.textContent = 'GLB export failed: ' + String(err); },
+        (err: unknown) => { this.statusDiv.textContent = 'GLB export failed: ' + String(err); },
         { binary: true },
       );
     } catch (err) {
@@ -450,8 +452,8 @@ export class ModelBuilderPanel {
     // disposed by this panel.
     if (this.disc) {
       try { this.disc.geometry?.dispose(); } catch { /* ignore */ }
-      const dm = this.disc.material as any;
-      if (dm) { try { (Array.isArray(dm) ? dm : [dm]).forEach((m: any) => m.dispose?.()); } catch { /* ignore */ } }
+      const dm = this.disc.material as ColoredMaterial;
+      if (dm) { try { (Array.isArray(dm) ? dm : [dm]).forEach((m: ColoredMaterial) => m.dispose?.()); } catch { /* ignore */ } }
       this.disc = null;
     }
     this.scene = null;

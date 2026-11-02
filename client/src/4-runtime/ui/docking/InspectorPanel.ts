@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { EditorSelectionStore } from './EditorSelectionStore';
 import { getGlobalSelectionStore } from './GlobalSelectionStore';
-import { gameBus, type Entity } from '@engine/1-kernel/core/public-api';
+import { gameBus, type Entity, type EditorEntitySelectionPayload, type EditorEntityTransformSnapshot, type EditorComponentSnapshot, type GameEvents } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
 import { resolveFoliagePaintPrefabs } from '../../../4-runtime/editor/tools/FoliagePaintPrefabs';
@@ -38,6 +38,45 @@ interface InspectorPanelOptions {
 /** Display precision per transform field, used by inputs and scrub labels alike. */
 const FIELD_DECIMALS: Record<string, number> = { position: 2, scale: 2, rotation: 1 };
 
+/** Shape of the render component data the inspector reads and writes. */
+interface InspectorRenderData {
+  meshType?: string;
+  color?: number;
+  geometry?: InspectorGeometry;
+  compositeParts?: unknown[];
+  textureMode?: string;
+  roughness?: number;
+  metalness?: number;
+  wireframe?: boolean;
+  authoredAssetKey?: string;
+}
+
+interface InspectorGeometry {
+  assetKey?: string;
+  radius?: number;
+  capsuleRadius?: number;
+  capsuleHeight?: number;
+  segments?: number;
+  width?: number;
+  depth?: number;
+  height?: number;
+  radiusTop?: number;
+  radiusBottom?: number;
+}
+
+/** One authored behaviour effect, as stored on the objectBehavior component. */
+interface InspectorEffect {
+  kind: string;
+  axis?: string;
+  speedDegPerSec?: number;
+  enabled?: boolean;
+  damagePerSecond?: number;
+  radius?: number;
+  durationSec?: number;
+  glowIntensity?: number;
+  affect?: string;
+}
+
 export class InspectorPanel {
   private readonly root: HTMLDivElement;
   private readonly selectionLine: HTMLDivElement;
@@ -57,7 +96,7 @@ export class InspectorPanel {
     paintMode: 'brushed' as 'brushed' | 'material',
   };
   private currentSelectionType: 'none' | 'map-node' | 'entity' | 'entities' = 'none';
-  private lastEntitySelectionPayload: any = null;
+  private lastEntitySelectionPayload: EditorEntitySelectionPayload | null = null;
   private selectionPullFrame: number | null = null;
   private lastSelectionVersion = -1;
   private readonly transformInputs = new Map<string, HTMLInputElement>();
@@ -116,15 +155,15 @@ export class InspectorPanel {
     curveResolution: 12,
     placeAsPrefabs: true,
   };
-  private biomeSelectorUI: any = null;
+  private biomeSelectorUI: BiomeSelectorUI | null = null;
 
-  private readonly handleEditorToolChanged = (payload: any): void => {
+  private readonly handleEditorToolChanged = (payload: GameEvents['EDITOR_TOOL_CHANGED']): void => {
     this.currentEditorTool = payload.tool ?? 'SELECT';
     this.updateToolButtons();
     this.updateToolOptions();
   };
 
-  private readonly handleEditorModeChanged = (payload: any): void => {
+  private readonly handleEditorModeChanged = (payload: GameEvents['EDITOR_MODE_CHANGED']): void => {
     this.currentEditorMode = payload.mode ?? 'OBJECT_SELECT';
     this.updateToolButtons();
     this.updateToolOptions();
@@ -327,7 +366,7 @@ export class InspectorPanel {
         const snapshot = getGlobalSelectionStore().getSnapshot();
         if (snapshot.version !== this.lastSelectionVersion) {
           this.lastSelectionVersion = snapshot.version;
-          this.pullSelectionSnapshot(snapshot);
+          this.pullSelectionSnapshot({ ...snapshot, payload: snapshot.payload as EditorEntitySelectionPayload | null });
         }
         this.syncLiveTransformFields();
       }
@@ -356,7 +395,7 @@ export class InspectorPanel {
     return this.root.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   }
 
-  private pullSelectionSnapshot(snapshot: { selectedId: string | null; payload: any | null }): void {
+  private pullSelectionSnapshot(snapshot: { selectedId: string | null; payload: EditorEntitySelectionPayload | null }): void {
     const selectionState = this.options.selectionStore.getState();
     if (!snapshot.selectedId) {
       if (selectionState.type === 'none') {
@@ -375,7 +414,7 @@ export class InspectorPanel {
     }
 
     this.lastEntitySelectionPayload = snapshot.payload;
-    this.renderComponents(snapshot.payload as unknown);
+    this.renderComponents(snapshot.payload);
   }
 
   /**
@@ -522,8 +561,10 @@ export class InspectorPanel {
     // thing here worth knowing about, and the visible `renderUnresolvedEntity`
     // state already names it too.
     if (entity) {
-      this.lastEntitySelectionPayload = this.buildSelectionPayload(entity);
-      this.renderComponents(this.lastEntitySelectionPayload);
+      this.lastEntitySelectionPayload = this.buildSelectionPayload(entity) as EditorEntitySelectionPayload;
+      if (this.lastEntitySelectionPayload) {
+        this.renderComponents(this.lastEntitySelectionPayload);
+      }
       return;
     }
     console.warn('[InspectorPanel] Selection did not resolve to an entity:', entityId);
@@ -573,7 +614,7 @@ export class InspectorPanel {
    * unserializable payload is a reason to refresh, and treating it as equal
    * would freeze the panel on stale data.
    */
-  private selectionRenderSignature(payload: any): string | null {
+  private selectionRenderSignature(payload: EditorEntitySelectionPayload): string | null {
     if (!payload || typeof payload.entityId !== 'string') return null;
     try {
       return JSON.stringify({
@@ -588,7 +629,7 @@ export class InspectorPanel {
     }
   }
 
-  private renderComponents(payload: any): void {
+  private renderComponents(payload: EditorEntitySelectionPayload): void {
     const signature = this.selectionRenderSignature(payload);
     if (signature !== null && signature === this.renderedSignature) {
       // Same entity, same authored data, already on screen. Only the transform
@@ -652,7 +693,7 @@ export class InspectorPanel {
       // then explains, so the panel reads top-down like an engine editor.
       this.componentSection.appendChild(this.renderPreviewSection(payload, effectiveRenderData));
       if (this.isBlockoutEntity(payload, effectiveRenderData, Boolean(triggerComponent))) {
-        this.componentSection.appendChild(this.renderBlockoutSection(payload, effectiveRenderData, triggerComponent?.data));
+        this.componentSection.appendChild(this.renderBlockoutSection(payload, effectiveRenderData, triggerComponent?.data as Record<string, unknown> | undefined));
       }
       this.componentSection.appendChild(this.renderMaterialSection(payload.entityId, effectiveRenderData));
       this.componentSection.appendChild(this.renderGeometrySection(payload.entityId, effectiveRenderData));
@@ -689,17 +730,17 @@ export class InspectorPanel {
     }
   }
 
-  private isSpawnMarkerEntity(payload: any): boolean {
+  private isSpawnMarkerEntity(payload: EditorEntitySelectionPayload): boolean {
     const typeLower = String(payload.entityType ?? '').toLowerCase();
     if (typeLower.includes('spawnpoint') || typeLower.includes('spawn_point')) return true;
     const components = payload.components ?? [];
     if (components.some((component: { name: string }) => component.name === 'spawnPoint')) return true;
-    const prefab = components.find((component: { name: string }) => component.name === 'prefab')?.data;
+    const prefab = components.find((component: { name: string }) => component.name === 'prefab')?.data as Record<string, unknown> | undefined;
     const tags = Array.isArray(prefab?.tags) ? prefab.tags.map((tag: unknown) => String(tag).toLowerCase()) : [];
-    return tags.includes('spawn') || prefab?.metadata?.gameplay?.markerType != null;
+    return tags.includes('spawn') || ((prefab?.metadata as Record<string, unknown> | undefined)?.gameplay as Record<string, unknown> | undefined)?.markerType != null;
   }
 
-  private renderSpawnPointSection(payload: any): HTMLElement {
+  private renderSpawnPointSection(payload: EditorEntitySelectionPayload): HTMLElement {
     const section = this.createSection('Spawn Point');
     const entityId = payload.entityId;
     const existing = (payload.components ?? [])
@@ -755,22 +796,22 @@ export class InspectorPanel {
    * area damage, and a plain damage zone. The whole effect list is emitted as
    * one payload so the component stays a coherent snapshot (and undo-able).
    */
-  private renderBehaviorSection(payload: any): HTMLElement {
+  private renderBehaviorSection(payload: EditorEntitySelectionPayload): HTMLElement {
     const section = this.createSection('Behavior / Effects');
     const entityId = payload.entityId;
     const existing = (payload.components ?? [])
-      .find((component: { name: string }) => component.name === 'objectBehavior');
-    const effects: any[] = Array.isArray(existing?.data?.effects) ? existing.data.effects : [];
+      .find((component: { name: string }) => component.name === 'objectBehavior') as { data?: Record<string, unknown> } | undefined;
+    const effects: InspectorEffect[] = Array.isArray(existing?.data?.effects) ? existing.data.effects : [];
 
-    const commit = (nextEffects: any[]): void => {
+    const commit = (nextEffects: InspectorEffect[]): void => {
       this.emitComponentUpdate(entityId, 'objectBehavior', ['effects'], nextEffects);
     };
     const updateAt = (index: number, patch: Record<string, unknown>): void => {
       commit(effects.map((effect, effectIndex) => (
-        effectIndex === index ? { ...effect, ...patch } : effect
+        effectIndex === index ? ({ ...effect, ...patch } as InspectorEffect) : effect
       )));
     };
-    const addEffect = (effect: Record<string, unknown>): void => {
+    const addEffect = (effect: InspectorEffect): void => {
       commit([...effects, effect]);
     };
     const removeAt = (index: number): void => {
@@ -918,8 +959,8 @@ export class InspectorPanel {
     }
   }
 
-  private isTransformEditable(payload: any): boolean {
-    const locked = (payload.components ?? []).find((component: { name: string }) => component.name === 'locked');
+  private isTransformEditable(payload: EditorEntitySelectionPayload): boolean {
+    const locked = (payload.components ?? []).find((component: { name: string }) => component.name === 'locked') as { data?: Record<string, unknown> } | undefined;
     return locked?.data?.immovable !== true;
   }
 
@@ -929,7 +970,7 @@ export class InspectorPanel {
     return typeof label === 'string' && label.trim() ? label : fallback;
   }
 
-  private isBlockoutEntity(payload: any, renderData: any, hasTriggerVolume: boolean): boolean {
+  private isBlockoutEntity(payload: EditorEntitySelectionPayload, renderData: InspectorRenderData, hasTriggerVolume: boolean): boolean {
     if (hasTriggerVolume) return true;
     // Every primitive-style entity benefits from the width/height/depth
     // controls, prefab-backed or not. Composite prefabs are handled by the
@@ -938,7 +979,7 @@ export class InspectorPanel {
     if (components.some((component: { name: string }) => component.name === 'prefab')) {
       return renderData?.meshType !== 'composite' && !renderData?.compositeParts;
     }
-    const placement = components.find((component: { name: string }) => component.name === 'editorPlacement')?.data;
+    const placement = components.find((component: { name: string }) => component.name === 'editorPlacement')?.data as Record<string, unknown> | undefined;
     const authoringKind = String(placement?.kind ?? '').toLowerCase();
     const entityType = String(payload.entityType ?? '').toLowerCase();
     if (authoringKind === 'primitive' || authoringKind === 'blockout' || authoringKind === 'whitebox') {
@@ -953,7 +994,7 @@ export class InspectorPanel {
    * via the transform section, so only a uniform "Model Scale" is offered
    * there instead of misleading per-part dimensions.
    */
-  private renderGeometrySection(entityId: string, data: any): HTMLElement {
+  private renderGeometrySection(entityId: string, data: InspectorRenderData): HTMLElement {
     // "Mesh Geometry", not "Geometry".
     //
     // The blockout section right below it used to be headed "Geometry /
@@ -1034,9 +1075,9 @@ export class InspectorPanel {
     return section;
   }
 
-  private renderBlockoutSection(payload: any, renderData: any, triggerData: any): HTMLElement {
+  private renderBlockoutSection(payload: EditorEntitySelectionPayload, renderData: InspectorRenderData, triggerData: Record<string, unknown> | undefined): HTMLElement {
     const section = this.createSection('Blockout Volume');
-    const colliderData = (payload.components ?? []).find((component: { name: string }) => component.name === 'collider')?.data;
+    const colliderData = (payload.components ?? []).find((component: { name: string }) => component.name === 'collider')?.data as Record<string, unknown> | undefined;
 
     // Read the dimensions from the BLOCKOUT component, because that is what
     // `commit` writes them to.
@@ -1052,7 +1093,7 @@ export class InspectorPanel {
     // `renderGeometrySection` above owns the mesh component and shows the same
     // three numbers for it. Both sections are legitimate — a blockout volume
     // and a mesh are different things — but each must read what it writes.
-    const blockout = (payload.components ?? []).find((component: { name: string }) => component.name === 'blockout')?.data
+    const blockout = ((payload.components ?? []).find((component: { name: string }) => component.name === 'blockout')?.data as Record<string, unknown> | undefined)
       ?? {};
     // Same rule for the form. `renderData.meshType` stays the fallback, because
     // it is the right seed for an entity that has never had a blockout
@@ -1147,7 +1188,7 @@ export class InspectorPanel {
    * composite and a whitebox box are both shown faithfully, and hovering spins
    * the model so the silhouette is readable from any angle.
    */
-  private renderPreviewSection(payload: any, renderData: any): HTMLElement {
+  private renderPreviewSection(payload: EditorEntitySelectionPayload, renderData: InspectorRenderData): HTMLElement {
     const section = this.createSection('Preview');
     const entityId = String(payload.entityId);
 
@@ -1199,7 +1240,7 @@ export class InspectorPanel {
   }
 
   /** Spin the preview model while the pointer is over the thumbnail. */
-  private startPreview(entityId: string, renderData: any, canvas: HTMLCanvasElement): void {
+  private startPreview(entityId: string, renderData: InspectorRenderData, canvas: HTMLCanvasElement): void {
     this.stopPreviewSpin();
     if (!this.ensurePreviewRenderer(canvas.width, canvas.height)) return;
 
@@ -1409,7 +1450,7 @@ export class InspectorPanel {
     this.previewEntityId = null;
   }
 
-  private renderMaterialSection(entityId: string, data: any): HTMLElement {
+  private renderMaterialSection(entityId: string, data: InspectorRenderData): HTMLElement {
     const section = this.createSection('Material');
 
     // A composite's colour lives PER PART, in the prefab JSON, and
@@ -1477,10 +1518,10 @@ export class InspectorPanel {
    * that a key is present matters: a declared-but-unbuilt key renders a
    * procedural stand-in whose materials ARE ours to tint.
    */
-  private authoredAssetKeyOf(payload: any): string | null {
+  private authoredAssetKeyOf(payload: EditorEntitySelectionPayload): string | null {
     const components = payload.components ?? [];
-    const renderData = components.find((component: { name: string }) => component.name === 'render')?.data
-      ?? components.find((component: { name: string }) => component.name === 'renderMesh')?.data;
+    const renderData = (components.find((component: { name: string }) => component.name === 'render')?.data
+      ?? components.find((component: { name: string }) => component.name === 'renderMesh')?.data) as InspectorRenderData | undefined;
     const key = renderData?.geometry?.assetKey ?? renderData?.authoredAssetKey;
     return isAuthoredModelBody(key) ? String(key) : null;
   }
@@ -1496,7 +1537,7 @@ export class InspectorPanel {
    * per-instance material cloning exists, a colour slider would be a control
    * that silently edits things the user is not looking at.
    */
-  private renderVariationSection(payload: any): HTMLElement {
+  private renderVariationSection(payload: EditorEntitySelectionPayload): HTMLElement {
     const section = this.createSection('Shape & Variations');
     const entityId = String(payload.entityId);
     const transform = payload.transform ?? {};
@@ -1559,7 +1600,7 @@ export class InspectorPanel {
     return section;
   }
 
-  private renderTransformSection(entityId: string, transform: any): HTMLElement {
+  private renderTransformSection(entityId: string, transform: EditorEntityTransformSnapshot): HTMLElement {
     const section = this.createSection('Transform');
 
     // Position row
@@ -1933,84 +1974,85 @@ export class InspectorPanel {
     slider.max = String(value + windowSize);
   }
 
-  private renderComponentSection(entityId: string, component: { name: string; data: any }): HTMLElement {
+  private renderComponentSection(entityId: string, component: EditorComponentSnapshot): HTMLElement {
     const section = this.createSection(component.name);
+    const data = component.data as Record<string, unknown>;
 
     if (component.name === 'enemySpawnPoint') {
-      this.appendNumberInput(section, 'Max Alive', component.data?.maxAlive ?? 1, (value) => {
+      this.appendNumberInput(section, 'Max Alive', Number(data.maxAlive ?? 1), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['maxAlive'], Math.max(1, Math.floor(value)));
       });
-      this.appendNumberInput(section, 'Respawn Delay (s)', component.data?.respawnDelaySec ?? 5, (value) => {
+      this.appendNumberInput(section, 'Respawn Delay (s)', Number(data.respawnDelaySec ?? 5), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['respawnDelaySec'], Math.max(0.25, value));
       });
-      this.appendNumberInput(section, 'Spawn Radius', component.data?.spawnRadius ?? 0, (value) => {
+      this.appendNumberInput(section, 'Spawn Radius', Number(data.spawnRadius ?? 0), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['spawnRadius'], Math.max(0, value));
       });
-      this.appendSelectInput(section, 'Enemy Type', String(component.data?.enemyType ?? 'default'), [
+      this.appendSelectInput(section, 'Enemy Type', String(data.enemyType ?? 'default'), [
         { value: 'default', label: 'Zombie (default)' },
         { value: 'flyingMask', label: 'Flying Mask' },
       ], (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['enemyType'], value);
       });
-      this.appendSelectInput(section, 'Variant', String(component.data?.variantId ?? 'decay-husk'), [
+      this.appendSelectInput(section, 'Variant', String(data.variantId ?? 'decay-husk'), [
         { value: 'decay-husk', label: 'decay-husk' },
         { value: 'canopy-stalker', label: 'canopy-stalker' },
         { value: 'rot-mask', label: 'rot-mask' },
       ], (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['variantId'], value);
       });
-      this.appendCheckbox(section, 'Hide In Play', component.data?.hideInPlay !== false, (checked) => {
+      this.appendCheckbox(section, 'Hide In Play', data.hideInPlay !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['hideInPlay'], checked);
       });
       return section;
     }
 
     if (component.name === 'light') {
-      const type = String(component.data?.type ?? 'spot');
+      const type = String(data.type ?? 'spot');
       this.appendSelectInput(section, 'Light Type', type, [
         { value: 'point', label: 'Point' },
         { value: 'spot', label: 'Spot' },
       ], (value) => {
         this.emitComponentUpdate(entityId, 'light', ['type'], value);
       });
-      this.appendColorInput(section, 'Color', Number(component.data?.color ?? 0xffffff), (value) => {
+      this.appendColorInput(section, 'Color', Number(data.color ?? 0xffffff), (value) => {
         this.emitComponentUpdate(entityId, 'light', ['color'], value);
       });
-      this.appendNumberInput(section, 'Intensity', Number(component.data?.intensity ?? 1), (value) => {
+      this.appendNumberInput(section, 'Intensity', Number(data.intensity ?? 1), (value) => {
         this.emitComponentUpdate(entityId, 'light', ['intensity'], Math.max(0, value));
       }, { step: 0.05, min: 0 });
-      this.appendNumberInput(section, 'Distance', Number(component.data?.distance ?? 0), (value) => {
+      this.appendNumberInput(section, 'Distance', Number(data.distance ?? 0), (value) => {
         this.emitComponentUpdate(entityId, 'light', ['distance'], Math.max(0, value));
       }, { step: 0.5, min: 0 });
-      this.appendNumberInput(section, 'Decay', Number(component.data?.decay ?? 2), (value) => {
+      this.appendNumberInput(section, 'Decay', Number(data.decay ?? 2), (value) => {
         this.emitComponentUpdate(entityId, 'light', ['decay'], Math.max(0, value));
       }, { step: 0.1, min: 0 });
       if (type === 'spot') {
-        this.appendNumberInput(section, 'Angle', Number(component.data?.angle ?? Math.PI * 0.34), (value) => {
+        this.appendNumberInput(section, 'Angle', Number(data.angle ?? Math.PI * 0.34), (value) => {
           this.emitComponentUpdate(entityId, 'light', ['angle'], Math.max(0, value));
         }, { step: 0.05, min: 0, max: Math.PI / 2 });
-        this.appendNumberInput(section, 'Penumbra', Number(component.data?.penumbra ?? 0.2), (value) => {
+        this.appendNumberInput(section, 'Penumbra', Number(data.penumbra ?? 0.2), (value) => {
           this.emitComponentUpdate(entityId, 'light', ['penumbra'], Math.max(0, Math.min(1, value)));
         }, { step: 0.05, min: 0, max: 1 });
       }
-      this.appendCheckbox(section, 'Cast Shadow', component.data?.castShadow !== false, (checked) => {
+      this.appendCheckbox(section, 'Cast Shadow', data.castShadow !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'light', ['castShadow'], checked);
       });
       return section;
     }
 
     if (component.name === 'enemySpawner') {
-      this.appendNumberInput(section, 'Max Alive', component.data?.maxAlive ?? 6, (value) => {
+      this.appendNumberInput(section, 'Max Alive', Number(data.maxAlive ?? 6), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['maxAlive'], Math.max(1, Math.floor(value)));
       });
-      this.appendNumberInput(section, 'Spawn Interval (s)', component.data?.spawnIntervalSec ?? 3, (value) => {
+      this.appendNumberInput(section, 'Spawn Interval (s)', Number(data.spawnIntervalSec ?? 3), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['spawnIntervalSec'], Math.max(0.25, value));
       });
-      this.appendNumberInput(section, 'Spawn Radius', component.data?.spawnRadius ?? 8, (value) => {
+      this.appendNumberInput(section, 'Spawn Radius', Number(data.spawnRadius ?? 8), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['spawnRadius'], Math.max(0, value));
       });
 
-      const pool = Array.isArray(component.data?.enemyPool) ? component.data.enemyPool : [];
+      const pool = Array.isArray(data.enemyPool) ? data.enemyPool : [];
       const primary = (pool[0] ?? {}) as Record<string, unknown>;
       const secondary = (pool[1] ?? {}) as Record<string, unknown>;
       this.appendSelectInput(section, 'Primary Enemy', String(primary.enemyType ?? 'default'), [
@@ -2039,27 +2081,27 @@ export class InspectorPanel {
       ], (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['enemyPool', 1, 'variantId'], value);
       });
-      this.appendCheckbox(section, 'Hide In Play', component.data?.hideInPlay !== false, (checked) => {
+      this.appendCheckbox(section, 'Hide In Play', data.hideInPlay !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['hideInPlay'], checked);
       });
       return section;
     }
 
     if (component.name === 'navMeshInit') {
-      this.appendCheckbox(section, 'Rebuild On Load', component.data?.rebuildOnLoad !== false, (checked) => {
+      this.appendCheckbox(section, 'Rebuild On Load', data.rebuildOnLoad !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'navMeshInit', ['rebuildOnLoad'], checked);
       });
-      this.appendCheckbox(section, 'Run Once', component.data?.once !== false, (checked) => {
+      this.appendCheckbox(section, 'Run Once', data.once !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'navMeshInit', ['once'], checked);
       });
-      this.appendCheckbox(section, 'Hide In Play', component.data?.hideInPlay !== false, (checked) => {
+      this.appendCheckbox(section, 'Hide In Play', data.hideInPlay !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'navMeshInit', ['hideInPlay'], checked);
       });
       return section;
     }
 
     const pre = document.createElement('pre');
-    pre.textContent = JSON.stringify(component.data, null, 2);
+    pre.textContent = JSON.stringify(data, null, 2);
     pre.style.cssText = 'font-size:10px;color:var(--suite-fg-2);overflow:auto;max-height:120px;margin:0;';
     section.appendChild(pre);
     return section;
