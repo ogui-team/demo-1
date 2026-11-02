@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
 import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { TimedTarget } from '../../../../gameplay/systems/timing/TimedTarget';
 
 export class MashManGame implements Minigame {
   readonly id = minigameId('q3_mash_man');
@@ -19,6 +20,7 @@ export class MashManGame implements Minigame {
   private litTimer = 0;
   private score = 0;
   private time = 0;
+  private timedTarget: TimedTarget | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -54,6 +56,13 @@ export class MashManGame implements Minigame {
       ctx.registerTeardown(bMat);
       this.buttons.push(btn);
     }
+
+    this.timedTarget = new TimedTarget({
+      targetCount: 9,
+      minInterval: 0.8,
+      maxInterval: 2.0,
+      seed: 99,
+    });
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -75,7 +84,10 @@ export class MashManGame implements Minigame {
     this.litTimer += dt;
     if (this.litTimer > 1) {
       this.litTimer = 0;
-      this.litIndex = Math.floor(Math.random() * this.buttons.length);
+      const changed = this.timedTarget?.step(dt);
+      if (changed) {
+        this.litIndex = this.timedTarget!.getActiveTarget();
+      }
       for (let i = 0; i < this.buttons.length; i++) {
         if (i === this.litIndex) {
           (this.buttons[i].material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonGreen);

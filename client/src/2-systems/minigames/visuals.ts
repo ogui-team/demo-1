@@ -77,9 +77,9 @@ export function burst(
     const m = new THREE.Mesh(geo, mat(color));
     m.position.set(cx, cy, cz);
     m.userData = {
-      vx: (Math.random() - 0.5) * 4,
-      vy: (Math.random() - 0.5) * 4,
-      vz: (Math.random() - 0.5) * 4,
+      vx: (Engine.random.next() - 0.5) * 4,
+      vy: (Engine.random.next() - 0.5) * 4,
+      vz: (Engine.random.next() - 0.5) * 4,
       life: 1,
     };
     meshes.push(m);

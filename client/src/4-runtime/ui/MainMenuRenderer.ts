@@ -184,10 +184,14 @@ export class MainMenuRenderer {
     this.applyBottomHostStyle();
     this.root.appendChild(this.bottomHost);
 
-    // Latest updates, below the menu column rather than beside it.
+    // Latest updates, in the right-hand accessory column beside the menu.
+    //
+    // Mounted INTO the accessory column so it sits beside the menu items rather
+    // than below them — the panel reads as a sidebar, not a slab pasted over the
+    // scene.
     this.updatesBelow = document.createElement('div');
     this.applyUpdatesBelowStyle();
-    this.root.appendChild(this.updatesBelow);
+    this.accessoryHost.appendChild(this.updatesBelow);
 
     this.versionEl = document.createElement('div');
     this.applyVersionStyle();
@@ -571,49 +575,27 @@ export class MainMenuRenderer {
 
 
   /**
-   * The updates panel, mounted BELOW the menu column and centred.
+   * The updates panel, mounted in the right-hand accessory column beside the menu.
    *
-   * It used to live in the right-hand accessory column, where its 460px widescreen was
-   * a tall blue slab that dominated the right of the view and covered the 3D scene.
-   * Stacked under the menu instead, centred, it reads as a news ticker and stays out
-   * of the camera's way.
+   * It used to live at the bottom of the viewport with `position: fixed`, which
+   * overlapped the menu column and covered the 3D scene. Stacked inside the
+   * accessory column instead, it reads as a sidebar panel and stays out of the
+   * camera's way.
    */
   private applyUpdatesBelowStyle(): void {
     const s = this.updatesBelow.style;
     s.display = 'none';
-    // `fixed` + `left/right: 0` + auto margins: the one centring recipe that needs no
-    // `transform`. It was `position: absolute; left: 50%; transform: translateX(-50%)`,
-    // which is centred only while the parent stays the containing block -- and this
-    // element is re-parented between the root and the accessory column, so the same
-    // three lines put it in a different place depending on where it happened to sit.
-    // With `left: 0; right: 0` and a definite width, auto margins centre it in the
-    // viewport on every path.
-    s.position = 'fixed';
-    s.left = '0';
-    s.right = '0';
-    s.bottom = '52px';
-    s.width = 'min(520px, 92vw)';
-    s.marginLeft = 'auto';
-    s.marginRight = 'auto';
+    s.flexDirection = 'column';
     s.gap = '8px';
     s.padding = '14px 18px';
-    // NOT the near-opaque navy it was. The panel sat over the 3D scene and a 0.92
-    // fill read as a slab pasted over the backdrop; 0.72 keeps the text legible and
-    // lets the scene show through, which is the whole point of moving it here.
-    s.background = 'rgba(8, 14, 26, 0.72)';
-    s.border = '1px solid rgba(255, 255, 255, 0.08)';
-    s.borderRadius = '14px';
-    s.color = '#d6e2ff';
-    s.zIndex = String(OGUI.zMenu);
-    // Scrollable, and bounded by the WINDOW rather than by the entry count.
-    // Entries come from an operator-editable file, so the feed is not a fixed
-    // height by construction -- without this the panel grows and pushes the
-    // version stamp off screen.
-    s.overflowY = 'auto';
-    s.maxHeight = '26vh';
+    s.borderRadius = '20px';
+    s.background = 'rgba(8, 15, 30, 0.96)';
+    s.border = '1px solid rgba(255, 255, 255, 0.1)';
+    s.overflow = 'hidden';
+    s.height = '100%';
+    s.width = '100%';
+    s.boxSizing = 'border-box';
   }
-
-
 
   private applyVersionStyle(): void {
     const s = this.versionEl.style;

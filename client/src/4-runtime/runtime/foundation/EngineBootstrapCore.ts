@@ -232,7 +232,7 @@ const engineScope = new ResourceScope();
   const sceneGraph = new SceneGraph(stateManager, false);
   entityManager.setSceneGraph(sceneGraph);
 
-  const entityRenderer = new EntityRenderer(entityManager, scene, entityRoot, false, stateManager, null);
+  const entityRenderer = new EntityRenderer(entityManager, scene, entityRoot, false, stateManager, undefined);
 
   // HOISTED ABOVE `CullingSystem` ON PURPOSE, and the only reason is ordering.
   //
@@ -343,6 +343,7 @@ const engineScope = new ResourceScope();
   });
   bindRuntimeRegistry(systemRegistry);
   systemRegistry.registerSystem('entityManager', entityManager, 'core');
+  systemRegistry.registerSystem('lightingSystem', lightingSystem, 'core');
   systemRegistry.registerSystem('networkManager', networkManager, 'core');
   systemRegistry.registerSystem('networkSyncSystem', networkSyncSystem, 'core');
   systemRegistry.registerSystem('replicationSystem', replicationSystem, 'core');
@@ -529,26 +530,27 @@ const engineScope = new ResourceScope();
 
   // ── THE SYSTEMS THE DRIVER TICKS ──────────────────────────────────────────
   //
-  // The driver above is worthless against an empty controller, so the systems
-  // have to be registered with it. The dead `bootstrapEngine` path registered
-  // every one of these; the live path registered NONE of them, which is why the
-  // driver had nothing to drive even where one existed.
+  // The driver above (`onUpdate`, lines 523-528) is worthless against an empty
+  // controller, so the systems have to be registered with it. On THIS live boot
+  // path (`bootstrapCoreEngine`), the driver registers:
   //
   //   entityManager     — the ECS. `EntityManager.update` is what fires
   //                       `onEntityUpdated`, and `EntityRenderer`'s bridge
   //                       (`onEntityUpdated → updateMeshForEntity`) is what
   //                       pushes an ECS transform onto the Three.js mesh.
-  //                       Unregistered, the entity moved and the mesh stayed at
-  //                       its spawn pose — the entity under a frozen body.
   //   networkManager    — the periodic local-state send and the remote-player
   //                       interpolation.
   //   renderingPipeline — the shockwave and blood-splat clocks. Both are
   //                       render-LENGTH effects, advanced by a delta rather
-  //                       than by an event, and both were frozen.
-  //   playController    — NOT here: it is constructed by `bootstrapInputStack`,
-  //                       which registers it where it is built. See the note
-  //                       in that module for why the registration lives with
-  //                       the construction.
+  //                       than by an event.
+  //
+  // Additional systems are registered with the controller later, in
+  // `bootstrapClientRuntime.ts` (e.g. `culling` at line 4175), because they
+  // depend on context that only exists after the core bootstrap returns.
+  //
+  // `playController` is NOT here: it is constructed by `bootstrapInputStack`,
+  // which registers it where it is built. See the note in that module for why
+  // the registration lives with the construction.
   engineController.registerSystems({
     entityManager,
     networkManager,

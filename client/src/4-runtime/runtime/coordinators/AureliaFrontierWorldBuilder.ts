@@ -62,6 +62,7 @@ import {
   isInsideFlatZone,
   isOutsideAureliaBounds,
 } from './AureliaFrontierTerrain';
+import { TerrainWorkerClient } from '../../../workers/TerrainWorkerClient';
 
 export const AURELIA_SPAWN_POINTS = AURELIA_ANCHORS;
 
@@ -472,171 +473,58 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // this block would otherwise spend ten times over on the same two numbers, and
   // a mistyped half-width in one of twelve places is a chunk grid that silently
   // shifts by a few metres.
-  const worldHalf = AURELIA_WORLD_HALF;
-  const worldSize = AURELIA_WORLD_SIZE;
-  const terrainLatticeWidth = TERRAIN_SEGMENTS + 1;
-  const terrainLatticeStep = worldSize / TERRAIN_SEGMENTS;
-  const terrainHeights = new Float32Array(terrainLatticeWidth * terrainLatticeWidth);
-  const terrainColors = new Float32Array(terrainLatticeWidth * terrainLatticeWidth * 3);
-  const color = new THREE.Color();
-
-  // Flat index over the lattice, row-major in +X then +Z. The body below is the
-  // pre-chunking colour pass unchanged — same operations, same order — so the
-  // vertex colours are identical to the single mesh's, vertex for vertex.
-  for (let index = 0; index < terrainLatticeWidth * terrainLatticeWidth; index += 1) {
-    const ix = index % terrainLatticeWidth;
-    const iz = (index - ix) / terrainLatticeWidth;
-    // PlaneGeometry is authored in XY; after the -90° X rotation local X maps
-    // to world X and local Y maps to world -Z — hence +Z here.
-    const x = -worldHalf + ix * terrainLatticeStep;
-    const z = -worldHalf + iz * terrainLatticeStep;
-    const height = groundAt(x, z);
-    terrainHeights[index] = height;
-
-    const seaLevel = AURELIA_SEA_LEVEL;
-
-    const nx = x / worldHalf;
-    const nz = z / worldHalf;
-    const forest = getAureliaForestDensity(x, z);
-    // Deterministic position noise: breaks up vertex-colour bands so terrain
-    // reads as natural earth instead of concentric rings.
-    const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
-
-    const heightEast = groundAt(x + 2, z);
-    const heightWest = groundAt(x - 2, z);
-    const heightNorth = groundAt(x, z + 2);
-    const heightSouth = groundAt(x, z - 2);
-    const slope = Math.hypot(heightEast - heightWest, heightNorth - heightSouth) / 4;
-
-    color.copy(PROP_COLOR.grassLow).lerp(
-      PROP_COLOR.grassHigh,
-      Math.max(0, Math.min(1, 0.5 + height * 0.09)),
-    );
-    if (forest > 0.05) color.lerp(PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
-    if (height < 12 && forest < 0.2) color.lerp(PROP_COLOR.meadow, 0.28);
-    if (nx < -0.72) color.lerp(PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
-    if (height >= seaLevel && height < seaLevel + 3) {
-      color.lerp(PROP_COLOR.sand, Math.min(0.65, (seaLevel + 3 - height) / 3));
-    }
-    if (height < seaLevel) color.lerp(PROP_COLOR.seabed, Math.min(1, (seaLevel - height) * 0.8));
-    if (height > 18) color.lerp(PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
-    if (slope > 0.22) color.lerp(PROP_COLOR.cliff, Math.min(0.75, (slope - 0.22) * 1.6));
-    if (height > 34) color.lerp(PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
-    if (nz > 0.6) color.lerp(PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
-    const roadDistance = getRoadDistance(x, z);
-    if (roadDistance < 14) {
-      color.lerp(PROP_COLOR.pathDirt, Math.min(0.42, (14 - roadDistance) / 14 * 0.42));
-    }
-    color.offsetHSL(noise * 0.06, noise * 0.04, noise * 0.08);
-
-    terrainColors[index * 3] = color.r;
-    terrainColors[index * 3 + 1] = color.g;
-    terrainColors[index * 3 + 2] = color.b;
-  }
-
   const terrainMaterial = new THREE.MeshLambertMaterial({
     vertexColors: true,
     flatShading: true,
     map: terrainTex,
   });
 
-  // `flatShading: true` is load-bearing for chunking, not only for the look.
-  // When a material is flat-shaded, three.js derives the fragment normal from
-  // screen-space derivatives, so it never reads the per-chunk vertex normals —
-  // and those DO differ at a chunk edge, because they are averaged from half
-  // the neighbours they would have had on the single mesh. Remove flat shading
-  // and every 625 m boundary becomes a visible shading ridge.
-  // `FrontierTerrainChunking.test.ts` pins the flag, so that cannot happen
-  // silently.
-  const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
-  const terrainChunkMetres = worldSize / TERRAIN_CHUNKS;
-  const terrainChunkVerts = terrainChunkSegments + 1;
+  // ── Terrain chunks via worker ─────────────────────────────────────────────
+  // The 16×16 chunk lattice (~263k vertices / 524k tris) is computed off the
+  // main thread in TerrainWorker. This keeps the menu responsive while the
+  // world bakes. The main thread only builds the Three.js meshes from the
+  // transferable typed arrays the worker returns.
+  await report('Computing terrain chunks (worker)', 0.20);
+  const terrainWorker = new TerrainWorkerClient();
+  await terrainWorker.init({
+    seed: 0xa17e11a,
+    worldHalf: AURELIA_WORLD_HALF,
+    worldSize: AURELIA_WORLD_SIZE,
+    terrainSegments: TERRAIN_SEGMENTS,
+    terrainChunks: TERRAIN_CHUNKS,
+    seaLevel: AURELIA_SEA_LEVEL,
+  });
+  const chunkData = await terrainWorker.buildAllChunks();
+  terrainWorker.dispose();
 
-  for (let chunkZ = 0; chunkZ < TERRAIN_CHUNKS; chunkZ += 1) {
-    for (let chunkX = 0; chunkX < TERRAIN_CHUNKS; chunkX += 1) {
-      const vertexCount = terrainChunkVerts * terrainChunkVerts;
-      const positions = new Float32Array(vertexCount * 3);
-      const uvs = new Float32Array(vertexCount * 2);
-      const colors = new Float32Array(vertexCount * 3);
-      const indices = new Uint32Array(terrainChunkSegments * terrainChunkSegments * 6);
+  for (const chunk of chunkData) {
+    const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
+    const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
+    const terrainChunkVerts = terrainChunkSegments + 1;
+    const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
+    const worldHalf = AURELIA_WORLD_HALF;
+    const vertexCount = terrainChunkVerts * terrainChunkVerts;
+    const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
+    const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
 
-      const baseIx = chunkX * terrainChunkSegments;
-      const baseIz = chunkZ * terrainChunkSegments;
-      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
-      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
 
-      for (let iz = 0; iz < terrainChunkVerts; iz += 1) {
-        for (let ix = 0; ix < terrainChunkVerts; ix += 1) {
-          const vertex = iz * terrainChunkVerts + ix;
-          const latticeIndex = (baseIz + iz) * terrainLatticeWidth + (baseIx + ix);
-          const x = -worldHalf + (baseIx + ix) * terrainLatticeStep;
-          const z = -worldHalf + (baseIz + iz) * terrainLatticeStep;
-
-          // The mesh is rotated -90° about X and parked at the chunk centre, so
-          // local X is world X and local +Y is world -Z. Positions are relative
-          // to the centre because the mesh carries the translation — this is
-          // what gives the chunk its small, tight bounding sphere.
-          positions[vertex * 3] = x - centreX;
-          positions[vertex * 3 + 1] = -(z - centreZ);
-          positions[vertex * 3 + 2] = terrainHeights[latticeIndex];
-
-          // UVs stay GLOBAL 0..1 across the whole 10 km world, never per chunk.
-          // A per-chunk 0..1 would re-tile the 96 × 96 ground texture once per
-          // 625 m block and turn every chunk edge into a texture seam — the
-          // chunking equivalent of the composite-prefab colour collapse.
-          uvs[vertex * 2] = (x + worldHalf) / worldSize;
-          uvs[vertex * 2 + 1] = (worldHalf - z) / worldSize;
-
-          colors[vertex * 3] = terrainColors[latticeIndex * 3];
-          colors[vertex * 3 + 1] = terrainColors[latticeIndex * 3 + 1];
-          colors[vertex * 3 + 2] = terrainColors[latticeIndex * 3 + 2];
-        }
-      }
-
-      let cursor = 0;
-      for (let iz = 0; iz < terrainChunkSegments; iz += 1) {
-        for (let ix = 0; ix < terrainChunkSegments; ix += 1) {
-          const a = iz * terrainChunkVerts + ix;
-          const b = a + 1;
-          const c = a + terrainChunkVerts;
-          const d = c + 1;
-          // (a, c, b) then (b, c, d) is counter-clockwise seen from above in the
-          // local frame, so both faces' normals land on local +Z — which the
-          // -90° X rotation maps to world +Y. Reversing them makes the ground
-          // invisible from above and visible from underneath, the classic
-          // one-character winding bug.
-          indices[cursor] = a;
-          indices[cursor + 1] = c;
-          indices[cursor + 2] = b;
-          indices[cursor + 3] = b;
-          indices[cursor + 4] = c;
-          indices[cursor + 5] = d;
-          cursor += 6;
-        }
-      }
-
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-      geometry.computeVertexNormals();
-      // Computed here rather than left to three.js: `CullingSystem` registers a
-      // sphere at REGISTRATION time, and an undefined sphere at that moment is a
-      // chunk that never culls.
-      geometry.computeBoundingSphere();
-
-      const chunk = new THREE.Mesh(geometry, terrainMaterial);
-      chunk.name = `aurelia_terrain_${chunkX}_${chunkZ}`;
-      chunk.userData.isStaticLevelGround = true;
-      chunk.userData.aureliaTerrain = true;
-      chunk.userData.staticLevelCategory = 'Terrain';
-      chunk.rotation.x = -Math.PI / 2;
-      chunk.position.set(centreX, 0, centreZ);
-      chunk.receiveShadow = true;
-      setRaycastLayers(chunk, ['world', 'noninteractive']);
-      root.add(chunk);
-    }
+    const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
+    chunkMesh.name = `aurelia_terrain_${chunkX}_${chunkZ}`;
+    chunkMesh.userData.isStaticLevelGround = true;
+    chunkMesh.userData.aureliaTerrain = true;
+    chunkMesh.userData.staticLevelCategory = 'Terrain';
+    chunkMesh.rotation.x = -Math.PI / 2;
+    chunkMesh.position.set(centreX, 0, centreZ);
+    chunkMesh.receiveShadow = true;
+    setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
+    root.add(chunkMesh);
   }
 
   // ── Ocean ─────────────────────────────────────────────────────────────────

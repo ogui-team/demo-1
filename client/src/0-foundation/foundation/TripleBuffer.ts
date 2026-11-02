@@ -137,9 +137,3 @@ export class TripleBuffer {
     return a < 0 ? 0 : a > 1 ? 1 : a;
   }
 }
-
-// Aliases
-export { TripleBuffer as TransformTripleBuffer };
-export { TripleBuffer as PingPongBuffer };
-export { TripleBuffer as LockFreeTripleBuffer };
-export default TripleBuffer;

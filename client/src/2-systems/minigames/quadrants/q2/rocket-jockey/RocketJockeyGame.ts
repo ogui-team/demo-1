@@ -2,20 +2,27 @@
  * 2-systems/minigames/quadrants/q2/rocket-jockey/RocketJockeyGame.ts
  * Game 25 — Rocket Jockey. Ride your rocket, hit targets.
  * Move: arrows/WASD. Boost: Space/pointer.
+ * Hero visual: rocket trail + hit flash on target hit.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
+import { TrailEffect } from '../../../../render/effects/TrailEffect';
+import { HitFlashEffect } from '../../../../render/effects/HitFlashEffect';
+import { FovImpulse } from '../../../../gameplay/systems/feel/FovImpulse';
 
 export class RocketJockeyGame implements Minigame {
   readonly id = minigameId('q2_rocket_jockey');
 
   private scene: THREE.Group | null = null;
   private rocket: THREE.Mesh | null = null;
+  private rocketTrail: TrailEffect | null = null;
   private targets: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
+  private hitFlash: HitFlashEffect | null = null;
+  private fovImpulse: FovImpulse | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -37,6 +44,29 @@ export class RocketJockeyGame implements Minigame {
     ctx.scene.add(this.rocket);
     ctx.registerTeardown(rGeo);
     ctx.registerTeardown(rMat);
+
+    this.rocketTrail = new TrailEffect(ctx.scene, {
+      color: PALETTE.neonOrange,
+      countPerFrame: 3,
+      maxLife: 0.3,
+      speed: 2,
+      size: 0.12,
+      spread: 0.15,
+    });
+    this.hitFlash = new HitFlashEffect(rMat as THREE.MeshPhongMaterial, {
+      color: PALETTE.neonOrange,
+      intensity: 3,
+      duration: 0.15,
+      fadeSpeed: 8,
+    });
+    this.fovImpulse = new FovImpulse({
+      fovDegrees: 0.3,
+      focusFraction: 0.35,
+      fovOmega: 26,
+      focusOmega: 16,
+      focusMetres: 0.05,
+      maxFocusMetres: 0.11,
+    });
 
     for (let i = 0; i < 6; i++) {
       const tGeo = new THREE.TorusGeometry(0.5, 0.1, 8, 16);
@@ -68,6 +98,11 @@ export class RocketJockeyGame implements Minigame {
       spin(this.rocket, dt, 2);
     }
 
+    if (this.rocketTrail && this.rocket) {
+      this.rocketTrail.emit(this.rocket.position.x, this.rocket.position.y, this.rocket.position.z);
+      this.rocketTrail.update(dt);
+    }
+
     const rbox = new THREE.Box3().setFromObject(this.rocket!);
     for (let i = this.targets.length - 1; i >= 0; i--) {
       const t = this.targets[i];
@@ -77,6 +112,7 @@ export class RocketJockeyGame implements Minigame {
         this.scene?.remove(t);
         this.targets.splice(i, 1);
         this.score++;
+        if (this.hitFlash) this.hitFlash.trigger();
         const tGeo = new THREE.TorusGeometry(0.5, 0.1, 8, 16);
         const tMat = glowMaterial(PALETTE.neonYellow, 1);
         const nt = new THREE.Mesh(tGeo, tMat);
@@ -90,6 +126,8 @@ export class RocketJockeyGame implements Minigame {
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.rocketTrail) { this.rocketTrail.destroy(); this.rocketTrail = null; }
+    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
     if (this.rocket) { ctx.scene?.remove(this.rocket); this.rocket = null; }
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];

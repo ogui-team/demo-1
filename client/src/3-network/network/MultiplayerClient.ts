@@ -422,7 +422,7 @@ type EventMap = {
   player_equip: { playerId: string; weaponId: string; equipment: string[] };
   round_start: { round: RoundState };
   round_end: { round: RoundState; winner?: { id?: string } | null };
-  score_update: { players: any[] };
+  score_update: { players: unknown[] };
   horde_start_confirmed: { playerId: string; timestamp: number };
   HORDE_START_CONFIRMED: { playerId: string; timestamp: number };
   inventory_sync: InventorySyncPayload;
@@ -2100,16 +2100,16 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   private _dispatchMessage(msg: any): void {
 
-    switch (msg.type) {
+switch (msg.type) {
       case 'AUTH_CONTEXT': {
         const identitySnapshot = this._normalizeIdentitySnapshot(msg.identitySnapshot);
         if (!identitySnapshot) {
           break;
         }
         this._identitySnapshot = identitySnapshot;
-        (window as any).__serverIdentitySnapshot = identitySnapshot;
-        if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
-          (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
+        (window as { __serverIdentitySnapshot?: unknown }).__serverIdentitySnapshot = identitySnapshot;
+if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot === 'function') {
+          (window as unknown as { __applyServerIdentitySnapshot: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
         }
         // THE SERVER REFRESHES THE TOKEN ON EVERY HANDSHAKE, AND THIS IS WHERE IT IS KEPT.
         //
@@ -2773,9 +2773,9 @@ sendItemPickupIntent(dropId: string): boolean {
     }
 
     this._identitySnapshot = identitySnapshot;
-    (window as any).__serverIdentitySnapshot = identitySnapshot;
-    if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
-      (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
+    (window as { __serverIdentitySnapshot?: unknown }).__serverIdentitySnapshot = identitySnapshot;
+    if (typeof (window as { __applyServerIdentitySnapshot?: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot === 'function') {
+      (window as unknown as { __applyServerIdentitySnapshot: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
     }
   }
 
@@ -2996,7 +2996,7 @@ sendItemPickupIntent(dropId: string): boolean {
     }
 
     const lifecyclePhase = typeof window !== 'undefined'
-      ? (window as any).lifecycleOrchestrator?.getPhase?.() ?? null
+      ? (window as { lifecycleOrchestrator?: { getPhase?: () => string | null } }).lifecycleOrchestrator?.getPhase?.() ?? null
       : null;
     const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
     const effectiveLocalPlayerId = snapshotLocalPlayerId ?? (this._playerId || null);
@@ -3339,7 +3339,7 @@ sendItemPickupIntent(dropId: string): boolean {
   public teardownEntityRegistry(): void {
     if (this._clientWorldRuntimeCoordinator) {
       try {
-        (this._clientWorldRuntimeCoordinator as any).cleanupRemotePlayers?.();
+        (this._clientWorldRuntimeCoordinator as { cleanupRemotePlayers?: () => void })?.cleanupRemotePlayers?.();
       } catch (err) {
         console.error('[MultiplayerClient] Error in cleanupRemotePlayers', err);
       }

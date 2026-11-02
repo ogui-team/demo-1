@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
 import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { RotatingSweep } from '../../../../gameplay/systems/hazard/RotatingSweep';
 
 export class LaserLeagueGame implements Minigame {
   readonly id = minigameId('q3_laser_league');
@@ -17,6 +18,8 @@ export class LaserLeagueGame implements Minigame {
   private lasers: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private rotatingSweep: RotatingSweep | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -30,6 +33,14 @@ export class LaserLeagueGame implements Minigame {
     ctx.registerTeardown(aGeo);
     ctx.registerTeardown(aMat);
 
+    this.rotatingSweep = new RotatingSweep({
+      centre: { x: 0, z: 0 },
+      length: 5,
+      width: 0.3,
+      angularSpeed: 2,
+      startAngle: 0,
+    });
+
     const pGeo = new THREE.SphereGeometry(0.3, 12, 12);
     const pMat = glowMaterial(PALETTE.neonCyan, 1.2);
     this.player = new THREE.Mesh(pGeo, pMat);
@@ -42,7 +53,7 @@ export class LaserLeagueGame implements Minigame {
       const lGeo = new THREE.BoxGeometry(0.1, 5, 0.1);
       const lMat = mat(PALETTE.neonRed);
       const laser = new THREE.Mesh(lGeo, lMat);
-      laser.position.set((Math.random() - 0.5) * 8, 2.5, -2 - i * 1.5);
+      laser.position.set((Engine.random.next() - 0.5) * 8, 2.5, -2 - i * 1.5);
       laser.rotation.z = Math.PI / 2;
       ctx.scene.add(laser);
       ctx.registerTeardown(lGeo);
@@ -75,7 +86,7 @@ export class LaserLeagueGame implements Minigame {
         laser.rotation.z += dt * 2;
         if (pbox.intersectsBox(new THREE.Box3().setFromObject(laser))) {
           this.score = Math.max(0, this.score - 1);
-          laser.position.set((Math.random() - 0.5) * 8, 2.5, -2 - i * 1.5);
+          laser.position.set((Engine.random.next() - 0.5) * 8, 2.5, -2 - i * 1.5);
         }
         this.score += dt * 0.1;
       }

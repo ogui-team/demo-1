@@ -2,45 +2,84 @@
  * 2-systems/minigames/quadrants/q1/silver-sword/SilverSwordGame.ts
  * Game 06 — Silver Sword. Slash enemies with your sword. Click/Space to swing.
  * Move: arrows/WASD. Swing: Space/pointer.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { HitstopStorage } from '@engine/1-kernel/core/kernel/HitstopStorage';
 
 export class SilverSwordGame implements Minigame {
   readonly id = minigameId('q1_silver_sword');
 
   private scene: THREE.Group | null = null;
-  private hero: THREE.Mesh | null = null;
+  private hero: THREE.Object3D | null = null;
   private sword: THREE.Mesh | null = null;
-  private enemies: THREE.Mesh[] = [];
+  private enemies: THREE.Object3D[] = [];
   private swing = 0;
   private score = 0;
   private time = 0;
-  private moveX = 0;
-  private moveZ = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private hitstopStorage: HitstopStorage | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(30, 30);
-    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const hGeo = new THREE.CapsuleGeometry(0.3, 1, 4, 8);
-    const hMat = mat(PALETTE.silver);
-    this.hero = new THREE.Mesh(hGeo, hMat);
-    this.hero.position.set(0, 0.8, 0);
-    ctx.scene.add(this.hero);
-    ctx.registerTeardown(hGeo);
-    ctx.registerTeardown(hMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
+    // ── Hero: player avatar model ──
+    const heroModel = createBestAvailableInstance('model_player_avatar');
+    if (heroModel) {
+      heroModel.position.set(0, 0.8, 0);
+      this.hero = heroModel;
+      ctx.scene.add(this.hero);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.hero!));
+    } else {
+      const hGeo = new THREE.CapsuleGeometry(0.3, 1, 4, 8);
+      const hMat = mat(PALETTE.silver);
+      this.hero = new THREE.Mesh(hGeo, hMat);
+      this.hero.position.set(0, 0.8, 0);
+      ctx.scene.add(this.hero);
+      ctx.registerTeardown(hGeo);
+      ctx.registerTeardown(hMat);
+    }
+
+    // ── Sword ──
     const sGeo = new THREE.BoxGeometry(0.1, 1.2, 0.1);
     const sMat = glowMaterial(PALETTE.neonCyan, 1);
     this.sword = new THREE.Mesh(sGeo, sMat);
@@ -49,15 +88,25 @@ export class SilverSwordGame implements Minigame {
     ctx.registerTeardown(sGeo);
     ctx.registerTeardown(sMat);
 
+    // ── Enemies: tiki witchdoctor models ──
     for (let i = 0; i < 8; i++) {
-      const eGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
-      const eMat = mat(PALETTE.neonRed);
-      const enemy = new THREE.Mesh(eGeo, eMat);
-      enemy.position.set(-8 + Math.random() * 16, 0.6, -8 + Math.random() * 16);
-      ctx.scene.add(enemy);
-      ctx.registerTeardown(eGeo);
-      ctx.registerTeardown(eMat);
-      this.enemies.push(enemy);
+      const enemy = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (enemy) {
+        enemy.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+        enemy.scale.setScalar(0.6);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(() => ctx.scene?.remove(enemy));
+        this.enemies.push(enemy);
+      } else {
+        const eGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
+        const eMat = mat(PALETTE.neonRed);
+        const enemy = new THREE.Mesh(eGeo, eMat);
+        enemy.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(eGeo);
+        ctx.registerTeardown(eMat);
+        this.enemies.push(enemy);
+      }
     }
   }
 
@@ -93,14 +142,34 @@ export class SilverSwordGame implements Minigame {
             this.scene?.remove(e);
             this.enemies.splice(i, 1);
             this.score++;
-            const eGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
-            const eMat = mat(PALETTE.neonRed);
-            const ne = new THREE.Mesh(eGeo, eMat);
-            ne.position.set(-8 + Math.random() * 16, 0.6, -8 + Math.random() * 16);
-            ctx.scene.add(ne);
-            ctx.registerTeardown(eGeo);
-            ctx.registerTeardown(eMat);
-            this.enemies.push(ne);
+            // Hit feedback: particle burst
+            const { meshes, geo } = spawnBurst(
+              ctx.scene,
+              e.position.x,
+              e.position.y,
+              e.position.z,
+              PALETTE.neonRed,
+              10,
+            );
+            this.burstEntries.push({ meshes, geo });
+
+            const ne = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+            if (ne) {
+              ne.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+              ne.scale.setScalar(0.6);
+              ctx.scene.add(ne);
+              ctx.registerTeardown(() => ctx.scene?.remove(ne));
+              this.enemies.push(ne);
+            } else {
+              const eGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
+              const eMat = mat(PALETTE.neonRed);
+              const ne = new THREE.Mesh(eGeo, eMat);
+              ne.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+              ctx.scene.add(ne);
+              ctx.registerTeardown(eGeo);
+              ctx.registerTeardown(eMat);
+              this.enemies.push(ne);
+            }
           }
         }
       }
@@ -114,6 +183,9 @@ export class SilverSwordGame implements Minigame {
       spin(e, dt, 1);
       e.position.x += Math.sin(this.time + e.position.z) * dt * 0.5;
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
@@ -121,5 +193,7 @@ export class SilverSwordGame implements Minigame {
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }
     for (const e of this.enemies) ctx.scene?.remove(e);
     this.enemies = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

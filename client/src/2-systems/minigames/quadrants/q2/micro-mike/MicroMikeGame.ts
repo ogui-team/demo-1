@@ -2,20 +2,27 @@
  * 2-systems/minigames/quadrants/q2/micro-mike/MicroMikeGame.ts
  * Game 24 — Micro Mike. Navigate the micro-sub through cells.
  * Move: arrows/WASD. Collect cells.
+ * Hero visual: sub trail + hit flash on cell collect.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
+import { TrailEffect } from '../../../../render/effects/TrailEffect';
+import { HitFlashEffect } from '../../../../render/effects/HitFlashEffect';
+import { FluidDrag } from '../../../../gameplay/systems/physics/FluidDrag';
 
 export class MicroMikeGame implements Minigame {
   readonly id = minigameId('q2_micro_mike');
 
   private scene: THREE.Group | null = null;
   private sub: THREE.Mesh | null = null;
+  private subTrail: TrailEffect | null = null;
   private cells: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
+  private hitFlash: HitFlashEffect | null = null;
+  private fluidDrag: FluidDrag | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -36,6 +43,25 @@ export class MicroMikeGame implements Minigame {
     ctx.scene.add(this.sub);
     ctx.registerTeardown(sGeo);
     ctx.registerTeardown(sMat);
+
+    this.subTrail = new TrailEffect(ctx.scene, {
+      color: PALETTE.neonCyan,
+      countPerFrame: 2,
+      maxLife: 0.4,
+      speed: 1,
+      size: 0.12,
+      spread: 0.15,
+    });
+    this.hitFlash = new HitFlashEffect(sMat as THREE.MeshPhongMaterial, {
+      color: PALETTE.neonCyan,
+      intensity: 3,
+      duration: 0.15,
+      fadeSpeed: 8,
+    });
+    this.fluidDrag = new FluidDrag({
+      drag: 4.0,
+      maxSpeed: 6.0,
+    });
 
     for (let i = 0; i < 10; i++) {
       const cGeo = new THREE.SphereGeometry(0.2, 8, 8);
@@ -66,6 +92,11 @@ export class MicroMikeGame implements Minigame {
       spin(this.sub, dt, 2);
     }
 
+    if (this.subTrail && this.sub) {
+      this.subTrail.emit(this.sub.position.x, this.sub.position.y, this.sub.position.z);
+      this.subTrail.update(dt);
+    }
+
     const sbox = new THREE.Box3().setFromObject(this.sub!);
     for (let i = this.cells.length - 1; i >= 0; i--) {
       const c = this.cells[i];
@@ -75,6 +106,7 @@ export class MicroMikeGame implements Minigame {
         this.scene?.remove(c);
         this.cells.splice(i, 1);
         this.score++;
+        if (this.hitFlash) this.hitFlash.trigger();
         const cGeo = new THREE.SphereGeometry(0.2, 8, 8);
         const cMat = glowMaterial(PALETTE.neonGreen, 1);
         const nc = new THREE.Mesh(cGeo, cMat);
@@ -88,6 +120,8 @@ export class MicroMikeGame implements Minigame {
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.subTrail) { this.subTrail.destroy(); this.subTrail = null; }
+    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
     if (this.sub) { ctx.scene?.remove(this.sub); this.sub = null; }
     for (const c of this.cells) ctx.scene?.remove(c);
     this.cells = [];

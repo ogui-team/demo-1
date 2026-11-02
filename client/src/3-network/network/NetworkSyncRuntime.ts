@@ -89,10 +89,10 @@ export function broadcastSnapshot(context: any): void {
   const focusPosition = localBinding?.entity.getPosition();
   const relevantEntityIds = focusPosition
     ? context.spatialPartition.getRelevantEntityIds(focusPosition, context.relevanceRadius)
-    : [...context.bindings.values()].map((binding: any) => binding.entity.id);
+    : [...context.bindings.values()].map((binding: unknown) => (binding as { entity: { id: string } }).entity.id);
   const relevantNetworkIds = [...context.bindings.values()]
-    .filter((binding: any) => relevantEntityIds.includes(binding.entity.id))
-    .map((binding: any) => context.networkEntityIdsByPlayer.get(binding.playerId) ?? binding.playerId);
+    .filter((binding: unknown) => relevantEntityIds.includes((binding as { entity: { id: string } }).entity.id))
+    .map((binding: unknown) => context.networkEntityIdsByPlayer.get((binding as { playerId: string }).playerId) ?? (binding as { playerId: string }).playerId);
   const snapshots = context.replicationSystem.captureSnapshots(
     relevantNetworkIds.length > 0 ? relevantNetworkIds : undefined,
     context.tick,
@@ -181,7 +181,7 @@ export function validateHitscan(context: any, request: NetworkHitValidationReque
     if (playerId === request.shooterId) continue;
     if (request.ignoreEntityIds?.includes(binding.entity.id)) continue;
     const snapshotKey = context.networkEntityIdsByPlayer.get(playerId) ?? binding.entity.id;
-    const snapshot = frame?.entities.get(snapshotKey);
+    const snapshot = frame?.entities.get(snapshotKey) as { transform?: { position?: { x: number; y: number; z: number } } } | undefined;
     const position = snapshot?.transform?.position ?? binding.entity.getPosition();
     const radius = binding.collisionRadius ?? 0.8;
     const toTarget = subtract(position, request.origin);
@@ -234,8 +234,8 @@ export function handleAbilityValidation(context: any, validation: NetworkAbility
   });
 }
 
-export function findHistoryFrame(context: any, timestamp: number): any {
-  let best: any | undefined;
+export function findHistoryFrame(context: any, timestamp: number): { timestamp: number; tick?: number; entities: Map<string, unknown> } | undefined {
+  let best: { timestamp: number; tick?: number; entities: Map<string, unknown> } | undefined;
   let bestDelta = Number.POSITIVE_INFINITY;
   for (const frame of context.historyBuffer) {
     const delta = Math.abs(frame.timestamp - timestamp);

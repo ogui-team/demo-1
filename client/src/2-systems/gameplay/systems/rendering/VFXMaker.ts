@@ -492,14 +492,24 @@ export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> 
 };
 
 export class VFXMaker {
-  private readonly scene: THREE.Scene;
+  /**
+   * Parent the emitter meshes are attached to.
+   *
+   * Typed `THREE.Object3D`, not `THREE.Scene`: the only operations used here
+   * are `add()`/`remove()` (lines ~543/~560), which every Object3D has. The
+   * engine's real callers pass a Scene; minigames pass the harness's content
+   * Group (`MinigameContext.scene`), which is what their whole world renders
+   * into. Widening the parameter keeps both honest — the alternative (a cast
+   * at each call site) would hide the fact that no scene-level API is needed.
+   */
+  private readonly scene: THREE.Object3D;
   private camera: THREE.Camera | null;
   private emitters = new Map<string, EmitterRuntime>();
   private scratchMatrix = new THREE.Matrix4();
   private scratchQuaternion = new THREE.Quaternion();
   private scratchScale = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, camera: THREE.Camera | null = null) {
+  constructor(scene: THREE.Object3D, camera: THREE.Camera | null = null) {
     this.scene = scene;
     this.camera = camera;
   }

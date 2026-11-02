@@ -86,6 +86,12 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
   gameBus: { on: vi.fn(() => () => {}), emit: vi.fn() },
 }))
 
+vi.mock('../../../../../client/src/4-runtime/editor/WorldEnvironmentService', () => ({
+  WorldEnvironmentService: class {
+    destroy = vi.fn()
+  },
+}))
+
 import { createRuntimeUiCompositionCoordinator } from '../../../../../client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator'
 import { FeatureManager, logEvent } from '@engine/core/public-api'
 

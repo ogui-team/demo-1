@@ -107,7 +107,7 @@ export class PreloadingStrategy {
         } else if (nextMode === 'freeplay') {
           module = await import('./bootstrapFreeplayRuntime');
         } else {
-          return; // Editor not implemented yet
+          return; // No preload module for this mode
         }
 
         cache.module = module;

@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
 import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { HazardPattern } from '../../../../gameplay/systems/simulation/HazardPattern';
 
 export class StormOverDesertGame implements Minigame {
   readonly id = minigameId('q3_storm_over_desert');
@@ -17,6 +18,8 @@ export class StormOverDesertGame implements Minigame {
   private bolts: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private hazardPattern: HazardPattern | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -44,7 +47,7 @@ export class StormOverDesertGame implements Minigame {
       const lGeo = new THREE.BoxGeometry(0.2, 3, 0.2);
       const lMat = glowMaterial(PALETTE.neonYellow, 1);
       const bolt = new THREE.Mesh(lGeo, lMat);
-      bolt.position.set(-8 + Math.random() * 16, 3, -8 + Math.random() * 16);
+      bolt.position.set(-8 + Engine.random.next() * 16, 3, -8 + Engine.random.next() * 16);
       ctx.scene.add(bolt);
       ctx.registerTeardown(lGeo);
       ctx.registerTeardown(lMat);
@@ -75,15 +78,15 @@ export class StormOverDesertGame implements Minigame {
         b.position.y -= 4 * dt;
         if (b.position.y < -1) {
           b.position.y = 6;
-          b.position.x = -8 + Math.random() * 16;
-          b.position.z = -8 + Math.random() * 16;
+          b.position.x = -8 + Engine.random.next() * 16;
+          b.position.z = -8 + Engine.random.next() * 16;
           this.score++;
         }
         spin(b, dt, 1);
         if (pbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
           this.score = Math.max(0, this.score - 2);
           b.position.y = 6;
-          b.position.x = -8 + Math.random() * 16;
+          b.position.x = -8 + Engine.random.next() * 16;
         }
       }
     }

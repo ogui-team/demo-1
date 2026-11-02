@@ -2,52 +2,101 @@
  * 2-systems/minigames/quadrants/q1/dam-busters/DamBustersGame.ts
  * Game 11 — Dam Busters. Drop bombs on the dam targets.
  * Move plane: arrows/WASD. Drop bomb: Space/pointer.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 
 export class DamBustersGame implements Minigame {
   readonly id = minigameId('q1_dam_busters');
 
   private scene: THREE.Group | null = null;
-  private plane: THREE.Mesh | null = null;
+  private plane: THREE.Object3D | null = null;
   private bombs: THREE.Mesh[] = [];
-  private targets: THREE.Mesh[] = [];
+  private targets: THREE.Object3D[] = [];
   private dropTimer = 0;
   private score = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const pGeo = new THREE.ConeGeometry(0.4, 0.8, 4);
-    const pMat = mat(PALETTE.neonOrange);
-    this.plane = new THREE.Mesh(pGeo, pMat);
-    this.plane.position.set(-8, 2, 0);
-    ctx.scene.add(this.plane);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
+    // ── Plane: player avatar model ──
+    const planeModel = createBestAvailableInstance('model_player_avatar');
+    if (planeModel) {
+      planeModel.position.set(-8, 2, 0);
+      planeModel.rotation.x = -Math.PI / 2;
+      this.plane = planeModel;
+      ctx.scene.add(this.plane);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.plane!));
+    } else {
+      const pGeo = new THREE.ConeGeometry(0.4, 0.8, 4);
+      const pMat = mat(PALETTE.neonOrange);
+      this.plane = new THREE.Mesh(pGeo, pMat);
+      this.plane.position.set(-8, 2, 0);
+      ctx.scene.add(this.plane);
+      ctx.registerTeardown(pGeo);
+      ctx.registerTeardown(pMat);
+    }
+
+    // ── Targets: tiki witchdoctor models ──
     for (let i = 0; i < 6; i++) {
-      const tGeo = new THREE.BoxGeometry(0.8, 0.3, 1.5);
-      const tMat = glowMaterial(PALETTE.neonRed, 1);
-      const target = new THREE.Mesh(tGeo, tMat);
-      target.position.set(-2 + i * 2, 0.4, (Math.random() - 0.5) * 6);
-      ctx.scene.add(target);
-      ctx.registerTeardown(tGeo);
-      ctx.registerTeardown(tMat);
-      this.targets.push(target);
+      const target = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (target) {
+        target.position.set(-2 + i * 2, 0.4, (Engine.random.next() - 0.5) * 6);
+        target.scale.setScalar(0.6);
+        ctx.scene.add(target);
+        ctx.registerTeardown(() => ctx.scene?.remove(target));
+        this.targets.push(target);
+      } else {
+        const tGeo = new THREE.BoxGeometry(0.8, 0.3, 1.5);
+        const tMat = glowMaterial(PALETTE.neonRed, 1);
+        const target = new THREE.Mesh(tGeo, tMat);
+        target.position.set(-2 + i * 2, 0.4, (Engine.random.next() - 0.5) * 6);
+        ctx.scene.add(target);
+        ctx.registerTeardown(tGeo);
+        ctx.registerTeardown(tMat);
+        this.targets.push(target);
+      }
     }
   }
 
@@ -98,19 +147,42 @@ export class DamBustersGame implements Minigame {
             this.scene?.remove(t);
             this.targets.splice(j, 1);
             this.score++;
-            const tGeo = new THREE.BoxGeometry(0.8, 0.3, 1.5);
-            const tMat = glowMaterial(PALETTE.neonRed, 1);
-            const nt = new THREE.Mesh(tGeo, tMat);
-            nt.position.set(-2 + Math.random() * 12, 0.4, (Math.random() - 0.5) * 6);
-            ctx.scene.add(nt);
-            ctx.registerTeardown(tGeo);
-            ctx.registerTeardown(tMat);
-            this.targets.push(nt);
+            // Hit feedback: particle burst
+            const { meshes, geo } = spawnBurst(
+              ctx.scene,
+              t.position.x,
+              t.position.y,
+              t.position.z,
+              PALETTE.neonRed,
+              10,
+            );
+            this.burstEntries.push({ meshes, geo });
+
+            const nt = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+            if (nt) {
+              nt.position.set(-2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
+              nt.scale.setScalar(0.6);
+              ctx.scene.add(nt);
+              ctx.registerTeardown(() => ctx.scene?.remove(nt));
+              this.targets.push(nt);
+            } else {
+              const tGeo = new THREE.BoxGeometry(0.8, 0.3, 1.5);
+              const tMat = glowMaterial(PALETTE.neonRed, 1);
+              const nt = new THREE.Mesh(tGeo, tMat);
+              nt.position.set(-2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
+              ctx.scene.add(nt);
+              ctx.registerTeardown(tGeo);
+              ctx.registerTeardown(tMat);
+              this.targets.push(nt);
+            }
             break;
           }
         }
       }
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
@@ -119,5 +191,7 @@ export class DamBustersGame implements Minigame {
     this.bombs = [];
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

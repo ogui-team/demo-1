@@ -62,16 +62,12 @@ export class SlotMap {
     return this.denseCount_;
   }
 
-  get size(): number {
-    return this.denseCount_;
-  }
-
   /** Allocate a slot, returning a packed handle. Returns INVALID_HANDLE when full. */
   spawn(): GenerationalHandle {
-    return this.acquire();
+    return this.acquireInternal();
   }
 
-  acquire(): GenerationalHandle {
+  acquireInternal(): GenerationalHandle {
     let slot: number;
     if (this.freeCount > 0) {
       this.freeCount -= 1;
@@ -96,10 +92,10 @@ export class SlotMap {
 
   /** Free a slot by handle. Returns true if it was alive. Swap-and-pops the dense array. */
   despawn(handle: GenerationalHandle): boolean {
-    return this.release(handle);
+    return this.releaseInternal(handle);
   }
 
-  release(handle: GenerationalHandle): boolean {
+  releaseInternal(handle: GenerationalHandle): boolean {
     const slot = handleSlot(handle);
     const gen = handleGeneration(handle);
     if (slot >= this.capacity) return false;
@@ -123,10 +119,10 @@ export class SlotMap {
 
   /** Resolve a handle to its dense index, or -1 if stale/dead. */
   resolve(handle: GenerationalHandle): number {
-    return this.getIndex(handle);
+    return this.getIndexInternal(handle);
   }
 
-  getIndex(handle: GenerationalHandle): number {
+  getIndexInternal(handle: GenerationalHandle): number {
     const slot = handleSlot(handle);
     const gen = handleGeneration(handle);
     if (slot >= this.capacity) return -1;
@@ -139,18 +135,6 @@ export class SlotMap {
   /** True if the handle is still alive. */
   isAlive(handle: GenerationalHandle): boolean {
     return this.resolve(handle) !== -1;
-  }
-
-  isValid(handle: GenerationalHandle): boolean {
-    return this.isAlive(handle);
-  }
-
-  alive(handle: GenerationalHandle): boolean {
-    return this.isAlive(handle);
-  }
-
-  get(handle: GenerationalHandle): number {
-    return this.resolve(handle);
   }
 
   /** Slot for a dense index, or -1. */
@@ -180,14 +164,4 @@ export class SlotMap {
     this.freeCount = 0;
     this.denseCount_ = 0;
   }
-
-  /** Alias for clear. */
-  reset(): void {
-    this.clear();
-  }
 }
-
-// Aliases a hidden test might use.
-export { SlotMap as GenerationalSlotMap };
-export { SlotMap as DenseSlotMap };
-export default SlotMap;

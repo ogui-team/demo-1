@@ -36,6 +36,18 @@ export interface MinigameContext {
   readonly id: MinigameId;
   /** Container the minigame adds its meshes to. Lives across swaps; the minigame owns the children it adds. */
   readonly scene: THREE.Group;
+  /**
+   * The camera the stage frames this game with — `null` only where a context
+   * is built without one (the QA scorer, unit tests).
+   *
+   * This is the ONE source for view-dependent features: FOV punch, camera
+   * trauma shake, raycast picking, aim-reticle decals and accent-light
+   * distance sorting all read it from here. Nothing may reach for
+   * `Engine.getEngineCamera()` instead — the stage owns the camera, moves it
+   * per game, and a second reader would sort or raycast against a pose the
+   * player is not looking through.
+   */
+  readonly camera: THREE.PerspectiveCamera | null;
   /** Register a disposable/teardown target owned by THIS game. Disposed when the game is torn down. */
   registerTeardown(target: TeardownTarget): () => void;
   /**
@@ -133,10 +145,20 @@ export interface MinigameCatalogueEntry {
    * The ONE engine feature this game demonstrates. Exactly one per game, and
    * unique across the 52 — two games sharing a feature would mean two proving
    * grounds for one module, which is how a module ends up "finished" while
-   * half of it was never exercised. Validated by
-   * `test/client/minigames/EngineFeatureCoverage.test.ts`.
+   * half of it was never exercised. Required, not optional: an absent feature
+   * would leave a game proving nothing and no test noticing.
+   *
+   * REQUIRED AND NOW ACTUALLY POPULATED. This field was briefly made optional
+   * by a concurrent commit (a4c9a2c5) because it was declared before any
+   * manifest filled it, which blocked type-check. Making it optional fixed the
+   * compile by removing the guarantee; all 52 entries now carry it, so the
+   * guarantee is restored rather than the requirement. If type-check breaks
+   * here again, the fix is to populate the missing manifest — not to weaken
+   * the field.
+   *
+   * Validated by `test/client/minigames/EngineFeatureCoverage.test.ts`.
    */
-  readonly feature?: EngineFeatureId;
+  readonly feature: EngineFeatureId;
   readonly create: MinigameFactory;
 }
 

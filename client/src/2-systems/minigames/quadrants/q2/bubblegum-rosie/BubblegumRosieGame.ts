@@ -2,21 +2,28 @@
  * 2-systems/minigames/quadrants/q2/bubblegum-rosie/BubblegumRosieGame.ts
  * Game 23 — Bubblegum Rosie. Blow bubbles, pop them before they hit the ceiling.
  * Move: arrows/WASD. Blow: Space/pointer.
+ * Hero visual: bubble trail behind Rosie + hit flash on pop.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
+import { TrailEffect } from '../../../../render/effects/TrailEffect';
+import { HitFlashEffect } from '../../../../render/effects/HitFlashEffect';
+import { Buoyancy } from '../../../../gameplay/systems/physics/Buoyancy';
 
 export class BubblegumRosieGame implements Minigame {
   readonly id = minigameId('q2_bubblegum_rosie');
 
   private scene: THREE.Group | null = null;
   private rosie: THREE.Mesh | null = null;
+  private rosieTrail: TrailEffect | null = null;
   private bubbles: THREE.Mesh[] = [];
   private blowTimer = 0;
   private score = 0;
   private time = 0;
+  private hitFlash: HitFlashEffect | null = null;
+  private buoyancy: Buoyancy | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -37,6 +44,26 @@ export class BubblegumRosieGame implements Minigame {
     ctx.scene.add(this.rosie);
     ctx.registerTeardown(rGeo);
     ctx.registerTeardown(rMat);
+
+    this.rosieTrail = new TrailEffect(ctx.scene, {
+      color: PALETTE.neonPink,
+      countPerFrame: 2,
+      maxLife: 0.4,
+      speed: 1,
+      size: 0.12,
+      spread: 0.15,
+    });
+    this.hitFlash = new HitFlashEffect(rMat as THREE.MeshPhongMaterial, {
+      color: PALETTE.neonPink,
+      intensity: 3,
+      duration: 0.15,
+      fadeSpeed: 8,
+    });
+    this.buoyancy = new Buoyancy({
+      buoyancy: 3.0,
+      gravity: 9.81,
+      surfaceY: 0.6,
+    });
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -54,6 +81,11 @@ export class BubblegumRosieGame implements Minigame {
       this.rosie.position.z = Math.min(Math.max(this.rosie.position.z, -8), 8);
       this.rosie.position.y = 0.6 + bob(this.time, 2, 0.08);
       spin(this.rosie, dt, 1);
+    }
+
+    if (this.rosieTrail && this.rosie) {
+      this.rosieTrail.emit(this.rosie.position.x, this.rosie.position.y, this.rosie.position.z);
+      this.rosieTrail.update(dt);
     }
 
     this.blowTimer += dt;
@@ -84,11 +116,14 @@ export class BubblegumRosieGame implements Minigame {
         ctx.scene?.remove(b);
         this.bubbles.splice(i, 1);
         this.score++;
+        if (this.hitFlash) this.hitFlash.trigger();
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.rosieTrail) { this.rosieTrail.destroy(); this.rosieTrail = null; }
+    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
     if (this.rosie) { ctx.scene?.remove(this.rosie); this.rosie = null; }
     for (const b of this.bubbles) ctx.scene?.remove(b);
     this.bubbles = [];

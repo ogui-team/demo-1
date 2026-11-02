@@ -1331,7 +1331,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   kernelMovementIntegration.getDamageNumberUISystem().setCamera(Engine.getEngineCamera());
   networkSyncSystem.setNetworkEntityIdRegistrar(kernelMovementIntegration.getNetworkEntityIdRegistrar());
   const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
-  dummyEnemySystem.setEntityManager(Engine.getEntityManager());
+  dummyEnemySystem.setEntityManager(Engine.getEntityManager()!);
   dummyEnemySystem.setRuntimeSurface({
     getEntityManager: () => Engine.getEntityManager(),
     getEntityRenderer: () => Engine.getEntityRenderer(),

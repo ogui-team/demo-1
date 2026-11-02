@@ -48,6 +48,16 @@ function keySpellings(event: KeyboardEvent): string[] {
 
 export class MinigameHarness {
   private readonly scene: THREE.Group;
+  /**
+   * The stage's live camera, handed into every game context.
+   *
+   * Optional so a headless harness (QA scorer, unit tests) can be built without
+   * one; the production call site passes the engine camera, because a null
+   * there would silently disable every view-dependent feature rather than
+   * fail. The reference is shared, not copied — `MinigameStage` re-poses this
+   * same camera per game, so games always read the pose the player sees.
+   */
+  private readonly camera: THREE.PerspectiveCamera | null;
   private readonly registry: MinigameRegistry;
   private readonly events = new EventBus<HarnessEventMap>();
   /** Disposables owned by the currently active game. Disposed on every swap. */
@@ -70,10 +80,15 @@ export class MinigameHarness {
   };
   private inputAttached = false;
 
-  constructor(registry: MinigameRegistry = new MinigameRegistry(), scene: THREE.Group = new THREE.Group()) {
+  constructor(
+    registry: MinigameRegistry = new MinigameRegistry(),
+    scene: THREE.Group = new THREE.Group(),
+    camera: THREE.PerspectiveCamera | null = null,
+  ) {
     this.registry = registry;
     this.scene = scene;
     this.scene.name = 'minigame_harness_scene';
+    this.camera = camera;
   }
 
   /** Id of the active game, or null when none is loaded. */
@@ -309,6 +324,7 @@ export class MinigameHarness {
     return {
       id,
       scene: self.scene,
+      camera: self.camera,
       registerTeardown(target: TeardownTarget): () => void {
         return self.gameTeardowns.register(target);
       },

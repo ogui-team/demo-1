@@ -1,52 +1,106 @@
 /**
  * 2-systems/minigames/quadrants/q3/slashers/SlashersGame.ts
  * Game 29 — Slashers. Hack enemies with a glowing sword. Move: arrows/WASD.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { MeleeSweep } from '../../../../gameplay/systems/combat/MeleeSweep';
 
 export class SlashersGame implements Minigame {
   readonly id = minigameId('q3_slashers');
 
   private scene: THREE.Group | null = null;
-  private floor: THREE.Mesh | null = null;
-  private sword: THREE.Mesh | null = null;
-  private enemies: THREE.Mesh[] = [];
+  private sword: THREE.Object3D | null = null;
+  private enemies: THREE.Object3D[] = [];
   private score = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private meleeSweep: MeleeSweep | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(30, 30);
-    const floorMat = ghostMat(PALETTE.deepBlack, 0.5);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    this.floor = floor;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const swGeo = new THREE.BoxGeometry(0.15, 1.2, 0.15);
-    const swMat = glowMaterial(PALETTE.neonCyan, 1.5);
-    this.sword = new THREE.Mesh(swGeo, swMat);
-    this.sword.position.set(0, 0.8, 0);
-    ctx.scene.add(this.sword);
-    ctx.registerTeardown(swGeo);
-    ctx.registerTeardown(swMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
+    // ── Sword: player avatar model ──
+    const swordModel = createBestAvailableInstance('model_player_avatar');
+    if (swordModel) {
+      swordModel.position.set(0, 0.8, 0);
+      swordModel.scale.setScalar(0.8);
+      this.sword = swordModel;
+      ctx.scene.add(this.sword);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.sword!));
+    } else {
+      const swGeo = new THREE.BoxGeometry(0.15, 1.2, 0.15);
+      const swMat = glowMaterial(PALETTE.neonCyan, 1.5);
+      this.sword = new THREE.Mesh(swGeo, swMat);
+      this.sword.position.set(0, 0.8, 0);
+      ctx.scene.add(this.sword);
+      ctx.registerTeardown(swGeo);
+      ctx.registerTeardown(swMat);
+    }
+
+    this.meleeSweep = new MeleeSweep({
+      arcRadians: Math.PI,
+      reach: 1.5,
+    });
+
+    // ── Enemies: tiki witchdoctor models ──
     for (let i = 0; i < 10; i++) {
-      const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
-      const eMat = mat(PALETTE.neonRed);
-      const enemy = new THREE.Mesh(eGeo, eMat);
-      enemy.position.set((Math.random() - 0.5) * 14, 0.6, (Math.random() - 0.5) * 14);
-      ctx.scene.add(enemy);
-      ctx.registerTeardown(eGeo);
-      ctx.registerTeardown(eMat);
-      this.enemies.push(enemy);
+      const enemy = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (enemy) {
+        enemy.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+        enemy.scale.setScalar(0.6);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(() => ctx.scene?.remove(enemy));
+        this.enemies.push(enemy);
+      } else {
+        const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
+        const eMat = mat(PALETTE.neonRed);
+        const enemy = new THREE.Mesh(eGeo, eMat);
+        enemy.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(eGeo);
+        ctx.registerTeardown(eMat);
+        this.enemies.push(enemy);
+      }
     }
   }
 
@@ -72,29 +126,60 @@ export class SlashersGame implements Minigame {
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const enemy = this.enemies[i];
         spin(enemy, dt, 1);
-        enemy.position.x += (Math.random() - 0.5) * dt;
-        enemy.position.z += (Math.random() - 0.5) * dt;
-        if (swordBox.intersectsBox(new THREE.Box3().setFromObject(enemy))) {
+        enemy.position.x += (Engine.random.next() - 0.5) * dt;
+        enemy.position.z += (Engine.random.next() - 0.5) * dt;
+        
+        // Use melee sweep for hit detection
+        const sweepResult = this.meleeSweep?.test(
+          this.sword.position,
+          0, // facing angle
+          enemy.position,
+        );
+        if (sweepResult?.hit) {
           this.scene?.remove(enemy);
           this.enemies.splice(i, 1);
           this.score++;
-          const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
-          const eMat = mat(PALETTE.neonRed);
-          const ne = new THREE.Mesh(eGeo, eMat);
-          ne.position.set((Math.random() - 0.5) * 14, 0.6, (Math.random() - 0.5) * 14);
-          ctx.scene.add(ne);
-          ctx.registerTeardown(eGeo);
-          ctx.registerTeardown(eMat);
-          this.enemies.push(ne);
+          // Hit feedback: particle burst
+          const { meshes, geo } = spawnBurst(
+            ctx.scene,
+            enemy.position.x,
+            enemy.position.y,
+            enemy.position.z,
+            PALETTE.neonRed,
+            10,
+          );
+          this.burstEntries.push({ meshes, geo });
+
+          const ne = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+          if (ne) {
+            ne.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+            ne.scale.setScalar(0.6);
+            ctx.scene.add(ne);
+            ctx.registerTeardown(() => ctx.scene?.remove(ne));
+            this.enemies.push(ne);
+          } else {
+            const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
+            const eMat = mat(PALETTE.neonRed);
+            const ne = new THREE.Mesh(eGeo, eMat);
+            ne.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+            ctx.scene.add(ne);
+            ctx.registerTeardown(eGeo);
+            ctx.registerTeardown(eMat);
+            this.enemies.push(ne);
+          }
         }
       }
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }
     for (const enemy of this.enemies) ctx.scene?.remove(enemy);
     this.enemies = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

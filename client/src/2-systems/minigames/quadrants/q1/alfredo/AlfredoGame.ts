@@ -1,25 +1,28 @@
 /**
  * 2-systems/minigames/quadrants/q1/alfredo/AlfredoGame.ts
- * Game 09 — Alfredo and the Fettucini. Toss pasta at hungry customers.
- * Aim: arrows/WASD. Toss: Space/pointer.
+ * Game 09 — Alfredo and the Fettucini. Launch pasta at targets.
+ * Aim: arrows/WASD. Fire: Space/pointer.
+ * Hero visual: ballistic projectile arc with trail + hit flash on impact.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
+import { TrailEffect } from '../../../../render/effects/TrailEffect';
+import { HitFlashEffect } from '../../../../render/effects/HitFlashEffect';
+import { BallisticArc } from '../../../../gameplay/systems/physics/BallisticArc';
 
 export class AlfredoGame implements Minigame {
   readonly id = minigameId('q1_alfredo');
 
   private scene: THREE.Group | null = null;
-  private chef: THREE.Mesh | null = null;
-  private pasta: THREE.Mesh | null = null;
-  private customers: THREE.Mesh[] = [];
-  private tossing = 0;
+  private launcher: THREE.Mesh | null = null;
+  private projectiles: { mesh: THREE.Mesh; arc: BallisticArc }[] = [];
+  private targets: THREE.Mesh[] = [];
+  private fireTimer = 0;
   private score = 0;
   private time = 0;
-  private moveX = 0;
-  private moveZ = 0;
+  private hitFlash: HitFlashEffect | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -33,32 +36,30 @@ export class AlfredoGame implements Minigame {
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
-    const cGeo = new THREE.CapsuleGeometry(0.35, 1, 4, 8);
-    const cMat = mat(PALETTE.neonYellow);
-    this.chef = new THREE.Mesh(cGeo, cMat);
-    this.chef.position.set(-4, 0.8, 0);
-    ctx.scene.add(this.chef);
-    ctx.registerTeardown(cGeo);
-    ctx.registerTeardown(cMat);
+    const lGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.6, 8);
+    const lMat = glowMaterial(PALETTE.neonOrange, 1.2);
+    this.launcher = new THREE.Mesh(lGeo, lMat);
+    this.launcher.position.set(0, 0.5, 0);
+    ctx.scene.add(this.launcher);
+    ctx.registerTeardown(lGeo);
+    ctx.registerTeardown(lMat);
 
-    const pGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.5, 8);
-    const pMat = mat(PALETTE.neonOrange);
-    this.pasta = new THREE.Mesh(pGeo, pMat);
-    this.pasta.position.set(-4, 0.8, 0);
-    this.pasta.visible = false;
-    ctx.scene.add(this.pasta);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    this.hitFlash = new HitFlashEffect(lMat as THREE.MeshPhongMaterial, {
+      color: PALETTE.neonOrange,
+      intensity: 3,
+      duration: 0.15,
+      fadeSpeed: 8,
+    });
 
-    for (let i = 0; i < 5; i++) {
-      const cuGeo = new THREE.BoxGeometry(0.5, 0.8, 0.5);
-      const cuMat = glowMaterial(PALETTE.neonPink, 1);
-      const customer = new THREE.Mesh(cuGeo, cuMat);
-      customer.position.set(3 + i * 2.5, 0.7, (Math.random() - 0.5) * 5);
-      ctx.scene.add(customer);
-      ctx.registerTeardown(cuGeo);
-      ctx.registerTeardown(cuMat);
-      this.customers.push(customer);
+    for (let i = 0; i < 6; i++) {
+      const tGeo = new THREE.SphereGeometry(0.3, 8, 8);
+      const tMat = glowMaterial(PALETTE.neonCyan, 1);
+      const target = new THREE.Mesh(tGeo, tMat);
+      target.position.set(-8 + Math.random() * 16, 0.5, -8 + Math.random() * 16);
+      ctx.scene.add(target);
+      ctx.registerTeardown(tGeo);
+      ctx.registerTeardown(tMat);
+      this.targets.push(target);
     }
   }
 
@@ -66,58 +67,70 @@ export class AlfredoGame implements Minigame {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
 
-    if (this.chef) {
+    if (this.launcher) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
       const right = keys.has('ArrowRight') || keys.has('KeyD');
       const up = keys.has('ArrowUp') || keys.has('KeyW');
       const down = keys.has('ArrowDown') || keys.has('KeyS');
-      this.chef.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
-      this.chef.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
-      this.chef.position.x = Math.min(Math.max(this.chef.position.x, -7), 7);
-      this.chef.position.z = Math.min(Math.max(this.chef.position.z, -7), 7);
-      this.chef.position.y = 0.8 + bob(this.time, 2, 0.08);
+      this.launcher.rotation.y += ((right ? 1 : 0) - (left ? 1 : 0)) * 2 * dt;
+      this.launcher.rotation.x += ((down ? 1 : 0) - (up ? 1 : 0)) * 2 * dt;
+      this.launcher.rotation.x = Math.min(Math.max(this.launcher.rotation.x, -0.8), 0.8);
+      this.launcher.position.y = 0.5 + bob(this.time, 2, 0.05);
     }
 
-    if ((keys.has('Space') || input?.pointerDown === true) && this.tossing <= 0 && this.pasta && this.chef) {
-      this.tossing = 1;
-      this.pasta.visible = true;
-      this.pasta.position.copy(this.chef.position);
-      this.pasta.position.y = 0.8;
+    this.fireTimer += dt;
+    if ((keys.has('Space') || input?.pointerDown === true) && this.fireTimer > 0.4 && this.launcher) {
+      this.fireTimer = 0;
+      const pGeo = new THREE.SphereGeometry(0.15, 6, 6);
+      const pMat = mat(PALETTE.neonYellow);
+      const projectile = new THREE.Mesh(pGeo, pMat);
+      projectile.position.copy(this.launcher.position);
+      const dir = new THREE.Vector3(0, 0, 1);
+      dir.applyEuler(new THREE.Euler(this.launcher.rotation.x, this.launcher.rotation.y, 0));
+      const arc = new BallisticArc();
+      arc.launch(
+        this.launcher.position,
+        { x: dir.x * 8, y: dir.y * 8 + 4, z: dir.z * 8 },
+      );
+      ctx.scene.add(projectile);
+      ctx.registerTeardown(pGeo);
+      ctx.registerTeardown(pMat);
+      this.projectiles.push({ mesh: projectile, arc });
     }
 
-    if (this.tossing > 0 && this.pasta) {
-      this.tossing -= dt;
-      this.pasta.position.z += 8 * dt;
-      this.pasta.position.y = 0.8 + Math.sin(this.tossing * 5) * 0.5;
-      if (this.pasta.position.z > 8) {
-        this.pasta.visible = false;
-        this.pasta.position.z = 0;
-        this.tossing = 0;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const entry = this.projectiles[i];
+      const alive = entry.arc.step(dt);
+      const pos = entry.arc.getPosition();
+      entry.mesh.position.set(pos.x, pos.y, pos.z);
+      if (!alive || entry.mesh.position.y < 0) {
+        ctx.scene?.remove(entry.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
       }
-      const pbox = new THREE.Box3().setFromObject(this.pasta);
-      for (let i = this.customers.length - 1; i >= 0; i--) {
-        const c = this.customers[i];
-        if (pbox.intersectsBox(new THREE.Box3().setFromObject(c))) {
-          this.pasta.visible = false;
-          this.pasta.position.z = 0;
-          this.tossing = 0;
-          c.position.set(3 + Math.random() * 8, 0.7, (Math.random() - 0.5) * 6);
+      const pbox = new THREE.Box3().setFromObject(entry.mesh);
+      for (let j = this.targets.length - 1; j >= 0; j--) {
+        const t = this.targets[j];
+        if (pbox.intersectsBox(new THREE.Box3().setFromObject(t))) {
+          ctx.scene?.remove(entry.mesh);
+          this.projectiles.splice(i, 1);
           this.score++;
+          if (this.hitFlash) this.hitFlash.trigger();
+          t.position.set(-8 + Math.random() * 16, 0.5, -8 + Math.random() * 16);
           break;
         }
       }
     }
 
-    for (const c of this.customers) {
-      spin(c, dt, 0.5);
-      c.position.y = 0.7 + Math.sin(this.time) * 0.05;
-    }
+    for (const t of this.targets) spin(t, dt, 1);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.chef) { ctx.scene?.remove(this.chef); this.chef = null; }
-    if (this.pasta) { ctx.scene?.remove(this.pasta); this.pasta = null; }
-    for (const c of this.customers) ctx.scene?.remove(c);
-    this.customers = [];
+    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.launcher) { ctx.scene?.remove(this.launcher); this.launcher = null; }
+    for (const p of this.projectiles) ctx.scene?.remove(p.mesh);
+    this.projectiles = [];
+    for (const t of this.targets) ctx.scene?.remove(t);
+    this.targets = [];
   }
 }

@@ -16,6 +16,7 @@ function makeCtx(scene: THREE.Group) {
   return {
     id: 'test' as any,
     scene,
+    camera: null,
     registerTeardown: (target: { dispose: () => void }) => {
       registered.push(target);
       return () => {};

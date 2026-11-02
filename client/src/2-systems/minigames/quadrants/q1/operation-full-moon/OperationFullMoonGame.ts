@@ -2,54 +2,101 @@
  * 2-systems/minigames/quadrants/q1/operation-full-moon/OperationFullMoonGame.ts
  * Game 10 — Operation Full-Moon. Land your module on glowing pads.
  * Move: arrows/WASD. Thrust: Space/pointer.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 
 export class OperationFullMoonGame implements Minigame {
   readonly id = minigameId('q1_operation_full_moon');
 
   private scene: THREE.Group | null = null;
-  private module: THREE.Mesh | null = null;
-  private pads: THREE.Mesh[] = [];
+  private module: THREE.Object3D | null = null;
+  private pads: THREE.Object3D[] = [];
   private landed = 0;
   private time = 0;
-  private moveX = 0;
-  private moveZ = 0;
   private vy = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = ghostMat(PALETTE.deepBlack, 0.7);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the landing zone ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const mGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 8);
-    const mMat = mat(PALETTE.silver);
-    this.module = new THREE.Mesh(mGeo, mMat);
-    this.module.position.set(0, 4, 0);
-    ctx.scene.add(this.module);
-    ctx.registerTeardown(mGeo);
-    ctx.registerTeardown(mMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
+    // ── Module: player avatar model ──
+    const moduleModel = createBestAvailableInstance('model_player_avatar');
+    if (moduleModel) {
+      moduleModel.position.set(0, 4, 0);
+      moduleModel.scale.setScalar(0.8);
+      this.module = moduleModel;
+      ctx.scene.add(this.module);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.module!));
+    } else {
+      const mGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 8);
+      const mMat = mat(PALETTE.silver);
+      this.module = new THREE.Mesh(mGeo, mMat);
+      this.module.position.set(0, 4, 0);
+      ctx.scene.add(this.module);
+      ctx.registerTeardown(mGeo);
+      ctx.registerTeardown(mMat);
+    }
+
+    // ── Pads: tiki witchdoctor models ──
     for (let i = 0; i < 5; i++) {
-      const pGeo = new THREE.CircleGeometry(0.7, 8);
-      const pMat = glowMaterial(PALETTE.neonGreen, 1);
-      const pad = new THREE.Mesh(pGeo, pMat);
-      pad.rotation.x = -Math.PI / 2;
-      pad.position.set(-8 + Math.random() * 16, 0.05, -8 + Math.random() * 16);
-      ctx.scene.add(pad);
-      ctx.registerTeardown(pGeo);
-      ctx.registerTeardown(pMat);
-      this.pads.push(pad);
+      const pad = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (pad) {
+        pad.position.set(-8 + Engine.random.next() * 16, 0.05, -8 + Engine.random.next() * 16);
+        pad.scale.setScalar(0.4);
+        ctx.scene.add(pad);
+        ctx.registerTeardown(() => ctx.scene?.remove(pad));
+        this.pads.push(pad);
+      } else {
+        const pGeo = new THREE.CircleGeometry(0.7, 8);
+        const pMat = glowMaterial(PALETTE.neonGreen, 1);
+        const pad = new THREE.Mesh(pGeo, pMat);
+        pad.rotation.x = -Math.PI / 2;
+        pad.position.set(-8 + Engine.random.next() * 16, 0.05, -8 + Engine.random.next() * 16);
+        ctx.scene.add(pad);
+        ctx.registerTeardown(pGeo);
+        ctx.registerTeardown(pMat);
+        this.pads.push(pad);
+      }
     }
   }
 
@@ -77,7 +124,16 @@ export class OperationFullMoonGame implements Minigame {
         this.vy = 0;
         for (const pad of this.pads) {
           if (this.module.position.distanceTo(pad.position) < 1.2) {
-            (pad.material as THREE.MeshPhongMaterial).emissiveIntensity = 3;
+            // Hit feedback: particle burst at pad
+            const { meshes, geo } = spawnBurst(
+              ctx.scene,
+              pad.position.x,
+              pad.position.y,
+              pad.position.z,
+              PALETTE.neonGreen,
+              10,
+            );
+            this.burstEntries.push({ meshes, geo });
             this.landed++;
           }
         }
@@ -89,11 +145,16 @@ export class OperationFullMoonGame implements Minigame {
     for (const pad of this.pads) {
       pad.position.y = 0.05 + bob(this.time, 2, 0.03);
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
     if (this.module) { ctx.scene?.remove(this.module); this.module = null; }
     for (const p of this.pads) ctx.scene?.remove(p);
     this.pads = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

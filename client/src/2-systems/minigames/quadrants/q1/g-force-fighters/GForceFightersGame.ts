@@ -2,54 +2,112 @@
  * 2-systems/minigames/quadrants/q1/g-force-fighters/GForceFightersGame.ts
  * Game 04 — G-Force Fighters. Jet combat — chase and lock onto enemy fighters.
  * Move: arrows/WASD. Lock: Space/pointer.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { SpatialHashGrid } from '../../../../gameplay/systems/world/SpatialHashGrid';
 
 export class GForceFightersGame implements Minigame {
   readonly id = minigameId('q1_g_force_fighters');
 
   private scene: THREE.Group | null = null;
-  private jet: THREE.Mesh | null = null;
-  private enemies: THREE.Mesh[] = [];
-  private locked: THREE.Mesh | null = null;
+  private jet: THREE.Object3D | null = null;
+  private enemies: THREE.Object3D[] = [];
+  private locked: THREE.Object3D | null = null;
   private score = 0;
   private time = 0;
-  private moveX = 0;
-  private moveZ = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private spatialHash: SpatialHashGrid | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = ghostMat(PALETTE.deepBlack, 0.5);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const jetGeo = new THREE.ConeGeometry(0.35, 1, 4);
-    const jetMat = glowMaterial(PALETTE.neonRed, 1.2);
-    this.jet = new THREE.Mesh(jetGeo, jetMat);
-    this.jet.position.set(0, 1, 0);
-    this.jet.rotation.x = -Math.PI / 2;
-    ctx.scene.add(this.jet);
-    ctx.registerTeardown(jetGeo);
-    ctx.registerTeardown(jetMat);
-
+    // ── Rocks ──
     for (let i = 0; i < 8; i++) {
-      const eGeo = new THREE.ConeGeometry(0.3, 0.9, 4);
-      const eMat = mat(PALETTE.neonOrange);
-      const enemy = new THREE.Mesh(eGeo, eMat);
-      enemy.position.set(-10 + Math.random() * 20, 1 + Math.random() * 2, -10 + Math.random() * 20);
-      ctx.scene.add(enemy);
-      ctx.registerTeardown(eGeo);
-      ctx.registerTeardown(eMat);
-      this.enemies.push(enemy);
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
+
+    // ── Jet: player avatar model ──
+    const jetModel = createBestAvailableInstance('model_player_avatar');
+    if (jetModel) {
+      jetModel.position.set(0, 1, 0);
+      jetModel.rotation.x = -Math.PI / 2;
+      this.jet = jetModel;
+      ctx.scene.add(this.jet);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.jet!));
+    } else {
+      const jetGeo = new THREE.ConeGeometry(0.35, 1, 4);
+      const jetMat = glowMaterial(PALETTE.neonRed, 1.2);
+      this.jet = new THREE.Mesh(jetGeo, jetMat);
+      this.jet.position.set(0, 1, 0);
+      this.jet.rotation.x = -Math.PI / 2;
+      ctx.scene.add(this.jet);
+      ctx.registerTeardown(jetGeo);
+      ctx.registerTeardown(jetMat);
+    }
+
+    this.spatialHash = new SpatialHashGrid({
+      cellSize: 2,
+      width: 20,
+      height: 20,
+    });
+    for (const e of this.enemies) {
+      this.spatialHash?.insert(e.position.x, e.position.z, e);
+    }
+
+    // ── Enemies: tiki witchdoctor models ──
+    for (let i = 0; i < 8; i++) {
+      const enemy = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (enemy) {
+        enemy.position.set(-10 + Engine.random.next() * 20, 1 + Engine.random.next() * 2, -10 + Engine.random.next() * 20);
+        enemy.scale.setScalar(0.6);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(() => ctx.scene?.remove(enemy));
+        this.enemies.push(enemy);
+      } else {
+        const eGeo = new THREE.ConeGeometry(0.3, 0.9, 4);
+        const eMat = mat(PALETTE.neonOrange);
+        const enemy = new THREE.Mesh(eGeo, eMat);
+        enemy.position.set(-10 + Engine.random.next() * 20, 1 + Engine.random.next() * 2, -10 + Engine.random.next() * 20);
+        ctx.scene.add(enemy);
+        ctx.registerTeardown(eGeo);
+        ctx.registerTeardown(eMat);
+        this.enemies.push(enemy);
+      }
     }
   }
 
@@ -71,33 +129,53 @@ export class GForceFightersGame implements Minigame {
     }
 
     if ((keys.has('Space') || input?.pointerDown === true) && this.jet && !this.locked) {
-      let nearest: THREE.Mesh | null = null;
+      const nearby = this.spatialHash?.query(this.jet.position.x, this.jet.position.z, 4) ?? [];
+      let nearest: THREE.Object3D | null = null;
       let nearestDist = 999;
-      for (const e of this.enemies) {
+      for (const e of nearby) {
         const d = this.jet.position.distanceTo(e.position);
         if (d < nearestDist) { nearestDist = d; nearest = e; }
       }
       if (nearest && nearestDist < 4) {
         this.locked = nearest;
-        (nearest.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonYellow);
       }
     }
 
     if (this.locked) {
-      this.locked.position.x += (Math.random() - 0.5) * dt;
-      this.locked.position.z += (Math.random() - 0.5) * dt;
+      this.locked.position.x += (Engine.random.next() - 0.5) * dt;
+      this.locked.position.z += (Engine.random.next() - 0.5) * dt;
       if (this.jet && this.jet.position.distanceTo(this.locked.position) < 1) {
         this.scene?.remove(this.locked);
         this.score++;
         this.locked = null;
-        const eGeo = new THREE.ConeGeometry(0.3, 0.9, 4);
-        const eMat = mat(PALETTE.neonOrange);
-        const enemy = new THREE.Mesh(eGeo, eMat);
-        enemy.position.set(-10 + Math.random() * 20, 1 + Math.random() * 2, -10 + Math.random() * 20);
-        ctx.scene.add(enemy);
-        ctx.registerTeardown(eGeo);
-        ctx.registerTeardown(eMat);
-        this.enemies.push(enemy);
+        // Hit feedback: particle burst at destroyed enemy
+        const { meshes, geo } = spawnBurst(
+          ctx.scene,
+          this.jet.position.x,
+          this.jet.position.y,
+          this.jet.position.z,
+          PALETTE.neonOrange,
+          10,
+        );
+        this.burstEntries.push({ meshes, geo });
+
+        const enemy = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+        if (enemy) {
+          enemy.position.set(-10 + Engine.random.next() * 20, 1 + Engine.random.next() * 2, -10 + Engine.random.next() * 20);
+          enemy.scale.setScalar(0.6);
+          ctx.scene.add(enemy);
+          ctx.registerTeardown(() => ctx.scene?.remove(enemy));
+          this.enemies.push(enemy);
+        } else {
+          const eGeo = new THREE.ConeGeometry(0.3, 0.9, 4);
+          const eMat = mat(PALETTE.neonOrange);
+          const enemy = new THREE.Mesh(eGeo, eMat);
+          enemy.position.set(-10 + Engine.random.next() * 20, 1 + Engine.random.next() * 2, -10 + Engine.random.next() * 20);
+          ctx.scene.add(enemy);
+          ctx.registerTeardown(eGeo);
+          ctx.registerTeardown(eMat);
+          this.enemies.push(enemy);
+        }
       }
     }
 
@@ -105,6 +183,9 @@ export class GForceFightersGame implements Minigame {
       spin(e, dt, 1);
       e.position.y = 1 + Math.sin(this.time + e.position.x) * 0.3;
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
@@ -112,5 +193,7 @@ export class GForceFightersGame implements Minigame {
     for (const e of this.enemies) ctx.scene?.remove(e);
     this.enemies = [];
     this.locked = null;
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

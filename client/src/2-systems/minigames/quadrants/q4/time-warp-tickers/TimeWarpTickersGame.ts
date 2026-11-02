@@ -2,56 +2,105 @@
  * 2-systems/minigames/quadrants/q4/time-warp-tickers/TimeWarpTickersGame.ts
  * Game 48 — Time Warp Tickers. Collect clocks as time speeds up.
  * Move: arrows/WASD.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { globalTimeScale } from '@engine/1-kernel/core/kernel/TimeScale';
 
 export class TimeWarpTickersGame implements Minigame {
   readonly id = minigameId('q4_time_warp_tickers');
 
   private scene: THREE.Group | null = null;
-  private traveller: THREE.Mesh | null = null;
-  private clocks: THREE.Mesh[] = [];
+  private traveller: THREE.Object3D | null = null;
+  private clocks: THREE.Object3D[] = [];
   private speed = 1;
   private score = 0;
   private time = 0;
-
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(30, 30);
-    const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const tGeo = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
-    const tMat = glowMaterial(PALETTE.neonCyan, 1.2);
-    this.traveller = new THREE.Mesh(tGeo, tMat);
-    this.traveller.position.set(0, 0.6, 0);
-    ctx.scene.add(this.traveller);
-    ctx.registerTeardown(tGeo);
-    ctx.registerTeardown(tMat);
-
+    // ── Rocks ──
     for (let i = 0; i < 8; i++) {
-      const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
-      const cMat = glowMaterial(PALETTE.neonOrange, 1);
-      const clock = new THREE.Mesh(cGeo, cMat);
-      clock.position.set(-8 + Math.random() * 16, 0.4, -8 + Math.random() * 16);
-      ctx.scene.add(clock);
-      ctx.registerTeardown(cGeo);
-      ctx.registerTeardown(cMat);
-      this.clocks.push(clock);
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
+
+    // ── Traveller: player avatar model ──
+    const travellerModel = createBestAvailableInstance('model_player_avatar');
+    if (travellerModel) {
+      travellerModel.position.set(0, 0.6, 0);
+      travellerModel.scale.setScalar(0.8);
+      this.traveller = travellerModel;
+      ctx.scene.add(this.traveller);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.traveller!));
+    } else {
+      const tGeo = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
+      const tMat = glowMaterial(PALETTE.neonCyan, 1.2);
+      this.traveller = new THREE.Mesh(tGeo, tMat);
+      this.traveller.position.set(0, 0.6, 0);
+      ctx.scene.add(this.traveller);
+      ctx.registerTeardown(tGeo);
+      ctx.registerTeardown(tMat);
+    }
+
+    // ── Clocks: tiki witchdoctor models ──
+    for (let i = 0; i < 8; i++) {
+      const clock = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (clock) {
+        clock.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        clock.scale.setScalar(0.4);
+        ctx.scene.add(clock);
+        ctx.registerTeardown(() => ctx.scene?.remove(clock));
+        this.clocks.push(clock);
+      } else {
+        const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
+        const cMat = glowMaterial(PALETTE.neonOrange, 1);
+        const clock = new THREE.Mesh(cGeo, cMat);
+        clock.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        ctx.scene.add(clock);
+        ctx.registerTeardown(cGeo);
+        ctx.registerTeardown(cMat);
+        this.clocks.push(clock);
+      }
     }
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
-    this.time += dt * this.speed;
+    this.time += dt * globalTimeScale.get();
     const keys = input?.keys ?? new Set<string>();
 
     if (this.traveller) {
@@ -77,21 +126,46 @@ export class TimeWarpTickersGame implements Minigame {
         this.clocks.splice(i, 1);
         this.score++;
         this.speed = Math.min(this.speed + 0.15, 3);
-        const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
-        const cMat = glowMaterial(PALETTE.neonOrange, 1);
-        const nc = new THREE.Mesh(cGeo, cMat);
-        nc.position.set(-8 + Math.random() * 16, 0.4, -8 + Math.random() * 16);
-        ctx.scene.add(nc);
-        ctx.registerTeardown(cGeo);
-        ctx.registerTeardown(cMat);
-        this.clocks.push(nc);
+        // Hit feedback: particle burst
+        const { meshes, geo } = spawnBurst(
+          ctx.scene,
+          c.position.x,
+          c.position.y,
+          c.position.z,
+          PALETTE.neonOrange,
+          10,
+        );
+        this.burstEntries.push({ meshes, geo });
+
+        const nc = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+        if (nc) {
+          nc.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          nc.scale.setScalar(0.4);
+          ctx.scene.add(nc);
+          ctx.registerTeardown(() => ctx.scene?.remove(nc));
+          this.clocks.push(nc);
+        } else {
+          const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
+          const cMat = glowMaterial(PALETTE.neonOrange, 1);
+          const nc = new THREE.Mesh(cGeo, cMat);
+          nc.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          ctx.scene.add(nc);
+          ctx.registerTeardown(cGeo);
+          ctx.registerTeardown(cMat);
+          this.clocks.push(nc);
+        }
       }
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
     if (this.traveller) { ctx.scene?.remove(this.traveller); this.traveller = null; }
     for (const c of this.clocks) ctx.scene?.remove(c);
     this.clocks = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

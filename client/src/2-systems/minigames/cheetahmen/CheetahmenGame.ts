@@ -267,9 +267,9 @@ export class CheetahmenGame implements Minigame {
   }
 
   private spawnEnemy(ctx: MinigameContext): void {
-    const type: EnemyType = Math.random() < 0.15 ? 'boss' : 'dog';
+    const type: EnemyType = Engine.random.next() < 0.15 ? 'boss' : 'dog';
     const mesh = buildEnemy(type);
-    const angle = Math.random() * Math.PI * 2;
+    const angle = Engine.random.next() * Math.PI * 2;
     const dist = 25;
     mesh.position.set(Math.cos(angle) * dist, 0.6, Math.sin(angle) * dist);
     this.scene!.add(mesh);

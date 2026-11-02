@@ -37,6 +37,7 @@ function emptyCtx(scene: THREE.Group): MinigameContext {
   return {
     id: 'qa-test' as any,
     scene,
+    camera: null,
     registerTeardown: (target: { dispose: () => void }) => {
       registered.push(target);
       return () => {};

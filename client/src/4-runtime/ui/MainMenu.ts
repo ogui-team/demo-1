@@ -1762,7 +1762,7 @@ export class MainMenu {
     // the menu's name for its own stage is written AFTER construction — before it,
     // the harness silently wins and the scene graph reads as if the menu never
     // owned a group. The name is also what a player-visible probe looks for.
-    const harness = new MinigameHarness(createAction52Registry(), group);
+    const harness = new MinigameHarness(createAction52Registry(), group, camera);
     group.name = 'minigame_stage';
     scene.add(group);
 

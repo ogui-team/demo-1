@@ -165,8 +165,8 @@ function removeLegacyColliderDebugMeshes(): void {
     const scene = Engine?.getEngineScene?.();
     if (!scene) return;
 
-    const staleMeshes: any[] = [];
-    scene.traverse((obj: any) => {
+    const staleMeshes: THREE.Object3D[] = [];
+    scene.traverse((obj: THREE.Object3D) => {
       if (obj.userData?.debugType === 'staticCollider') {
         staleMeshes.push(obj);
       }
@@ -174,8 +174,10 @@ function removeLegacyColliderDebugMeshes(): void {
 
     for (const mesh of staleMeshes) {
       mesh.parent?.remove(mesh);
-      mesh.geometry?.dispose?.();
-      mesh.material?.dispose?.();
+      (mesh as THREE.Mesh).geometry?.dispose?.();
+      const mat = (mesh as THREE.Mesh).material;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose?.());
+      else (mat as THREE.Material)?.dispose?.();
     }
 
     if (staleMeshes.length > 0) {
@@ -216,7 +218,7 @@ export function toggleColliders(): void {
     }
 
     const existing: THREE.Object3D[] = [];
-    scene.traverse((obj: any) => {
+    scene.traverse((obj: THREE.Object3D) => {
       if (obj?.userData?.debugType === 'staticCollider') existing.push(obj);
     });
 
@@ -326,7 +328,7 @@ function getHordeDebugInfo(): { hp: number; maxHp: number; registeredIds: string
   }
 
   const invMgr = Engine?.getInventoryGridManager?.();
-  const inventoryItems = invMgr?.getInventory()?.items?.map((i: any) => i.itemId) ?? [];
+  const inventoryItems = invMgr?.getInventory()?.items?.map((i: { itemId: string }) => i.itemId) ?? [];
 
   return { hp, maxHp, registeredIds, localPlayerId, inventoryItems };
 }
@@ -866,7 +868,7 @@ startDebugMenuRefresh();
   if (!ds?.spawnRandomDummy) { console.warn('[DebugMenu] DummyEnemySystem not ready'); return; }
   const Engine = (window as any).__Engine;
   const em = Engine?.getEntityManager?.();
-  const localEnt = em?.getEntities?.()?.find?.((e: any) => e.hasComponent?.('localPlayer'));
+  const localEnt = em?.getEntities?.()?.find?.((e: { hasComponent?: (name: string) => boolean }) => e.hasComponent?.('localPlayer'));
   const pos = localEnt?.getComponent?.('position') ?? { x: 5, y: 1, z: 5 };
   // The Z is passed. `ds` is `any`, so a missing argument here produced no
   // compile error at all — it produced `undefined + offsetZ`, i.e. a mob spawned
@@ -882,8 +884,8 @@ startDebugMenuRefresh();
 (window as any).__debugKillAllDummies = () => {
   const ds = (globalThis as any).__dummyEnemySystem;
   if (!ds) { console.warn('[DebugMenu] DummyEnemySystem not ready'); return; }
-  const active: any[] = ds.getActiveDummies?.() ?? [];
-  active.forEach((d: any) => ds['killDummy']?.(d.handle));
+  const active: unknown[] = ds.getActiveDummies?.() ?? [];
+  active.forEach((d: unknown) => ds['killDummy']?.((d as { handle?: unknown })?.handle));
   console.log(`[DebugMenu] Killed ${active.length} dummies`);
   updateDebugMenuContent();
 };

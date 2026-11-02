@@ -218,6 +218,7 @@ describe('Minigame demos build renderable scene content', () => {
     const ctx = {
       id: PRISM_ID,
       scene,
+      camera: null,
       registerTeardown: () => () => {},
       addEventListener: () => () => {},
       emit: () => {},
@@ -241,6 +242,7 @@ describe('Minigame demos build renderable scene content', () => {
     const ctx = {
       id: DODGER_ID,
       scene,
+      camera: null,
       registerTeardown: () => () => {},
       addEventListener: () => () => {},
       emit: () => {},

@@ -20,6 +20,8 @@ import type * as THREE from 'three';
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import { gameBus, setInvisible } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle, SimulationKernel } from '@engine/1-kernel/core/public-api';
+import type { EntityManager } from '@engine/1-kernel/core/EntityManager';
+import type { Entity } from '@engine/1-kernel/core/Entity';
 // Value import, not `import type`: `FlinchTier.HardStumble` is compared at runtime
 // in `onEntityHit`. The enum is already in this bundle through `SimulationKernel`,
 // so this adds no module-graph edge that did not exist.
@@ -553,7 +555,7 @@ export class DummyEnemySystem {
    */
   private static readonly MELEE_RECOIL_EXIT_SCALE = 1.15;
   private static readonly MELEE_RECOIL_SPEED_SCALE = 0.4;
-  private entityManager: any = null; // Reference to EntityManager for rendering
+  private entityManager: EntityManager | null = null; // Reference to EntityManager for rendering
   private runtime: DummyEnemyRuntimeSurface | null = null;
   private healthSystem: DummyHealthSystemAdapter | null = null;
   private zoneRegistry: AureliaZoneRegistryLike | null = null;
@@ -758,7 +760,7 @@ export class DummyEnemySystem {
   private static readonly REDUCED_TICK_INTERVAL = 0.2;
   private static readonly SPATIAL_REFRESH_INTERVAL = 0.25;
 
-  constructor(kernel: SimulationKernel, entityManager?: any) {
+  constructor(kernel: SimulationKernel, entityManager?: EntityManager) {
     this.kernel = kernel;
     this.entityManager = entityManager || null;
     this.kernelInitialized = !!kernel && !!kernel.positions && !!kernel.velocities; // WATCHDOG CHECK
@@ -827,7 +829,7 @@ export class DummyEnemySystem {
         this.spawnDummy(x, y, z, enemyType, variantId, sourceId, level, leash ?? null, packRole);
       },
       applyMarkerVisibility: (entity, entityId, hideInPlay) => {
-        this.applyMarkerVisibility(entity, entityId, hideInPlay);
+        this.applyMarkerVisibility(entity as Entity, entityId, hideInPlay);
       },
       // A CLOSURE, not a captured value, for the reason the pack-AI surface uses
       // the same shape: this is rebound on every launch, and a boolean read
@@ -837,7 +839,7 @@ export class DummyEnemySystem {
 
     // CRITICAL: Expose system globally so EntityRenderer can discover the kernel
     // This enables lazy-loading of kernel reference in the render loop
-    (globalThis as any).__dummyEnemySystem = this;
+    (globalThis as { __dummyEnemySystem?: DummyEnemySystem }).__dummyEnemySystem = this;
 
     // Capture the authoritative player ID as soon as the local player is actualized.
     // HealthSystem registers entities under playerId, not entityId, so we must use this key.
@@ -862,7 +864,7 @@ export class DummyEnemySystem {
     console.log('[DummyEnemySystem] Initialized', { kernelInitialized: this.kernelInitialized });
   }
 
-  setEntityManager(entityManager: any): void {
+  setEntityManager(entityManager: EntityManager): void {
     this.entityManager = entityManager || null;
     if (!this.entityManager) {
       return;
@@ -3678,7 +3680,7 @@ let fired = false;
     if (typeof fast === 'function') {
       return fast.call(manager, 'localPlayer');
     }
-    return manager.getEntities().find((entity: any) => entity.hasComponent('localPlayer')) ?? null;
+    return manager.getEntities().find((entity) => entity.hasComponent('localPlayer')) ?? null;
   }
 
   private processPrefabSpawners(dt: number): void {
@@ -3763,7 +3765,7 @@ let fired = false;
     return count;
   }
 
-  private applyMarkerVisibility(entity: any, entityId: string, hideInPlay: boolean): void {
+  private applyMarkerVisibility(entity: Entity, entityId: string, hideInPlay: boolean): void {
     const shouldBeInvisible = hideInPlay && (this.runtime?.isEngineInPlayMode?.() ?? false);
     const previous = this.markerVisibilityByEntityId.get(entityId);
     if (previous === shouldBeInvisible) {
@@ -3776,7 +3778,7 @@ let fired = false;
     }
 
     try {
-      setInvisible(entity as any, stateManager as any, shouldBeInvisible);
+      setInvisible(entity, stateManager as unknown as { get: (path: string) => unknown; set: (path: string, value: unknown) => void; subscribe: (path: string, cb: (newVal: unknown, oldVal: unknown) => void) => () => void }, shouldBeInvisible);
       this.markerVisibilityByEntityId.set(entityId, shouldBeInvisible);
     } catch {
       // Marker visibility is optional; ignore failures.
@@ -3803,8 +3805,8 @@ let fired = false;
   /**
    * Called when entity takes damage
    */
-  private onEntityTookDamage(payload: any): void {
-    const { entityHandle, newHealth } = payload;
+  private onEntityTookDamage(payload: unknown): void {
+    const { entityHandle, newHealth } = payload as { entityHandle: number; newHealth: number };
 
     const dummy = this.dummies.get(entityHandle);
     if (!dummy) return; // Not a dummy
@@ -3819,8 +3821,8 @@ let fired = false;
     }
   }
 
-  private onHealthChanged(payload: any): void {
-    const targetId = typeof payload?.entityId === 'string' ? payload.entityId : null;
+  private onHealthChanged(payload: unknown): void {
+    const targetId = typeof (payload as { entityId?: unknown })?.entityId === 'string' ? (payload as { entityId: string }).entityId : null;
     if (!targetId) {
       return;
     }
@@ -3830,8 +3832,8 @@ let fired = false;
       return;
     }
 
-    const hp = Math.max(0, Number(payload.hp) || 0);
-    const maxHp = Math.max(1, Number(payload.maxHp) || 50);
+    const hp = Math.max(0, Number((payload as { hp?: unknown }).hp) || 0);
+    const maxHp = Math.max(1, Number((payload as { maxHp?: unknown }).maxHp) || 50);
     this.syncDummyVitals(dummy, hp, maxHp);
 
     if (hp <= 0) {
@@ -3871,8 +3873,8 @@ let fired = false;
    * That is also why a second hit on the same limb does nothing rather than growing
    * a second arm: an arm has one shoulder.
    */
-  private onEntityHit(payload: any): void {
-    const targetId = typeof payload?.targetId === 'string' ? payload.targetId : null;
+  private onEntityHit(payload: unknown): void {
+    const targetId = typeof (payload as { targetId?: unknown })?.targetId === 'string' ? (payload as { targetId: string }).targetId : null;
     if (!targetId) {
       return;
     }
@@ -3946,7 +3948,7 @@ let fired = false;
     );
     if (!mesh) return;
 
-    const hit = payload?.position;
+    const hit = (payload as { position?: { x: number; y: number; z: number } })?.position;
     const hasPoint = !!hit
       && Number.isFinite(hit.x) && Number.isFinite(hit.y) && Number.isFinite(hit.z);
     if (!hasPoint) return;
@@ -4418,7 +4420,7 @@ let fired = false;
       },
     });
 
-    this.runtime?.getEntityRenderer()?.syncEntity(effectEntity as any);
+    this.runtime?.getEntityRenderer()?.syncEntity(effectEntity);
 
     const effectId = effectEntity.id;
     this.projectileEffects.push({

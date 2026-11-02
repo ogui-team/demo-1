@@ -79,4 +79,46 @@ describe('the 52-game catalogue', () => {
       expect(harness.getActiveId()).toBeNull();
     }
   });
+
+  it('drives every game with movement and fire held down, still leaving the container empty', () => {
+    // The idle sweep above never reaches a game's ACTION paths: Star Evil only
+    // acquires from its ObjectPool while Space is held, and a wired feature
+    // that only runs when the player presses something is exactly the
+    // "constructed ≠ wired ≠ ticked" gap. Held keys + pointer for 120 frames
+    // (2 s — long enough for a shot to cross the field and be culled by
+    // lifetime), then dispose.
+    //
+    // Deliberately asserts ONLY the deterministic outcome. Asteroid layout is
+    // random per run, so "a shot hit something" would be flaky; whether a shot
+    // culls at the far plane or on impact, release runs either way.
+    const held = ['ArrowRight', 'KeyD', 'Space', 'KeyW'];
+    const down = (code: string): void => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+    };
+    const up = (code: string): void => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true, cancelable: true }));
+    };
+
+    try {
+      for (const entry of ALL_ACTION_52_GAMES) {
+        const group = new THREE.Group();
+        const harness = new MinigameHarness(createAction52Registry(), group);
+        harness.switchTo(entry.id);
+        for (const code of held) down(code);
+        window.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+
+        for (let frame = 0; frame < 120; frame++) harness.tick(1 / 60);
+
+        for (const code of held) up(code);
+        window.dispatchEvent(new MouseEvent('pointerup', { button: 0, bubbles: true }));
+        harness.dispose();
+
+        expect(group.children.length, `${entry.id} leaked a node while input was held`).toBe(0);
+        expect(harness.getActiveId()).toBeNull();
+      }
+    } finally {
+      for (const code of held) up(code);
+      window.dispatchEvent(new MouseEvent('pointerup', { button: 0, bubbles: true }));
+    }
+  });
 });

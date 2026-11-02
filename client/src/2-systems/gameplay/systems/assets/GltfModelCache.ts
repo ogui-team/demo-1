@@ -273,120 +273,68 @@ function getLoader(): Promise<GlbParser> {
   return loaderPromise;
 }
 
-/**
- * Fetches a model file and returns its bytes, or null if it is not there.
- *
- * The content-type check is the whole point of this function. See the file
- * header for why `res.ok` is not sufficient under `historyApiFallback`.
- *
- * ── WHY THE HASH IS READ FROM A MAP AND NOT AWAITED INLINE ───────────────────
- *
- * `createBestAvailableInstance` promises its callers that the load starts NOW:
- * the request goes out in the same tick, so the NEXT instance of the key gets
- * the authored model rather than the procedural one. A hash read is async, and
- * awaiting it before the `fetch()` call defers the request by a microtask —
- * which is enough to break that promise, and enough to break the test that
- * pins it (`GltfModelCache.fallbackChain.test.ts`).
- *
- * So the hash is kept in a SYNCHRONOUS map, written from the bytes of the
- * last successful fetch, and the request is issued with whatever the map
- * holds. The persisted manifest is still read (asynchronously, it never
- * blocks) so a hash from an earlier session is used once it has landed.
- *
- * The read and the write both go through the shared content-addressed cache,
- * so there is one manifest and one hash per URL. The hash is written under
- * the BASE url (without the query): the manifest is keyed by URL, and storing
- * the hash under the busted URL would write it to a key the next lookup
- * never reads — which is the same never-invalidating bug wearing a different
- * hat.
- */
-async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
-  const modelUrl = `${MODEL_URL_PREFIX}${key}.glb`;
-  seedContentHash(modelUrl);
-  const url = withContentHashBust(modelUrl, lastKnownHashes.get(modelUrl) ?? null);
-  let response: Response;
-  try {
-    response = await fetch(url, { cache: 'no-cache' });
-  } catch (error: unknown) {
-    console.warn('[GltfModelCache] Network failure fetching authored model', {
-      key,
-      url,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
+/** The single packed GLB containing every authored model, keyed by node name. */
+const PACKED_MODEL_URL = `${MODEL_URL_PREFIX}all_models.glb`;
 
-  if (!response.ok) return null;
+/** The packed file's bytes, fetched once and reused for every key. */
+let packedBytes: ArrayBuffer | null = null;
 
-  // `historyApiFallback` hands back index.html with a 200 for unknown paths, so
-  // this is the check that distinguishes "not authored" from "authored".
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType.includes('text/html')) {
-    return null;
-  }
-
-  try {
-    const bytes = await response.arrayBuffer();
-    // Remember what this URL now holds, so the NEXT request for it carries a
-    // bust that changes when the file changes.
-    await rememberContentHash(modelUrl, bytes);
-    return bytes;
-  } catch (error: unknown) {
-    console.warn('[GltfModelCache] Could not read authored model body', {
-      key,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
-}
+/** Whether the packed file fetch is in flight (shared across all keys). */
+let packedFetchPromise: Promise<ArrayBuffer | null> | null = null;
 
 /**
- * The content hash of the bytes last fetched for a URL, in this session.
+ * Fetches the packed models file once, then resolves with its bytes.
  *
- * Synchronous on purpose — see the header of `fetchModelBytes`. It is a cache
- * of the manifest, not a second source of truth: the manifest is written on
- * every successful fetch, and this map is refreshed from it.
+ * Every key shares this single fetch: instead of 106 HTTP requests (one per
+ * `.glb`), the client makes ONE request for `all_models.glb` and extracts
+ * each model by node name from the packed scene.
  */
-const lastKnownHashes = new Map<string, string>();
+async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
+  if (packedBytes !== null) return packedBytes;
+  if (packedFetchPromise) return packedFetchPromise;
 
-/**
- * Refreshes the session's hash map from the persisted manifest.
- *
- * Fire-and-forget: the request must not wait for it. A hash that lands after
- * the request went out is used by the NEXT one, and the request itself is
- * already revalidated by the server (`cache: 'no-cache'`).
- */
-function seedContentHash(url: string): void {
-  if (lastKnownHashes.has(url)) return;
-  void AssetLoader.getLastKnownContentHash(url)
-    .then((hash) => {
-      if (hash) lastKnownHashes.set(url, hash);
-    })
-    .catch((error: unknown) => {
-      console.warn('[GltfModelCache] Could not read the content hash', {
+  packedFetchPromise = (async (): Promise<ArrayBuffer | null> => {
+    const url = withContentHashBust(PACKED_MODEL_URL, null);
+    let response: Response;
+    try {
+      response = await fetch(url, { cache: 'no-cache' });
+    } catch (error: unknown) {
+      console.warn('[GltfModelCache] Network failure fetching packed models', {
         url,
         error: error instanceof Error ? error.message : String(error),
       });
-    });
+      return null;
+    }
+
+    if (!response.ok) return null;
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('text/html')) {
+      return null;
+    }
+
+    try {
+      const bytes = await response.arrayBuffer();
+      packedBytes = bytes;
+      return bytes;
+    } catch (error: unknown) {
+      console.warn('[GltfModelCache] Could not read packed models body', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  })();
+
+  return packedFetchPromise;
 }
 
 /**
- * Records the content hash of the bytes just fetched.
- *
- * A failure here costs the NEXT request its cache-bust, not this one: the
- * bytes are already in hand and the model is still loadable. The failure is
- * warned about, because a store that is always throwing is a store nobody is
- * maintaining.
+ * Fetches a model's bytes. Under the packed model layout every key shares the
+ * single `all_models.glb` fetch, so this returns the packed bytes and lets
+ * `buildPrototype` extract the right node by name.
  */
-async function rememberContentHash(url: string, bytes: ArrayBuffer): Promise<void> {
-  try {
-    lastKnownHashes.set(url, await AssetLoader.setContentHash(url, bytes));
-  } catch (error: unknown) {
-    console.warn('[GltfModelCache] Could not record the content hash', {
-      url,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
+  return fetchPackedBytes();
 }
 
 /**
@@ -543,33 +491,62 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
 
   const parseAsync = (parser as Partial<GlbParser>).parseAsync;
 
-  let scene: THREE.Object3D;
-  // The authored clips, KEPT. They used to be dropped on the floor here: the
-  // loader kept `.scene` and threw the rest away, so a rig with a walk cycle
-  // arrived with no clip to play and nothing said so.
-  let clips: THREE.AnimationClip[] = [];
-  try {
-    if (typeof parseAsync === 'function') {
-      const parsed = await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`);
-      scene = parsed.scene;
-      clips = parsed.animations ?? [];
-    } else {
-      // `parseAsync` exists on GLTFLoader in every Three.js version this project
-      // supports, but a loader without it must not silently produce nothing.
-      const parsed = await new Promise<{ scene: THREE.Object3D; animations?: THREE.AnimationClip[] }>(
-        (resolve, reject) => {
-          parser.parse(
-            bytes,
-            `${MODEL_URL_PREFIX}${key}.glb`,
-            (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
-            reject,
-          );
-        },
-      );
-      scene = parsed.scene;
-      clips = parsed.animations ?? [];
-    }
-  } catch (error: unknown) {
+   let scene: THREE.Object3D;
+   // The authored clips, KEPT. They used to be dropped on the floor here: the
+   // loader kept `.scene` and threw the rest away, so a rig with a walk cycle
+   // arrived with no clip to play and nothing said so.
+   let clips: THREE.AnimationClip[] = [];
+   try {
+     if (typeof parseAsync === 'function') {
+       const parsed = await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`);
+       // The packed file holds EVERY model in one scene; extract this key's
+       // subgraph by node name instead of adopting the whole scene.
+       const rootScene = parsed.scene;
+       const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
+       const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
+       scene = (found ? found.clone(true) : rootScene) as THREE.Object3D;
+       // Keep only the clips whose tracks touch this subgraph's nodes.
+       const packedClips = parsed.animations ?? [];
+       if (found) {
+         const names = new Set<string>();
+         scene.traverse((o) => { if (o.name) names.add(o.name); });
+         const filtered = packedClips.filter((clip) =>
+           clip.tracks.some((t) => names.has(String(t.name).split('.')[0])),
+         );
+         clips = filtered.length > 0 ? filtered : packedClips;
+       } else {
+         clips = packedClips;
+       }
+     } else {
+       // `parseAsync` exists on GLTFLoader in every Three.js version this project
+       // supports, but a loader without it must not silently produce nothing.
+       const parsed = await new Promise<{ scene: THREE.Object3D; animations?: THREE.AnimationClip[] }>(
+         (resolve, reject) => {
+           parser.parse(
+             bytes,
+             `${MODEL_URL_PREFIX}${key}.glb`,
+             (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
+             reject,
+           );
+         },
+       );
+       const rootScene = parsed.scene;
+       const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
+       const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
+       scene = (found ? found.clone(true) : rootScene) as THREE.Object3D;
+       const packedClips = parsed.animations ?? [];
+       if (found) {
+         const names = new Set<string>();
+         scene.traverse((o) => { if (o.name) names.add(o.name); });
+         const filtered = packedClips.filter((clip) =>
+           clip.tracks.some((t) => names.has(String(t.name).split('.')[0])),
+         );
+         clips = filtered.length > 0 ? filtered : packedClips;
+       } else {
+         clips = packedClips;
+       }
+      }
+    } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
     reports.set(key, {
       key,
@@ -763,8 +740,8 @@ export function getGltfModelReport(key: string): GltfModelReport | null {
  * keeps the procedural rendering the default.
  */
 export function getAuthoredAnimationClips(object: THREE.Object3D): readonly THREE.AnimationClip[] {
-  const owned = instanceClips.get(object);
-  if (owned) return owned;
+   const owned = instanceClips.get(object);
+   if (owned && owned.length > 0) return owned;
 
   const key = object.userData?.assetRegistryKey;
   if (typeof key !== 'string' || key.length === 0) return [];

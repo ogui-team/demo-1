@@ -1,4 +1,3 @@
-import { bootstrapEngine } from './EngineBootstrapper';
 import { bootstrapCoreEngine } from './EngineBootstrapCore';
 import { unmountEngineGlobalProxy } from '@engine/0-foundation/foundation/EngineGlobals';
 import { flightRecorder } from './state/FlightRecorder';
@@ -19,18 +18,6 @@ export * from './EngineRuntimeApi';
 
 let isInitialized = false;
 let isStarted = false;
-
-export function init(canvasElement: HTMLCanvasElement, options: EngineConfig = {}): EngineInstance {
-  if (isInitialized) {
-    console.warn('Engine already initialized');
-    throw new Error('Engine already initialized');
-  }
-
-  const { instance, context } = bootstrapEngine(canvasElement, options);
-  bindEngineContext(context);
-  isInitialized = true;
-  return instance;
-}
 
 export async function initCore(canvasElement: HTMLCanvasElement, options: CoreOptions = {}): Promise<CoreEngineState> {
   if (isInitialized) {

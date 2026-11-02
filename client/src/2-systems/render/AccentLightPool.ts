@@ -31,13 +31,23 @@ export interface AccentLightCandidate {
 }
 
 export class AccentLightPool {
-  private readonly scene: THREE.Scene;
+  /**
+   * Parent the promoted lights are attached to.
+   *
+   * `THREE.Object3D`, not `THREE.Scene`: the only scene operations used here
+   * are `add()`/`remove()` (in `update()` and `dispose()`), which every
+   * Object3D has. The engine's callers pass a Scene; a minigame passes its
+   * content group (`MinigameContext.scene`), which is the whole world that
+   * game renders into. Widening keeps both call sites honest instead of
+   * casting at the one that is not a Scene.
+   */
+  private readonly scene: THREE.Object3D;
   private readonly cap: number;
   private readonly lights = new Map<string, THREE.PointLight>();
   private candidates: AccentLightCandidate[] = [];
   private cameraPosition = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, cap: number = ACCENT_LIGHT_CAP) {
+  constructor(scene: THREE.Object3D, cap: number = ACCENT_LIGHT_CAP) {
     this.scene = scene;
     this.cap = Math.max(0, Math.min(cap, ACCENT_LIGHT_CAP));
   }

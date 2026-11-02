@@ -9,6 +9,14 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import * as THREE from 'three'
 import { MinigameStage, MINIGAME_STAGE_LAYER } from '../../../../client/src/4-runtime/ui/MinigameStage'
+import { getCameraStateAdapter } from '@engine/2-systems/camera/CameraStateAdapter'
+
+// The adapter module is a bootstrap singleton — in tests it is always null,
+// which would make a missing sync call indistinguishable from a correct
+// `?.` no-op. The mock makes the call observable.
+vi.mock('@engine/2-systems/camera/CameraStateAdapter', () => ({
+  getCameraStateAdapter: vi.fn(),
+}))
 
 /** The pose the main menu leaves the camera in before a game borrows it. */
 function makeCamera(): THREE.PerspectiveCamera {
@@ -300,6 +308,53 @@ describe('MinigameStage', () => {
       expect(() => stage.unmount()).not.toThrow()
       expect(stage.isMounted()).toBe(false)
     })
+  })
+})
+
+describe('MinigameStage — camera-state adapter hand-off', () => {
+  let scene: THREE.Scene
+  let camera: THREE.PerspectiveCamera
+  let group: THREE.Group
+  let stage: MinigameStage
+
+  beforeEach(() => {
+    scene = new THREE.Scene()
+    camera = makeCamera()
+    group = makeGameGroup().group
+    scene.add(group)
+    stage = new MinigameStage(scene, camera)
+    vi.mocked(getCameraStateAdapter).mockReturnValue(null)
+  })
+
+  afterEach(() => {
+    stage.unmount()
+    vi.mocked(getCameraStateAdapter).mockReturnValue(null)
+  })
+
+  it('syncs the adapter to the framed pose at mount, so channel offsets land on it', () => {
+    const sync = vi.fn()
+    vi.mocked(getCameraStateAdapter).mockReturnValue({ syncCameraToState: sync } as never)
+
+    stage.mount(group)
+
+    // The stage poses the camera by direct write; TraumaShake, FovImpulse and
+    // friends write `base + offset` through the adapter, whose base was last
+    // captured at bootstrap — a pose from a different room. Without this sync
+    // the first offset write snaps the camera from the framing back to that
+    // stale base, and releasing the channel snaps it there again.
+    expect(sync).toHaveBeenCalledTimes(1)
+
+    // The camera does not move again until unmount, so mount is the only sync:
+    // at unmount the game's channels are still open (teardown runs after the
+    // stage gives the camera back) and `captureCameraBase` would subtract them.
+    stage.unmount()
+    expect(sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays a no-op when no adapter exists, so headless runs mount the same way', () => {
+    vi.mocked(getCameraStateAdapter).mockReturnValue(null)
+    expect(() => stage.mount(group)).not.toThrow()
+    expect(stage.isMounted()).toBe(true)
   })
 })
 

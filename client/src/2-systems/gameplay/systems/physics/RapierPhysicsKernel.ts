@@ -8,8 +8,17 @@ import type {
 } from '@engine/2-systems/gameplay/systems/physics/PhysicsSystem';
 import { CollisionGroupRegistry } from '@engine/2-systems/gameplay/systems/physics/CollisionGroups';
 
+export interface RapierWorld {
+  createRigidBody: (desc: unknown) => unknown;
+  createCollider: (desc: unknown, body?: unknown) => unknown;
+  removeRigidBody: (body: unknown) => void;
+  step: () => void;
+  timestep?: number;
+  intersectionsWithRay: (ray: unknown, maxToi: number, solid: boolean, callback: (collider: unknown, hit: unknown) => boolean) => void;
+}
+
 export interface RapierRuntime {
-  World: new (gravity: { x: number; y: number; z: number }) => unknown;
+  World: new (gravity: { x: number; y: number; z: number }) => RapierWorld;
   RigidBodyDesc: {
     fixed: () => unknown;
     dynamic: () => unknown;
@@ -19,6 +28,7 @@ export interface RapierRuntime {
     cuboid: (hx: number, hy: number, hz: number) => unknown;
     ball: (r: number) => unknown;
   };
+  Ray: new (...args: unknown[]) => unknown;
   init: (options?: unknown) => Promise<RapierRuntime> | Promise<void>;
 }
 
@@ -44,6 +54,11 @@ export const DEFAULT_RAPIER_TIMESTEP = 1 / 60;
 interface RapierBodyRecord {
   body: unknown;
   collider: unknown;
+}
+
+interface RapierRayHit {
+  toi?: number;
+  normal?: { x?: number; y?: number; z?: number };
 }
 
 interface RapierBodyMeta {
@@ -82,7 +97,7 @@ function v3norm(v: Vector3): Vector3 {
  */
 export class RapierPhysicsKernel {
   private rapier: RapierRuntime | null = null;
-  private world: any = null;
+  private world: RapierWorld | null = null;
   private readonly bodies = new Map<string, RapierBodyRecord>();
   private readonly bodyMeta = new Map<string, RapierBodyMeta>();
   private readonly colliderToEntity = new WeakMap<object, string>();
@@ -336,7 +351,8 @@ export class RapierPhysicsKernel {
         ray,
         maxDistance,
         true,
-        (collider: any, rawHit: any) => {
+        (collider: unknown, rawHit: unknown) => {
+          const hit = rawHit as RapierRayHit;
           const entityId = this.resolveEntityId(collider);
           if (!entityId || ignore.has(entityId)) {
             return true;
@@ -350,7 +366,7 @@ export class RapierPhysicsKernel {
             return true;
           }
 
-          const toi = typeof rawHit?.toi === 'number' ? rawHit.toi : null;
+          const toi = typeof hit?.toi === 'number' ? hit.toi : null;
           if (toi === null || !Number.isFinite(toi) || toi < 0 || toi > maxDistance) {
             return true;
           }
@@ -364,9 +380,9 @@ export class RapierPhysicsKernel {
               z: origin.z + dir.z * toi,
             },
             normal: {
-              x: typeof rawHit?.normal?.x === 'number' ? rawHit.normal.x : 0,
-              y: typeof rawHit?.normal?.y === 'number' ? rawHit.normal.y : 1,
-              z: typeof rawHit?.normal?.z === 'number' ? rawHit.normal.z : 0,
+x: typeof hit?.normal?.x === 'number' ? hit.normal.x : 0,
+y: typeof hit?.normal?.y === 'number' ? hit.normal.y : 1,
+z: typeof hit?.normal?.z === 'number' ? hit.normal.z : 0,
             },
           });
           return true;
@@ -381,7 +397,7 @@ export class RapierPhysicsKernel {
     return hits;
   }
 
-  private resolveEntityId(collider: any): string | null {
+  private resolveEntityId(collider: unknown): string | null {
     if (!collider) {
       return null;
     }
@@ -393,7 +409,7 @@ export class RapierPhysicsKernel {
       }
     }
 
-    const handle = typeof collider.handle === 'number' ? collider.handle : null;
+    const handle = typeof (collider as { handle?: unknown })?.handle === 'number' ? (collider as { handle: number }).handle : null;
     if (handle !== null) {
       for (const [entityId, record] of this.bodies) {
         const recordHandle = (record.collider as any)?.handle;

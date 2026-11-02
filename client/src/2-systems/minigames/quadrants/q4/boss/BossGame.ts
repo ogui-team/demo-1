@@ -134,7 +134,7 @@ export class BossGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Math.random() * 4;
+      const radius = 22 + Engine.random.next() * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -144,7 +144,7 @@ export class BossGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.8 + Math.random() * 0.4);
+        tree.scale.setScalar(0.8 + Engine.random.next() * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -154,8 +154,8 @@ export class BossGame implements Minigame {
     for (let i = 0; i < 12; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Math.random() - 0.5) * 28, 0.2, (Math.random() - 0.5) * 28);
-        rock.scale.setScalar(0.6 + Math.random() * 0.8);
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.6 + Engine.random.next() * 0.8);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -273,7 +273,7 @@ export class BossGame implements Minigame {
         this.bossHealth = Math.max(0, this.bossHealth - 1);
         this.score++;
         this.strikeCooldown = 0.5; // half-second between strikes
-        this.core.position.set(Math.random() * 4 - 2, 1.5 + Math.random() * 2, -10 + Math.random() * 2);
+        this.core.position.set(Engine.random.next() * 4 - 2, 1.5 + Engine.random.next() * 2, -10 + Engine.random.next() * 2);
         this.coreFlash = 0.25;
         const { meshes, geo } = spawnBurst(
           ctx.scene,
@@ -378,9 +378,9 @@ export class BossGame implements Minigame {
         this.telegraphActive = true;
         this.telegraphTimer = 1.5; // 1.5s windup
         this.telegraphPos.set(
-          this.player.position.x + (Math.random() - 0.5) * 4,
+          this.player.position.x + (Engine.random.next() - 0.5) * 4,
           0.05,
-          this.player.position.z + (Math.random() - 0.5) * 4,
+          this.player.position.z + (Engine.random.next() - 0.5) * 4,
         );
         const tGeo = new THREE.RingGeometry(0.5, 1.2, 16);
         const tMat = new THREE.MeshBasicMaterial({

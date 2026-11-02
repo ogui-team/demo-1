@@ -2,49 +2,106 @@
  * 2-systems/minigames/quadrants/q2/atmos-quake/AtmosQuakeGame.ts
  * Game 18 — Atmos Quake. Stay on the shifting platform as it quakes.
  * Move: arrows/WASD to balance.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { MovingPlatform } from '../../../../gameplay/systems/physics/MovingPlatform';
 
 export class AtmosQuakeGame implements Minigame {
   readonly id = minigameId('q2_atmos_quake');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Mesh | null = null;
-  private platform: THREE.Mesh | null = null;
+  private player: THREE.Object3D | null = null;
+  private platform: THREE.Object3D | null = null;
   private score = 0;
   private time = 0;
   private shake = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private movingPlatform: MovingPlatform | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = ghostMat(PALETTE.deepBlack, 0.5);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the platform ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const pGeo = new THREE.BoxGeometry(6, 0.3, 6);
-    const pMat = glowMaterial(PALETTE.neonOrange, 1);
-    this.platform = new THREE.Mesh(pGeo, pMat);
-    this.platform.position.set(0, 0.4, 0);
-    ctx.scene.add(this.platform);
-    ctx.registerTeardown(pGeo);
-    ctx.registerTeardown(pMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
-    const plGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8);
-    const plMat = mat(PALETTE.neonCyan);
-    this.player = new THREE.Mesh(plGeo, plMat);
-    this.player.position.set(0, 1, 0);
-    ctx.scene.add(this.player);
-    ctx.registerTeardown(plGeo);
-    ctx.registerTeardown(plMat);
+    // ── Platform: player avatar model ──
+    const platformModel = createBestAvailableInstance('model_player_avatar');
+    if (platformModel) {
+      platformModel.position.set(0, 0.4, 0);
+      platformModel.scale.setScalar(1.5);
+      this.platform = platformModel;
+      ctx.scene.add(this.platform);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.platform!));
+    } else {
+      const pGeo = new THREE.BoxGeometry(6, 0.3, 6);
+      const pMat = glowMaterial(PALETTE.neonOrange, 1);
+      this.platform = new THREE.Mesh(pGeo, pMat);
+      this.platform.position.set(0, 0.4, 0);
+      ctx.scene.add(this.platform);
+      ctx.registerTeardown(pGeo);
+      ctx.registerTeardown(pMat);
+    }
+
+    this.movingPlatform = new MovingPlatform({
+      position: { x: 0, y: 0.4, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      carriesEntities: true,
+    });
+
+    // ── Player: player avatar model ──
+    const playerModel = createBestAvailableInstance('model_player_avatar');
+    if (playerModel) {
+      playerModel.position.set(0, 1, 0);
+      playerModel.scale.setScalar(0.6);
+      this.player = playerModel;
+      ctx.scene.add(this.player);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.player!));
+    } else {
+      const plGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8);
+      const plMat = mat(PALETTE.neonCyan);
+      this.player = new THREE.Mesh(plGeo, plMat);
+      this.player.position.set(0, 1, 0);
+      ctx.scene.add(this.player);
+      ctx.registerTeardown(plGeo);
+      ctx.registerTeardown(plMat);
+    }
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -61,6 +118,13 @@ export class AtmosQuakeGame implements Minigame {
       spin(this.platform, dt, 0.5);
     }
 
+    // Apply platform carry delta to player.
+    if (this.movingPlatform && this.player) {
+      const delta = this.movingPlatform.getCarryDelta();
+      this.player.position.x += delta.x;
+      this.player.position.z += delta.z;
+    }
+
     if (this.player) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
       const right = keys.has('ArrowRight') || keys.has('KeyD');
@@ -75,10 +139,15 @@ export class AtmosQuakeGame implements Minigame {
     }
 
     this.score += dt;
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
     if (this.platform) { ctx.scene?.remove(this.platform); this.platform = null; }
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

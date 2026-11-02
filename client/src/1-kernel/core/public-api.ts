@@ -70,8 +70,10 @@ export type { Listener } from './EventBus';
 export { logEvent, getRecentEvents } from './EventLogger';
 
 // ─── Teardown Registry ───────────────────────────────────────────────────────
-export { TeardownRegistry } from './TeardownRegistry';
-export type { DisposableLike, TeardownLike, TeardownTarget } from './TeardownRegistry';
+// TeardownRegistry is owned by 0-foundation/public-api (the layer below).
+// Kernel consumers import it from '@engine/0-foundation/public-api' or from
+// the dedicated '@engine/1-kernel/core/TeardownRegistry' barrel — not from here,
+// to avoid a duplicate mapping of the same symbol.
 
 // ─── System Registry ────────────────────────────────────────────────────────
 export {

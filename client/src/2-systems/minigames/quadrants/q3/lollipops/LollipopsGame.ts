@@ -2,63 +2,129 @@
  * 2-systems/minigames/quadrants/q3/lollipops/LollipopsGame.ts
  * Game 33 — Lollipops. Collect lollipops, avoid broccoli.
  * Move: arrows/WASD.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { RiskRewardScore } from '../../../../gameplay/systems/score/RiskRewardScore';
 
 export class LollipopsGame implements Minigame {
   readonly id = minigameId('q3_lollipops');
 
   private scene: THREE.Group | null = null;
-  private floor: THREE.Mesh | null = null;
-  private kid: THREE.Mesh | null = null;
-  private lollipops: THREE.Mesh[] = [];
-  private broccoli: THREE.Mesh[] = [];
+  private kid: THREE.Object3D | null = null;
+  private lollipops: THREE.Object3D[] = [];
+  private broccoli: THREE.Object3D[] = [];
   private score = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private riskRewardScore: RiskRewardScore | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(30, 30);
-    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    this.floor = floor;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
-
-    const kGeo = new THREE.CapsuleGeometry(0.3, 0.9, 4, 8);
-    const kMat = mat(PALETTE.neonYellow);
-    this.kid = new THREE.Mesh(kGeo, kMat);
-    this.kid.position.set(0, 0.6, 0);
-    ctx.scene.add(this.kid);
-    ctx.registerTeardown(kGeo);
-    ctx.registerTeardown(kMat);
-
-    for (let i = 0; i < 8; i++) {
-      const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
-      const lMat = glowMaterial(PALETTE.neonPink, 1);
-      const lollipop = new THREE.Mesh(lGeo, lMat);
-      lollipop.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
-      ctx.scene.add(lollipop);
-      ctx.registerTeardown(lGeo);
-      ctx.registerTeardown(lMat);
-      this.lollipops.push(lollipop);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
+
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
+
+    // ── Kid: player avatar model ──
+    const kidModel = createBestAvailableInstance('model_player_avatar');
+    if (kidModel) {
+      kidModel.position.set(0, 0.6, 0);
+      kidModel.scale.setScalar(0.7);
+      this.kid = kidModel;
+      ctx.scene.add(this.kid);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.kid!));
+    } else {
+      const kGeo = new THREE.CapsuleGeometry(0.3, 0.9, 4, 8);
+      const kMat = mat(PALETTE.neonYellow);
+      this.kid = new THREE.Mesh(kGeo, kMat);
+      this.kid.position.set(0, 0.6, 0);
+      ctx.scene.add(this.kid);
+      ctx.registerTeardown(kGeo);
+      ctx.registerTeardown(kMat);
+    }
+
+    this.riskRewardScore = new RiskRewardScore({
+      startScore: 0,
+      floor: 0,
+      rewardMultiplier: 1,
+      penaltyMultiplier: 1,
+    });
+
+    // ── Lollipops: tiki witchdoctor models ──
+    for (let i = 0; i < 8; i++) {
+      const lollipop = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (lollipop) {
+        lollipop.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        lollipop.scale.setScalar(0.4);
+        ctx.scene.add(lollipop);
+        ctx.registerTeardown(() => ctx.scene?.remove(lollipop));
+        this.lollipops.push(lollipop);
+      } else {
+        const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
+        const lMat = glowMaterial(PALETTE.neonPink, 1);
+        const lollipop = new THREE.Mesh(lGeo, lMat);
+        lollipop.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        ctx.scene.add(lollipop);
+        ctx.registerTeardown(lGeo);
+        ctx.registerTeardown(lMat);
+        this.lollipops.push(lollipop);
+      }
+    }
+    // ── Broccoli: tiki witchdoctor models ──
     for (let i = 0; i < 6; i++) {
-      const bGeo = new THREE.ConeGeometry(0.4, 0.8, 4);
-      const bMat = mat(PALETTE.neonGreen);
-      const broc = new THREE.Mesh(bGeo, bMat);
-      broc.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
-      ctx.scene.add(broc);
-      ctx.registerTeardown(bGeo);
-      ctx.registerTeardown(bMat);
-      this.broccoli.push(broc);
+      const broc = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (broc) {
+        broc.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        broc.scale.setScalar(0.5);
+        ctx.scene.add(broc);
+        ctx.registerTeardown(() => ctx.scene?.remove(broc));
+        this.broccoli.push(broc);
+      } else {
+        const bGeo = new THREE.ConeGeometry(0.4, 0.8, 4);
+        const bMat = mat(PALETTE.neonGreen);
+        const broc = new THREE.Mesh(bGeo, bMat);
+        broc.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        ctx.scene.add(broc);
+        ctx.registerTeardown(bGeo);
+        ctx.registerTeardown(bMat);
+        this.broccoli.push(broc);
+      }
     }
   }
 
@@ -87,33 +153,58 @@ export class LollipopsGame implements Minigame {
         if (kbox.intersectsBox(new THREE.Box3().setFromObject(l))) {
           this.scene?.remove(l);
           this.lollipops.splice(i, 1);
-          this.score += 2;
-          const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
-          const lMat = glowMaterial(PALETTE.neonPink, 1);
-          const nl = new THREE.Mesh(lGeo, lMat);
-          nl.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
-          ctx.scene.add(nl);
-          ctx.registerTeardown(lGeo);
-          ctx.registerTeardown(lMat);
-          this.lollipops.push(nl);
+          this.riskRewardScore?.reward(2);
+          this.score = this.riskRewardScore?.getScore() ?? 0;
+          // Hit feedback: particle burst
+          const { meshes, geo } = spawnBurst(
+            ctx.scene,
+            l.position.x,
+            l.position.y,
+            l.position.z,
+            PALETTE.neonPink,
+            8,
+          );
+          this.burstEntries.push({ meshes, geo });
+
+          const nl = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+          if (nl) {
+            nl.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+            nl.scale.setScalar(0.4);
+            ctx.scene.add(nl);
+            ctx.registerTeardown(() => ctx.scene?.remove(nl));
+            this.lollipops.push(nl);
+          } else {
+            const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
+            const lMat = glowMaterial(PALETTE.neonPink, 1);
+            const nl = new THREE.Mesh(lGeo, lMat);
+            nl.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+            ctx.scene.add(nl);
+            ctx.registerTeardown(lGeo);
+            ctx.registerTeardown(lMat);
+            this.lollipops.push(nl);
+          }
         }
       }
       for (const b of this.broccoli) {
         spin(b, dt, 0.8);
         if (kbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
           this.score = Math.max(0, this.score - 1);
-          b.position.set(-7 + Math.random() * 14, 0.5, -7 + Math.random() * 14);
+          b.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
         }
       }
     }
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.kid) { ctx.scene?.remove(this.kid); this.kid = null; }
     for (const l of this.lollipops) ctx.scene?.remove(l);
     for (const b of this.broccoli) ctx.scene?.remove(b);
     this.lollipops = [];
     this.broccoli = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

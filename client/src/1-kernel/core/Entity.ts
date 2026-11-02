@@ -244,7 +244,7 @@ export class Entity implements IPoolable {
     for (const [name, component] of this.components.entries()) {
       componentsObj[name] = {
         name: component.name,
-        data: deepClone(component.data) as Record<string, any>,
+        data: deepClone(component.data),
         // Don't serialize update function, it will be reattached on deserialization
       };
     }
@@ -287,11 +287,11 @@ export class Entity implements IPoolable {
         isWrapped
           ? {
               name: (raw as { name: string; data: Record<string, unknown> }).name,
-              data: deepClone((raw as { name: string; data: Record<string, unknown> }).data) as Record<string, any>,
+              data: deepClone((raw as { name: string; data: Record<string, unknown> }).data),
             }
           : {
               name,
-              data: deepClone(raw as Record<string, unknown>) as Record<string, any>,
+              data: deepClone(raw as Record<string, unknown>),
             },
       );
     }
@@ -324,12 +324,12 @@ export class Entity implements IPoolable {
  * Deep-clone a JSON-serialisable value so persisted snapshots never share
  * nested references with the live entity that produced them.
  */
-function deepClone(value: unknown): unknown {
+export function deepClone<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(deepClone);
+  if (Array.isArray(value)) return value.map(deepClone) as unknown as T;
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     out[key] = deepClone(child);
   }
-  return out;
+  return out as unknown as T;
 }

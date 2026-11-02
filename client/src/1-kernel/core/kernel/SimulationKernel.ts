@@ -15,7 +15,7 @@ import { TraceStrideOffset } from './TraceStrideLayout';
 import { TickManager } from './TickManager';
 import { gameBus } from '../EventBus';
 
-type ReconciliationEventRecorderLike = any;
+type ReconciliationEventRecorderLike = { exportFrameData: () => Uint8Array };
 import type { BufferSystem, EntityHandle, KernelCommandConsumer, SimulationCommandSource, AuthoritativeSnapshot, IKernelSystem } from './types';
 
 export interface SimulationKernelConfig {
@@ -68,8 +68,8 @@ export class SimulationKernel {
   private readonly systems: BufferSystem[] = [];
   private readonly kernelSystems: IKernelSystem[] = [];
   private readonly biteRecorder: BinaryTraceCoordinator;
-  private readonly reconciliationRecorder: any;
-  private readonly gizmoRecorder: any;
+  private readonly reconciliationRecorder: ReconciliationEventRecorderLike;
+  private readonly gizmoRecorder: ReconciliationEventRecorderLike;
   private tickValue = 0;
 
   // ── Hot-path scratch. Allocated once, never per tick. ─────────────────────
@@ -116,11 +116,11 @@ export class SimulationKernel {
     playerId,
     payload,
   ) => {
-    if (type === 'DAMAGE_CMD' && this.healthSystem && 'consumeDamageCommand' in this.healthSystem) {
-      this.healthSystem.consumeDamageCommand(payload as any);
+    if (type === 'DAMAGE_CMD' && this.healthSystem && 'consumeDamageCommand' in (this.healthSystem as object)) {
+      (this.healthSystem as { consumeDamageCommand: (p: unknown) => void }).consumeDamageCommand(payload as any);
     }
-    if (type === 'FIRE_CMD' && this.weaponSystem && 'consumeFireCommand' in this.weaponSystem) {
-      this.weaponSystem.consumeFireCommand(payload as any);
+    if (type === 'FIRE_CMD' && this.weaponSystem && 'consumeFireCommand' in (this.weaponSystem as object)) {
+      (this.weaponSystem as { consumeFireCommand: (p: unknown) => void }).consumeFireCommand(payload as any);
     }
     const delegate = this.pendingCommandConsumer;
     if (delegate) {
@@ -181,13 +181,13 @@ export class SimulationKernel {
    * Frozen so a recorder that does try to write into the placeholder fails
    * loudly rather than mutating state the next tick also sees.
    */
-  private static readonly EMPTY_TRACE_SECTION: Readonly<Record<string, never>> = Object.freeze({});
+  private static readonly EMPTY_TRACE_SECTION: Readonly<Uint8Array> = new Uint8Array(0);
 
   // Sprint-A: System references for command dispatch
-  private healthSystem: any = null;
-  private weaponSystem: any = null;
-  private hudSyncSystem: any = null;
-  private dummyEnemySystem: any = null; // TITAN: Idle-Bob animation system
+private healthSystem: unknown = null;
+private weaponSystem: unknown = null;
+private hudSyncSystem: unknown = null;
+private dummyEnemySystem: unknown = null; // TITAN: Idle-Bob animation system
 
   constructor(config: SimulationKernelConfig) {
     this.entities = new EntityRegistry(config.maxEntities);
@@ -205,7 +205,7 @@ export class SimulationKernel {
     this.biteRecorder = new BinaryTraceCoordinator();
     // One shared placeholder object per recorder, not a fresh `{}` per call:
     // these are read every tick by `recordFrameToBite`.
-    const emptySection = () => SimulationKernel.EMPTY_TRACE_SECTION as Record<string, never>;
+    const emptySection = () => SimulationKernel.EMPTY_TRACE_SECTION;
     this.reconciliationRecorder = { exportFrameData: emptySection };
     this.gizmoRecorder = { exportFrameData: emptySection };
     this.biteInputsScratch = new Uint8Array(TraceStrideOffset.INPUT_SIZE);
@@ -220,11 +220,11 @@ export class SimulationKernel {
     return this.biteRecorder.getSharedBuffer();
   }
 
-  getReconciliationRecorder(): any {
+  getReconciliationRecorder(): ReconciliationEventRecorderLike {
     return this.reconciliationRecorder;
   }
 
-  getGizmoRecorder(): any {
+  getGizmoRecorder(): ReconciliationEventRecorderLike {
     return this.gizmoRecorder;
   }
 
@@ -252,8 +252,8 @@ export class SimulationKernel {
       } else if ((system as any).id === 'hud_sync_system') {
         this.hudSyncSystem = system;
         // Subscribe HUDSyncSystem to gameBus events immediately
-        if (this.hudSyncSystem.subscribe) {
-          this.hudSyncSystem.subscribe();
+        if ((this.hudSyncSystem as { subscribe?: () => void })?.subscribe) {
+          (this.hudSyncSystem as { subscribe: () => void }).subscribe();
         }
       }
     } else {
@@ -497,8 +497,8 @@ const activeCount = this.entities.activeCount;
 
     // TITAN: Execute DummyEnemySystem for Idle-Bob data flux
     // Direct buffer writes for zero-allocation animation
-    if (this.dummyEnemySystem && this.dummyEnemySystem.update) {
-      this.dummyEnemySystem.update(dt);
+    if (this.dummyEnemySystem && (this.dummyEnemySystem as { update?: (dt: number) => void })?.update) {
+      (this.dummyEnemySystem as { update: (dt: number) => void }).update(dt);
     }
 
     this.positions.publish();

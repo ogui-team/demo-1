@@ -77,6 +77,7 @@
  */
 
 import * as THREE from 'three';
+import { getCameraStateAdapter } from '@engine/2-systems/camera/CameraStateAdapter';
 
 /**
  * The camera layer a minigame renders on, and the ONLY layer it renders on.
@@ -395,6 +396,19 @@ export class MinigameStage {
 
     this.framedDistance = this.frameCamera(_SIZE, _CENTRE);
     const distance = this.framedDistance;
+
+    // Tell the camera-state adapter the pose it must offset FROM. The stage
+    // poses the camera by direct write, while every camera-channel effect
+    // (TraumaShake's impact shake, FovImpulse, ...) writes `base + offset`
+    // through that adapter — and its base was last captured at bootstrap or
+    // by the fly-through, a pose from a different room entirely. Without this
+    // sync the FIRST offset write of any effect snaps the camera from this
+    // framing back to that stale base, and releasing the channel snaps it
+    // there again. Synced once here because the camera does not move again
+    // until `unmount()`; a sync at unmount would be wrong, because the game's
+    // channels are still open at that point (teardown runs after the stage
+    // gives the camera back) and `captureCameraBase` subtracts them.
+    getCameraStateAdapter()?.syncCameraToState();
 
     // ── lamps ────────────────────────────────────────────────────────────
     // 51 of 52 games create no light, so without this the whole catalogue is a

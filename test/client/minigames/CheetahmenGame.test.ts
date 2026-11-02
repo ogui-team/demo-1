@@ -36,6 +36,7 @@ function makeContext(scene: THREE.Group): TestContext {
   return {
     id: minigameId('cheetahmen'),
     scene,
+    camera: null,
     registerTeardown(target: unknown): () => void {
       teardowns.push(target);
       return () => {};

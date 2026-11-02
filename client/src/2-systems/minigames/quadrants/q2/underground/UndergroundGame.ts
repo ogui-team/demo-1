@@ -2,21 +2,28 @@
  * 2-systems/minigames/quadrants/q2/underground/UndergroundGame.ts
  * Game 26 — Underground. Dig through dirt to find gems.
  * Move: arrows/WASD. Dig: move into dirt blocks.
+ * Hero visual: digger trail + hit flash on dig/gem collect.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
+import { TrailEffect } from '../../../../render/effects/TrailEffect';
+import { HitFlashEffect } from '../../../../render/effects/HitFlashEffect';
+import { DestructibleBlockGrid } from '../../../../gameplay/systems/terrain/DestructibleBlockGrid';
 
 export class UndergroundGame implements Minigame {
   readonly id = minigameId('q2_underground');
 
   private scene: THREE.Group | null = null;
   private digger: THREE.Mesh | null = null;
+  private diggerTrail: TrailEffect | null = null;
   private dirt: THREE.Mesh[] = [];
   private gems: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
+  private hitFlash: HitFlashEffect | null = null;
+  private blockGrid: DestructibleBlockGrid | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -37,6 +44,26 @@ export class UndergroundGame implements Minigame {
     ctx.scene.add(this.digger);
     ctx.registerTeardown(dGeo);
     ctx.registerTeardown(dMat);
+
+    this.diggerTrail = new TrailEffect(ctx.scene, {
+      color: PALETTE.neonYellow,
+      countPerFrame: 2,
+      maxLife: 0.4,
+      speed: 1,
+      size: 0.12,
+      spread: 0.15,
+    });
+    this.hitFlash = new HitFlashEffect(dMat as THREE.MeshPhongMaterial, {
+      color: PALETTE.neonYellow,
+      intensity: 3,
+      duration: 0.15,
+      fadeSpeed: 8,
+    });
+    this.blockGrid = new DestructibleBlockGrid({
+      width: 12,
+      height: 12,
+      blockSize: 1.0,
+    });
 
     for (let i = 0; i < 20; i++) {
       const dtGeo = new THREE.BoxGeometry(1, 0.8, 1);
@@ -77,6 +104,11 @@ export class UndergroundGame implements Minigame {
       this.digger.position.y = 0.6 + bob(this.time, 2, 0.08);
     }
 
+    if (this.diggerTrail && this.digger) {
+      this.diggerTrail.emit(this.digger.position.x, this.digger.position.y, this.digger.position.z);
+      this.diggerTrail.update(dt);
+    }
+
     const dbox = new THREE.Box3().setFromObject(this.digger!);
     for (let i = this.dirt.length - 1; i >= 0; i--) {
       const b = this.dirt[i];
@@ -84,6 +116,7 @@ export class UndergroundGame implements Minigame {
         this.scene?.remove(b);
         this.dirt.splice(i, 1);
         this.score++;
+        if (this.hitFlash) this.hitFlash.trigger();
       }
     }
     for (let i = this.gems.length - 1; i >= 0; i--) {
@@ -94,11 +127,14 @@ export class UndergroundGame implements Minigame {
         this.scene?.remove(g);
         this.gems.splice(i, 1);
         this.score += 5;
+        if (this.hitFlash) this.hitFlash.trigger();
       }
     }
   }
 
   teardown(ctx: MinigameContext): void {
+    if (this.diggerTrail) { this.diggerTrail.destroy(); this.diggerTrail = null; }
+    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
     if (this.digger) { ctx.scene?.remove(this.digger); this.digger = null; }
     for (const b of this.dirt) ctx.scene?.remove(b);
     this.dirt = [];

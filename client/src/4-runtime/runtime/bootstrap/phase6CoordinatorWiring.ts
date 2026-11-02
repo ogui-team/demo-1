@@ -263,7 +263,7 @@ export function bootstrapPhase6_CoordinatorWiring(
     systems,
     dispose: () => {
       Object.values(systems).forEach((sys) => {
-        (sys as any).dispose?.();
+        (sys as { dispose?: () => void })?.dispose?.();
       });
     },
   };

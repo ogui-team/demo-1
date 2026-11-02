@@ -290,9 +290,9 @@ export class InventorySystem {
         const inventory = getPlayerInventory(state, payload.playerId);
         const maxStack = Math.max(1, Math.min(definition.maxStack ?? 1, inventory.maxStackPerSlot));
         let remaining = payload.quantity;
-        const existing = inventory.slots.filter((slot: any) => slot.itemId === payload.itemId && (slot as any).quantity < maxStack);
+        const existing = inventory.slots.filter((slot: InventorySlotState) => slot.itemId === payload.itemId && (slot as InventorySlotState).quantity < maxStack);
         for (const slot of existing) {
-          remaining -= Math.min(maxStack - (slot as any).quantity, remaining);
+          remaining -= Math.min(maxStack - (slot as InventorySlotState).quantity, remaining);
         }
         const availableSlots = inventory.maxSlots - inventory.slots.length;
         if (remaining > 0 && availableSlots <= 0) {
@@ -307,7 +307,7 @@ export class InventorySystem {
         const maxStack = Math.max(1, Math.min(definition.maxStack ?? 1, inventory.maxStackPerSlot));
         let remaining = payload.quantity;
         while (remaining > 0) {
-          const existing = inventory.slots.find((slot: any) => slot.itemId === payload.itemId && (slot as any).quantity < maxStack);
+          const existing = inventory.slots.find((slot: InventorySlotState) => slot.itemId === payload.itemId && (slot as InventorySlotState).quantity < maxStack);
           if (existing) {
             const transfer = Math.min(maxStack - existing.quantity, remaining);
             existing.quantity += transfer;
@@ -344,8 +344,8 @@ export class InventorySystem {
         const inventory = state.inventories.get(payload.playerId);
         if (!inventory) return;
         const slot = inventory.slots[payload.slotIndex];
-        (slot as any).quantity -= Math.max(1, payload.quantity);
-        if ((slot as any).quantity <= 0) {
+        (slot as InventorySlotState).quantity -= Math.max(1, payload.quantity);
+        if ((slot as InventorySlotState).quantity <= 0) {
           inventory.slots.splice(payload.slotIndex, 1);
           if (inventory.equippedSlotIndex === payload.slotIndex) {
             inventory.equippedSlotIndex = inventory.slots.length > 0 ? 0 : -1;
@@ -403,8 +403,8 @@ export class InventorySystem {
         if (!definition) return;
         const used = this.applyItemEffect(payload.playerId, definition, payload.slotIndex);
         if (used && definition.type !== 'weapon') {
-          (slot as any).quantity -= 1;
-          if ((slot as any).quantity <= 0) {
+          (slot as InventorySlotState).quantity -= 1;
+          if ((slot as InventorySlotState).quantity <= 0) {
             inventory.slots.splice(payload.slotIndex, 1);
             if (inventory.equippedSlotIndex === payload.slotIndex) {
               inventory.equippedSlotIndex = inventory.slots.length > 0 ? 0 : -1;
@@ -427,7 +427,7 @@ export class InventorySystem {
       }
       
       // If it's a player inventory component, import it
-      if ('slots' in inventoryData && Array.isArray((inventoryData as any).slots)) {
+      if ('slots' in inventoryData && Array.isArray((inventoryData as { slots?: unknown }).slots)) {
         const playerInv = inventoryData as PlayerInventoryComponent;
         this.inventories.set(playerId, {
           type: 'inventory',
@@ -531,13 +531,13 @@ export class InventorySystem {
     const inventory = this.initPlayer(player);
     return {
       ...inventory,
-      slots: inventory.slots.map((slot: any) => ({ ...slot })),
+      slots: inventory.slots.map((slot: InventorySlotState) => ({ ...slot })),
     };
   }
 
   getInventory(player: PlayerRef): InventoryItemStack[] {
     const inventory = this.initPlayer(player);
-    return inventory.slots.map((slot: any) => ({
+    return inventory.slots.map((slot: InventorySlotState) => ({
       ...slot,
       itemType: this.definitions.get(slot.itemId)?.type ?? 'misc',
       label: this.definitions.get(slot.itemId)?.label ?? slot.itemId,
@@ -603,7 +603,7 @@ export class InventorySystem {
     for (const [playerId, inventory] of this.inventories) {
       inventories[playerId] = {
         ...inventory,
-        slots: inventory.slots.map((slot: any) => ({ ...slot })),
+        slots: inventory.slots.map((slot: InventorySlotState) => ({ ...slot })),
       };
     }
     return {
@@ -628,7 +628,7 @@ export class InventorySystem {
     for (const [playerId, inventory] of Object.entries(snapshot?.inventories ?? {})) {
       this.inventories.set(playerId, {
         ...inventory,
-        slots: (inventory.slots ?? []).map((slot: any) => ({ ...slot })),
+        slots: (inventory.slots ?? []).map((slot: InventorySlotState) => ({ ...slot })),
       });
       this.syncInventory(playerId);
     }
@@ -663,7 +663,7 @@ export class InventorySystem {
   hasKey(player: PlayerRef, keyId: string): boolean {
     const inventory = this.inventories.get(toPlayerId(player));
     if (!inventory) return false;
-    return inventory.slots.some((slot: any) => this.definitions.get(slot.itemId)?.keyId === keyId);
+    return inventory.slots.some((slot: InventorySlotState) => this.definitions.get(slot.itemId)?.keyId === keyId);
   }
 
   createPickup(itemId: string, position: Vector3, override?: Partial<PickupComponent>): string {
@@ -731,7 +731,7 @@ export class InventorySystem {
     const inventory = this.getInventory(playerId);
     const summary = inventory.length === 0
       ? 'Inventory empty'
-      : inventory.map((slot, index) => `${index}: ${slot.label} x${(slot as any).quantity}${this.inventories.get(playerId)?.equippedSlotIndex === index ? ' [equipped]' : ''}`).join('\n');
+      : inventory.map((slot, index) => `${index}: ${slot.label} x${(slot as InventorySlotState).quantity}${this.inventories.get(playerId)?.equippedSlotIndex === index ? ' [equipped]' : ''}`).join('\n');
     console.log(summary);
     return summary;
   }
@@ -805,7 +805,7 @@ export class InventorySystem {
           this.addItem(playerId, definition.id, 1);
           const inventory = this.inventories.get(playerId);
           if (inventory) {
-            inventory.equippedSlotIndex = inventory.slots.findIndex((slot: any) => slot.itemId === definition.id);
+            inventory.equippedSlotIndex = inventory.slots.findIndex((slot: InventorySlotState) => slot.itemId === definition.id);
             this.syncInventory(playerId);
           }
         }
@@ -867,7 +867,7 @@ export class InventorySystem {
     }
     this.state.set(`inventory.${playerId}`, {
       ...inventory,
-      slots: inventory.slots.map((slot: any) => ({ ...slot })),
+      slots: inventory.slots.map((slot: InventorySlotState) => ({ ...slot })),
     });
     gameBus.emit('stateMutation', {
       source: 'inventorySystem',

@@ -68,7 +68,7 @@ export class VoidDodgerDemo implements Minigame {
       mesh.position.y -= FALL_SPEED * dt;
       if (mesh.position.y < DESPAWN_Y) {
         mesh.position.y = SPAWN_Y;
-        mesh.position.x = (Math.random() * 2 - 1) * 8;
+        mesh.position.x = (Engine.random.next() * 2 - 1) * 8;
       }
       if (new THREE.Box3().setFromObject(mesh).intersectsBox(playerBox)) {
         this.gameOver = true;
@@ -92,7 +92,7 @@ export class VoidDodgerDemo implements Minigame {
     const geometry = new THREE.BoxGeometry(0.7, 0.7, 0.7);
     const material = new THREE.MeshLambertMaterial({ color: 0xaa0000 });
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set((Math.random() * 2 - 1) * 8, SPAWN_Y + offset * 3, 0);
+    mesh.position.set((Engine.random.next() * 2 - 1) * 8, SPAWN_Y + offset * 3, 0);
     ctx.scene.add(mesh);
     ctx.registerTeardown(geometry);
     ctx.registerTeardown(material);

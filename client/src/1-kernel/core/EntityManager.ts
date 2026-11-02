@@ -13,6 +13,8 @@ import { ObjectPool } from './ObjectPool';
 import { TransformSystem } from './Transform';
 import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
+import { IdPool } from '@engine/0-foundation/ecs/IdPool';
+import { SlotMap } from '@engine/0-foundation/ecs/SlotMap';
 
 export interface EntityManagerConfig {
   enableLogging?: boolean;
@@ -82,7 +84,9 @@ export class EntityManager {
    * will always miss.
    */
   private readonly detachedEntityIds = new Set<string>();
-  private entityIdCounter: number = 0;
+  private readonly idPool = new IdPool();
+  private readonly entitySlots = new SlotMap(1024);
+  private readonly entitySlotHandles = new Map<string, number>();
   private createdCount = 0;
   private destroyedCount = 0;
   private config: Required<Omit<EntityManagerConfig, 'transformSystem' | 'sceneGraph'>> & {
@@ -268,6 +272,10 @@ export class EntityManager {
       : new Entity(id, type, transform);
 
     this.activeEntities.set(id, entity);
+    // Track the entity in the generational slot map so stale handles
+    // (e.g. from a destroyed-and-recreated entity) are detectable.
+    const slotHandle = this.entitySlots.spawn();
+    this.entitySlotHandles.set(id, slotHandle);
     if (pooled) {
       this.pooledEntityTypesById.set(id, type);
     }
@@ -343,6 +351,11 @@ export class EntityManager {
     }
 
     this.activeEntities.delete(id);
+    const slotHandle = this.entitySlotHandles.get(id);
+    if (slotHandle !== undefined) {
+      this.entitySlots.despawn(slotHandle);
+      this.entitySlotHandles.delete(id);
+    }
 
     if (this.config.enableLogging) {
       console.log(`[EntityManager] Destroyed entity: ${id}`);
@@ -668,14 +681,16 @@ export class EntityManager {
    * Generate unique entity ID
    */
   private generateEntityId(): string {
-    return `entity_${this.entityIdCounter++}_${Engine.time.now()}`;
+    return `entity_${this.idPool.acquire() - 1}_${Engine.time.now()}`;
   }
 
   /**
    * Reset ID counter (useful for testing)
    */
   resetIdCounter(): void {
-    this.entityIdCounter = 0;
+    this.idPool.reset();
+    this.entitySlots.clear();
+    this.entitySlotHandles.clear();
   }
 
   /**

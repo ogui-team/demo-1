@@ -11,7 +11,12 @@
  */
 
 import { MinigameRegistry } from './MinigameRegistry';
-import { minigameId, type MinigameCatalogueEntry, type MinigameQuadrant } from './types';
+import {
+  engineFeatureId,
+  minigameId,
+  type MinigameCatalogueEntry,
+  type MinigameQuadrant,
+} from './types';
 import { Q1_GAMES, Q1_GAME_IDS } from './quadrants/q1/manifest';
 import { Q2_GAMES, Q2_GAME_IDS } from './quadrants/q2/manifest';
 import { Q3_GAMES, Q3_GAME_IDS } from './quadrants/q3/manifest';
@@ -22,6 +27,7 @@ import { CheetahmenGame } from './cheetahmen/CheetahmenGame';
 const CHEETAHMEN: MinigameCatalogueEntry = {
   id: minigameId('cheetahmen'),
   label: 'The Cheetahmen',
+  feature: engineFeatureId('iframe-invulnerability'),
   create: () => new CheetahmenGame(),
 };
 

@@ -23,6 +23,12 @@
     this.free.push(id)
   }
 
+  /** Reset the pool so ids are re-minted from 1. Used by test harnesses. */
+  reset(): void {
+    this.free = []
+    this.next = 1
+  }
+
   used(): number {
     return this.next - 1 - this.free.length
   }

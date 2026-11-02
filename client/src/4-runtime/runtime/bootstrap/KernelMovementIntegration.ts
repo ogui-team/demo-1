@@ -146,7 +146,7 @@ export class KernelMovementIntegration {
     this.damageNumberUISystem = new DamageNumberUISystem(canvas);
 
     // [v0.1.6] Initialize dummy enemy system
-    this.dummyEnemySystem = new DummyEnemySystem(this.kernel, getEntityManager());
+    this.dummyEnemySystem = new DummyEnemySystem(this.kernel, getEntityManager() ?? undefined);
 
     // Listen for migration events
     gameBus.on('MIGRATE_COMPLETE', (payload: any) => {

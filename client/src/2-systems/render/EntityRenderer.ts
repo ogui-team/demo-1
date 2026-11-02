@@ -11,10 +11,11 @@
  */
 
 import * as THREE from 'three';
+import type { SimulationKernel } from '@engine/1-kernel/core/kernel/SimulationKernel';
 import { Entity } from '@engine/1-kernel/core/Entity';
 import { EntityManager } from '@engine/1-kernel/core/EntityManager';
 import * as EntityAttributes from '@engine/1-kernel/core/EntityAttributes';
-type StateManager = any;
+type StateManager = { get: (path: string) => unknown; set: (path: string, value: unknown) => void; subscribe: (path: string, cb: (newVal: unknown, oldVal: unknown) => void) => () => void } | null;
 import { setRaycastLayers } from '@engine/1-kernel/core/RaycastLayers';
 import { createInstance as createAssetInstance } from '../gameplay/systems/assets/AssetRegistry';
 import {
@@ -121,7 +122,7 @@ export class EntityRenderer {
    * both resolve its waiters through the wrong completion path.
    */
   private pendingAuthoredModelReloads: Map<string, Set<string>> = new Map();
-  public kernel: any = null; // PUBLIC: SimulationKernel reference for DOD mesh syncing (can be injected)
+  public kernel: SimulationKernel | null = null; // PUBLIC: SimulationKernel reference for DOD mesh syncing (can be injected)
   /**
    * Optional position interpolator, injected by whoever owns both.
    *
@@ -144,7 +145,7 @@ export class EntityRenderer {
    */
   private interpolationSystem: InterpolationPort | null = null;
 
-  constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
+  constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: SimulationKernel) {
     this.entityManager = entityManager;
     // `??` only falls through on null/undefined, so a value that is merely
     // WRONG � a boolean in the third slot, a string, a stale import � becomes
@@ -540,7 +541,7 @@ export class EntityRenderer {
 
     // VISUAL BRIDGE: Listen for DOD-spawned dummy armies
     // This hook ensures batch-spawned entities get visual representations
-    const unsubscribeDummyArmy = (gameBus as any).on('DUMMY_ARMY_SPAWNED', (payload: any) => {
+    const unsubscribeDummyArmy = (gameBus as { on: (event: string, cb: (payload: unknown) => void) => () => void }).on('DUMMY_ARMY_SPAWNED', (payload: unknown) => {
       this.onDummyArmySpawned(payload);
     });
 
@@ -676,18 +677,18 @@ let geometry!: THREE.BufferGeometry;
           sceneObject = this.createCompositeObject(data);
           break;
         case 'sphere': {
-          const geometrySpec = data.geometry ?? {};
-          const radius = (geometrySpec as any).radius ?? 1;
-          const segments = (geometrySpec as any).segments ?? 32;
+          const geometrySpec = data.geometry ?? {} as Record<string, unknown>;
+          const radius = (geometrySpec.radius as number) ?? 1;
+          const segments = (geometrySpec.segments as number) ?? 32;
           geometry = new THREE.SphereGeometry(radius, segments, segments);
           break;
         }
         case 'plane': {
           const geometrySpec = data.geometry ?? {};
-          const planeWidth = (geometrySpec as any).width ?? 10;
-          const planeHeight = (geometrySpec as any).height ?? 10;
-          const planeWidthSegments = (geometrySpec as any).widthSegments ?? 1;
-          const planeHeightSegments = (geometrySpec as any).heightSegments ?? 1;
+          const planeWidth = (geometrySpec.width as number) ?? 10;
+          const planeHeight = (geometrySpec.height as number) ?? 10;
+          const planeWidthSegments = (geometrySpec.widthSegments as number) ?? 1;
+          const planeHeightSegments = (geometrySpec.heightSegments as number) ?? 1;
           geometry = new THREE.PlaneGeometry(planeWidth, planeHeight, planeWidthSegments, planeHeightSegments);
 
           // Bind the value before the test. `Array.isArray(data.geometry?.heightData)`
@@ -2385,22 +2386,23 @@ let geometry!: THREE.BufferGeometry;
    * Creates fallback meshes (red cubes) for entities that lack custom assets
    * This ensures visual manifestation while asset loading is resolved
    */
-  private onDummyArmySpawned(payload: any): void {
-    if (!payload?.handles || !Array.isArray(payload.handles)) {
+private onDummyArmySpawned(payload: unknown): void {
+    const p = payload as { handles?: unknown; origin?: { x: number; y: number; z: number }; spacing?: number; timestamp?: number } | null;
+    if (!p?.handles || !Array.isArray(p.handles)) {
       console.warn('[EntityRenderer] onDummyArmySpawned received invalid payload', { payload });
       return;
     }
 
-    const handles = payload.handles as number[];  // ✅ EntityHandle is number, not string!
-    const origin = payload.origin || { x: 16, y: 1, z: 16 };
-    const spacing = payload.spacing || 2.0;
+    const handles = p.handles as number[];
+    const origin = p.origin || { x: 16, y: 1, z: 16 };
+    const spacing = p.spacing || 2.0;
 
     // ALWAYS log this critical event
     console.log('[EntityRenderer] VISUAL BRIDGE: Processing dummy army spawn', {
       count: handles.length,
       origin,
       spacing,
-      timestamp: payload.timestamp,
+      timestamp: p.timestamp,
     });
 
     // Calculate grid dimensions
@@ -2410,7 +2412,7 @@ let geometry!: THREE.BufferGeometry;
     // Create fallback meshes for all spawned entities
     for (let i = 0; i < handles.length; i++) {
       const handle = handles[i];
-      const dummySystem = (globalThis as any).__dummyEnemySystem;
+      const dummySystem = (globalThis as { __dummyEnemySystem?: { getVisualEntityId?: (handle: number) => unknown } }).__dummyEnemySystem;
       if (dummySystem?.getVisualEntityId?.(handle)) {
         continue;
       }
@@ -2580,7 +2582,7 @@ let geometry!: THREE.BufferGeometry;
    * Inject kernel reference for DOD mesh synchronization
    * Called after engine initialization when kernel becomes available
    */
-  setKernel(kernel: any): void {
+  setKernel(kernel: SimulationKernel): void {
     this.kernel = kernel;
     if (this.enableLogging && kernel) {
       console.log('[EntityRenderer] Kernel injected for DOD sync');
@@ -2705,7 +2707,7 @@ let geometry!: THREE.BufferGeometry;
     if (!this.kernel) {
       // Try to get DummyEnemySystem and extract kernel from it
       try {
-        const dummyEnemySystem = (globalThis as any).__dummyEnemySystem;
+        const dummyEnemySystem = (globalThis as { __dummyEnemySystem?: { kernel?: SimulationKernel } }).__dummyEnemySystem;
         if (dummyEnemySystem && dummyEnemySystem.kernel) {
           this.kernel = dummyEnemySystem.kernel;
           if (this.enableLogging) {
@@ -2767,7 +2769,7 @@ let geometry!: THREE.BufferGeometry;
 
       try {
         // Get dense index for this handle
-        const denseIndex = entityRegistry.getDenseIndex(handle);
+        const denseIndex = entityRegistry.getDenseIndex(handle as number);
         if (denseIndex < 0) {
           failedDenseIndexCount++;
           if (failedDenseIndexCount === 1) {

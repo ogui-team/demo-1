@@ -40,7 +40,7 @@ import {
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { installSkillDebug, getProgression, listSkills } from '../../2-systems/gameplay/systems/progression';
-import type { SkillProgress, MovementTechnique } from '@shared/contracts';
+import type { SkillProgress, MovementTechnique, SkillId, EvolutionNodeId } from '@shared/contracts';
 
 /** GAS attribute keys the tree is allowed to write. Anything else is dropped, not cast. */
 const SKILL_WRITABLE_KEYS = new Set([
@@ -580,8 +580,8 @@ export class SkillPanel {
    */
   private renderTomeTree(skillId: string): void {
     const progression = getProgression();
-    const progress = progression.get(skillId as any);
-    const graph = resolveEvolutionGraph(skillId as any);
+    const progress = progression.get(skillId as SkillId);
+    const graph = resolveEvolutionGraph(skillId as SkillId);
 
     this.body.innerHTML = '';
     this.header.textContent = `TOME SKILL — ${skillId.toUpperCase()}`;
@@ -673,9 +673,9 @@ export class SkillPanel {
       // Pass 1: compute positions (tier row + horizontal spread within tier).
       const tierNodes = new Map<number, Array<{ id: string; tier: number }>>();
       for (const node of graph.nodes) {
-        const tier = tierForNode(node as any);
+        const tier = tierForNode(node);
         const arr = tierNodes.get(tier) ?? [];
-        arr.push({ id: node.id as any, tier });
+        arr.push({ id: node.id, tier });
         tierNodes.set(tier, arr);
       }
 
@@ -693,7 +693,7 @@ export class SkillPanel {
 
       // Pass 2: draw connector lines (prereq → node).
       for (const node of graph.nodes) {
-        const pos = positions.get(node.id as any)!;
+        const pos = positions.get(node.id)!;
         for (const prereqId of node.prerequisites) {
           const prereqPos = positions.get(prereqId);
           if (!prereqPos) continue;
@@ -713,8 +713,8 @@ export class SkillPanel {
       // Pass 3: draw nodes.
       const unlockedIdsForRender = unlockedIds;
       for (const node of graph.nodes) {
-        const pos = positions.get(node.id as any)!;
-        const unlocked = unlockedIdsForRender.has(node.id as any);
+        const pos = positions.get(node.id)!;
+        const unlocked = unlockedIdsForRender.has(node.id);
         const levelOk = progress ? progress.level >= node.requiredSkillLevel : false;
         const masteryOk = progress ? progress.mastery >= node.requiredMastery : false;
         const prereqsMet = node.prerequisites.every((pid) => unlockedIdsForRender.has(pid));
@@ -757,7 +757,7 @@ export class SkillPanel {
         const label = document.createElement('div');
         label.style.cssText =
           'font-size:7px;line-height:1.1;margin-top:3px;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;letter-spacing:0.5px;';
-        label.textContent = (node.id as any).toString().replace(/_/g, ' ');
+        label.textContent = (node.id).toString().replace(/_/g, ' ');
         nodeEl.appendChild(label);
 
         // Hover inspection tooltip.
@@ -794,7 +794,7 @@ export class SkillPanel {
           if (m === 'multicast') return 'Multicast projectiles';
           return m.replace(/-/g, ' ');
         }).join('\n');
-        tooltip.textContent = `${(node.id as any).toString().replace(/_/g, ' ')}\nRequired: Lv ${node.requiredSkillLevel} · Mastery ${node.requiredMastery}\n${node.prerequisites.length > 0 ? 'Prereqs: ' + node.prerequisites.join(', ') : 'Root node'}\n${modNames}`;
+        tooltip.textContent = `${(node.id).toString().replace(/_/g, ' ')}\nRequired: Lv ${node.requiredSkillLevel} · Mastery ${node.requiredMastery}\n${node.prerequisites.length > 0 ? 'Prereqs: ' + node.prerequisites.join(', ') : 'Root node'}\n${modNames}`;
         nodeEl.appendChild(tooltip);
 
         nodeEl.addEventListener('mouseenter', () => {
@@ -809,7 +809,7 @@ export class SkillPanel {
 
         if (canUnlock && !unlocked) {
           nodeEl.addEventListener('click', () => {
-            const err = progression.unlockNode(skillId as any, node.id as any, graph.nodes as any);
+            const err = progression.unlockNode(skillId as SkillId, node.id as EvolutionNodeId, graph.nodes);
             if (!err) {
               this.renderTomeTree(skillId);
               // Broadcast the evolution-node unlock so the socket-mounted

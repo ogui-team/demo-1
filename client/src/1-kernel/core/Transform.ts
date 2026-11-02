@@ -6,7 +6,20 @@
  * to maintain consistency across editor, multiplayer, and save/load systems.
  */
 
-type StateManager = any;
+/**
+ * Structural subset of the StateManager API that Transform actually touches.
+ * Defined locally so layer 1-kernel does not import the layer-4-runtime
+ * StateManager (which would violate the layer order).
+ */
+export interface StateManagerLike {
+  set(key: string, value: unknown): void;
+  get(key: string): unknown;
+  subscribe(key: string, callback: (newValue: unknown, oldValue: unknown) => void): () => void;
+  remove?(key: string): void;
+  setMany?(updates: Record<string, unknown>): void;
+}
+
+type StateManager = StateManagerLike;
 import { Entity, Vector3, Transform } from './Entity';
 
 /**
@@ -47,7 +60,7 @@ export function syncEntityTransformFromState(entity: Entity, stateManager: State
  * Get entity position from StateManager
  */
 export function getPosition(entity: Entity, stateManager: StateManager): Vector3 {
-  const pos = stateManager.get(`entities.${entity.id}.position`);
+  const pos = stateManager.get(`entities.${entity.id}.position`) as Vector3 | undefined;
   return pos ? { ...pos } : entity.getPosition();
 }
 
@@ -64,7 +77,7 @@ export function setPosition(entity: Entity, stateManager: StateManager, position
  * Get entity rotation from StateManager
  */
 export function getRotation(entity: Entity, stateManager: StateManager): Vector3 {
-  const rot = stateManager.get(`entities.${entity.id}.rotation`);
+  const rot = stateManager.get(`entities.${entity.id}.rotation`) as Vector3 | undefined;
   return rot ? { ...rot } : entity.getRotation();
 }
 
@@ -80,7 +93,7 @@ export function setRotation(entity: Entity, stateManager: StateManager, rotation
  * Get entity scale from StateManager
  */
 export function getScale(entity: Entity, stateManager: StateManager): Vector3 {
-  const scale = stateManager.get(`entities.${entity.id}.scale`);
+  const scale = stateManager.get(`entities.${entity.id}.scale`) as Vector3 | undefined;
   return scale ? { ...scale } : entity.getScale();
 }
 
@@ -192,17 +205,16 @@ export function setTransform(
  * Called when entity is destroyed
  */
 export function removeEntityTransform(entity: Entity, stateManager: StateManager): void {
-  const removable = stateManager as StateManager & { remove?: (path: string) => boolean };
-  if (typeof removable.remove === 'function') {
-    removable.remove(`entities.${entity.id}`);
+  if (typeof stateManager.remove === 'function') {
+    stateManager.remove(`entities.${entity.id}`);
     return;
   }
 
-  stateManager.set(`entities.${entity.id}.position`, undefined as unknown as Vector3);
-  stateManager.set(`entities.${entity.id}.rotation`, undefined as unknown as Vector3);
-  stateManager.set(`entities.${entity.id}.scale`, undefined as unknown as Vector3);
-  stateManager.set(`entities.${entity.id}.id`, undefined as unknown as string);
-  stateManager.set(`entities.${entity.id}.type`, undefined as unknown as string);
+  stateManager.set(`entities.${entity.id}.position`, undefined);
+  stateManager.set(`entities.${entity.id}.rotation`, undefined);
+  stateManager.set(`entities.${entity.id}.scale`, undefined);
+  stateManager.set(`entities.${entity.id}.id`, undefined);
+  stateManager.set(`entities.${entity.id}.type`, undefined);
 }
 
 /**
@@ -281,10 +293,7 @@ export class TransformSystem {
    */
   registerEntities(entities: Entity[], transforms?: Array<Partial<Transform> | undefined>): void {
     if (entities.length === 0) return;
-    const setter = this.stateManager as unknown as {
-      setMany?: (u: Record<string, unknown>) => unknown;
-      set: (p: string, v: unknown) => unknown;
-    };
+    const setter = this.stateManager;
     const useBatch = typeof setter.setMany === 'function';
 
     if (useBatch) {

@@ -1,5 +1,5 @@
 import { gameBus } from '../../1-kernel/core/EventBus';
-import { Vector3 } from '../../1-kernel/core/Entity';
+import { Entity, Vector3 } from '../../1-kernel/core/Entity';
 import { PERF_DEBUG_ENABLED } from '../../1-kernel/core/PerfLogger';
 import {
   NetworkAbilityRequest,
@@ -69,7 +69,7 @@ export function registerPlayer(context: any, binding: NetworkSyncBinding, option
   }
 }
 
-export function bindLocalPlayer(context: any, playerId: string, entity: any, options: Omit<NetworkSyncBinding, 'playerId' | 'entity'> = {}): void {
+export function bindLocalPlayer(context: any, playerId: string, entity: Entity, options: Omit<NetworkSyncBinding, 'playerId' | 'entity'> = {}): void {
   if (!playerId) {
     console.error('[NetworkSyncSystem] bindLocalPlayer called with invalid playerId', { playerId, entityId: entity?.id });
     return;
@@ -194,7 +194,7 @@ export function setAbilityValidator(context: any, validator: (request: NetworkAb
 export function bindRemotePlayer(
   context: any,
   playerId: string,
-  entity: any,
+  entity: Entity,
   options: NetworkSyncRemoteBindOptions = {},
 ): void {
   if (!playerId || !entity) {

@@ -2,61 +2,126 @@
  * 2-systems/minigames/quadrants/q4/jigsaw/JigsawGame.ts
  * Game 49 — Jigsaw. Arrange pieces into the glowing zone.
  * Move cursor: arrows/WASD. Grab/release: Space/pointer.
+ *
+ * Upgraded: actual models, environment props, hit feedback.
+ * MinigameStage provides camera, lights, floor and sky — this game builds
+ * content only.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { GrabRelease } from '../../../../gameplay/systems/interaction/GrabRelease';
 
 export class JigsawGame implements Minigame {
   readonly id = minigameId('q4_jigsaw');
 
   private scene: THREE.Group | null = null;
-  private cursor: THREE.Mesh | null = null;
-  private pieces: THREE.Mesh[] = [];
-  private held: THREE.Mesh | null = null;
-  private zone: THREE.Mesh | null = null;
+  private cursor: THREE.Object3D | null = null;
+  private pieces: THREE.Object3D[] = [];
+  private held: THREE.Object3D | null = null;
+  private zone: THREE.Object3D | null = null;
   private placed = 0;
   private time = 0;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private grabRelease: GrabRelease | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
-    const floorGeo = new THREE.PlaneGeometry(20, 20);
-    const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
-    ctx.registerTeardown(floorGeo);
-    ctx.registerTeardown(floorMat);
+    // ── Environment: trees around the arena ──
+    const treePositions: [number, number][] = [];
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + Engine.random.next() * 4;
+      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    for (let i = 0; i < treePositions.length; i++) {
+      const [x, z] = treePositions[i];
+      const tree = i % 2 === 0
+        ? createBestAvailableInstance('model_tree_pine')
+        : createBestAvailableInstance('model_tree_dead');
+      if (tree) {
+        tree.position.set(x, 0.2, z);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        ctx.scene.add(tree);
+        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+      }
+    }
 
-    const cGeo = new THREE.CircleGeometry(1.2, 12);
-    const cMat = glowMaterial(PALETTE.neonCyan, 1);
-    this.zone = new THREE.Mesh(cGeo, cMat);
-    this.zone.rotation.x = -Math.PI / 2;
-    this.zone.position.set(0, 0.06, 0);
-    ctx.scene.add(this.zone);
-    ctx.registerTeardown(cGeo);
-    ctx.registerTeardown(cMat);
+    // ── Rocks ──
+    for (let i = 0; i < 8; i++) {
+      const rock = createBestAvailableInstance('model_rock_large');
+      if (rock) {
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        ctx.scene.add(rock);
+        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+      }
+    }
 
-    const cuGeo = new THREE.SphereGeometry(0.2, 8, 8);
-    const cuMat = mat(PALETTE.neonYellow);
-    this.cursor = new THREE.Mesh(cuGeo, cuMat);
-    this.cursor.position.set(0, 0.4, 0);
-    ctx.scene.add(this.cursor);
-    ctx.registerTeardown(cuGeo);
-    ctx.registerTeardown(cuMat);
+    // ── Zone: player avatar model ──
+    const zoneModel = createBestAvailableInstance('model_player_avatar');
+    if (zoneModel) {
+      zoneModel.position.set(0, 0.06, 0);
+      zoneModel.scale.setScalar(1.5);
+      this.zone = zoneModel;
+      ctx.scene.add(this.zone);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.zone!));
+    } else {
+      const cGeo = new THREE.CircleGeometry(1.2, 12);
+      const cMat = glowMaterial(PALETTE.neonCyan, 1);
+      this.zone = new THREE.Mesh(cGeo, cMat);
+      this.zone.rotation.x = -Math.PI / 2;
+      this.zone.position.set(0, 0.06, 0);
+      ctx.scene.add(this.zone);
+      ctx.registerTeardown(cGeo);
+      ctx.registerTeardown(cMat);
+    }
 
+    // ── Cursor: player avatar model ──
+    const cursorModel = createBestAvailableInstance('model_player_avatar');
+    if (cursorModel) {
+      cursorModel.position.set(0, 0.4, 0);
+      cursorModel.scale.setScalar(0.5);
+      this.cursor = cursorModel;
+      ctx.scene.add(this.cursor);
+      ctx.registerTeardown(() => ctx.scene?.remove(this.cursor!));
+    } else {
+      const cuGeo = new THREE.SphereGeometry(0.2, 8, 8);
+      const cuMat = mat(PALETTE.neonYellow);
+      this.cursor = new THREE.Mesh(cuGeo, cuMat);
+      this.cursor.position.set(0, 0.4, 0);
+      ctx.scene.add(this.cursor);
+      ctx.registerTeardown(cuGeo);
+      ctx.registerTeardown(cuMat);
+    }
+
+    this.grabRelease = new GrabRelease({
+      allowReGrab: false,
+    });
+
+    // ── Pieces: tiki witchdoctor models ──
     for (let i = 0; i < 6; i++) {
-      const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-      const pMat = mat(PALETTE.slateGray);
-      const piece = new THREE.Mesh(pGeo, pMat);
-      piece.position.set(-2 + i * 1.5, 0.4, 0);
-      ctx.scene.add(piece);
-      ctx.registerTeardown(pGeo);
-      ctx.registerTeardown(pMat);
-      this.pieces.push(piece);
+      const piece = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (piece) {
+        piece.position.set(-2 + i * 1.5, 0.4, 0);
+        piece.scale.setScalar(0.4);
+        ctx.scene.add(piece);
+        ctx.registerTeardown(() => ctx.scene?.remove(piece));
+        this.pieces.push(piece);
+      } else {
+        const pGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+        const pMat = mat(PALETTE.slateGray);
+        const piece = new THREE.Mesh(pGeo, pMat);
+        piece.position.set(-2 + i * 1.5, 0.4, 0);
+        ctx.scene.add(piece);
+        ctx.registerTeardown(pGeo);
+        ctx.registerTeardown(pMat);
+        this.pieces.push(piece);
+      }
     }
   }
 
@@ -77,17 +142,31 @@ export class JigsawGame implements Minigame {
     }
 
     if ((keys.has('Space') || input?.pointerDown === true) && !this.held) {
-      for (const p of this.pieces) {
-        if (this.cursor && this.cursor.position.distanceTo(p.position) < 0.8) {
-          this.held = p;
-          (p.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonCyan);
-          break;
+      const gr = this.grabRelease?.update(true);
+      if (gr?.grabPressed) {
+        for (const p of this.pieces) {
+          if (this.cursor && this.cursor.position.distanceTo(p.position) < 0.8) {
+            this.held = p;
+            p.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                (child.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonCyan);
+              }
+            });
+            break;
+          }
         }
       }
     }
     if (!(keys.has('Space') || input?.pointerDown === true) && this.held) {
-      (this.held.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
-      this.held = null;
+      const gr = this.grabRelease?.update(false);
+      if (gr?.grabReleased) {
+        this.held.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            (child.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
+          }
+        });
+        this.held = null;
+      }
     }
 
     if (this.held && this.cursor) {
@@ -99,10 +178,23 @@ export class JigsawGame implements Minigame {
         this.pieces = this.pieces.filter(p => p !== this.held);
         this.placed++;
         this.held = null;
+        // Hit feedback: particle burst
+        const { meshes, geo } = spawnBurst(
+          ctx.scene,
+          this.zone.position.x,
+          this.zone.position.y,
+          this.zone.position.z,
+          PALETTE.neonCyan,
+          10,
+        );
+        this.burstEntries.push({ meshes, geo });
       }
     }
     if (this.cursor) spin(this.cursor, dt, 2);
     for (const p of this.pieces) spin(p, dt, 1);
+
+    // Particle burst updates.
+    updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
@@ -110,5 +202,7 @@ export class JigsawGame implements Minigame {
     if (this.zone) { ctx.scene?.remove(this.zone); this.zone = null; }
     for (const p of this.pieces) ctx.scene?.remove(p);
     this.pieces = [];
+    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    this.burstEntries = [];
   }
 }

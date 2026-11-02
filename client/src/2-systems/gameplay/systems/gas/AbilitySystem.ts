@@ -3182,7 +3182,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
           // Keep the Three.js mesh in step with the entity position. syncEntity
           // updates an existing mesh in place (it does not recreate it), so this
           // is safe to call every frame for fast-moving projectiles.
-          this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
+          this.runtime?.getEntityRenderer()?.syncEntity(entity);
         }
       }
 
@@ -3494,7 +3494,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       const dir = applySpread(direction, spread);
       const hit = this.physics.raycastFirst(origin, dir, {
         maxDistance: range,
-        layerMask:   (layerMask as any) ?? ['enemy', 'player', 'environment'],
+        layerMask: (layerMask as string[] | undefined) ?? ['enemy', 'player', 'environment'],
         ignore:      ignoreTargets,
       });
 
@@ -3507,7 +3507,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * damage, casterId, mods.extraCrit);
         const appliedDamage = this.health.applyDamage(hit.entityId, {
           amount:   finalDamage,
-          type:     ability.damageType as any,
+          type:     ability.damageType,
           sourceId: casterId,
           isCrit,
         });
@@ -3861,7 +3861,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         preset: feedback.spawnPreset,
       });
     }
-    this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
+    this.runtime?.getEntityRenderer()?.syncEntity(entity);
 
     this.physics.addBody(id, {
       shape:    'sphere',
@@ -4747,7 +4747,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       for (const tid of targets) {
         if (tid === proj.casterId || tid === proj.casterEntityId) continue;
         const body = this.physics.getBody(tid);
-        if ((body as any)?.isStatic) continue;  // â† DEFENSIVE: Skip static/editor objects
+        if ((body as { isStatic?: boolean })?.isStatic) continue;  // â† DEFENSIVE: Skip static/editor objects
         const dist = v3dist(proj.position, body?.position ?? proj.position);
         const falloff = Math.max(0, 1 - dist / proj.splashRadius);
         const dmg = Math.round(proj.splashDamage * falloff);
@@ -4756,7 +4756,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         // a splash finish a wounded boss the primary shot did not.
         const mods = this._resolveDamageModifiers(tid, reactions);
         const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * dmg, proj.casterId, mods.extraCrit);
-        const appliedDamage = this.health.applyDamage(tid, { amount: finalDamage, type: proj.damageType as any, sourceId: proj.casterId, isCrit });
+        const appliedDamage = this.health.applyDamage(tid, { amount: finalDamage, type: proj.damageType, sourceId: proj.casterId, isCrit });
         // Summed, not last-wins: a splash that hits five things must shake for
         // the TOTAL it dealt, not for whichever victim happened to be last in
         // the broadphase's array. An order-dependent shake reads as "this feels
@@ -4784,7 +4784,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     // multiplies a shake by this number and a missing return would make the whole
     // expression NaN — which silently disables the shake for every projectile
     // rather than visibly breaking one of them.
-    if ((primaryBody as any)?.isStatic) return 0;
+    if ((primaryBody as { isStatic?: boolean })?.isStatic) return 0;
 
     const mods = this._resolveDamageModifiers(primaryTargetId, reactions);
     const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * proj.damage, proj.casterId, mods.extraCrit);
@@ -5178,7 +5178,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         dmg = Math.round(zone.damage * Math.max(0, 1 - dist / normDist));
       }
       if (dmg <= 0) continue;
-      this.health.applyDamage(tid, { amount: dmg, type: zone.damageType as any, sourceId: zone.casterId });
+      this.health.applyDamage(tid, { amount: dmg, type: zone.damageType, sourceId: zone.casterId });
       for (const effectId of zone.onHitEffectIds) {
         this.effects.apply(tid, effectId, `aoe_hit:${zone.id}:${engineTime.now()}`, 1.0);
       }
@@ -5232,7 +5232,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       const dodAvatar = entity.getComponent('dodPlayerAvatar')?.data as { playerId?: string } | undefined;
       if (dodAvatar?.playerId === casterId) return entity.id;
 
-      const networkEntityId = (entity as any).networkEntityId;
+      const networkEntityId = (entity as { networkEntityId?: string })?.networkEntityId;
       if (typeof networkEntityId === 'string' && networkEntityId === casterId) return entity.id;
     }
     return null;

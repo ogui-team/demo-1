@@ -156,8 +156,8 @@ export class ModeTransitionManager {
       try {
         // Disable input manager
         const inputManager = Engine.getInputManager?.();
-        if (inputManager && typeof (inputManager as any).disable === 'function') {
-          (inputManager as any).disable();
+        if (inputManager && typeof (inputManager as { disable?: () => void }).disable === 'function') {
+          (inputManager as { disable: () => void }).disable();
         }
       } catch (e) {
         console.warn('[ModeTransition] Warning: Could not stop systems', e);
@@ -173,10 +173,10 @@ export class ModeTransitionManager {
         try {
           const network = Engine.getNetworkSyncSystem?.();
           if (network) {
-            if (typeof (network as any).disconnect === 'function') {
-              await (network as any).disconnect();
-            } else if (typeof (network as any).cleanup === 'function') {
-              await (network as any).cleanup();
+            if (typeof (network as unknown as { disconnect?: () => Promise<void> }).disconnect === 'function') {
+              await (network as unknown as { disconnect: () => Promise<void> }).disconnect();
+            } else if (typeof (network as unknown as { cleanup?: () => Promise<void> }).cleanup === 'function') {
+              await (network as unknown as { cleanup: () => Promise<void> }).cleanup();
             }
           }
             // MultiplayerClient is managed by NetworkSyncSystem
@@ -192,8 +192,8 @@ export class ModeTransitionManager {
       try {
         // Dispose systems managed by Engine
         const replicationSystem = Engine.getReplicationSystem?.();
-        if (replicationSystem && typeof (replicationSystem as any).dispose === 'function') {
-          (replicationSystem as any).dispose();
+        if (replicationSystem && typeof (replicationSystem as unknown as { dispose?: () => void }).dispose === 'function') {
+          (replicationSystem as unknown as { dispose: () => void }).dispose();
         }
       } catch (e) {
         console.warn('[ModeTransition] Warning: Could not dispose gameplay systems', e);
@@ -207,10 +207,10 @@ export class ModeTransitionManager {
         // Try to access physics system and clear it
         // Engine exports various getters - safely try available methods
         try {
-          const physicsSystem = (Engine as any).getPhysicsSystem?.() || 
-                              (Engine as any).PhysicsSystem?.instance?.();
-          if (physicsSystem && typeof (physicsSystem as any).clear === 'function') {
-            (physicsSystem as any).clear();
+const physicsSystem = (Engine as { getPhysicsSystem?: () => unknown; PhysicsSystem?: { instance?: unknown } }).getPhysicsSystem?.() ||
+                              ((Engine as { getPhysicsSystem?: () => unknown; PhysicsSystem?: { instance?: unknown } }).PhysicsSystem?.instance as (() => unknown) | undefined)?.();
+          if (physicsSystem && typeof (physicsSystem as { clear?: () => void }).clear === 'function') {
+            (physicsSystem as { clear: () => void }).clear();
           }
         } catch (pe) {
           // Physics system not available or doesn't have clear - continue
@@ -219,8 +219,8 @@ export class ModeTransitionManager {
         // Clear culling system
         try {
           const cullingSystem = Engine.getCullingSystem?.();
-          if (cullingSystem && typeof (cullingSystem as any).dispose === 'function') {
-            (cullingSystem as any).dispose();
+if (cullingSystem && typeof (cullingSystem as unknown as { dispose?: () => void }).dispose === 'function') {
+          (cullingSystem as unknown as { dispose: () => void }).dispose();
           }
         } catch (ce) {
           // Culling system not available - continue
@@ -229,11 +229,11 @@ export class ModeTransitionManager {
         // Try to clear simulation kernel
         // Look for kernel via various Engine exports
         try {
-          const kernel = (Engine as any).getKernel?.() || 
-                        (Engine as any).SimulationKernel?.instance?.() ||
-                        (Engine as any).kernel;
-          if (kernel && typeof (kernel as any).clear === 'function') {
-            (kernel as any).clear();
+const kernel = (Engine as { getKernel?: () => unknown; SimulationKernel?: { instance?: unknown }; kernel?: unknown }).getKernel?.() ||
+                        ((Engine as { getKernel?: () => unknown; SimulationKernel?: { instance?: unknown }; kernel?: unknown }).SimulationKernel?.instance as (() => unknown) | undefined)?.() ||
+                        (Engine as { getKernel?: () => unknown; SimulationKernel?: { instance?: unknown }; kernel?: unknown }).kernel;
+          if (kernel && typeof (kernel as { clear?: () => void }).clear === 'function') {
+            (kernel as { clear: () => void }).clear();
           }
         } catch (ke) {
           // Kernel not available or doesn't have clear - continue
@@ -265,8 +265,8 @@ export class ModeTransitionManager {
       // Use EventListenerRegistry if available to dispose all tracked listeners
       const Engine = await import('@engine/4-runtime/runtime/foundation/Engine');
       const inputManager = Engine.getInputManager?.();
-      if (inputManager && typeof (inputManager as any).disable === 'function') {
-        (inputManager as any).disable();
+      if (inputManager && typeof (inputManager as { disable?: () => void }).disable === 'function') {
+        (inputManager as { disable: () => void }).disable();
       }
     } catch (e) {
       console.warn('[ModeTransition] Warning: Could not disable InputManager listeners', e);
@@ -303,9 +303,9 @@ export class ModeTransitionManager {
         runtimeGlobal.gc();
       }
       // Chrome DevTools GC hint
-      if ((performance as any).memory) {
+      if ((performance as unknown as { memory?: { jsHeapSizeLimit: number } }).memory) {
         // Just accessing performance.memory may trigger GC in some versions
-        void (performance as any).memory.jsHeapSizeLimit;
+        void (performance as unknown as { memory: { jsHeapSizeLimit: number } }).memory.jsHeapSizeLimit;
       }
     } catch (e) {
       // Silently fail - GC hint not available
@@ -326,8 +326,8 @@ export class ModeTransitionManager {
   private getMemoryUsage(): number {
     try {
       // performance.memory is a non-standard Chrome DevTools API
-      if ((performance as any).memory && (performance as any).memory.usedJSHeapSize) {
-        return (performance as any).memory.usedJSHeapSize / (1024 * 1024);
+      if ((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory && (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize) {
+        return (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize / (1024 * 1024);
       }
     } catch (e) {
       // Silently fail - not available in all browsers

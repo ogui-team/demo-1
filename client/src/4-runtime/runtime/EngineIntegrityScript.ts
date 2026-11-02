@@ -174,8 +174,8 @@ export class EngineIntegrityValidator {
   }
 
   private checkInterfaceImplementation(system: unknown, interfaceName: string): boolean {
-    // TODO (Phase 2): Implement duck-typing checks for specific interfaces
-    // For now, we do basic method existence checks
+    // Duck-typing check: verify the system implements the required methods
+    // for the given interface name.
     const methodMap: Record<string, string[]> = {
       INetworkReplicator: ['applySnapshot', 'getState'],
       IGameplayStateProvider: ['getWeaponState', 'getPlayerHealth', 'getAbilityState'],

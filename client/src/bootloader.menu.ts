@@ -537,19 +537,21 @@ export async function bootloader() {
     const { MainMenu } = await import('./4-runtime/ui/MainMenu');
     const menu = new MainMenu({ showOnCreate: true });
 
+    // Hide the bootloader UI now that the menu is visible.
+    const bootUiEl = document.getElementById('bootloader-ui');
+    if (bootUiEl) {
+      bootUiEl.style.transition = 'opacity 400ms ease';
+      bootUiEl.style.opacity = '0';
+      bootUiEl.style.pointerEvents = 'none';
+      setTimeout(() => { bootUiEl.style.display = 'none'; }, 600);
+    }
+
     // Wire menu actions to lazy-load the full game runtime.
     const startGame = async () => {
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import('./4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
       menu.hide();
-      const bootUiEl = document.getElementById('bootloader-ui');
-      if (bootUiEl) {
-        bootUiEl.style.transition = 'opacity 400ms ease';
-        bootUiEl.style.opacity = '0';
-        bootUiEl.style.pointerEvents = 'none';
-        setTimeout(() => { bootUiEl.style.display = 'none'; }, 600);
-      }
     };
 
     menu.onFreeplay(startGame);
