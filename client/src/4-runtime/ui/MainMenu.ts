@@ -1532,7 +1532,7 @@ export class MainMenu {
    */
   private _minigameBrowserRows: { entry: MinigameCatalogueEntry; group: string }[] = [];
   private _minigameBrowserPage = 0;
-  private _minigamesPerPage = 20;
+  private _minigamesPerPage = 100;
   private _minigameTotalPages = 0;
   /**
    * The mounted browser overlay, owned here so re-paging REPLACES it. The old

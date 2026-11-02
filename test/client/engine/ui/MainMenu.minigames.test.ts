@@ -101,8 +101,8 @@ describe('MainMenu minigames', () => {
     // Cheetahmen) while the screen claimed 52.
     expect(menu['_minigameBrowserRows']).toHaveLength(ALL_ACTION_52_GAMES.length)
     expect(menu['_minigameBrowserRows']).toHaveLength(52)
-    // Page one is a slice, so the first page cannot show all 52.
-    expect(gameCards()).toHaveLength(20)
+    // All 52 games are visible on one page — no pagination.
+    expect(gameCards()).toHaveLength(52)
   })
 
   it('replaces the browser overlay when paging instead of stacking a new one', () => {
