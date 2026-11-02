@@ -63,7 +63,9 @@ export class TerrainWorkerClient {
     // chunk (see the `workerChunk` cache group in webpack.config.js).
     this.worker = new Worker(new URL('./TerrainWorker.ts', import.meta.url), { type: 'module' });
 
+    console.log('[TerrainWorkerClient] Worker created, import.meta.url:', import.meta.url);
     this.worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      console.log('[TerrainWorkerClient] Received message:', event.data.type);
       const { type } = event.data;
       if (type === 'ready') {
         this.workerReady = true;
