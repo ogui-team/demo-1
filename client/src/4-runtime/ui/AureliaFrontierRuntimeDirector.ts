@@ -1,4 +1,4 @@
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import { gameBus, type Entity } from '@engine/1-kernel/core/public-api';
 import * as THREE from 'three';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 // The module that OWNS the active camera. Imported directly rather than reached
@@ -388,14 +388,14 @@ const TMP_VECTOR = { x: 0, y: 0, z: 0, setFromMatrixPosition: () => TMP_VECTOR }
  * while reporting nonsense. Matrix elements 12/13/14 are the translation
  * column, so this is exact and needs no import.
  */
-function worldPositionOf(object: any): { x: number; y: number; z: number } | null {
+function worldPositionOf(object: THREE.Object3D): { x: number; y: number; z: number } | null {
   const elements = object?.matrixWorld?.elements;
   if (!elements || elements.length < 15) return null;
   return { x: elements[12], y: elements[13], z: elements[14] };
 }
 
-function isMobLike(object: any): boolean {
-  let node = object;
+function isMobLike(object: THREE.Object3D): boolean {
+  let node: THREE.Object3D | null = object;
   for (let depth = 0; node && depth < 4; depth += 1) {
     const name = typeof node.name === 'string' ? node.name : '';
     for (const marker of MOB_NAME_MARKERS) {
@@ -455,7 +455,7 @@ function isUsableOverlayCamera(candidate: unknown): candidate is THREE.Camera {
  * works. A speculative chain is fine as a fallback and broken as a primary, because
  * a fallback that never runs cannot mislead anyone.
  */
-function resolveScene(config: { worldRuntime: ClientWorldRuntimeCoordinator }): any | null {
+function resolveScene(config: { worldRuntime: ClientWorldRuntimeCoordinator }): THREE.Scene | null {
   const candidates = [
     // The canonical one. `Engine.getEngineScene()` delegates to the render facade's
     // `getScene()`, which is what `initScene` writes and what the orthographic
@@ -463,11 +463,11 @@ function resolveScene(config: { worldRuntime: ClientWorldRuntimeCoordinator }): 
     Engine.getEngineScene?.() ?? null,
     // Last resort, and historically the only thing that was here.
     (() => {
-      const runtime: any = config.worldRuntime as any;
+      const runtime = config.worldRuntime as any;
       const renderer = runtime?.getEntityRenderer?.() ?? runtime?.entityRenderer ?? null;
       return renderer?.scene ?? renderer?.getScene?.() ?? runtime?.scene ?? runtime?.getScene?.() ?? null;
     })(),
-    (typeof window !== 'undefined' ? (window as any).__scene : null),
+    (typeof window !== 'undefined' ? (window as unknown as { __scene?: THREE.Scene }).__scene : null),
   ];
   for (const candidate of candidates) {
     if (candidate && typeof candidate.traverse === 'function') return candidate;
@@ -2334,9 +2334,9 @@ export class AureliaFrontierRuntimeDirector {
    * director can see the death's damage source alongside the victim's job; the
    * job system has no visibility of who was killed.
    */
-  private handleEnemyKilled(payload: any): void {
+  private handleEnemyKilled(payload: unknown): void {
     if (!this.active) return;
-    const handle = typeof payload?.handle === 'number' ? payload.handle : null;
+    const handle = typeof (payload as { handle?: unknown })?.handle === 'number' ? (payload as { handle: number }).handle : null;
     if (handle === null) return;
 
     // THE SERVER OWNS THE FRONTIER, so a local kill is not a frontier event.
@@ -2380,10 +2380,11 @@ export class AureliaFrontierRuntimeDirector {
     // no affixes, no notification. The ground drop system settles it when the
     // player actually walks over the bag or opens the chest. Rolling and
     // granting in the same breath is what would have produced two war scythes.
+const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } })?.position;
     const position = {
-      x: Number(payload?.position?.x) || 0,
-      y: Number(payload?.position?.y) || 0,
-      z: Number(payload?.position?.z) || 0,
+      x: Number(pos?.x) || 0,
+      y: Number(pos?.y) || 0,
+      z: Number(pos?.z) || 0,
     };
     const result = this.loot.rollDrop(
       { handle, isElite: affix !== null, affix, position },
@@ -2602,8 +2603,8 @@ export class AureliaFrontierRuntimeDirector {
     let hidden = 0;
     const radiusSq = radiusMeters * radiusMeters;
 
-    scene.traverse((object: any) => {
-      const geometryType = object?.geometry?.type;
+    scene.traverse((object: THREE.Object3D) => {
+      const geometryType = (object as THREE.Mesh)?.geometry?.type;
       if (typeof geometryType !== 'string' || !GIZMO_GEOMETRY_TYPES.has(geometryType)) return;
 
       const position = worldPositionOf(object);
@@ -3643,7 +3644,7 @@ export class AureliaFrontierRuntimeDirector {
         
         // Check if this waypoint is already discovered
         const discovered = this.config.worldRuntime.getDiscoveredWaypoints?.() ?? [];
-        const isDiscovered = discovered.some((wp: any) => wp.id === this.currentWaypoint!.id);
+        const isDiscovered = discovered.some((wp: { id: string }) => wp.id === this.currentWaypoint!.id);
         
         // If not discovered, send discovery intent instead of opening panel
         if (!isDiscovered) {
@@ -3883,7 +3884,7 @@ export class AureliaFrontierRuntimeDirector {
     };
     const entityRenderer = {
       getMeshForEntity: (entityId: string) => Engine.getEntityRenderer()?.getMeshForEntity(entityId) ?? null,
-      syncEntity: (entity: any) => Engine.getEntityRenderer()?.syncEntity(entity),
+      syncEntity: (entity: Entity) => Engine.getEntityRenderer()?.syncEntity(entity),
     };
     // Physics adapter - minimal implementation
     const physicsSystem = {
@@ -3910,8 +3911,8 @@ export class AureliaFrontierRuntimeDirector {
     };
 
     // Re-bind the mount system with real ports
-    if (typeof (mountSystem as any).bindPorts === 'function') {
-      (mountSystem as any).bindPorts({
+    if (typeof (mountSystem as { bindPorts?: (ports: unknown) => void })?.bindPorts === 'function') {
+      (mountSystem as { bindPorts: (ports: unknown) => void }).bindPorts({
         multiplayerClient: mpClient,
         entityManager,
         entityRenderer,
