@@ -109,10 +109,34 @@ export interface MinigameFactory {
  * {@link MinigameCatalogueEntry.id} is the same string the instance returns from
  * `id`, which is what the catalogue test pins.
  */
+/**
+ * Branded identifier for one engine feature a minigame demonstrates.
+ *
+ * THE WHOLE POINT OF THE CATALOGUE. Each of the 52 games exists to prove one
+ * engine module: when every game runs, every module is done. The brand keeps a
+ * typo from silently creating a feature nothing owns — an unknown id must fail
+ * in the registry, not render as an empty label (Doctrine: no black-hole
+ * default). Declared here rather than in `ENGINE_FEATURES.ts` so the catalogue
+ * entry type does not depend on the registry module it helps to validate.
+ */
+export type EngineFeatureId = string & { readonly [_minigameBrand]: void };
+
+export function engineFeatureId(value: string): EngineFeatureId {
+  return value as EngineFeatureId;
+}
+
 export interface MinigameCatalogueEntry {
   readonly id: MinigameId;
   /** Player-facing name. Owned here so the menu never keeps a second id→label map. */
   readonly label: string;
+  /**
+   * The ONE engine feature this game demonstrates. Exactly one per game, and
+   * unique across the 52 — two games sharing a feature would mean two proving
+   * grounds for one module, which is how a module ends up "finished" while
+   * half of it was never exercised. Validated by
+   * `test/client/minigames/EngineFeatureCoverage.test.ts`.
+   */
+  readonly feature?: EngineFeatureId;
   readonly create: MinigameFactory;
 }
 

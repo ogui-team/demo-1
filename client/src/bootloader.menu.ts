@@ -1,0 +1,594 @@
+/**
+ * Menu-only boot entry.
+ *
+ * Loads the minimal rendering kernel and the main menu UI, then lazy-loads
+ * the full game runtime only when the player clicks "Play". This keeps the
+ * time-to-main-menu small: the player sees the menu immediately instead of
+ * waiting for all game systems (physics, combat, multiplayer, world builder,
+ * etc.) to parse and initialize.
+ *
+ * Boot sequence:
+ *   1. bootstrapMinimalRuntime(canvas) — Three.js scene, camera, renderer,
+ *      state manager, network sync system (kernel only, no game systems)
+ *   2. Render MainMenu — immediately interactive
+ *   3. On "Play" click — dynamic import of bootloader.game, then
+ *      bootstrapClientRuntime() to start the game
+ */
+
+import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
+import { registerHmrBoundary } from './4-runtime/runtime/hmr/HmrBoundary';
+import './4-runtime/runtime/UpdateManager';
+import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
+import { DisplayController } from '@engine/2-systems/render/DisplayController';
+import { ErrorBoundary, setErrorBoundary } from '@engine/4-runtime/runtime/foundation/ErrorBoundary';
+import { createCrashDialog, createErrorPanel } from '@engine/4-runtime/ui/ErrorPanel';
+import { saveMap } from '@engine/4-runtime/runtime/foundation/Engine';
+import {
+  applyPersistedAnalyticsConsent,
+  getAnalyticsConsent,
+  setAnalyticsConsent,
+} from './4-runtime/analytics/AnalyticsConsent';
+import { startAnalyticsGateway } from './4-runtime/analytics/AnalyticsGateway';
+
+interface BootMetricEntry {
+  key: 'kernel_init_start' | 'kernel_init_end' | 'extended_init_start' | 'extended_init_end';
+  timestamp: number;
+}
+
+interface TelemetryCrashDump {
+  timestamp: string;
+  message: string;
+  stack: string;
+  url: string;
+  userAgent: string;
+  gpuVendor: string;
+  gpuRenderer: string;
+  flightRecorder: Array<{ timestamp: number; eventType: string; details: Record<string, string | number | boolean | null> }>;
+  phase: string;
+}
+
+declare global {
+  interface Window {
+    __showMainMenuFirst?: boolean;
+    __boot_metrics?: BootMetricEntry[];
+    __triggerEngineDebugCrash?: () => void;
+    __Engine?: { getWebGLContextInfo?: () => { vendor: string; renderer: string } | null };
+  }
+}
+
+const CRASH_DUMP_KEY = 'engine_emergency_crash_dump';
+const CRASH_AUTOSAVE_SLOT = 'crash-autosave';
+
+export function createAnalyticsConsentControl(): HTMLElement {
+  const container = document.createElement('div');
+  Object.assign(container.style, {
+    marginTop: '18px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    justifyContent: 'center',
+  });
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.id = 'bootloader-analytics-optin';
+  applyPersistedAnalyticsConsent();
+  checkbox.checked = getAnalyticsConsent() === 'granted';
+
+  const label = document.createElement('label');
+  label.htmlFor = checkbox.id;
+  label.textContent = 'Enable telemetry and diagnostics';
+  Object.assign(label.style, {
+    fontSize: '10px',
+    color: OGUI.textSec,
+    cursor: 'pointer',
+    letterSpacing: '0.5px',
+  });
+
+  checkbox.addEventListener('change', () => {
+    setAnalyticsConsent(checkbox.checked);
+    flightRecorder.recordAction('telemetry_consent_changed', { optIn: checkbox.checked });
+  });
+
+  container.appendChild(checkbox);
+  container.appendChild(label);
+  return container;
+}
+
+function getActiveWebGLInfo(): { vendor: string; renderer: string } | null {
+  try {
+    return window.__Engine?.getWebGLContextInfo?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readPendingCrashDumps(): string[] {
+  try {
+    const raw = localStorage.getItem(CRASH_DUMP_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((entry): entry is string => typeof entry === 'string');
+    }
+    return [raw];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingCrashDumps(dumps: string[]): void {
+  try {
+    if (dumps.length === 0) {
+      localStorage.removeItem(CRASH_DUMP_KEY);
+      return;
+    }
+    localStorage.setItem(CRASH_DUMP_KEY, JSON.stringify(dumps));
+  } catch {
+    console.warn('[Bootloader] Unable to persist the crash dump queue to localStorage.');
+  }
+}
+
+function persistCrashDump(payload: string): void {
+  const pending = readPendingCrashDumps();
+  if (!pending.includes(payload)) {
+    pending.push(payload);
+  }
+  writePendingCrashDumps(pending);
+}
+
+async function sendCrashDump(payload: string): Promise<boolean> {
+  try {
+    const response = await fetch('/api/diagnostics/crash', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    });
+    if (!response.ok) {
+      console.warn(`[Bootloader] Crash dump rejected with status ${response.status}.`);
+      persistCrashDump(payload);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.warn('[Bootloader] Crash dump send failed:', error);
+    persistCrashDump(payload);
+    return false;
+  }
+}
+
+function handleFatalCrash(reason: unknown): void {
+  try {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const stack = reason instanceof Error ? reason.stack ?? String(reason) : new Error(String(reason)).stack ?? String(reason);
+    const gpuInfo = getActiveWebGLInfo();
+    const crashDump: TelemetryCrashDump = {
+      timestamp: new Date().toISOString(),
+      message,
+      stack,
+      url: typeof window !== 'undefined' ? window.location.href : 'unknown',
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+      gpuVendor: gpuInfo?.vendor ?? 'unknown',
+      gpuRenderer: gpuInfo?.renderer ?? 'unknown',
+      flightRecorder: flightRecorder.getEntries(),
+      phase: bootloaderState.phase,
+    };
+    const payload = JSON.stringify(crashDump);
+    void sendCrashDump(payload);
+  } catch (error) {
+    console.error('[Bootloader] Fatal crash pipeline failed:', error);
+  }
+}
+
+function initializeGlobalCrashHandlers(): void {
+  if (typeof window === 'undefined') return;
+
+  window.addEventListener('error', (event) => {
+    const reason: unknown = event.error ?? (event.message ? event.message : null);
+    if (reason === null) return;
+    errorBoundary.react(reason);
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    errorBoundary.react(event.reason);
+  });
+
+  window.__triggerEngineDebugCrash = () => {
+    throw new Error('Debug Crash Triggered');
+  };
+}
+
+async function deliverCachedCrashDump(): Promise<void> {
+  if (typeof localStorage === 'undefined') return;
+  const pending = readPendingCrashDumps();
+  if (pending.length === 0) return;
+
+  const sendPromise = (async (): Promise<void> => {
+    const delivered = new Set<string>();
+    for (const payload of pending) {
+      const ok = await sendCrashDump(payload);
+      if (ok) delivered.add(payload);
+    }
+    const remaining = readPendingCrashDumps().filter((payload) => !delivered.has(payload));
+    writePendingCrashDumps(remaining);
+  })();
+
+  await Promise.race([sendPromise, new Promise((resolve) => setTimeout(resolve, 3000))]);
+}
+
+interface BootloaderState {
+  phase: 'initializing' | 'ready' | 'error';
+  error: Error | null;
+  startTime: number;
+}
+
+const bootloaderState: BootloaderState = {
+  phase: 'initializing',
+  error: null,
+  startTime: performance.now(),
+};
+
+function saveCrashState(): boolean {
+  try {
+    return saveMap(CRASH_AUTOSAVE_SLOT);
+  } catch (error) {
+    console.error('[Bootloader] The crash autosave failed:', error);
+    return false;
+  }
+}
+
+async function retryBoot(): Promise<void> {
+  await bootloader();
+}
+
+function returnToMainMenu(): void {
+  try {
+    window.location.reload();
+  } catch (error) {
+    console.error('[Bootloader] The client could not be restarted at the main menu:', error);
+  }
+}
+
+function isBootScreenActive(): boolean {
+  const ui = document.getElementById('bootloader-ui');
+  if (!ui) return false;
+  return ui.style.display !== 'none' && ui.style.opacity !== '0';
+}
+
+const errorBoundary = new ErrorBoundary({
+  showPanel: (context) => {
+    if (isBootScreenActive()) {
+      showErrorModal(context.error, context.retry);
+      return undefined;
+    }
+    const panel = createErrorPanel({
+      onRetry: context.retry,
+      onReturnToMenu: context.returnToMenu,
+    });
+    panel.show(
+      context.error.message,
+      context.stateSaved ? 'Your progress was saved' : 'Your progress could not be saved',
+    );
+    return panel;
+  },
+  reportCrash: (error) => {
+    handleFatalCrash(error);
+  },
+  onRetry: () => retryBoot(),
+  onReturnToMenu: () => returnToMainMenu(),
+  saveState: () => saveCrashState(),
+});
+
+setErrorBoundary(errorBoundary);
+initializeGlobalCrashHandlers();
+
+function createBootloaderUI(): HTMLElement {
+  const container = document.createElement('div');
+  container.id = 'bootloader-ui';
+  Object.assign(container.style, {
+    position: 'fixed',
+    top: '0',
+    left: '0',
+    width: '100%',
+    height: '100%',
+    background: OGUI.bgMenu,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: OGUI.font,
+    color: OGUI.textPri,
+    zIndex: '9999',
+  });
+
+  const content = document.createElement('div');
+  Object.assign(content.style, {
+    textAlign: 'center',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '18px',
+    padding: '24px',
+    minWidth: 'min(420px, 86vw)',
+  });
+
+  const title = document.createElement('h1');
+  title.textContent = 'TITAN';
+  Object.assign(title.style, {
+    fontSize: '22px',
+    fontWeight: 'bold',
+    margin: '0',
+    letterSpacing: '10px',
+    paddingLeft: '10px',
+    color: OGUI.textWhite,
+  });
+
+  const message = document.createElement('p');
+  message.id = 'bootloader-message';
+  message.textContent = 'Initializing kernel...';
+  Object.assign(message.style, {
+    fontSize: '11px',
+    margin: '0',
+    color: OGUI.textSec,
+    letterSpacing: '1px',
+    minHeight: '1.2em',
+  });
+
+  const track = document.createElement('div');
+  track.id = 'bootloader-progress-track';
+  Object.assign(track.style, {
+    position: 'relative',
+    width: '100%',
+    height: '3px',
+    background: OGUI.bgSunken,
+    border: `1px solid ${OGUI.borderDim}`,
+    borderRadius: OGUI_RADIUS.pill,
+    overflow: 'hidden',
+  });
+
+  const progress = document.createElement('div');
+  progress.id = 'bootloader-progress';
+  Object.assign(progress.style, {
+    position: 'absolute',
+    left: '0',
+    top: '0',
+    height: '100%',
+    width: '0%',
+    background: OGUI.textHead,
+    transition: `width ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
+  });
+  track.appendChild(progress);
+  content.appendChild(track);
+
+  const phaseRow = document.createElement('div');
+  Object.assign(phaseRow.style, {
+    display: 'flex',
+    justifyContent: 'space-between',
+    width: '100%',
+    fontSize: '10px',
+    color: OGUI.textDim,
+    letterSpacing: '1px',
+  });
+
+  const phaseLabel = document.createElement('div');
+  phaseLabel.id = 'bootloader-phase';
+  phaseLabel.textContent = 'Phase 1/2: Kernel';
+
+  const percentElement = document.createElement('div');
+  percentElement.id = 'bootloader-percent';
+  percentElement.textContent = '0%';
+
+  phaseRow.appendChild(phaseLabel);
+  phaseRow.appendChild(percentElement);
+  content.appendChild(phaseRow);
+
+  content.appendChild(title);
+  content.appendChild(message);
+  content.appendChild(createAnalyticsConsentControl());
+  container.appendChild(content);
+
+  return container;
+}
+
+function updateBootloaderMessage(message: string, phase?: string) {
+  const msgEl = document.getElementById('bootloader-message');
+  const progressEl = document.getElementById('bootloader-progress');
+  const phaseEl = document.getElementById('bootloader-phase');
+  const percentEl = document.getElementById('bootloader-percent');
+
+  if (msgEl) msgEl.textContent = message;
+  if (phaseEl && phase) phaseEl.textContent = phase;
+
+  if (progressEl && phase) {
+    const match = /Phase\s+(\d+)\s*\/\s*(\d+)/i.exec(phase);
+    if (match) {
+      const step = Number(match[1]);
+      const total = Number(match[2]);
+      if (Number.isFinite(step) && Number.isFinite(total) && total > 0) {
+        const fraction = Math.max(0, Math.min(1, step / total));
+        progressEl.style.width = `${fraction * 100}%`;
+        if (percentEl) percentEl.textContent = `${Math.round(fraction * 100)}%`;
+      }
+    }
+  }
+
+  console.log(`[Titan Boot] ${message}${phase ? ` (${phase})` : ''}`);
+}
+
+function showErrorModal(
+  error: Error,
+  onRetry: () => Promise<void>
+) {
+  const ui = document.getElementById('bootloader-ui');
+  if (!ui) return;
+
+  const content = ui.querySelector('div');
+  if (!content) return;
+
+  content.textContent = '';
+  Object.assign(content.style, {
+    textAlign: 'center',
+    maxWidth: '520px',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '14px',
+  });
+
+  const dialog = createCrashDialog({
+    id: 'boot-error-dialog',
+    title: 'Boot failed',
+    headline: 'The client could not finish starting.',
+    detail: error.message,
+    actions: [
+      {
+        label: 'Retry boot',
+        busyLabel: 'Retrying',
+        primary: true,
+        onSelect: async () => {
+          console.log('[Titan Boot] Retrying...');
+          bootloaderState.error = null;
+          await onRetry();
+        },
+      },
+    ],
+  });
+
+  content.appendChild(dialog.element);
+}
+
+/**
+ * Main bootloader sequence — menu-only.
+ *
+ * Phase 1: Initialize the minimal rendering kernel.
+ * Phase 2: Render the main menu. The full game runtime is lazy-loaded on Play.
+ */
+export async function bootloader() {
+  const previousBootloaderListener = (window as any).__titanBootloaderDOMContentLoadedListener;
+  if (typeof previousBootloaderListener === 'function') {
+    document.removeEventListener('DOMContentLoaded', previousBootloaderListener);
+    delete (window as any).__titanBootloaderDOMContentLoadedListener;
+  }
+
+  try {
+    const nocache = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('nocache') === '1'
+      : false;
+    if (nocache && sessionStorage.getItem('__nocacheDone') !== '1') {
+      sessionStorage.setItem('__nocacheDone', '1');
+      window.location.reload();
+      return;
+    }
+  } catch {
+    // Ignore; nocache is a debugging convenience, never a boot blocker.
+  }
+
+  try {
+    const bootloaderStartTime = performance.now();
+    window.__boot_metrics = window.__boot_metrics || [];
+    window.__boot_metrics.push({ key: 'kernel_init_start', timestamp: bootloaderStartTime });
+
+    errorBoundary.reset();
+
+    void deliverCachedCrashDump().catch((error) => {
+      console.warn('[Bootloader] Cached crash dump delivery failed:', error);
+    });
+
+    // Phase 1: Find canvas
+    const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
+    if (!canvas) {
+      throw new Error('Canvas element not found in DOM');
+    }
+
+    // Phase 1.5: Mobile landscape lock
+    if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true) {
+      try {
+        await new DisplayController(canvas).lockOrientation('landscape');
+      } catch (error) {
+        console.warn('[Bootloader] Mobile orientation lock declined, continuing unlocked', {
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    // Phase 2: Show loading UI
+    const previousBootUi = document.getElementById('bootloader-ui');
+    if (previousBootUi && previousBootUi.parentElement) {
+      previousBootUi.parentElement.removeChild(previousBootUi);
+    }
+    const bootUi = createBootloaderUI();
+    document.body.appendChild(bootUi);
+    updateBootloaderMessage('Initializing kernel...', 'Phase 1/2: Kernel');
+
+    // Phase 3: Initialize minimal runtime (kernel only)
+    bootloaderState.phase = 'initializing';
+    await bootstrapMinimalRuntime(canvas);
+    const kernelReadyTime = performance.now();
+    const bootloaderToKernelTime = kernelReadyTime - bootloaderStartTime;
+    window.__boot_metrics.push({ key: 'kernel_init_end', timestamp: kernelReadyTime });
+
+    console.log(`[Titan Boot] Bootloader → Kernel: ${bootloaderToKernelTime.toFixed(0)}ms`);
+    updateBootloaderMessage('Kernel initialized. Opening Main Menu...', 'Phase 2/2: Main Menu');
+    bootloaderState.phase = 'ready';
+
+    // Render the main menu immediately. The game runtime is NOT loaded yet.
+    const { MainMenu } = await import('./4-runtime/ui/MainMenu');
+    const menu = new MainMenu({ showOnCreate: true });
+
+    // Wire menu actions to lazy-load the full game runtime.
+    const startGame = async () => {
+      updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
+      const { bootstrapExtendedRuntime } = await import('./4-runtime/runtime/bootstrapClientRuntime');
+      await bootstrapExtendedRuntime();
+      menu.hide();
+      const bootUiEl = document.getElementById('bootloader-ui');
+      if (bootUiEl) {
+        bootUiEl.style.transition = 'opacity 400ms ease';
+        bootUiEl.style.opacity = '0';
+        bootUiEl.style.pointerEvents = 'none';
+        setTimeout(() => { bootUiEl.style.display = 'none'; }, 600);
+      }
+    };
+
+    menu.onFreeplay(startGame);
+    menu.onQuickStart(startGame);
+    menu.onLaunchMode((_modeId, _options) => {
+      void startGame();
+    });
+    menu.onHostCharacter(startGame);
+    menu.onJoinCharacter(startGame);
+    menu.onOpenMultiplayer(startGame);
+
+    // Start telemetry (gated on consent).
+    try {
+      startAnalyticsGateway();
+    } catch (error) {
+      console.warn('[Bootloader] Telemetry transport did not start:', error);
+    }
+
+    console.log('[Titan Boot] Main menu ready.');
+
+  } catch (error) {
+    bootloaderState.phase = 'error';
+    bootloaderState.error = error instanceof Error ? error : new Error(String(error));
+
+    console.error('[Bootloader] ✗ Fatal error:', bootloaderState.error);
+
+    let ui = document.getElementById('bootloader-ui');
+    if (!ui) {
+      ui = createBootloaderUI();
+      document.body.appendChild(ui);
+    }
+  }
+}
+
+// Auto-boot when the DOM is ready.
+if (typeof document !== 'undefined' && document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    void bootloader();
+  });
+} else if (typeof document !== 'undefined') {
+  void bootloader();
+}
