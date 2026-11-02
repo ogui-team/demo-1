@@ -549,23 +549,13 @@ export async function bootloader() {
 
     // Wire menu actions to lazy-load the full game runtime.
     const startGame = async (launchMode?: { modeId: string; options: GameModeLaunchOptions }) => {
+      if (launchMode?.modeId === AURELIA_FRONTIER_MAP_ID) {
+        (window as any).__pendingAureliaLaunch = true;
+      }
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
       menu.hide();
-
-      if (launchMode) {
-        const roc = (window as any).__runtimeOverlayCoordinator;
-        if (roc) {
-          try {
-            const coordinator = await roc.ensureUiCompositionCoordinator();
-            const newMenu = await coordinator.ensureMainMenu();
-            newMenu.triggerLaunchMode(launchMode.modeId, launchMode.options as GameModeLaunchOptions);
-          } catch (e) {
-            console.error('[Bootloader] Failed to launch game:', e);
-          }
-        }
-      }
     };
 
     menu.onFreeplay(startGame);
