@@ -21,9 +21,30 @@ import type {
   Minigame,
   MinigameContext,
   MinigameId,
+  MinigameInput,
   TeardownTarget,
 } from './types';
 import { MinigameRegistry } from './MinigameRegistry';
+
+/**
+ * Every spelling of one physical key that a minigame may test for.
+ *
+ * `KeyboardEvent.code` is the physical key (`KeyA`, `Space`, `ArrowLeft`) and
+ * `KeyboardEvent.key` is the produced character (`a`, `' '`, `ArrowLeft`).
+ * The 52 games use both conventions in the same file — `keys.has('Space')` next
+ * to `keys.has('ArrowLeft')` — so the harness records both rather than picking
+ * a winner and leaving half the catalogue unable to read its own controls.
+ * Lower case is recorded too because `key` is `'A'` while shift is held.
+ */
+function keySpellings(event: KeyboardEvent): string[] {
+  const spellings: string[] = [];
+  if (event.code) spellings.push(event.code);
+  if (event.key) {
+    spellings.push(event.key);
+    if (event.key.length === 1) spellings.push(event.key.toLowerCase());
+  }
+  return spellings;
+}
 
 export class MinigameHarness {
   private readonly scene: THREE.Group;
@@ -34,6 +55,20 @@ export class MinigameHarness {
   private active: Minigame | null = null;
   private activeId: MinigameId | null = null;
   private disposed = false;
+
+  /**
+   * Live input snapshot handed to the active game every frame.
+   *
+   * ONE OBJECT, MUTATED IN PLACE. The tick path runs at 60 Hz and the frame
+   * loop must not allocate, so the games get a stable view whose `keys` set and
+   * `pointerDown` flag are updated by the listeners below rather than rebuilt.
+   * `MinigameInput` is the read-only face of it.
+   */
+  private readonly inputState: { keys: Set<string>; pointerDown: boolean } = {
+    keys: new Set<string>(),
+    pointerDown: false,
+  };
+  private inputAttached = false;
 
   constructor(registry: MinigameRegistry = new MinigameRegistry(), scene: THREE.Group = new THREE.Group()) {
     this.registry = registry;
@@ -112,16 +147,24 @@ export class MinigameHarness {
     if (from !== null) {
       this.events.emit('game_switched', { from, to: id });
     }
+
+    // Input is bound AFTER a successful setup so a game that throws never
+    // leaves the harness listening on a window nobody is watching.
+    this.attachInput();
   }
 
   /**
    * Frame tick. Only the active instance is ticked; inactive games are paused
    * (they have no live instance at all).
+   *
+   * The input snapshot is live: it is not a copy, so a game holding onto it
+   * between frames sees the current state rather than the frame it was handed.
+   * Games read it inside `tick` (Doctrine: one frame, one snapshot).
    */
   tick(dt: number): void {
     if (this.disposed || !this.active) return;
     const ctx = this.buildContext(this.activeId!);
-    this.active.tick(ctx, dt);
+    this.active.tick(ctx, dt, this.inputState);
   }
 
   /**
@@ -132,6 +175,9 @@ export class MinigameHarness {
     if (this.disposed) return;
     this.disposed = true;
     this.teardownActive();
+    // `teardownActive` already unbinds when a game was live; this is the
+    // belt-and-braces half of "the harness never outlives its listeners".
+    this.detachInput();
     while (this.scene.children.length > 0) {
       this.scene.remove(this.scene.children[0]);
     }
@@ -156,6 +202,9 @@ export class MinigameHarness {
     sceneChildCount: number;
     pendingGameTeardowns: number;
     disposed: boolean;
+    inputAttached: boolean;
+    heldKeyCount: number;
+    pointerDown: boolean;
   } {
     return {
       activeId: this.activeId,
@@ -163,10 +212,72 @@ export class MinigameHarness {
       sceneChildCount: this.scene.children.length,
       pendingGameTeardowns: this.gameTeardowns.size,
       disposed: this.disposed,
+      inputAttached: this.inputAttached,
+      heldKeyCount: this.inputState.keys.size,
+      pointerDown: this.inputState.pointerDown,
     };
   }
 
   // ---- internals ----
+
+  /**
+   * Bind the window listeners that produce {@link inputState}.
+   *
+   * Bound for exactly as long as a game is active: `teardownActive()` unbinds
+   * them on every swap and on dispose, so a paused menu is not listening for
+   * keys and a stale key cannot survive into the next game.
+   */
+  private attachInput(): void {
+    if (this.inputAttached) return;
+    if (typeof window === 'undefined') return;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    // A window that loses focus never delivers the keyup for a key the player
+    // was holding, which would leave that key stuck down for the next game.
+    window.addEventListener('blur', this.onBlur);
+    this.inputAttached = true;
+  }
+
+  private detachInput(): void {
+    this.clearInput();
+    if (!this.inputAttached) return;
+    this.inputAttached = false;
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('blur', this.onBlur);
+  }
+
+  private clearInput(): void {
+    this.inputState.keys.clear();
+    this.inputState.pointerDown = false;
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    for (const spelling of keySpellings(event)) this.inputState.keys.add(spelling);
+  };
+
+  private readonly onKeyUp = (event: KeyboardEvent): void => {
+    for (const spelling of keySpellings(event)) this.inputState.keys.delete(spelling);
+  };
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    if (event.button === 0) this.inputState.pointerDown = true;
+  };
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    if (event.button === 0) this.inputState.pointerDown = false;
+  };
+
+  private readonly onBlur = (): void => {
+    this.clearInput();
+  };
 
   /**
    * Tear down the active game. `game.teardown(ctx)` is the call that removes
@@ -180,6 +291,7 @@ export class MinigameHarness {
     const game = this.active;
     this.active = null;
     this.activeId = null;
+    this.detachInput();
 
     const ctx = this.buildContext(id);
     try {

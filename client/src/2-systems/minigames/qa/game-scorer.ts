@@ -12,7 +12,7 @@
  */
 
 import * as THREE from 'three';
-import type { Minigame, MinigameContext } from '../types';
+import type { Minigame, MinigameContext, MinigameInput } from '../types';
 import type {
   QADimension,
   QADimensionScore,
@@ -22,6 +22,15 @@ import {
   QA_DIMENSION_MAX,
   QA_PASS_THRESHOLD,
 } from './qa-types';
+
+/**
+ * What the harness hands a game that is ticking with nothing pressed.
+ *
+ * `Minigame.tick` requires an input snapshot because the live harness always
+ * has one — a game that reads `input.keys` would otherwise be scored against a
+ * signature the runtime never produces.
+ */
+const IDLE_INPUT: MinigameInput = { keys: new Set<string>(), pointerDown: false };
 
 function emptyCtx(scene: THREE.Group): MinigameContext {
   const registered: Array<{ dispose: () => void }> = [];
@@ -69,7 +78,7 @@ function scoreLifecycle(game: Minigame, ctx: MinigameContext): QADimensionScore 
     const c = emptyCtx(scene);
     game.setup(c);
     for (let i = 0; i < 30; i++) {
-      game.tick(c, 1 / 60);
+      game.tick(c, 1 / 60, IDLE_INPUT);
     }
     score += 1;
     rationale.push('tick() ran 30 frames without throwing');
@@ -161,7 +170,7 @@ function scorePlayability(game: Minigame, ctx: MinigameContext): QADimensionScor
       positionsBefore.push(child.position.x, child.position.y, child.position.z);
     }
     for (let i = 0; i < 10; i++) {
-      game.tick(c, 1 / 60);
+      game.tick(c, 1 / 60, IDLE_INPUT);
     }
     let changed = false;
     let ci = 0;

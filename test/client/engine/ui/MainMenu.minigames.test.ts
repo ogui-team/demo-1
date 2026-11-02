@@ -54,6 +54,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
 import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme'
 import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES'
+import { MINIGAME_STAGE_LAYER } from '../../../../client/src/4-runtime/ui/MinigameStage'
 import type { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness'
 
 function browserOverlays(): NodeListOf<HTMLElement> {
@@ -213,5 +214,57 @@ describe('MainMenu minigames', () => {
     menu.destroy()
     expect(browserOverlays()).toHaveLength(0)
     expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
+  })
+
+  it('mounts the stage on the real launch path and gives the camera and the fog back', () => {
+    // "Constructed" is not "wired": the stage class is correct on its own, and
+    // the way it was useless before was that no live path called `mount()`. This
+    // asserts against the menu's own launch, not the class.
+    const fog = new THREE.FogExp2(0x223344, 0.02)
+    scene.fog = fog
+    const maskBefore = camera.layers.mask
+    const fovBefore = camera.fov
+
+    openBrowser()
+    document.querySelector<HTMLElement>('[data-game-id="q1_fire_breathers"]')!.click()
+
+    expect(camera.layers.mask).toBe(1 << MINIGAME_STAGE_LAYER)
+    // The world's fog is rewritten every frame by the day/night pass, so the
+    // stage suspends it and bakes the fade into the apron instead.
+    expect(scene.fog).toBeNull()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(camera.layers.mask).toBe(maskBefore)
+    expect(camera.fov).toBe(fovBefore)
+    // The very same instance: the world owns that fog object and both
+    // `FogEffects` and the editor hold references to it.
+    expect(scene.fog).toBe(fog)
+  })
+
+  it('stamps the stage layer from the frame loop, so a mesh a game spawns mid-game is drawable', () => {
+    // "Wired" is not "ticked". The camera is on layer 9 only, so anything born on
+    // layer 0 is invisible; several games create meshes inside `tick` (Fire
+    // Breathers respawns every target it destroys). Stamping once at mount would
+    // leave those invisible with no error anywhere.
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => undefined)
+
+    openBrowser()
+    document.querySelector<HTMLElement>('[data-game-id="q1_fire_breathers"]')!.click()
+
+    const stage = scene.children.find((child) => child.name === 'minigame_stage')!
+    const spawned = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+    stage.add(spawned)
+    expect(spawned.layers.mask & (1 << MINIGAME_STAGE_LAYER)).toBe(0)
+
+    expect(frames.length).toBeGreaterThan(0)
+    frames[frames.length - 1](16)
+
+    expect(spawned.layers.mask & (1 << MINIGAME_STAGE_LAYER)).toBe(1 << MINIGAME_STAGE_LAYER)
   })
 })

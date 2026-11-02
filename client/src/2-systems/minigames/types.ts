@@ -52,13 +52,44 @@ export interface MinigameContext {
 }
 
 /**
+ * One frame of player input, handed to {@link Minigame.tick}.
+ *
+ * THE HARNESS OWNS THIS; THE GAMES ONLY READ IT. All 52 games were authored
+ * against a third `input` parameter that nothing ever supplied — the harness
+ * called `tick(ctx, dt)` — so every one of them resolved `input?.keys ?? new
+ * Set()` to a permanently empty set. That reads as "no key is held" on every
+ * frame of a live session, which is why the 52 games were still pictures with a
+ * working animation loop: they moved nothing the player could move.
+ *
+ * `keys` carries BOTH spellings of a held key, because the games are not
+ * consistent about which one they test: `KeyA` and `Space` only exist as
+ * `KeyboardEvent.code`, while `ArrowLeft` exists as both, and some files test
+ * `'a'`/`'w'` as `event.key`. A single-convention set would leave half the
+ * catalogue deaf, and the deafness would be invisible — a key that is never
+ * matched looks exactly like a key the player is not pressing.
+ */
+export interface MinigameInput {
+  /** Keys held right now, by `code` and by `key` (see the note above). */
+  readonly keys: ReadonlySet<string>;
+  /** Primary pointer button held. */
+  readonly pointerDown: boolean;
+}
+
+/**
  * A single isolated micro-game. The harness creates a fresh instance per load
  * and tears it down completely on swap; nothing is shared between games.
  */
 export interface Minigame {
   readonly id: MinigameId;
   setup(ctx: MinigameContext): void;
-  tick(ctx: MinigameContext, dt: number): void;
+  /**
+   * Advance one frame. `input` is REQUIRED of the harness — the harness always
+   * supplies a live snapshot — but a game is free to declare it optional and
+   * ignore it, which is what the demos do because they bind their listeners
+   * directly. Declaring it optional here would have made "the harness forgot to
+   * pass input" indistinguishable from "this game needs none".
+   */
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void;
   teardown(ctx: MinigameContext): void;
 }
 

@@ -32,6 +32,7 @@ import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
+import { MinigameStage } from './MinigameStage';
 import {
   MINIGAME_QUADRANTS,
   createAction52Registry,
@@ -41,10 +42,6 @@ import type { MinigameCatalogueEntry } from '@engine/2-systems/minigames/types';
 // Pre-allocated static vectors to prevent GC allocations during menu display
 const _STATIC_LOOKAT = new THREE.Vector3();
 const _STATIC_PLAYER_POS = new THREE.Vector3(0, 1.35, 0);
-// Minigame camera framing. Written only on launch, kept here so the measurement
-// does not allocate a pair of vectors per game.
-const _STATIC_FRAME_SIZE = new THREE.Vector3();
-const _STATIC_FRAME_CENTRE = new THREE.Vector3();
 
 // THE MENU'S FRAME
 // -----------------
@@ -1546,6 +1543,11 @@ export class MainMenu {
 
   /* ── Live minigame session: owns a rAF loop, a key listener and a scene group ── */
   private _minigameHarness: MinigameHarness | null = null;
+  /**
+   * The room the game is played in. Borrows the camera pose/fov/layers and
+   * `scene.fog`, so it is also the thing that puts all four back on teardown.
+   */
+  private _minigameStage: MinigameStage | null = null;
   private _minigameGroup: THREE.Group | null = null;
   private _minigameRafId: number | null = null;
   private _minigameKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -1751,15 +1753,15 @@ export class MainMenu {
       return;
     }
 
-    // Anchor the game to the pose the menu was already framing: the world
-    // backdrop stays where the player left it and the game lands in shot.
+    // Anchor the game to the pose the menu was already framing, so the diorama
+    // is built where the front end already had the camera.
     const group = new THREE.Group();
     group.position.copy(this.findMenuPlayerPosition());
 
     // The harness names the container it is handed (`minigame_harness_scene`), so
     // the menu's name for its own stage is written AFTER construction — before it,
     // the harness silently wins and the scene graph reads as if the menu never
-    // owned a group.
+    // owned a group. The name is also what a player-visible probe looks for.
     const harness = new MinigameHarness(createAction52Registry(), group);
     group.name = 'minigame_stage';
     scene.add(group);
@@ -1776,8 +1778,25 @@ export class MainMenu {
 
     this._minigameGroup = group;
     this._minigameHarness = harness;
+
+    // The stage owns the room: 3/4 camera, light, floor, sky, and the layer
+    // mask that keeps the engine's world out of the frame. It borrows the
+    // camera and `scene.fog`, so it is the thing that must give them back.
+    const stage = new MinigameStage(scene, camera);
+    try {
+      stage.mount(group);
+    } catch (error) {
+      console.error(`[MainMenu] Minigame stage for "${entry.id}" failed:`, error);
+      stage.unmount();
+      harness.dispose();
+      scene.remove(group);
+      this._minigameGroup = null;
+      this._minigameHarness = null;
+      this.show();
+      return;
+    }
+    this._minigameStage = stage;
     this._minigameActive = true;
-    this._frameMinigameCamera(group);
 
     this._minigameLastTime = performance.now();
     const tick = (time: number): void => {
@@ -1786,6 +1805,10 @@ export class MainMenu {
       // a quarter second of simulation on its first frame back.
       const dt = Math.min((time - this._minigameLastTime) / 1000, 0.1);
       this._minigameLastTime = time;
+      // Objects a game spawns inside `tick` are born on layer 0, which this
+      // camera does not render. Stamped before the tick so the frame the game
+      // builds is the frame that is drawn.
+      this._minigameStage?.syncLayer();
       this._minigameHarness?.tick(dt);
       this._minigameRafId = requestAnimationFrame(tick);
     };
@@ -1837,29 +1860,6 @@ export class MainMenu {
     return hint;
   }
 
-  /**
-   * Frame the game from what it actually built.
-   *
-   * A fit is a statement about a body: these 52 games author wildly different
-   * extents, so a fixed camera distance that framed the widest one would leave
-   * most of them a dot. One measurement after setup, one camera write.
-   */
-  private _frameMinigameCamera(group: THREE.Group): void {
-    const camera = Engine.getEngineCamera();
-    if (!camera) return;
-    const box = new THREE.Box3().setFromObject(group);
-    if (box.isEmpty()) return;
-    const size = box.getSize(_STATIC_FRAME_SIZE);
-    const centre = box.getCenter(_STATIC_FRAME_CENTRE);
-    const verticalFov = THREE.MathUtils.degToRad(camera.fov);
-    const halfExtent = Math.max(size.x / Math.max(camera.aspect, 0.1), size.y) * 0.5;
-    const distance = (halfExtent / Math.tan(verticalFov / 2)) * 1.35;
-    camera.position.set(centre.x, centre.y + size.y * 0.5, centre.z + distance);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(centre);
-    camera.updateMatrixWorld();
-  }
-
   private exitMinigame(): void {
     this._teardownMinigame();
     this.show();
@@ -1881,6 +1881,10 @@ export class MainMenu {
       window.removeEventListener('keydown', this._minigameKeyHandler, true);
       this._minigameKeyHandler = null;
     }
+    // The stage first: it gives back the camera pose/fov/layers and scene.fog
+    // while the group it hands back to is still in the graph.
+    this._minigameStage?.unmount();
+    this._minigameStage = null;
     this._minigameHarness?.dispose();
     this._minigameHarness = null;
     if (this._minigameHintEl) {
