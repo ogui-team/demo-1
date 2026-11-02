@@ -3997,6 +3997,7 @@ const report = {
     getCharacterArchetypeId: () => loadFrontierCharacterProfile()?.archetypeId ?? null,
     getPlayExitPolicy: () => playExitPolicy,
   });
+  if (typeof window !== 'undefined') (window as any).__gameLaunchCoordinator = gameLaunchCoordinator;
 
   const phase6Result = bootstrapPhase6_CoordinatorWiring(
     phaseCtx,
@@ -4490,20 +4491,6 @@ const report = {
     });
   }
   console.log('[App] Application ready for authoritative multiplayer');
-
-  // Check for pending Aurelia launch from code-split menu.
-  if ((window as any).__pendingAureliaLaunch) {
-    delete (window as any).__pendingAureliaLaunch;
-    try {
-      gameLaunchCoordinator.startLaunchMode('aurelia_frontier', {
-        mapId: 'aurelia_frontier',
-        roundLengthSeconds: 0,
-        botCount: 0,
-      });
-    } catch (e) {
-      console.error('[bootstrapRuntime] Failed to launch Aurelia:', e);
-    }
-  }
 }
 
 export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {
