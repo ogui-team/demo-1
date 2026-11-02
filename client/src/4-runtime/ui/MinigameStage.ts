@@ -219,8 +219,7 @@ function measureStageBounds(group: THREE.Group, all: THREE.Box3, props: THREE.Bo
     _CHILD_BOUNDS.setFromObject(child);
     if (_CHILD_BOUNDS.isEmpty()) continue;
     const transformed = _CHILD_BOUNDS.clone();
-    // doctrine-allow: transformed is a clone (temporary); _CHILD_BOUNDS const binding is never mutated
-    transformed.applyMatrix4(_INVERSE_GROUP);
+    transformed.applyMatrix4(_INVERSE_GROUP); // doctrine-allow: transformed is a clone; _CHILD_BOUNDS const binding is never mutated
     all.union(transformed);
     if (!isHorizontalPlane(child)) props.union(transformed);
   }
