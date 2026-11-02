@@ -21,7 +21,7 @@ import {
   setFrontEndCameraMode,
 } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage';
 import { CharacterSheetPanel } from './CharacterSheetPanel';
-import type { MenuIdentitySystem } from './MenuIdentitySystem';
+import { MenuIdentitySystem } from './MenuIdentitySystem';
 import {
   applyCharacterSilhouette,
   FRONTIER_ARCHETYPES,
@@ -1213,6 +1213,17 @@ export class MainMenu {
   }
 
   private openHubCharacterScreen(): void {
+    // Ensure the identity system (and its 3D avatar preview) is available even
+    // when the game runtime hasn't been loaded yet (code-split menu path).
+    if (!this.menuIdentitySystem) {
+      const stateManager = Engine.getStateManagerInstance();
+      if (stateManager) {
+        this.menuIdentitySystem = new MenuIdentitySystem(
+          stateManager,
+          Engine.getModeManger?.() ?? null,
+        );
+      }
+    }
     this.characterSelectionFlow = true;
     this.screen = 'character';
     const sheet = this.getCharacterSheet();
