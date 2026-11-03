@@ -85,3 +85,5 @@ export * from './tropical-horror-skills';
 export * from './social-mechanics';
 export * from './chat';
 export * from './world-production';
+export * from './pokeemerald-flags';
+export * from './pokeemerald-object-events';
