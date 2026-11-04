@@ -102,3 +102,4 @@ export * from './gathering-skills';
 export * from './social-list';
 export * from './pokeemerald-flags';
 export * from './pokeemerald-object-events';
+export * from './item-catalog';
