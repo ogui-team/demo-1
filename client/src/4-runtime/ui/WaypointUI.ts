@@ -18,6 +18,8 @@ import {
   FRONTIER_WAYPOINTS,
   type FrontierWaypoint,
 } from '@shared/contracts';
+// Flight paths — 'Fly to...' fast-travel routes between regions.
+import { type FlightPath, getAvailableFlights } from '@shared/contracts';
 import { OGUI, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
@@ -33,6 +35,10 @@ export interface WaypointConfig {
   onTeleport(target: FrontierWaypoint): FrontierWaypoint | null;
   /** Closes without acting. */
   onClose(): void;
+  /** All active flight paths departing from the current region. */
+  getAvailableFlights?(): readonly FlightPath[];
+  /** Fly to the target flight path's destination. Returns true on success. */
+  onFlyTo?(pathId: string): boolean;
 }
 
 const PANEL_WIDTH = 340;
@@ -48,6 +54,7 @@ export class WaypointUI {
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
   private selectedIndex = 0;
   private open_ = false;
+  private tab: 'teleport' | 'fly' = 'teleport';
 
   constructor(config: WaypointConfig) {
     this.config = config;
@@ -61,6 +68,7 @@ export class WaypointUI {
     this.close();
     this.open_ = true;
     this.selectedIndex = 0;
+    this.tab = 'teleport';
 
     const backdrop = document.createElement('div');
     Object.assign(backdrop.style, {
@@ -108,10 +116,14 @@ export class WaypointUI {
         event.stopImmediatePropagation();
         this.close();
         this.config.onClose();
+      } else if (key === 'tab' || key === 'arrowleft' || key === 'arrowright') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.toggleTab();
       } else if (isActionBindingActive(event, 'interact') || event.key === 'Enter') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        this.fireTeleport();
+        this.fireSelected();
       } else if (key === 'arrowup') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -123,6 +135,16 @@ export class WaypointUI {
       }
     };
     window.addEventListener('keydown', this.keyHandler, true);
+  }
+
+  private toggleTab(): void {
+    if (!this.config.getAvailableFlights) return;
+    this.tab = this.tab === 'teleport' ? 'fly' : 'teleport';
+    this.selectedIndex = 0;
+    if (this.backdrop) {
+      const panel = this.backdrop.firstElementChild as HTMLDivElement | null;
+      if (panel) this.render(panel);
+    }
   }
 
   close(): void {
@@ -140,20 +162,32 @@ export class WaypointUI {
   }
 
   private moveSelection(delta: number): void {
-    const options = this.getTeleportOptions();
+    const options = this.getSelectedOptions();
     if (options.length === 0) return;
     this.selectedIndex = (this.selectedIndex + delta + options.length) % options.length;
     this.refresh();
   }
 
-  private fireTeleport(): void {
-    const options = this.getTeleportOptions();
+  private fireSelected(): void {
+    const options = this.getSelectedOptions();
     const target = options[this.selectedIndex];
     if (!target) return;
-    const result = this.config.onTeleport(target);
+    if (this.tab === 'fly') {
+      const flight = target as FlightPath;
+      const result = this.config.onFlyTo?.(flight.id);
+      if (result) {
+        this.close();
+      }
+      return;
+    }
+    const result = this.config.onTeleport(target as FrontierWaypoint);
     if (result) {
       this.close();
     }
+  }
+
+  private getSelectedOptions(): readonly (FrontierWaypoint | FlightPath)[] {
+    return this.tab === 'teleport' ? this.getTeleportOptions() : this.getFlyOptions();
   }
 
   private getTeleportOptions(): readonly FrontierWaypoint[] {
@@ -162,6 +196,14 @@ export class WaypointUI {
     if (!current) return discovered;
     // Exclude the current waypoint.
     return discovered.filter((wp) => wp.id !== current.id);
+  }
+
+  private getFlyOptions(): readonly FlightPath[] {
+    const flights = this.config.getAvailableFlights?.() ?? [];
+    const current = this.config.currentWaypoint();
+    if (!current) return flights;
+    // Show flights departing from the current region
+    return flights.filter((f) => f.from === current.id);
   }
 
   private render(panel: HTMLDivElement): void {
@@ -222,16 +264,74 @@ export class WaypointUI {
 
     panel.appendChild(headerRow);
 
+    // Tab selector (only when flight paths are available)
+    if (this.config.getAvailableFlights) {
+      const tabRow = document.createElement('div');
+      Object.assign(tabRow.style, {
+        display: 'flex',
+        gap: '6px',
+        marginBottom: '10px',
+      });
+      const teleportTab = document.createElement('button');
+      Object.assign(teleportTab.style, {
+        flex: '1',
+        padding: '6px 8px',
+        fontSize: '11px',
+        fontFamily: OGUI.font,
+        background: this.tab === 'teleport' ? OGUI.borderSel : 'transparent',
+        border: `1px solid ${this.tab === 'teleport' ? OGUI.textPri : OGUI.border}`,
+        color: this.tab === 'teleport' ? OGUI.bgPanel : OGUI.textPri,
+        cursor: 'pointer',
+        borderRadius: `${OGUI_RADIUS.sm}px`,
+      });
+      teleportTab.textContent = 'Teleport';
+      teleportTab.addEventListener('click', () => {
+        if (this.tab !== 'teleport') {
+          this.tab = 'teleport';
+          this.selectedIndex = 0;
+          this.render(panel);
+        }
+      });
+      tabRow.appendChild(teleportTab);
+
+      const flyTab = document.createElement('button');
+      Object.assign(flyTab.style, {
+        flex: '1',
+        padding: '6px 8px',
+        fontSize: '11px',
+        fontFamily: OGUI.font,
+        background: this.tab === 'fly' ? OGUI.borderSel : 'transparent',
+        border: `1px solid ${this.tab === 'fly' ? OGUI.textPri : OGUI.border}`,
+        color: this.tab === 'fly' ? OGUI.bgPanel : OGUI.textPri,
+        cursor: 'pointer',
+        borderRadius: `${OGUI_RADIUS.sm}px`,
+      });
+      flyTab.textContent = 'Fly to...';
+      flyTab.addEventListener('click', () => {
+        if (this.tab !== 'fly') {
+          this.tab = 'fly';
+          this.selectedIndex = 0;
+          this.render(panel);
+        }
+      });
+      tabRow.appendChild(flyTab);
+
+      panel.appendChild(tabRow);
+    }
+
     const subtitle = document.createElement('div');
     Object.assign(subtitle.style, {
       fontSize: '10px',
       color: OGUI.textDim,
       marginBottom: '10px',
     });
-    subtitle.textContent = 'Select a destination:';
+    subtitle.textContent =
+      this.tab === 'teleport'
+        ? 'Select a destination:'
+        : 'Select a flight:';
     panel.appendChild(subtitle);
 
-    const options = this.getTeleportOptions();
+    const options = this.getSelectedOptions();
 
     if (options.length === 0) {
       const empty = document.createElement('div');
@@ -241,7 +341,10 @@ export class WaypointUI {
         padding: '16px',
         textAlign: 'center',
       });
-      empty.textContent = 'No other waypoints discovered yet.\nWalk to a new obelisk and attune to it.';
+      empty.textContent =
+        this.tab === 'teleport'
+          ? 'No other waypoints discovered yet.\nWalk to a new obelisk and attune to it.'
+          : 'No flights available from here.';
       panel.appendChild(empty);
     } else {
       const list = document.createElement('div');
@@ -253,9 +356,9 @@ export class WaypointUI {
       });
 
       for (let i = 0; i < options.length; i += 1) {
-        const wp = options[i];
+        const option = options[i];
         const isSelected = i === this.selectedIndex;
-        list.appendChild(this.optionElement(wp, isSelected));
+        list.appendChild(this.optionElement(option, isSelected));
       }
       panel.appendChild(list);
     }
@@ -269,11 +372,14 @@ export class WaypointUI {
       letterSpacing: '1px',
       color: OGUI.textDim,
     });
-    hint.textContent = '[ ↑/↓ ] SELECT      [ ENTER ] TELEPORT      [ ESC ] CLOSE';
+    hint.textContent =
+      this.tab === 'teleport'
+        ? '[ ↑/↓ ] SELECT      [ ENTER ] TELEPORT      [ ESC ] CLOSE'
+        : '[ ↑/↓ ] SELECT      [ ENTER ] FLY TO      [ TAB ] SWITCH      [ ESC ] CLOSE';
     panel.appendChild(hint);
   }
 
-  private optionElement(wp: FrontierWaypoint, selected: boolean): HTMLDivElement {
+  private optionElement(option: FrontierWaypoint | FlightPath, selected: boolean): HTMLDivElement {
     const line = document.createElement('div');
     Object.assign(line.style, {
       display: 'flex',
@@ -294,20 +400,27 @@ export class WaypointUI {
       width: '10px',
       height: '10px',
       borderRadius: '50%',
-      background: '#00ffff',
-      boxShadow: '0 0 8px #00ffff, 0 0 16px #00ffff',
+      background: this.tab === 'fly' ? '#ffaa00' : '#00ffff',
+      boxShadow: this.tab === 'fly'
+        ? '0 0 8px #ffaa00, 0 0 16px #ffaa00'
+        : '0 0 8px #00ffff, 0 0 16px #00ffff',
       flexShrink: '0',
     });
     line.appendChild(indicator);
 
     const name = document.createElement('span');
-    name.textContent = wp.name;
+    if (this.tab === 'fly') {
+      const flight = option as FlightPath;
+      name.textContent = `${flight.to}  ·  ${flight.travelTimeSec}s  ·  ${flight.cost}g`;
+    } else {
+      name.textContent = (option as FrontierWaypoint).name;
+    }
     line.appendChild(name);
 
     line.addEventListener('click', () => {
-      const opts = this.getTeleportOptions();
-      this.selectedIndex = opts.indexOf(wp);
-      this.fireTeleport();
+      const opts = this.getSelectedOptions();
+      this.selectedIndex = opts.indexOf(option as FrontierWaypoint | FlightPath);
+      this.fireSelected();
     });
 
     return line;

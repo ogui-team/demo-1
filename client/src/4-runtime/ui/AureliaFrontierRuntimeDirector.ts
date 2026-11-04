@@ -33,6 +33,20 @@ import {
   nearestWaypoint,
   type FrontierWaypoint,
 } from '@shared/contracts';
+// Zone audio — ambient profile per region, crossfaded on region change only.
+import {
+  DEFAULT_ZONE_AUDIO_PROFILE,
+  getAudioProfile,
+  type ZoneAudioProfile,
+} from '@shared/contracts';
+// Flight paths — fast-travel routes between regions for the 'Fly to...' button.
+import { getAvailableFlights, type FlightPath } from '@shared/contracts';
+// Time of day — lighting profile per hour, updated once per second.
+import { getTimeOfDayLighting, type TimeOfDayLighting } from '@shared/contracts';
+// World regions — region containment checks for zone audio and gate hints.
+import { WORLD_REGIONS, WORLD_CONNECTIONS, type WorldRegionId } from '@shared/contracts';
+// World map state — gate unlock state for gate hints.
+import { isGateUnlocked, type WorldMapState } from '@shared/contracts';
 import { AureliaEconomyService } from '../runtime/coordinators/AureliaEconomyService';
 
 /**
@@ -737,6 +751,17 @@ export class AureliaFrontierRuntimeDirector {
    */
   private currentWaypoint: FrontierWaypoint | null = null;
 
+  /** Current zone the player is in, for zone audio crossfade (region change only). */
+  private currentZoneId: WorldRegionId | null = null;
+  /** Accumulator for day/night lighting — updated once per second, not per frame. */
+  private lightingAccumulator = 0;
+  /** Last tick time for lighting accumulator. */
+  private lastLightingTickTime: number | null = null;
+  /** The hour of day currently displayed (0-23). */
+  private currentHour = 12;
+  /** Set of gate ids for which a hint has been shown, to avoid spam. */
+  private shownGateHints = new Set<string>();
+
   /**
    * Elite loot. Constructed eagerly (not lazily on first elite) so the
    * subscription is in place before the first spawn, and disposed with the
@@ -917,6 +942,30 @@ export class AureliaFrontierRuntimeDirector {
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
   } | null;
   /**
+   * Audio port for zone audio crossfade on region change.
+   *
+   * Optional: when absent, zone audio crossfade is silently skipped.
+   * The director owns the "when" (region change only), the port owns the "how".
+   */
+  audioPort?: {
+    crossfadeTo(track: string, volume: number, loop: boolean, fadeSec: number): void;
+  } | null;
+  /**
+   * World map state for gate unlock checks.
+   *
+   * Optional: when absent, gate hints are skipped.
+   */
+  worldMapState?: WorldMapState | null;
+  /**
+   * Flight path port for the 'Fly to...' button.
+   *
+   * Optional: when absent, the fly tab is hidden in WaypointUI.
+   */
+  flightPort?: {
+    getAvailableFlights(): readonly FlightPath[];
+    flyTo(pathId: string): boolean;
+  } | null;
+  /**
    * The quest log panel. STRUCTURALLY TYPED, for the same reason
    * `multiplayerClient` above is: this file must not import a UI class to
    * toggle it, and a structural port means the director can drive the panel
@@ -1042,6 +1091,13 @@ export class AureliaFrontierRuntimeDirector {
       onClose: () => {
         const wp = this.currentWaypoint;
         if (wp) this.dismissedWaypointId = wp.id;
+      },
+      getAvailableFlights: () => {
+        const flights = this.config.flightPort?.getAvailableFlights?.() ?? [];
+        return flights;
+      },
+      onFlyTo: (pathId: string) => {
+        return this.config.flightPort?.flyTo?.(pathId) ?? false;
       },
     });
 
@@ -2124,6 +2180,12 @@ export class AureliaFrontierRuntimeDirector {
     // accumulator, whose early return would also skip it entirely.
     this.updateNpcProximity();
     this.updateZoneDiscovery();
+    // Zone audio crossfade on region change only — not per frame.
+    this.updateZoneAudio();
+    // Day/night lighting once per second, not per frame.
+    this.updateDayNightLighting();
+    // Gate hints on approach.
+    this.updateGateHints();
     this.updateFrontierSystems();
   }
 
@@ -2530,6 +2592,90 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       this.notifyPlayer(zone.discoveryLine, 6);
       // Credit `reach-zone` quest objectives for arriving in this zone.
       this.config.questReachZone?.(playerId, zone.id);
+    }
+  }
+
+  private updateZoneAudio(): void {
+    if (!this.active) return;
+    const player = this.config.worldRuntime.getLocalPlayerEntity?.();
+    const position = player?.getPosition?.();
+    if (!position) return;
+
+    const zoneId = this.findRegionAt(position.x, position.z);
+    if (zoneId === null || zoneId === this.currentZoneId) return;
+
+    this.currentZoneId = zoneId;
+    const profile = getAudioProfile(zoneId);
+    this.config.audioPort?.crossfadeTo?.(
+      profile.ambientTrack,
+      profile.volume,
+      profile.loop,
+      profile.fadeSec,
+    );
+  }
+
+  private findRegionAt(x: number, z: number): WorldRegionId | null {
+    for (const region of WORLD_REGIONS) {
+      const dx = x - region.x;
+      const dz = z - region.z;
+      if (dx * dx + dz * dz <= region.radius * region.radius) {
+        return region.id as WorldRegionId;
+      }
+    }
+    return null;
+  }
+
+  private updateDayNightLighting(): void {
+    if (!this.active) return;
+    const now = Engine.time.now();
+    // Use a tracked last-tick time for the accumulator
+    if (this.lastLightingTickTime === null) {
+      this.lastLightingTickTime = now;
+      return;
+    }
+    const dt = Math.max(0, now - this.lastLightingTickTime);
+    this.lastLightingTickTime = now;
+    this.lightingAccumulator += dt;
+    if (this.lightingAccumulator < 1.0) return;
+    this.lightingAccumulator = 0;
+
+    const lighting = getTimeOfDayLighting(this.currentHour);
+    const intensity = lighting.intensity;
+    Engine.setEngineAmbientIntensity(intensity * 0.6);
+    Engine.setEngineSunIntensity(intensity);
+    const fogHex = lighting.fogColor.replace('#', '');
+    const fogNum = parseInt(fogHex, 16);
+    Engine.setEngineFogColor(fogNum);
+    const ambientHex = lighting.ambientColor.replace('#', '');
+    const ambientNum = parseInt(ambientHex, 16);
+    Engine.setEngineSunColor(ambientNum);
+  }
+
+  private updateGateHints(): void {
+    if (!this.active) return;
+    const playerId = this.config.worldRuntime.getActiveRuntimePlayerId?.();
+    if (!playerId) return;
+    const player = this.config.worldRuntime.getLocalPlayerEntity?.();
+    const position = player?.getPosition?.();
+    if (!position) return;
+    const worldMapState = this.config.worldMapState;
+    if (!worldMapState) return;
+
+    const GATE_HINT_DISTANCE = 40;
+    for (const conn of WORLD_CONNECTIONS) {
+      if (!conn.locked) continue;
+      // Find the region this connection leads to
+      const toRegion = WORLD_REGIONS.find((r) => r.id === conn.to);
+      if (!toRegion) continue;
+      const dx = position.x - toRegion.x;
+      const dz = position.z - toRegion.z;
+      if (dx * dx + dz * dz > GATE_HINT_DISTANCE * GATE_HINT_DISTANCE) continue;
+      if (this.shownGateHints.has(conn.id)) continue;
+      const isLocked = !isGateUnlocked(worldMapState, playerId, conn.id);
+      if (isLocked) {
+        this.shownGateHints.add(conn.id);
+        this.notifyPlayer(`Gate to ${toRegion.label} is locked.`, 4);
+      }
     }
   }
 
@@ -3714,8 +3860,12 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // Zones start locked every session. Combined with the reset inside
       // clearAll(), this guarantees entering Aurelia always begins with only
       // the starting meadow awake, no matter how many P-cycles preceded it.
-      this.zoneRegistry.reset();
-      this.bindFrontierSystems();
+       this.zoneRegistry.reset();
+       // Initialize day/night lighting on mode entry.
+       this.currentHour = 12;
+       this.lightingAccumulator = 0;
+       this.lastLightingTickTime = null;
+       this.bindFrontierSystems();
       // Auto-discover the starting waypoint (Sunwell Meadow) on mode entry.
       // This waypoint is the player's home anchor and should be available immediately.
       this.config.worldRuntime.markWaypointDiscovered?.('waypoint_sunwell_meadow');
@@ -3726,6 +3876,11 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // session, or every shop would be suppressed on re-entry.
       this.dismissedVendorId = null;
       this.vendorHud.onCloseRequested = undefined;
+      // Reset immersion state on mode exit.
+      this.currentZoneId = null;
+      this.lightingAccumulator = 0;
+      this.lastLightingTickTime = null;
+      this.shownGateHints.clear();
       if (this.respawnTimeout) clearTimeout(this.respawnTimeout);
       this.respawnTimeout = null;
       this.fade?.remove();
