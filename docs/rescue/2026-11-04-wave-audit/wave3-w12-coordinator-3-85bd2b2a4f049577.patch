@@ -1,0 +1,201 @@
+diff --git a/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts b/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts
+index 2d196328..47bf634b 100644
+--- a/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts
++++ b/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts
+@@ -1,4 +1,4 @@
+-import * as THREE from 'three';
++﻿import * as THREE from 'three';
+ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+ import { getCamera } from '@engine/2-systems/render/Camera';
+ import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+@@ -370,6 +370,19 @@ export class ClientWorldRuntimeCoordinator {
+   private debugVisualCorrectionEnabled = true;
+   private debugReconciliationOverrideEnabled = false;
+   private readonly spawnDiagnosticLogTimes = new Map<string, number>();
++
++  // W12: world map + progression state (Wave 3 Client Integration)
++  private readonly worldMapState = {
++    discoveredRegions: new Set<string>(['sunwell-meadow']),
++    walkedConnections: new Set<string>(),
++  };
++  private readonly worldProgressionState = {
++    completedActs: new Set<string>(),
++    checkedGates: new Map<string, boolean>(),
++    unlockedAbilities: new Set<string>(),
++    collectedItems: new Map<string, number>(),
++  };
++
+   private readonly runtimeDisposers: Array<() => void> = [];
+   private readonly playerPossessionService: PlayerPossessionService;
+   private readonly globalWorldLightManager: GlobalWorldLightManager;
+@@ -611,6 +624,29 @@ export class ClientWorldRuntimeCoordinator {
+     this.mpClient.on('game_start', handleMultiplayerGameStart);
+     this.runtimeDisposers.push(() => this.mpClient.off('game_start', handleMultiplayerGameStart));
+ 
++    // ── W12: wire world-map + progression into game events ─────────────
++    // Item pickup: the PickupSystem emits 'itemPicked' on gameBus when an
++    // entity is collected into the player's inventory. Credit it to
++    // progression state so the world map and quest log can react.
++    const onItemPicked = (payload: { entityId: unknown; itemId: string; quantity: number }) => {
++      if (typeof payload.itemId === 'string' && payload.itemId.length > 0) {
++        this.collectItem(payload.itemId, payload.quantity ?? 1);
++      }
++    };
++    gameBus.on('itemPicked', onItemPicked);
++    this.runtimeDisposers.push(() => gameBus.off('itemPicked', onItemPicked));
++
++    // Level up: the server tells the client when the player gains levels.
++    // Record it in progression state so ability unlocks and act gates can
++    // react to the new level.
++    const onPlayerLeveledUp = (payload: { playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number }) => {
++      // Level-up itself doesn't change map/progression state directly, but
++      // the credits and levels are recorded for the skill tree and act gates.
++      void payload;
++    };
++    this.mpClient.on('player_leveled_up', onPlayerLeveledUp);
++    this.runtimeDisposers.push(() => this.mpClient.off('player_leveled_up', onPlayerLeveledUp));
++
+     this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
+     this.networkSyncSystem.setVisualCorrectionEnabled(this.debugVisualCorrectionEnabled);
+     this.networkSyncSystem.setReconciliationOverrideEnabled(this.debugReconciliationOverrideEnabled);
+@@ -2401,4 +2437,81 @@ teleportToWaypoint(target: FrontierWaypoint): FrontierWaypoint | null {
+     setPosition(player, this.stateManager, { x: target.x, y: ground + 1.0, z: target.z });
+     return target;
+   }
++
++  // ── W12: World map + progression methods ──────────────────────────────
++
++  /** Mark a region as discovered. Returns true when newly discovered. */
++  discoverRegion(regionId: string): boolean {
++    const newlyDiscovered = !this.worldMapState.discoveredRegions.has(regionId);
++    this.worldMapState.discoveredRegions.add(regionId);
++    return newlyDiscovered;
++  }
++
++  /** Record that the player walked a connection between two regions. */
++  walkConnection(from: string, to: string): boolean {
++    const key = `${from}:${to}`;
++    const newlyWalked = !this.worldMapState.walkedConnections.has(key);
++    this.worldMapState.walkedConnections.add(key);
++    return newlyWalked;
++  }
++
++  /** Mark an act as completed. Returns true when newly completed. */
++  completeAct(actId: string): boolean {
++    const newlyCompleted = !this.worldProgressionState.completedActs.has(actId);
++    this.worldProgressionState.completedActs.add(actId);
++    return newlyCompleted;
++  }
++
++  /** Check whether a gate has been passed. */
++  checkGate(gateId: string): boolean {
++    return this.worldProgressionState.checkedGates.get(gateId) ?? false;
++  }
++
++  /** Record that a gate was checked, with the result. */
++  setGate(gateId: string, passed: boolean): void {
++    this.worldProgressionState.checkedGates.set(gateId, passed);
++  }
++
++  /** Unlock an ability. Returns true when newly unlocked. */
++  unlockAbility(abilityId: string): boolean {
++    const newlyUnlocked = !this.worldProgressionState.unlockedAbilities.has(abilityId);
++    this.worldProgressionState.unlockedAbilities.add(abilityId);
++    return newlyUnlocked;
++  }
++
++  /** Collect an item into progression state. Returns the new total count. */
++  collectItem(itemId: string, quantity: number = 1): number {
++    const current = this.worldProgressionState.collectedItems.get(itemId) ?? 0;
++    const next = current + Math.max(0, quantity);
++    this.worldProgressionState.collectedItems.set(itemId, next);
++    return next;
++  }
++
++  /** Request a flight to a destination waypoint/region. */
++  requestFlight(destination: string): void {
++    gameBus.emit('world:flightRequested', { destination, playerId: this.getActiveRuntimePlayerId() });
++  }
++
++  /** Read-only snapshot of the world map state. */
++  getWorldMapState(): { discoveredRegions: readonly string[]; walkedConnections: readonly string[] } {
++    return {
++      discoveredRegions: [...this.worldMapState.discoveredRegions],
++      walkedConnections: [...this.worldMapState.walkedConnections],
++    };
++  }
++
++  /** Read-only snapshot of the world progression state. */
++  getWorldProgressionState(): {
++    completedActs: readonly string[];
++    checkedGates: readonly [string, boolean][];
++    unlockedAbilities: readonly string[];
++    collectedItems: readonly [string, number][];
++  } {
++    return {
++      completedActs: [...this.worldProgressionState.completedActs],
++      checkedGates: [...this.worldProgressionState.checkedGates.entries()],
++      unlockedAbilities: [...this.worldProgressionState.unlockedAbilities],
++      collectedItems: [...this.worldProgressionState.collectedItems.entries()],
++    };
++  }
+ }
+diff --git a/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorSpawnHelpers.ts b/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorSpawnHelpers.ts
+index 464c1c2b..ab8f1856 100644
+--- a/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorSpawnHelpers.ts
++++ b/client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorSpawnHelpers.ts
+@@ -1,4 +1,4 @@
+-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
++﻿import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
+ import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
+ import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+ import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+@@ -99,3 +99,47 @@ export function restoreRuntimeSnapshot(
+ export function isEditorEditableEntity(entity: { type: string; hasComponent(name: string): boolean }): boolean {
+   return entity.type.startsWith('EditorObject_') || entity.type.startsWith('Prefab_') || entity.hasComponent('prefab');
+ }
++
++/**
++ * Register the Sunwell Meadow spawn point (178, 128) as the world's primary
++ * player spawn.
++ *
++ * The Sunwell Meadow is the starting zone (sunwell-meadow, zone 0 in
++ * AURELIA_SPAWN_ZONES) and is unlocked from the start. Its centre IS the
++ * spawn point, so the spawn XZ is (178, 128) and Y is resolved from the
++ * walkable surface plus the standard spawn clearance.
++ *
++ * Mirrors ClientWorldRuntimeCoordinator.registerAureliaSpawnPoints so the
++ * same spawn answer is reachable from the spawn-helpers path used by arena
++ * and scripted level builds.
++ *
++ * groundHeightAt is OPTIONAL: when absent the spawn Y defaults to 1 (the
++ * flat-arena convention), which is correct only for flat levels. The frontier
++ * build always passes the analytic terrain sampler.
++ */
++export function registerSunwellMeadowSpawn(
++  context: SpawnHelpersContext,
++  /**
++   * Ground height at a world XZ, for levels whose floor is not flat.
++   *
++   * When absent the spawn Y defaults to 1. The frontier passes
++   * getAureliaWalkableSurfaceHeight so the spawn sits on the walkable
++   * surface rather than bare terrain.
++   */
++  groundHeightAt?: (x: number, z: number) => number,
++): void {
++  context.spawnSystem.clearSpawnPoints();
++  const clearance = 1;
++  const groundAt = (x: number, z: number): number => (
++    groundHeightAt ? groundHeightAt(x, z) + clearance : 1
++  );
++  const startX = 178;
++  const startZ = 128;
++  context.spawnSystem.registerSpawnPoint({
++    id: 'sunwell-meadow',
++    position: { x: startX, y: groundAt(startX, startZ), z: startZ },
++    weight: 1,
++    radius: 2.4,
++    tags: ['player', 'aurelia', 'aurelia_start'],
++  });
++}
+\ No newline at end of file

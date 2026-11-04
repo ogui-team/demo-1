@@ -1,0 +1,273 @@
+diff --git a/client/src/4-runtime/ui/AureliaMapRenderer.ts b/client/src/4-runtime/ui/AureliaMapRenderer.ts
+new file mode 100644
+index 00000000..fabce1b0
+--- /dev/null
++++ b/client/src/4-runtime/ui/AureliaMapRenderer.ts
+@@ -0,0 +1,76 @@
++/**
++ * AureliaMapRenderer — UI-layer map drawing for the world map overlay.
++ *
++ * Adds the presentation primitives the overlay needs beyond the shared
++ * renderer in `runtime/coordinators/AureliaMapRenderer`:
++ *
++ *   - region polygons — filled translucent zone discs tinted by biome,
++ *   - connection lines — corridor links, gate routes and flight paths
++ *     projected through the map view.
++ *
++ * These are UI-layer concerns: they decide colour, alpha and stroke style.
++ * The world→pixel projection and the shared marker vocabulary live below in
++ * `runtime/coordinators`, which this file only reads.
++ */
++
++import {
++  worldToPixel,
++  type AureliaMapView,
++} from '../runtime/coordinators/AureliaMapProjection';
++import type { AureliaSpawnZone } from '@shared/contracts';
++
++/**
++ * Draw one region polygon: a filled translucent disc for a zone's authored
++ * radius, coloured by biome. Drawn under the fog so it tints revealed terrain
++ * and reads as "this district belongs to this biome" — but only where the
++ * player has actually been, because the fog covers everything else.
++ */
++export function drawRegionPolygon(
++  ctx: CanvasRenderingContext2D,
++  view: AureliaMapView,
++  zone: AureliaSpawnZone,
++  color: string,
++  alpha = 0.14,
++): void {
++  const pixel = worldToPixel(view, zone.x, zone.z);
++  const radius = Math.max(2, zone.radius / view.scale);
++  ctx.save();
++  ctx.fillStyle = color;
++  ctx.globalAlpha = alpha;
++  ctx.beginPath();
++  ctx.arc(pixel.x, pixel.y, radius, 0, Math.PI * 2);
++  ctx.fill();
++  // A thin outline so the region edge reads even at low alpha.
++  ctx.globalAlpha = Math.min(1, alpha * 3);
++  ctx.strokeStyle = color;
++  ctx.lineWidth = Math.max(1, radius * 0.05);
++  ctx.stroke();
++  ctx.restore();
++}
++
++/**
++ * Draw one connection line between two world points, projected through the
++ * view. Used for corridor links between zones, gate routes and flight paths.
++ */
++export function drawConnectionLine(
++  ctx: CanvasRenderingContext2D,
++  view: AureliaMapView,
++  x1: number,
++  z1: number,
++  x2: number,
++  z2: number,
++  color: string,
++  width = 1.4,
++): void {
++  const a = worldToPixel(view, x1, z1);
++  const b = worldToPixel(view, x2, z2);
++  ctx.save();
++  ctx.strokeStyle = color;
++  ctx.lineWidth = width;
++  ctx.lineCap = 'round';
++  ctx.beginPath();
++  ctx.moveTo(a.x, a.y);
++  ctx.lineTo(b.x, b.y);
++  ctx.stroke();
++  ctx.restore();
++}
+diff --git a/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts b/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
+index fed43ae3..9780b643 100644
+--- a/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
++++ b/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
+@@ -45,7 +45,15 @@ import {
+   isWithinView,
+   type MapMarker,
+ } from '../runtime/coordinators/AureliaMapRenderer';
+-import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs } from '@shared/contracts';
++import { drawConnectionLine, drawRegionPolygon } from './AureliaMapRenderer';
++import {
++  AURELIA_ANCHORS,
++  FRONTIER_WAYPOINTS,
++  getAureliaSpawnZone,
++  getDiscoveredWaypointDefs,
++  type AureliaBiome,
++  type AureliaZoneId,
++} from '@shared/contracts';
+ import type { MinimapFigure } from './AureliaMinimapHUD';
+ 
+ const PANEL_SIZE = 720;
+@@ -139,6 +147,57 @@ const STYLE = {
+   ].join(';'),
+ } as const;
+ 
++/** Colour per biome for region polygon tints. */
++const REGION_COLORS: Record<AureliaBiome, string> = {
++  lowland: '#6b8e5a',
++  deepwood: '#2f4630',
++  shore: '#b8a95e',
++  marsh: '#5a6b5a',
++  citadel: '#8a6d4e',
++  road: '#9c8a63',
++  mountain: '#7a7a7a',
++  downs: '#8a9a6a',
++  coast: '#5a7a7a',
++};
++
++/** Corridor links between zones — authored travel routes the map can show. */
++const REGION_CONNECTIONS: Array<[string, string]> = [
++  ['sunwell-meadow', 'stonecrag-verge'],
++  ['stonecrag-verge', 'windfold-pass'],
++  ['windfold-pass', 'stonecrag-spine'],
++  ['stonecrag-spine', 'high-kirk'],
++  ['sunwell-meadow', 'southdown-cross'],
++  ['southdown-cross', 'harvest-folds'],
++  ['harvest-folds', 'wayfarers-fold'],
++  ['wayfarers-fold', 'sunward-abbey'],
++  ['sunward-abbey', 'downs-vigil'],
++  ['sunwell-meadow', 'west-march'],
++  ['west-march', 'cliff-road'],
++  ['cliff-road', 'tide-wrack'],
++  ['tide-wrack', 'grey-harbour'],
++  ['sunwell-meadow', 'willowmere-orchard'],
++  ['willowmere-orchard', 'greenford-fields'],
++  ['greenford-fields', 'old-road'],
++  ['old-road', 'crownspire-approach'],
++  ['crownspire-approach', 'emberfall-approach'],
++  ['emberfall-approach', 'ash-wastes'],
++  ['ash-wastes', 'riverwatch-bend'],
++  ['riverwatch-bend', 'saltgate-shore'],
++  ['saltgate-shore', 'verdant-hollow'],
++];
++
++/** Flight-path links between waypoints — the teleport network the map can show. */
++const FLIGHT_PATH_CONNECTIONS: Array<[string, string]> = [
++  ['waypoint_crownspire_citadel', 'waypoint_willowmere'],
++  ['waypoint_willowmere', 'waypoint_greenford'],
++  ['waypoint_greenford', 'waypoint_verdant_hollow'],
++  ['waypoint_crownspire_citadel', 'waypoint_emberfall'],
++  ['waypoint_verdant_hollow', 'waypoint_bergkloster'],
++  ['waypoint_bergkloster', 'waypoint_elder_reach'],
++  ['waypoint_crownspire_citadel', 'waypoint_grey_harbour'],
++  ['waypoint_willowmere', 'waypoint_grey_harbour'],
++];
++
+ export interface AureliaWorldMapPorts {
+   getRemoteFigures?: () => MinimapFigure[] | null;
+   getDiscoveredZoneIds?: () => string[] | null;
+@@ -520,6 +579,12 @@ export class AureliaWorldMapOverlay {
+     drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
+     drawMapVignette(ctx, view, 0.24);
+ 
++    // Region polygons — tint each zone's disc by biome under the fog, so a
++    // discovered district reads as belonging to its biome.
++    for (const zone of listMapZones()) {
++      drawRegionPolygon(ctx, view, zone, REGION_COLORS[zone.biome]);
++    }
++
+     // ── Pass 2: the fog, with holes for what has been found ────────────────
+     // Fill entire view with dark fog
+     fogCtx.fillStyle = 'rgba(8, 10, 12, 0.95)';
+@@ -615,6 +680,28 @@ export class AureliaWorldMapOverlay {
+       }
+     }
+ 
++    // Connection lines between discovered zones (corridor routes).
++    if (discoveredZoneSet !== null) {
++      for (const [aId, zId] of REGION_CONNECTIONS) {
++        if (!discoveredZoneSet.has(aId) || !discoveredZoneSet.has(zId)) continue;
++        const a = getAureliaSpawnZone(aId as AureliaZoneId);
++        const z = getAureliaSpawnZone(zId as AureliaZoneId);
++        if (!a || !z) continue;
++        drawConnectionLine(markerCtx, view, a.x, a.z, z.x, z.z, 'rgba(156,138,99,0.5)', 1.2);
++      }
++    }
++
++    // Flight paths between discovered waypoints (teleport network).
++    if (discoveredWaypointSet !== null) {
++      for (const [aId, zId] of FLIGHT_PATH_CONNECTIONS) {
++        if (!discoveredWaypointSet.has(aId) || !discoveredWaypointSet.has(zId)) continue;
++        const a = FRONTIER_WAYPOINTS.find((wp) => wp.id === aId);
++        const z = FRONTIER_WAYPOINTS.find((wp) => wp.id === zId);
++        if (!a || !z) continue;
++        drawConnectionLine(markerCtx, view, a.x, a.z, z.x, z.z, '#06b6d4', 1.6);
++      }
++    }
++
+     // Draw all markers
+     for (const marker of this.markerScratch) drawMapMarker(markerCtx, view, marker, 13);
+ 
+@@ -634,6 +721,28 @@ export class AureliaWorldMapOverlay {
+     const player = this.ports.getLocalPlayer?.() ?? null;
+     if (player) drawPlayerMarker(markerCtx, view, player.x, player.z, player.bearing, 15);
+ 
++    // Gate icons at citadel and settlement anchors.
++    for (const anchor of AURELIA_ANCHORS) {
++      if (anchor.kind !== 'citadel' && anchor.kind !== 'settlement') continue;
++      const pixel = worldToPixel(view, anchor.x, anchor.z);
++      this.drawGateIcon(markerCtx, pixel.x, pixel.y, 13);
++    }
++
++    // Zone audio indicators — subtle rings at discovered zone centres.
++    if (discoveredZoneSet !== null) {
++      for (const zone of listMapZones()) {
++        if (!discoveredZoneSet.has(zone.id)) continue;
++        const pixel = worldToPixel(view, zone.x, zone.z);
++        markerCtx.save();
++        markerCtx.beginPath();
++        markerCtx.arc(pixel.x, pixel.y, 5, 0, Math.PI * 2);
++        markerCtx.strokeStyle = '#b8a95e';
++        markerCtx.lineWidth = 1.4;
++        markerCtx.stroke();
++        markerCtx.restore();
++      }
++    }
++
+     // Draw labels
+     drawMapLabels(
+       markerCtx,
+@@ -661,4 +770,39 @@ export class AureliaWorldMapOverlay {
+     const found = discovered === null ? '—' : `${discovered.size}/${total}`;
+     counter.textContent = zoneLabel ? `${zoneLabel.toUpperCase()}  ·  ZONES FOUND ${found}` : `ZONES FOUND ${found}`;
+   }
++
++  /**
++   * Draw one gate icon — two posts and a lintel — at the given canvas pixel.
++   * Used for citadel and settlement anchors so the player can see the major
++   * wayfinding gates at a glance.
++   */
++  private drawGateIcon(
++    ctx: CanvasRenderingContext2D,
++    x: number,
++    y: number,
++    size: number,
++  ): void {
++    ctx.save();
++    ctx.translate(x, y);
++    const postW = size * 0.18;
++    const postH = size * 0.62;
++    const lintelW = size * 0.78;
++    const lintelH = size * 0.14;
++    ctx.fillStyle = '#e2b96a';
++    ctx.strokeStyle = '#8a6d4e';
++    ctx.lineWidth = Math.max(1, size * 0.08);
++    // Left post.
++    ctx.fillRect(-lintelW / 2 - postW, -postH, postW, postH);
++    // Right post.
++    ctx.fillRect(lintelW / 2, -postH, postW, postH);
++    // Lintel.
++    ctx.fillRect(-lintelW / 2, -postH - lintelH, lintelW, lintelH);
++    ctx.strokeRect(
++      -lintelW / 2 - postW,
++      -postH - lintelH,
++      lintelW + postW * 2,
++      postH + lintelH,
++    );
++    ctx.restore();
++  }
+ }
+\ No newline at end of file

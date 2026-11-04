@@ -1,0 +1,72 @@
+diff --git a/client/src/3-network/network/MultiplayerClient.ts b/client/src/3-network/network/MultiplayerClient.ts
+index 237cdf0f..62c9e15d 100644
+--- a/client/src/3-network/network/MultiplayerClient.ts
++++ b/client/src/3-network/network/MultiplayerClient.ts
+@@ -1309,6 +1309,67 @@ sendItemPickupIntent(dropId: string): boolean {
+     this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_gear_unequip', data: { slot } });
+   }
+ 
++  // ─── Wave 3: World map / region navigation intents ─────────────────────────
++
++  /**
++   * Report that the player entered a region (discovery intent).
++   *
++   * An INTENT. The server validates the player's position against the region's
++   * interaction bounds before crediting discovery. Includes current position so
++   * the server can verify without reading stale state.
++   */
++  sendRegionDiscover(regionId: string, x: number, z: number): void {
++    this._send({ type: 'GAMEPLAY_COMMAND', command: 'region_discover', data: { regionId, x, z } });
++  }
++
++  /**
++   * Request to walk a connection between two discovered regions.
++   *
++   * An INTENT. The server validates that both regions are discovered, that the
++   * connection exists, and that the player is at the connection's origin.
++   */
++  sendConnectionWalk(connectionId: string, fromRegionId: string, toRegionId: string): void {
++    this._send({
++      type: 'GAMEPLAY_COMMAND',
++      command: 'connection_walk',
++      data: { connectionId, fromRegionId, toRegionId },
++    });
++  }
++
++  /**
++   * Report that the player completed an act (progression intent).
++   *
++   * An INTENT. The server validates the act's prerequisites before crediting
++   * completion and unlocking the next act.
++   */
++  sendActComplete(actId: string): void {
++    this._send({ type: 'GAMEPLAY_COMMAND', command: 'act_complete', data: { actId } });
++  }
++
++  /**
++   * Request to unlock a gate between regions.
++   *
++   * An INTENT. The server validates gate ownership, key requirements, and
++   * region state before unlocking.
++   */
++  sendGateUnlock(gateId: string): void {
++    this._send({ type: 'GAMEPLAY_COMMAND', command: 'gate_unlock', data: { gateId } });
++  }
++
++  /**
++   * Request a flight along a discovered route between two regions.
++   *
++   * An INTENT. The server validates that both regions are discovered, that the
++   * route exists, and that the player meets any fare or level requirements.
++   */
++  sendFlightRequest(routeId: string, fromRegionId: string, toRegionId: string): void {
++    this._send({
++      type: 'GAMEPLAY_COMMAND',
++      command: 'flight_request',
++      data: { routeId, fromRegionId, toRegionId },
++    });
++  }
++
+   get playerId(): string { return this._playerId; }
+   get roomId(): string { return this._roomId; }
+   get connected(): boolean { return this._connected; }

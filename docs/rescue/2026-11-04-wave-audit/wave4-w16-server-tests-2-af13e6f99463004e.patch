@@ -1,0 +1,315 @@
+diff --git a/test/server/bank-trading-gathering.scaffold.test.ts b/test/server/bank-trading-gathering.scaffold.test.ts
+new file mode 100644
+index 00000000..0a9e1519
+--- /dev/null
++++ b/test/server/bank-trading-gathering.scaffold.test.ts
+@@ -0,0 +1,80 @@
++/**
++ * test/server/bank-trading-gathering.scaffold.test.ts
++ *
++ * SCAFFOLD — Wave 2 (W6-W10) server integration is NOT yet merged into
++ * integration/all-plans, so the production bank/trading/gathering modules do
++ * not exist in this tree. No production-dependent tests can be written yet.
++ *
++ * This file reserves the test shape for W8/W9 bank, trading, and gathering.
++ * Once the wave2 server work is merged, replace these `describe.skip()`
++ * blocks with real vitest tests importing from the bank/trading/gathering
++ * modules.
++ *
++ * Planned coverage (to be implemented against real modules):
++ *   Bank:
++ *     - Account balance read/write with server authority
++ *     - Deposit and withdrawal validation
++ *     - Concurrent balance mutation safety
++ *   Trading:
++ *     - Trade offer creation and acceptance/rejection
++ *     - Trade escrow (items held until trade completes)
++ *     - Trade expiration and refund
++ *   Gathering:
++ *     - Resource node detection and yield calculation
++ *     - Gathering action validation (range, tool, stamina)
++ *     - Gathered item grant to player inventory
++ *   Cross-cutting:
++ *     - Atomicity: bank + trade + gather operations that must succeed together
++ *     - Authority: client cannot forge balances, trades, or gathered items
++ *
++ * Doctrine: these are skipped scaffolds, not assertions. A skipped block
++ * cannot fail, which is intentional — it cannot produce a false green.
++ * When wave2 lands, each block must be converted to a real test and
++ * mutation-checked (plant defect → suite fails → remove defect → passes).
++ */
++
++import { describe, it, expect } from 'vitest'
++
++describe.skip('W8/W9 bank/trading/gathering (scaffold — wave2 not merged)', () => {
++  describe.skip('bank', () => {
++    it.skip('reads account balance with server authority', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('validates deposit and withdrawal amounts', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('rejects a withdrawal exceeding the balance', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('serializes concurrent balance mutations', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++  })
++
++  describe.skip('trading', () => {
++    it.skip('creates a trade offer with item and gold terms', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('accepts a trade and transfers items atomically', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('rejects a trade and returns escrowed items', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('expires a pending trade after the TTL', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++  })
++
++  describe.skip('gathering', () => {
++    it.skip('detects a gatherable resource node in range', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('validates gathering action (range, tool, stamina)', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++    it.skip('grants gathered items to player inventory', () => {
++      expect(true).toBe(true) // placeholder; replace with real assertion
++    })
++  })
++})
+diff --git a/test/server/d2decomped.scaffold.test.ts b/test/server/d2decomped.scaffold.test.ts
+new file mode 100644
+index 00000000..e39c0c48
+--- /dev/null
++++ b/test/server/d2decomped.scaffold.test.ts
+@@ -0,0 +1,48 @@
++/**
++ * test/server/d2decomped.scaffold.test.ts
++ *
++ * SCAFFOLD — Wave 2 (W6-W10) server integration is NOT yet merged into
++ * integration/all-plans, so the production d2decomped server modules do not
++ * exist in this tree. No production-dependent tests can be written yet.
++ *
++ * d2decomped is a Diablo II-style decompressed/looted content domain.
++ * This file reserves the test shape for W9 d2decomped server work. Once the
++ * wave2 server work is merged, replace these `describe.skip()` blocks with
++ * real vitest tests importing from the d2decomped server modules.
++ *
++ * Planned coverage (to be implemented against real modules):
++ *   - d2decomped content manifest loading and validation
++ *   - Loot table resolution for d2decomped entities
++ *   - Decompressed content integrity checks (checksums/signatures)
++ *   - d2decomped entity spawn and despawn
++ *   - d2decomped item generation (affixes, sockets, rarity)
++ *
++ * Doctrine: these are skipped scaffolds, not assertions. A skipped block
++ * cannot fail, which is intentional — it cannot produce a false green.
++ * When wave2 lands, each block must be converted to a real test and
++ * mutation-checked (plant defect → suite fails → remove defect → passes).
++ */
++
++import { describe, it, expect } from 'vitest'
++
++describe.skip('W9 d2decomped server (scaffold — wave2 not merged)', () => {
++  it.skip('loads and validates the d2decomped content manifest', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('resolves loot from a d2decomped loot table', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('verifies d2decomped content integrity (checksum/signature)', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('spawns and despawns a d2decomped entity', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('generates a d2decomped item with affixes, sockets, and rarity', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++})
+diff --git a/test/server/flight-requests.scaffold.test.ts b/test/server/flight-requests.scaffold.test.ts
+new file mode 100644
+index 00000000..8cd06beb
+--- /dev/null
++++ b/test/server/flight-requests.scaffold.test.ts
+@@ -0,0 +1,52 @@
++/**
++ * test/server/flight-requests.scaffold.test.ts
++ *
++ * SCAFFOLD — Wave 2 (W6-W10) server integration is NOT yet merged into
++ * integration/all-plans, so the production flight-request modules do not
++ * exist in this tree. No production-dependent tests can be written yet.
++ *
++ * This file reserves the test shape for W6/W7 flight requests. Once the
++ * wave2 server work is merged, replace these `describe.skip()` blocks with
++ * real vitest tests importing from the flight-request modules.
++ *
++ * Planned coverage (to be implemented against real modules):
++ *   - Flight request creation and validation
++ *   - Flight path waypoint interpolation
++ *   - Flight duration and arrival-time computation
++ *   - Flight cancellation and refund handling
++ *   - Flight request concurrency and queueing
++ *   - Flight state transitions (requested → in-flight → landed → cancelled)
++ *
++ * Doctrine: these are skipped scaffolds, not assertions. A skipped block
++ * cannot fail, which is intentional — it cannot produce a false green.
++ * When wave2 lands, each block must be converted to a real test and
++ * mutation-checked (plant defect → suite fails → remove defect → passes).
++ */
++
++import { describe, it, expect } from 'vitest'
++
++describe.skip('W6/W7 flight requests (scaffold — wave2 not merged)', () => {
++  it.skip('creates a valid flight request with origin, destination, and waypoints', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('rejects a flight request with invalid waypoints', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('computes flight duration from waypoint distances', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('transitions flight state from requested to in-flight', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('cancels a flight request and releases resources', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('queues concurrent flight requests for the same entity', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++})
+diff --git a/test/server/pokeemerald.scaffold.test.ts b/test/server/pokeemerald.scaffold.test.ts
+new file mode 100644
+index 00000000..29d61c6c
+--- /dev/null
++++ b/test/server/pokeemerald.scaffold.test.ts
+@@ -0,0 +1,53 @@
++/**
++ * test/server/pokeemerald.scaffold.test.ts
++ *
++ * SCAFFOLD — Wave 2 (W6-W10) server integration is NOT yet merged into
++ * integration/all-plans, so the production pokeemerald server modules do not
++ * exist in this tree. No production-dependent tests can be written yet.
++ *
++ * pokeemerald is a Pokémon Emerald-style domain (party, moves, battles,
++ * evolution). This file reserves the test shape for W10 pokeemerald server
++ * work. Once the wave2 server work is merged, replace these `describe.skip()`
++ * blocks with real vitest tests importing from the pokeemerald server modules.
++ *
++ * Planned coverage (to be implemented against real modules):
++ *   - Pokémon party creation and slot management
++ *   - Move assignment, PP, and move-learning validation
++ *   - Battle state machine (turn order, move execution, damage)
++ *   - Evolution trigger and execution
++ *   - Wild encounter generation
++ *   - Server authority: client cannot forge party, moves, or battle results
++ *
++ * Doctrine: these are skipped scaffolds, not assertions. A skipped block
++ * cannot fail, which is intentional — it cannot produce a false green.
++ * When wave2 lands, each block must be converted to a real test and
++ * mutation-checked (plant defect → suite fails → remove defect → passes).
++ */
++
++import { describe, it, expect } from 'vitest'
++
++describe.skip('W10 pokeemerald server (scaffold — wave2 not merged)', () => {
++  it.skip('creates a Pokémon party with valid slots', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('assigns moves with correct PP and validates move learning', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('executes a battle turn with correct turn order and damage', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('triggers and executes Pokémon evolution', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('generates a valid wild encounter', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('rejects a client-forged battle result', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++})
+diff --git a/test/server/region-handlers.scaffold.test.ts b/test/server/region-handlers.scaffold.test.ts
+new file mode 100644
+index 00000000..ac139ab6
+--- /dev/null
++++ b/test/server/region-handlers.scaffold.test.ts
+@@ -0,0 +1,52 @@
++/**
++ * test/server/region-handlers.scaffold.test.ts
++ *
++ * SCAFFOLD — Wave 2 (W6-W10) server integration is NOT yet merged into
++ * integration/all-plans, so the production region-handler modules do not
++ * exist in this tree. No production-dependent tests can be written yet.
++ *
++ * This file reserves the test shape for W6 region handlers. Once the wave2
++ * server work is merged, replace these `describe.skip()` blocks with real
++ * vitest tests importing from the region-handler modules (e.g.
++ * server/src/session/region/* or server/src/world/region/*).
++ *
++ * Planned coverage (to be implemented against real modules):
++ *   - Region handler registration and lookup by region id
++ *   - Region boundary validation (in-region / out-of-region checks)
++ *   - Cross-region entity handoff and transfer
++ *   - Region capacity enforcement and rejection
++ *   - Region persistence (save/load region state)
++ *
++ * Doctrine: these are skipped scaffolds, not assertions. A skipped block
++ * cannot fail, which is intentional — it cannot produce a false green.
++ * When wave2 lands, each block must be converted to a real test and
++ * mutation-checked (plant defect → suite fails → remove defect → passes).
++ */
++
++import { describe, it, expect } from 'vitest'
++
++describe.skip('W6 region handlers (scaffold — wave2 not merged)', () => {
++  it.skip('registers a region handler for a valid region id', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('looks up a region handler by region id', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('rejects an unknown region id', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('validates entity position against region bounds', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('transfers an entity across a region boundary', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++
++  it.skip('enforces region capacity and rejects overflow', () => {
++    expect(true).toBe(true) // placeholder; replace with real assertion
++  })
++})

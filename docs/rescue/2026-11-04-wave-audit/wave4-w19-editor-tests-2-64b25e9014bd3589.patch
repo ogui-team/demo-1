@@ -1,0 +1,512 @@
+diff --git a/test/client/editor/ModelPreview.test.ts b/test/client/editor/ModelPreview.test.ts
+new file mode 100644
+index 00000000..e460cb93
+--- /dev/null
++++ b/test/client/editor/ModelPreview.test.ts
+@@ -0,0 +1,169 @@
++/**
++ * Model preview: the editor's spawn-library card renders the SAME body the
++ * placed prefab will draw, and can tell a model that is still LOADING from one
++ * that is genuinely MISSING.
++ *
++ * THE DEFECT THIS GUARDS
++ * ----------------------
++ * `GridSpawnLibrary`'s thumbnail used to resolve a `custom` entry through
++ * `AssetRegistry.createInstance` alone (AssetLoader / registered templates),
++ * while the placed prefab draws through `createBestAvailableInstance`
++ * (`GltfModelCache` first, then the registry). Two different answers to "which
++ * body is this key", so a card could show a colourful procedural body while the
++ * placed prefab showed the flat `.glb` — or a wireframe box while the file was
++ * still arriving.
++ *
++ * `buildRenderDataPreview` now makes the SAME call the renderer makes
++ * (`createBestAvailableInstance`), so preview and placement agree. And
++ * `pendingPreviewAssetKey` distinguishes WAIT (re-render when load lands) from
++ * MISS (stay on the glyph).
++ *
++ * HOW IT IS MEASURED
++ * ------------------
++ * Primitive mesh types build the expected geometry with the expected colour.
++ * `custom` with a registered key returns an instance (procedural stand-in
++ * while authored `.glb` is pending); `custom` with an unregistered key returns
++ * null. `pendingPreviewAssetKey` answers null for non-custom, the key for a
++ * custom entry whose model hasn't landed, and null once it has.
++ */
++
++import { describe, expect, it } from 'vitest';
++import * as THREE from 'three';
++import {
++  buildRenderDataPreview,
++  pendingPreviewAssetKey,
++  type PreviewRenderData,
++} from '@engine/ui/preview/RenderDataPreview';
++import { registerBuiltinModelAssets } from '@engine/gameplay/systems/assets/AssetRegistry';
++
++beforeEach(() => {
++  registerBuiltinModelAssets();
++});
++
++function boxData(overrides: Partial<PreviewRenderData> = {}): PreviewRenderData {
++  return {
++    meshType: 'box',
++    color: 0xff0000,
++    geometry: { width: 2, height: 3, depth: 4 },
++    ...overrides,
++  };
++}
++
++describe('buildRenderDataPreview — primitives draw authored geometry and colour', () => {
++  it('box builds a BoxGeometry with the given dimensions and material colour', () => {
++    const object = buildRenderDataPreview(boxData());
++    expect(object).toBeInstanceOf(THREE.Mesh);
++    const mesh = object as THREE.Mesh;
++    expect(mesh.geometry).toBeInstanceOf(THREE.BoxGeometry);
++    expect((mesh.geometry as THREE.BoxGeometry).parameters.width).toBe(2);
++    expect((mesh.geometry as THREE.BoxGeometry).parameters.height).toBe(3);
++    expect((mesh.geometry as THREE.BoxGeometry).parameters.depth).toBe(4);
++    expect(mesh.material.color.getHex()).toBe(0xff0000);
++    expect(mesh.castShadow).toBe(true);
++    expect(mesh.receiveShadow).toBe(true);
++  });
++
++  it('sphere builds a SphereGeometry from radius/segments', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'sphere',
++      color: 0x00ff00,
++      geometry: { radius: 1.5, segments: 16 },
++    });
++    expect(object).toBeInstanceOf(THREE.Mesh);
++    expect((object as THREE.Mesh).geometry).toBeInstanceOf(THREE.SphereGeometry);
++  });
++
++  it('plane builds a PlaneGeometry', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'plane',
++      color: 0x0000ff,
++      geometry: { width: 5, height: 5 },
++    });
++    expect(object).toBeInstanceOf(THREE.Mesh);
++    expect((object as THREE.Mesh).geometry).toBeInstanceOf(THREE.PlaneGeometry);
++  });
++
++  it('composite builds a Group whose children are the part previews', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'composite',
++      color: 0xffffff,
++      geometry: {
++        compositeParts: [
++          { meshType: 'box', color: 0xff0000, geometry: { width: 1, height: 1, depth: 1 } },
++          { meshType: 'sphere', color: 0x00ff00, geometry: { radius: 0.5, segments: 12 } },
++        ],
++      },
++    });
++    expect(object).toBeInstanceOf(THREE.Group);
++    const group = object as THREE.Group;
++    expect(group.children.length).toBe(2);
++    expect(group.children[0]).toBeInstanceOf(THREE.Mesh);
++    expect(group.children[1]).toBeInstanceOf(THREE.Mesh);
++  });
++
++  it('an unknown meshType returns null and disposes its material', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'not_a_real_type' as any,
++      color: 0xffffff,
++      geometry: {},
++    });
++    expect(object).toBeNull();
++  });
++});
++
++describe('buildRenderDataPreview — custom resolves through createBestAvailableInstance', () => {
++  it('a registered assetKey returns an instance (template stand-in while .glb is pending)', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'custom',
++      color: 0xffffff,
++      geometry: { assetKey: 'model_crate_supply' },
++    });
++    expect(object).not.toBeNull();
++    expect(object).toBeInstanceOf(THREE.Object3D);
++  });
++
++  it('an unregistered assetKey returns null (no phantom body)', () => {
++    const object = buildRenderDataPreview({
++      meshType: 'custom',
++      color: 0xffffff,
++      geometry: { assetKey: 'definitely_not_a_registered_key_xyz' },
++    });
++    expect(object).toBeNull();
++  });
++
++  it('a custom entry with no assetKey returns null', () => {
++    expect(buildRenderDataPreview({ meshType: 'custom', color: 0xffffff, geometry: {} })).toBeNull();
++    expect(buildRenderDataPreview({ meshType: 'custom', color: 0xffffff, geometry: { assetKey: '' } })).toBeNull();
++  });
++});
++
++describe('pendingPreviewAssetKey — wait vs miss', () => {
++  it('returns null for non-custom mesh types', () => {
++    expect(pendingPreviewAssetKey(boxData({ meshType: 'box' }))).toBeNull();
++    expect(pendingPreviewAssetKey(boxData({ meshType: 'sphere' }))).toBeNull();
++    expect(pendingPreviewAssetKey(boxData({ meshType: 'composite' } as any))).toBeNull();
++  });
++
++  it('returns the assetKey for a custom entry whose authored model has not landed', () => {
++    // `model_crate_supply` is registered as a template but NOT loaded in
++    // GltfModelCache, so the preview correctly reports it is still waiting.
++    expect(pendingPreviewAssetKey({
++      meshType: 'custom',
++      color: 0xffffff,
++      geometry: { assetKey: 'model_crate_supply' },
++    })).toBe('model_crate_supply');
++  });
++
++  it('returns null for a custom entry with no asset key', () => {
++    expect(pendingPreviewAssetKey({
++      meshType: 'custom',
++      color: 0xffffff,
++      geometry: { assetKey: '' },
++    })).toBeNull();
++    expect(pendingPreviewAssetKey({
++      meshType: 'custom',
++      color: 0xffffff,
++      geometry: {},
++    })).toBeNull();
++  });
++});
+diff --git a/test/client/editor/PlayEditCycleRootPListener.test.ts b/test/client/editor/PlayEditCycleRootPListener.test.ts
+new file mode 100644
+index 00000000..3deb970a
+--- /dev/null
++++ b/test/client/editor/PlayEditCycleRootPListener.test.ts
+@@ -0,0 +1,170 @@
++/**
++ * Play/Edit (P-key) cycle: the render root is re-targeted onto the live scene
++ * on every editor <-> play transition, so existing objects stay visible and
++ * newly placed entities render in the viewport.
++ *
++ * THE DEFECT THIS GUARDS
++ * ----------------------
++ * `replaceSceneRoot` (`2-systems/render/Scene.ts:56`) swaps the scene's
++ * children for clones of a captured scene root on every P toggle. The
++ * renderer's boot-time `entityRoot` reference is detached by that same swap.
++ *
++ *   - Pre-fix: `rebindSceneMeshes` traversed the held (now detached)
++ *     reference, so `meshMap` bound ghost objects: updating/hiding/destroying
++ *     them was invisible work, and every entity placed after the first cycle
++ *     was added into the detached root — present in the ECS/hierarchy,
++ *     absent from the viewport.
++ *   - Pre-fix: without the `setSceneRoot` funnel re-targeting the renderer,
++ *     the render root stayed pointed at a tree the viewport no longer renders.
++ *
++ * The fix: `setSceneRoot` mounts the cloned root and calls
++ * `rebindSceneMeshes(scene)`, which re-points `this.scene` through
++ * `resolveEntityRoot(liveScene)` (the same by-name convention the per-frame
++ * render window trusts) and re-binds `entity_<id>` meshes by name.
++ *
++ * HOW IT IS MEASURED
++ * ------------------
++ * `mesh.name = 'entity_<id>'` identifies meshes, `resolveEntityRoot` finds
++ * the live `entityRoot` group by name, and `parent` links prove the mesh
++ * lives in the mounted tree — never the detached boot root.
++ */
++
++import { beforeEach, describe, expect, it } from 'vitest';
++import * as THREE from 'three';
++import { EntityRenderer } from '@engine/render/EntityRenderer';
++import { resolveEntityRoot } from '@engine/render/world/EntityRootOriginOffset';
++import { setSceneRoot, getEngineScene } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
++import { initScene } from '@engine/2-systems/render/Scene';
++
++// `EntityRenderer` reads the seeded RNG/clock globals on assignment paths.
++beforeEach(() => {
++  (globalThis as any).Engine = { random: { next: () => 1 }, time: { now: () => 0 } };
++});
++
++function makeEntityManager(): {
++  onEntityCreated: () => () => void;
++  onEntityDestroyed: () => () => void;
++  onEntityUpdated: () => () => void;
++  getEntities: () => unknown[];
++} {
++  return {
++    onEntityCreated: () => () => {},
++    onEntityDestroyed: () => () => {},
++    onEntityUpdated: () => () => {},
++    getEntities: () => [],
++  };
++}
++
++function makeBoxEntity(id: string, color = 0x996633): any {
++  const renderData = { meshType: 'box', color, roughness: 0.6, metalness: 0.1 };
++  return {
++    id,
++    type: 'EditorObject_Cube',
++    getComponent: (name: string) => (name === 'render' ? { name, data: renderData } : undefined),
++    hasComponent: (name: string) => name === 'render',
++    getTransform: () => ({ position: { x: 1, y: 0, z: 2 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }),
++    getPosition: () => ({ x: 1, y: 0, z: 2 }),
++    getRotation: () => ({ x: 0, y: 0, z: 0 }),
++    getScale: () => ({ x: 1, y: 1, z: 1 }),
++  };
++}
++
++function makeRendererWithBootRoot(scene: THREE.Scene, entityRoot: THREE.Group): EntityRenderer {
++  return new EntityRenderer(
++    makeEntityManager() as any,
++    scene,
++    entityRoot,
++    false,
++  );
++}
++
++function isInSubtree(object: THREE.Object3D, root: THREE.Object3D): boolean {
++  let current: THREE.Object3D | null = object;
++  while (current) {
++    if (current === root) return true;
++    current = current.parent;
++  }
++  return false;
++}
++
++function mountSceneRoot(bootScene: THREE.Scene): { scene: THREE.Scene; root: THREE.Group } {
++  const scene = initScene(); // binds the module scene singleton the funnel reads
++  const root = new THREE.Group();
++  root.name = 'engine-scene-root';
++  const entityRoot = new THREE.Group();
++  entityRoot.name = 'entityRoot';
++  entityRoot.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)));
++  root.add(entityRoot);
++  bootScene.children.forEach((child) => bootScene.remove(child));
++  return { scene, root };
++}
++
++describe('P-listener keeps the render root on the live scene across toggles', () => {
++  it('existing entities stay bound to the live tree and new placements render after P->P->P', () => {
++    // EDIT: entity A placed into the boot root.
++    const editScene = new THREE.Scene();
++    const editRoot = new THREE.Group();
++    editRoot.name = 'entityRoot';
++    editScene.add(editRoot);
++    const renderer = makeRendererWithBootRoot(editScene, editRoot);
++
++    renderer.syncEntity(makeBoxEntity('A', 0x996633));
++    expect(isInSubtree(renderer.getMeshForEntity('A') as THREE.Object3D, editRoot)).toBe(true);
++
++    // PLAY: scene root replaced with a mounted clone; boot root is detached.
++    const { scene: playScene } = mountSceneRoot(editScene);
++    renderer.rebindSceneMeshes(playScene);
++    expect(renderer.getMeshForEntity('A')).toBeUndefined(); // stale ghost binding cleared
++
++    // Placing after the cycle must land in the LIVE tree, not the ghost root.
++    renderer.syncEntity(makeBoxEntity('B', 0x3366cc));
++    const meshB = renderer.getMeshForEntity('B');
++    expect(meshB).toBeDefined();
++    expect(isInSubtree(meshB as THREE.Object3D, playScene.getObjectByName('entityRoot') as THREE.Group)).toBe(true);
++    expect(editRoot.getObjectByName('entity_B')).toBeUndefined();
++
++    // EDIT again: another root swap; entity B must follow the live tree.
++    const { scene: editScene2 } = mountSceneRoot(editScene);
++    renderer.rebindSceneMeshes(editScene2);
++    const meshBAfter = renderer.getMeshForEntity('B');
++    expect(meshBAfter).toBeDefined();
++    expect(isInSubtree(meshBAfter as THREE.Object3D, editScene2.getObjectByName('entityRoot') as THREE.Group)).toBe(true);
++  });
++
++  it('setSceneRoot funnel mounts clones and fails open when no renderer is registered', () => {
++    const scene = initScene();
++    const root = new THREE.Group();
++    root.name = 'engine-scene-root';
++    const entityRoot = new THREE.Group();
++    entityRoot.name = 'entityRoot';
++    entityRoot.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)));
++    root.add(entityRoot);
++
++    expect(() => setSceneRoot(root)).not.toThrow();
++    expect(getEngineScene()).toBe(scene);
++
++    const mounted = scene.getObjectByName('entityRoot');
++    expect(mounted).toBeDefined();
++    // replaceSceneRoot mounts clones, not the caller's exact node.
++    expect(mounted).not.toBe(entityRoot);
++    expect(mounted!.children.some((child) => child instanceof THREE.Mesh)).toBe(true);
++  });
++
++  it('resolveEntityRoot finds the live entityRoot by name wherever it nests', () => {
++    const scene = new THREE.Scene();
++    const container = new THREE.Group();
++    scene.add(container);
++    const root = new THREE.Group();
++    root.name = 'entityRoot';
++    container.add(root);
++
++    expect(resolveEntityRoot(scene)).toBe(root);
++  });
++
++  it('resolveEntityRoot falls back to the scene itself when no group carries the name', () => {
++    const scene = new THREE.Scene();
++    scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)));
++
++    expect(resolveEntityRoot(scene)).toBe(scene);
++  });
++});
+diff --git a/test/client/editor/SpawnLibraryCatalogConsistency.test.ts b/test/client/editor/SpawnLibraryCatalogConsistency.test.ts
+new file mode 100644
+index 00000000..5746e7c0
+--- /dev/null
++++ b/test/client/editor/SpawnLibraryCatalogConsistency.test.ts
+@@ -0,0 +1,155 @@
++/**
++ * Spawn library catalog consistency: a catalog entry's declared visual source
++ * must resolve through the ONE rule (`resolvePrefabVisualSource`) and resolve
++ * to something real (`hasAsset`) — never silently fall through to a placeholder
++ * that a different builder would draw differently.
++ *
++ * THE DEFECT THIS GUARDS
++ * ----------------------
++ * A prefab describes its appearance TWICE: `assetKey` (model registry) and
++ * `compositeMesh` (hand-placed primitives). Until `resolvePrefabVisualSource`
++ * existed, `PrefabSystem.toSpawnDef` picked one branch and the frontier pack
++ * presenter picked the other, so the same prefab drew a detailed model in
++ * singleplayer and a six-box stick figure online. Both builders were correct
++ * against their own code; nothing compared them.
++ *
++ * The guard: `assetKey` wins only when it RESOLVES (`hasAsset` true). A key
++ * that is merely present but has nothing behind it must fall back to the body
++ * that IS there (`composite`, then `primitive`) — never a grey wireframe box
++ * standing in for a broken export. And every key the editor puts in the
++ * catalog must actually resolve.
++ *
++ * HOW IT IS MEASURED
++ * ------------------
++ * `registerBuiltinModelAssets()` seeds the registry; `hasAsset` answers
++ * whether a key will draw; `resolvePrefabVisualSource` answers which body a
++ * prefab shape draws; `SpawnLibraryMetadata` entries must carry a non-empty
++ * `id`/`label`/`category`.
++ */
++
++import { describe, expect, it } from 'vitest';
++import { resolvePrefabVisualSource } from '@engine/gameplay/systems/assets/PrefabVisualSource';
++import {
++  hasAsset,
++  registerBuiltinModelAssets,
++  registerModelTemplate,
++} from '@engine/gameplay/systems/assets/AssetRegistry';
++import type { SpawnLibraryMetadata } from '@engine/4-runtime/ui/SpawnLibraryMetadata';
++
++beforeEach(() => {
++  // Idempotent: registering again is a no-op for keys already present.
++  registerBuiltinModelAssets();
++});
++
++describe('resolvePrefabVisualSource — the one rule every prefab consumer calls', () => {
++  it('resolves a registered assetKey to the authored model body', () => {
++    expect(hasAsset('model_crate_supply')).toBe(true);
++
++    const resolved = resolvePrefabVisualSource({ assetKey: 'model_crate_supply' });
++    expect(resolved).toEqual({
++      kind: 'model',
++      assetKey: 'model_crate_supply',
++      compositeParts: [],
++    });
++  });
++
++  it('treats modelKey as an alias for assetKey', () => {
++    expect(hasAsset('model_barrel_rust')).toBe(true);
++
++    const resolved = resolvePrefabVisualSource({ modelKey: 'model_barrel_rust' });
++    expect(resolved.kind).toBe('model');
++    expect(resolved.assetKey).toBe('model_barrel_rust');
++  });
++
++  it('draws the composite body when there is no resolving assetKey', () => {
++    const part = { meshType: 'box', color: 0xff0000 };
++    const resolved = resolvePrefabVisualSource({ compositeMesh: [part] });
++
++    expect(resolved).toEqual({
++      kind: 'composite',
++      assetKey: null,
++      compositeParts: [part],
++    });
++  });
++
++  it('degrades to primitive when the prefab declares nothing drawable', () => {
++    expect(resolvePrefabVisualSource({})).toEqual({
++      kind: 'primitive',
++      assetKey: null,
++      compositeParts: [],
++    });
++  });
++
++  it('key present but NOT resolving falls back to the body that IS there', () => {
++    // A missing key must NOT resolve to 'model' (that would draw a wireframe
++    // box for a broken export); the composite part list wins.
++    const part = { meshType: 'wedge' };
++    const resolved = resolvePrefabVisualSource({
++      assetKey: 'definitely_not_a_registered_key_xyz',
++      compositeMesh: [part],
++    });
++    expect(resolved.kind).toBe('composite');
++    expect(resolved.compositeParts).toEqual([part]);
++  });
++
++  it('key present but NOT resolving, with no composite, is primitive — not a phantom model', () => {
++    const resolved = resolvePrefabVisualSource({
++      assetKey: 'definitely_not_a_registered_key_xyz',
++    });
++    expect(resolved.kind).toBe('primitive');
++    expect(resolved.assetKey).toBe(null);
++    expect(resolved.compositeParts).toEqual([]);
++  });
++});
++
++describe('catalog keys actually resolve (hasAsset)', () => {
++  it('every builtin model key registered by registerBuiltinModelAssets resolves', () => {
++    const keys = [
++      'model_crate_supply',
++      'model_barrel_rust',
++      'model_player_spawn_point',
++      'model_tree_dead',
++      'model_tree_pine',
++      'model_rock_large',
++      'model_castle_wall',
++      'model_pistol',
++      'model_assault_rifle',
++    ];
++    for (const key of keys) {
++      expect(hasAsset(key), `key ${key} must resolve`).toBe(true);
++    }
++  });
++
++  it('an unregistered key does not resolve', () => {
++    expect(hasAsset('no_such_model_key')).toBe(false);
++  });
++});
++
++describe('SpawnLibraryMetadata shape', () => {
++  it('catalog entries carry non-empty id, label and category', () => {
++    const entry: SpawnLibraryMetadata = {
++      id: 'cube',
++      label: 'Cube',
++      category: 'Primitives',
++      glyph: '□',
++      accentColor: '#d68f5b',
++      description: 'blockout cube',
++    };
++
++    expect(typeof entry.id === 'string' && entry.id.length > 0).toBe(true);
++    expect(typeof entry.label === 'string' && entry.label.length > 0).toBe(true);
++    expect(typeof entry.category === 'string' && entry.category.length > 0).toBe(true);
++  });
++});
++
++// A second registration of a builtin template must be idempotent and not change
++// the resolution answer (registration is first-wins; re-registering is a no-op).
++describe('registerBuiltinModelAssets idempotency', () => {
++  it('re-registering keeps the same resolution answer', () => {
++    const first = resolvePrefabVisualSource({ assetKey: 'model_crate_supply' });
++    registerBuiltinModelAssets();
++    const second = resolvePrefabVisualSource({ assetKey: 'model_crate_supply' });
++    expect(second).toEqual(first);
++    expect(hasAsset('model_crate_supply')).toBe(true);
++  });
++});

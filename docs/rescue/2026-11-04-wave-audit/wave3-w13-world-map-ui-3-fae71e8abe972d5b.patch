@@ -1,0 +1,202 @@
+diff --git a/client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts b/client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts
+index 22caf74d..1eadffbb 100644
+--- a/client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts
++++ b/client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts
+@@ -33,6 +33,82 @@ import {
+   zonePixelRadius,
+   type AureliaMapView,
+ } from './AureliaMapProjection';
++import type { AureliaBiome, AureliaSpawnZone } from '@shared/contracts';
++
++/**
++ * Fill colour for each biome on the region layer, as a CSS string with alpha.
++ *
++ * Kept here (not in the projection) because it is a presentation decision, not
++ * geometry. The projection owns world->pixel arithmetic; this owns what colour a
++ * district reads as.
++ */
++const BIOME_FILL: Record<AureliaBiome, string> = {
++  lowland: 'rgba(78,107,65,0.22)',
++  deepwood: 'rgba(47,70,48,0.22)',
++  shore: 'rgba(138,127,94,0.22)',
++  marsh: 'rgba(70,90,100,0.22)',
++  citadel: 'rgba(140,110,90,0.22)',
++  road: 'rgba(156,138,99,0.22)',
++  mountain: 'rgba(154,144,128,0.22)',
++  downs: 'rgba(138,127,78,0.22)',
++  coast: 'rgba(90,110,120,0.22)',
++};
++
++/**
++ * Draw one zone's disc as a filled polygon on the terrain layer.
++ *
++ * The disc is the zone's authored radius, drawn as a circle because the zone
++ * table's adius is a disc (see the note on zonePixelRadius). Coloured by
++ * biome so the map reads as "this is forest, that is coast" even before the
++ * zone labels are legible. Undiscovered zones draw at low alpha so they read as
++ * unknown territory rather than as a blank hole.
++ */
++export function drawRegionPolygon(
++  ctx: CanvasRenderingContext2D,
++  view: AureliaMapView,
++  zone: AureliaSpawnZone,
++  options: { discovered: boolean },
++): void {
++  const pixel = worldToPixel(view, zone.x, zone.z);
++  const radius = Math.max(2, zone.radius / view.scale);
++  ctx.save();
++  ctx.globalAlpha = options.discovered ? 0.5 : 0.12;
++  ctx.fillStyle = BIOME_FILL[zone.biome];
++  ctx.beginPath();
++  ctx.arc(pixel.x, pixel.y, radius, 0, Math.PI * 2);
++  ctx.fill();
++  ctx.restore();
++}
++
++/**
++ * Draw one connection line between two zone centres.
++ *
++ * The frontier's corridors chain zones together: north (Stonecrag), south
++ * (Sunward Downs), west (coast), and the local cluster around Sunwell Meadow.
++ * A connection line is the visible route between two adjacent districts — the
++ * player can see at a glance which zones neighbour which, and the fog of war
++ * keeps an undisputed route hidden until both ends are known.
++ */
++export function drawConnectionLine(
++  ctx: CanvasRenderingContext2D,
++  view: AureliaMapView,
++  from: { x: number; z: number },
++  to: { x: number; z: number },
++  options: { color: string; lineWidth?: number; alpha?: number },
++): void {
++  const a = worldToPixel(view, from.x, from.z);
++  const b = worldToPixel(view, to.x, to.z);
++  ctx.save();
++  ctx.strokeStyle = options.color;
++  ctx.lineWidth = options.lineWidth ?? 1.5;
++  ctx.globalAlpha = options.alpha ?? 0.5;
++  ctx.lineCap = 'round';
++  ctx.beginPath();
++  ctx.moveTo(a.x, a.y);
++  ctx.lineTo(b.x, b.y);
++  ctx.stroke();
++  ctx.restore();
++}
+ 
+ /**
+  * A marker on the map.
+@@ -317,6 +393,6 @@ function drawPolygon(
+ }
+ 
+ /** Convenience re-export so a map HUD needs one import for the common path. */
+-export { AURELIA_MAP_COLORS, drawAureliaRoads, isWithinView, worldToPixel, zonePixelRadius };
++export { AURELIA_MAP_COLORS, drawAureliaRoads, drawConnectionLine, drawRegionPolygon, isWithinView, worldToPixel, zonePixelRadius };
+ 
+ export type { AureliaMapView };
+\ No newline at end of file
+diff --git a/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts b/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
+index fed43ae3..330b621e 100644
+--- a/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
++++ b/client/src/4-runtime/ui/AureliaWorldMapOverlay.ts
+@@ -38,18 +38,80 @@ import {
+ import {
+   drawAureliaRoads,
+   drawBakedTerrain,
++  drawConnectionLine,
+   drawMapLabels,
+   drawMapMarker,
+   drawMapVignette,
+   drawPlayerMarker,
++  drawRegionPolygon,
+   isWithinView,
+   type MapMarker,
+ } from '../runtime/coordinators/AureliaMapRenderer';
+-import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs } from '@shared/contracts';
++import { AURELIA_ANCHORS, FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs, type AureliaZoneId } from '@shared/contracts';
++import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+ import type { MinimapFigure } from './AureliaMinimapHUD';
+ 
+ const PANEL_SIZE = 720;
+ 
++/**
++ * Zone connections along the frontier's corridors. Each pair names two zone
++ * ids whose centres are joined by a visible route on the map.
++ */
++const ZONE_CONNECTIONS: ReadonlyArray<[AureliaZoneId, AureliaZoneId]> = [
++  // Local cluster around the starting meadow
++  ['sunwell-meadow', 'old-road'],
++  ['sunwell-meadow', 'crownspire-approach'],
++  ['sunwell-meadow', 'willowmere-orchard'],
++  ['sunwell-meadow', 'greenford-fields'],
++  ['old-road', 'crownspire-approach'],
++  ['crownspire-approach', 'emberfall-approach'],
++  ['emberfall-approach', 'ash-wastes'],
++  ['ash-wastes', 'riverwatch-bend'],
++  ['riverwatch-bend', 'saltgate-shore'],
++  ['saltgate-shore', 'verdant-hollow'],
++  // North corridor: Stonecrag
++  ['sunwell-meadow', 'stonecrag-verge'],
++  ['stonecrag-verge', 'windfold-pass'],
++  ['windfold-pass', 'stonecrag-spine'],
++  ['stonecrag-spine', 'high-kirk'],
++  // South corridor: Sunward Downs
++  ['sunwell-meadow', 'southdown-cross'],
++  ['southdown-cross', 'harvest-folds'],
++  ['harvest-folds', "wayfarers-fold"],
++  ['wayfarers-fold', 'sunward-abbey'],
++  ['sunward-abbey', 'downs-vigil'],
++  // West corridor: coast
++  ['sunwell-meadow', 'west-march'],
++  ['west-march', 'cliff-road'],
++  ['cliff-road', 'tide-wrack'],
++  ['tide-wrack', 'grey-harbour'],
++] as const;
++
++/**
++ * Zones that emit ambient audio, shown with a speaker indicator on the map.
++ */
++const AUDIO_ZONES: ReadonlySet<AureliaZoneId> = new Set([
++  'crownspire-approach',
++  'ash-wastes',
++  'verdant-hollow',
++  'high-kirk',
++  'sunward-abbey',
++  'grey-harbour',
++]);
++
++/**
++ * Flight paths between major destinations (anchors), drawn as thin lines.
++ */
++const FLIGHT_PATHS: ReadonlyArray<[string, string]> = [
++  ['sunwell', 'willowmere-gate'],
++  ['willowmere-gate', 'crownspire-gate'],
++  ['crownspire-gate', 'saltgate'],
++  ['saltgate', 'verdant-hollow'],
++  ['verdant-hollow', 'grey-harbour'],
++  ['grey-harbour', 'sunward-abbey'],
++  ['sunward-abbey', 'high-kirk'],
++] as const;
++
+ /** Guard band between the panel edge and the viewport, as a fraction. */
+ const VIEWPORT_MARGIN = 0.94;
+ /** Vertical chrome (title bar + legend/hint row) deducted from the height budget. */
+@@ -83,7 +145,7 @@ const STYLE = {
+     // a modal the player must answer before the world exists, and a map opened
+     // over it would show a world the player has not entered yet. 8500 puts the
+     // map above gameplay HUD (7900) and below any modal gate.
+-    'z-index:8500',
++    'z-index:' + String(OGUI.zDialog + 50),
+     'display:none',
+     'align-items:center',
+     'justify-content:center',
+@@ -518,6 +580,10 @@ export class AureliaWorldMapOverlay {
+     // ── Pass 1: the land ───────────────────────────────────────────────────
+     drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
+     drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
++    // Region polygons under the fog
++    for (const zone of listMapZones()) {      const isKnown = discoveredZoneSet === null ? false : discoveredZoneSet.has(zone.id);      drawRegionPolygon(ctx, view, zone, { discovered: isKnown });    }
++    // Connection lines between neighbouring zones
++    if (discoveredZoneSet !== null) {      const zoneById = new Map(listMapZones().map((z) => [z.id, z]));      for (const [a, b] of ZONE_CONNECTIONS) {        const za = zoneById.get(a);        const zb = zoneById.get(b);        if (!za || !zb) continue;        if (!discoveredZoneSet.has(a) || !discoveredZoneSet.has(b)) continue;        drawConnectionLine(ctx, view, { x: za.x, z: za.z }, { x: zb.x, z: zb.z }, {          color: 'rgba(245,235,205,0.35)',          lineWidth: 1.5,        });      }    }
+     drawMapVignette(ctx, view, 0.24);
+ 
+     // ── Pass 2: the fog, with holes for what has been found ────────────────

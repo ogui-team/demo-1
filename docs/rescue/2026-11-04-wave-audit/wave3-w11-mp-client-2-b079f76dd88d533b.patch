@@ -1,0 +1,186 @@
+diff --git a/client/src/3-network/network/MultiplayerClient.ts b/client/src/3-network/network/MultiplayerClient.ts
+index 237cdf0f..fa1004e3 100644
+--- a/client/src/3-network/network/MultiplayerClient.ts
++++ b/client/src/3-network/network/MultiplayerClient.ts
+@@ -19,6 +19,12 @@ import type {
+   // Mount system (Phase 6)
+   MountSnapshot,
+   MountActionType,
++  // Phase 8: frontier traversal intents — client sends, server validates.
++  RegionDiscoverCommand,
++  ConnectionWalkCommand,
++  ActCompleteCommand,
++  GateUnlockCommand,
++  FlightRequestCommand,
+ } from '@shared/contracts';
+ // A VALUE import, deliberately outside the `import type` block above: it is
+ // called at runtime by `isFrontierSessionActive`, and a type-only import of a
+@@ -3389,6 +3395,71 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
+     });
+   }
+ 
++  /**
++   * Client intent: discover a region/zone on the current map.
++   *
++   * The server validates whether the player is actually at the region before
++   * crediting discovery — this is an intent, not an assertion.
++   */
++  public sendRegionDiscover(command: Omit<RegionDiscoverCommand, 'type'>): void {
++    this._send({
++      type: 'REGION_DISCOVER',
++      ...command,
++    });
++  }
++
++  /**
++   * Client intent: walk a connection between two nodes.
++   *
++   * The server validates that both nodes are known, connected, and reachable
++   * from the player's position before applying the move.
++   */
++  public sendConnectionWalk(command: Omit<ConnectionWalkCommand, 'type'>): void {
++    this._send({
++      type: 'CONNECTION_WALK',
++      ...command,
++    });
++  }
++
++  /**
++   * Client intent: mark an act as complete.
++   *
++   * The server validates the player's progress against the act's requirements
++   * before granting completion rewards.
++   */
++  public sendActComplete(command: Omit<ActCompleteCommand, 'type'>): void {
++    this._send({
++      type: 'ACT_COMPLETE',
++      ...command,
++    });
++  }
++
++  /**
++   * Client intent: unlock a gate.
++   *
++   * The server validates that the player holds the required key or meets the
++   * gate's unlock conditions before changing its state.
++   */
++  public sendGateUnlock(command: Omit<GateUnlockCommand, 'type'>): void {
++    this._send({
++      type: 'GATE_UNLOCK',
++      ...command,
++    });
++  }
++
++  /**
++   * Client intent: request flight to a destination.
++   *
++   * The server validates the destination is a valid flight target and the
++   * player can access it before issuing the flight.
++   */
++  public sendFlightRequest(command: Omit<FlightRequestCommand, 'type'>): void {
++    this._send({
++      type: 'FLIGHT_REQUEST',
++      ...command,
++    });
++  }
++
+   private _send(message: ClientToServerMessage): void {
+     if (this.ws?.readyState === WebSocket.OPEN) {
+       this._outgoingPacketTimes.push(Date.now());
+diff --git a/packages/shared-contracts/src/network/commands.ts b/packages/shared-contracts/src/network/commands.ts
+index 485f8907..f4f2738a 100644
+--- a/packages/shared-contracts/src/network/commands.ts
++++ b/packages/shared-contracts/src/network/commands.ts
+@@ -187,6 +187,62 @@ export interface VoiceSignalCommand {
+   payload: string;
+ }
+ 
++/**
++ * Client intent: discover a region/zone on the current map.
++ *
++ * An INTENT, not an assertion — the server validates whether the player is
++ * actually at the region before crediting discovery.
++ */
++export interface RegionDiscoverCommand {
++  type: 'REGION_DISCOVER';
++  regionId: string;
++}
++
++/**
++ * Client intent: walk a connection between two nodes.
++ *
++ * An INTENT — the server validates that both nodes are known, connected, and
++ * reachable from the player's position before applying the move.
++ */
++export interface ConnectionWalkCommand {
++  type: 'CONNECTION_WALK';
++  fromNodeId: string;
++  toNodeId: string;
++}
++
++/**
++ * Client intent: mark an act as complete.
++ *
++ * An INTENT — the server validates the player's progress against the act's
++ * requirements before granting completion rewards.
++ */
++export interface ActCompleteCommand {
++  type: 'ACT_COMPLETE';
++  actId: string;
++}
++
++/**
++ * Client intent: unlock a gate.
++ *
++ * An INTENT — the server validates that the player holds the required key or
++ * meets the gate's unlock conditions before changing its state.
++ */
++export interface GateUnlockCommand {
++  type: 'GATE_UNLOCK';
++  gateId: string;
++}
++
++/**
++ * Client intent: request flight to a destination.
++ *
++ * An INTENT — the server validates the destination is a valid flight target
++ * and the player can afford/access it before issuing the flight.
++ */
++export interface FlightRequestCommand {
++  type: 'FLIGHT_REQUEST';
++  destination: string;
++}
++
+ export type ClientToServerMessage =
+   | HostGameCommand
+   | PlayerJoinCommand
+@@ -203,6 +259,11 @@ export type ClientToServerMessage =
+   | PlayerFireCommand
+   | PlayerReloadCommand
+   | WeaponSwitchCommand
+-  | VoiceSignalCommand;
++  | VoiceSignalCommand
++  | RegionDiscoverCommand
++  | ConnectionWalkCommand
++  | ActCompleteCommand
++  | GateUnlockCommand
++  | FlightRequestCommand;
+ 
+ export type ClientToServerMessageType = ClientToServerMessage['type'];
+\ No newline at end of file
+diff --git a/packages/shared-contracts/src/network/index.ts b/packages/shared-contracts/src/network/index.ts
+index 2585ed94..9a6edb7d 100644
+--- a/packages/shared-contracts/src/network/index.ts
++++ b/packages/shared-contracts/src/network/index.ts
+@@ -37,6 +37,11 @@ export type {
+   ClientToServerMessageType,
+   VoiceSignalKind,
+   VoiceSignalCommand,
++  RegionDiscoverCommand,
++  ConnectionWalkCommand,
++  ActCompleteCommand,
++  GateUnlockCommand,
++  FlightRequestCommand,
+ } from './commands';
+ export type {
+   JoinAckEvent,

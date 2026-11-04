@@ -1,0 +1,72 @@
+﻿[
+    {
+        "Worktree":  "wave3-w11-mp-client-2-b079f76dd88d533b",
+        "Branch":  "wave3/W11-mp-client-2",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w11-mp-client-2-b079f76dd88d533b.patch",
+        "Files":  4
+    },
+    {
+        "Worktree":  "wave3-w11-mp-client-3-176a8acf363b5f8f",
+        "Branch":  "wave3/W11-mp-client-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w11-mp-client-3-176a8acf363b5f8f.patch",
+        "Files":  2
+    },
+    {
+        "Worktree":  "wave3-w12-coordinator-3-85bd2b2a4f049577",
+        "Branch":  "wave3/W12-coordinator-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w12-coordinator-3-85bd2b2a4f049577.patch",
+        "Files":  3
+    },
+    {
+        "Worktree":  "wave3-w13-world-map-ui-2-5de1fdbf078d0dd4",
+        "Branch":  "wave3/W13-world-map-ui-2",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w13-world-map-ui-2-5de1fdbf078d0dd4.patch",
+        "Files":  3
+    },
+    {
+        "Worktree":  "wave3-w13-world-map-ui-3-fae71e8abe972d5b",
+        "Branch":  "wave3/W13-world-map-ui-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w13-world-map-ui-3-fae71e8abe972d5b.patch",
+        "Files":  3
+    },
+    {
+        "Worktree":  "wave3-w15-cleanup-catalog-3-dc92fcf514efbb5e",
+        "Branch":  "wave3/W15-cleanup-catalog-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave3-w15-cleanup-catalog-3-dc92fcf514efbb5e.patch",
+        "Files":  2
+    },
+    {
+        "Worktree":  "wave4-w16-server-tests-2-af13e6f99463004e",
+        "Branch":  "wave4/W16-server-tests-2",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave4-w16-server-tests-2-af13e6f99463004e.patch",
+        "Files":  6
+    },
+    {
+        "Worktree":  "wave4-w18-cleanup-tests-3-0c3406f9c8690019",
+        "Branch":  "wave4/W18-cleanup-tests-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave4-w18-cleanup-tests-3-0c3406f9c8690019.patch",
+        "Files":  2
+    },
+    {
+        "Worktree":  "wave4-w19-editor-tests-2-64b25e9014bd3589",
+        "Branch":  "wave4/W19-editor-tests-2",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave4-w19-editor-tests-2-64b25e9014bd3589.patch",
+        "Files":  4
+    },
+    {
+        "Worktree":  "wave4-w19-editor-tests-3-aa0198480ac25c6f",
+        "Branch":  "wave4/W19-editor-tests-3",
+        "Head":  "3dc90fcc",
+        "Patch":  "wave4-w19-editor-tests-3-aa0198480ac25c6f.patch",
+        "Files":  4
+    }
+]
