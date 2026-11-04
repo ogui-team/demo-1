@@ -10,9 +10,11 @@
  * with a reason nobody saw. This file pins the new families
  * against that failure in both directions:
  *
- *   - every authored charm, material and rune resolves in
- *     BOTH catalogs (server and client), because a drop is
- *     rolled on one side and rendered on the other;
+ *   - every authored charm, material and rune resolves in the item
+ *     catalog, and the client import and the server import are the
+ *     SAME array (one catalog since W15), because a drop is rolled on
+ *     one side and rendered on the other and a copy per side is how
+ *     the two drifted in the first place;
  *   - the classifier agrees with `isFrontierAffixableItem`
  *     about what a weapon and an armour are, so the affix
  *     predicate and the family classifier can never disagree
@@ -23,9 +25,12 @@
  *
  * The catalog imports are DELIBERATE relative paths, the same
  * trick `frontierLootAffixMask.test.ts` uses for the client's
- * affix effect table: the drift between the two catalogs and
- * the shared definitions is exactly what a test can see and a
- * compiler cannot.
+ * affix effect table: they prove the two PUBLIC entry points a
+ * real consumer uses (`server/src/data/itemCatalog.ts` and the
+ * client manager) still reach one array. Until W15 they were two
+ * hand-maintained lists and this file compared them case by case;
+ * `reads one array from both sides` below is what remains, and it
+ * is the stronger statement - a re-fork fails it in one line.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -54,8 +59,8 @@ import {
 import { FALLBACK_ITEM_CATALOG } from '../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager';
 import { ITEM_CATALOG } from '../../server/src/data/itemCatalog';
 
-const CLIENT_IDS = new Set(FALLBACK_ITEM_CATALOG.map((item) => item.id));
-const SERVER_IDS = new Set(ITEM_CATALOG.map((item) => item.id));
+const CATALOG_IDS = new Set(ITEM_CATALOG.map((item) => item.id));
+const CATALOG_BY_ID = new Map(ITEM_CATALOG.map((item) => [item.id, item]));
 
 const CHARM_IDS = FRONTIER_CHARM_DEFINITIONS.map((charm) => charm.id);
 const MATERIAL_IDS = FRONTIER_MATERIAL_DEFINITIONS.map((material) => material.id);
@@ -96,29 +101,32 @@ describe('classifyFrontierItem', () => {
     }
   });
 
-  it('is a total function over both catalogs: every catalog id classifies', () => {
-    for (const id of CLIENT_IDS) {
+  it('is a total function over every catalog id', () => {
+    for (const id of CATALOG_IDS) {
       const family = classifyFrontierItem(id);
       expect(['weapon', 'armor', 'charm', 'rune', 'material', 'misc']).toContain(family);
     }
   });
 });
 
-describe('the three families exist in BOTH catalogs', () => {
-  it('keeps the Wisp Torch definition aligned in both inventory catalogs', () => {
-    const clientTorch = FALLBACK_ITEM_CATALOG.find((item) => item.id === 'torch');
-    const serverTorch = ITEM_CATALOG.find((item) => item.id === 'torch');
-    expect(clientTorch).toEqual(expect.objectContaining({
+describe('the three families exist in the one catalog', () => {
+  it('reads one array from both sides', () => {
+    // THE W15 CONTRACT, and the reason the cases below are single-sided now.
+    // The server file is a re-export shell and the client manager exports
+    // `FALLBACK_ITEM_CATALOG = SHARED_ITEM_CATALOG`, so these two imports are
+    // literally the same array. Every "client row AND server row" assertion this
+    // file used to make was comparing the array to itself: green, and incapable
+    // of seeing the drift it existed to catch. Identity is the assertion that can
+    // still fail, and if it ever does, the two-sided cases have to come back.
+    expect(FALLBACK_ITEM_CATALOG).toBe(ITEM_CATALOG);
+  });
+
+  it('keeps the Wisp Torch definition at its authored size', () => {
+    expect(CATALOG_BY_ID.get('torch')).toEqual(expect.objectContaining({
       type: 'misc',
       gridW: 1,
       gridH: 2,
       maxStack: 1,
-    }));
-    expect(serverTorch).toEqual(expect.objectContaining({
-      type: clientTorch?.type,
-      gridW: clientTorch?.gridW,
-      gridH: clientTorch?.gridH,
-      maxStack: clientTorch?.maxStack,
     }));
   });
 
@@ -126,50 +134,24 @@ describe('the three families exist in BOTH catalogs', () => {
   // without a catalog entry is a drop that can be rolled but
   // never picked up; a catalog entry without a definition is an
   // item that renders but carries no meaning.
-  it('resolves every charm in the client and the server catalog', () => {
-    for (const id of CHARM_IDS) {
-      expect(CLIENT_IDS.has(id)).toBe(true);
-      expect(SERVER_IDS.has(id)).toBe(true);
+  it('resolves every authored charm, material and rune', () => {
+    for (const id of [...CHARM_IDS, ...MATERIAL_IDS, ...RUNE_IDS]) {
+      expect(CATALOG_IDS.has(id), `${id} is authored but has no catalog row`).toBe(true);
     }
   });
 
-  it('resolves every material in the client and the server catalog', () => {
-    for (const id of MATERIAL_IDS) {
-      expect(CLIENT_IDS.has(id)).toBe(true);
-      expect(SERVER_IDS.has(id)).toBe(true);
-    }
-  });
-
-  it('resolves every rune in the client and the server catalog', () => {
-    for (const id of RUNE_IDS) {
-      expect(CLIENT_IDS.has(id)).toBe(true);
-      expect(SERVER_IDS.has(id)).toBe(true);
-    }
-  });
-
-  it('mirrors the authored stack caps into both catalogs', () => {
-    const clientById = new Map(FALLBACK_ITEM_CATALOG.map((item) => [item.id, item]));
-    const serverById = new Map(ITEM_CATALOG.map((item) => [item.id, item]));
+  it('carries the authored stack caps for every material and rune', () => {
     for (const material of FRONTIER_MATERIAL_DEFINITIONS) {
-      expect(clientById.get(material.id)?.maxStack).toBe(material.maxStack);
-      expect(serverById.get(material.id)?.maxStack).toBe(material.maxStack);
+      expect(CATALOG_BY_ID.get(material.id)?.maxStack, material.id).toBe(material.maxStack);
     }
-  });
-
-  it('mirrors the authored rune stack caps into both catalogs', () => {
-    const clientById = new Map(FALLBACK_ITEM_CATALOG.map((item) => [item.id, item]));
-    const serverById = new Map(ITEM_CATALOG.map((item) => [item.id, item]));
     for (const rune of FRONTIER_RUNE_DEFINITIONS) {
-      expect(clientById.get(rune.id)?.maxStack).toBe(rune.maxStack);
-      expect(serverById.get(rune.id)?.maxStack).toBe(rune.maxStack);
+      expect(CATALOG_BY_ID.get(rune.id)?.maxStack, rune.id).toBe(rune.maxStack);
     }
   });
 });
 
 describe('charm footprints', () => {
-  it('renders every charm at its size in both catalogs', () => {
-    const clientById = new Map(FALLBACK_ITEM_CATALOG.map((item) => [item.id, item]));
-    const serverById = new Map(ITEM_CATALOG.map((item) => [item.id, item]));
+  it('renders every charm at its size', () => {
     for (const charm of FRONTIER_CHARM_DEFINITIONS) {
       const size = FRONTIER_CHARM_SIZES[charm.size];
       const footprint = frontierItemFootprint(charm.id);
@@ -177,11 +159,7 @@ describe('charm footprints', () => {
       // A charm's grid cells ARE its size. A mismatch here is a
       // charm that renders smaller than it occupies (overlapping
       // neighbours) or larger than it occupies (dead cells).
-      expect(clientById.get(charm.id)).toMatchObject({
-        gridW: size.w,
-        gridH: size.h,
-      });
-      expect(serverById.get(charm.id)).toMatchObject({
+      expect(CATALOG_BY_ID.get(charm.id)).toMatchObject({
         gridW: size.w,
         gridH: size.h,
       });
@@ -195,9 +173,8 @@ describe('charm footprints', () => {
   });
 
   it('charms never stack, materials always do', () => {
-    const clientById = new Map(FALLBACK_ITEM_CATALOG.map((item) => [item.id, item]));
     for (const id of CHARM_IDS) {
-      expect(clientById.get(id)?.maxStack).toBe(1);
+      expect(CATALOG_BY_ID.get(id)?.maxStack).toBe(1);
     }
     for (const material of FRONTIER_MATERIAL_DEFINITIONS) {
       expect(material.maxStack).toBeGreaterThan(1);
