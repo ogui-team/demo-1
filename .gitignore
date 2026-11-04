@@ -73,6 +73,15 @@ server/data/user-identities.json
 # Crash dumps — runtime artifacts, regenerated on each crash. Do not track.
 server/data/crash-dumps/
 
+# SQLite databases and their sidecars. `CommerceLedgerStore` creates the file,
+# `-wal` and `-shm` on first open and SQLite rewrites them on every transaction,
+# so a tracked copy churns on every boot and cannot be merged. Removed from the
+# index 2026-11-04 (they arrived in the 148-file squash `5a88731c`); the files
+# stay on disk for local runs.
+server/data/**/*.sqlite
+server/data/**/*.sqlite-wal
+server/data/**/*.sqlite-shm
+
 # Local git metadata backups created during recovery
 .git_backup_*/
 .git_reset_tmp_*/
