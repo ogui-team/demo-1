@@ -350,7 +350,7 @@ export class RuntimeOverlayCoordinator {
       },
     }));
     // Establish the initial app state before lazy UI loading can race debug autostart.
-    if (this.config.engineController.is('boot')) {
+    if (this.config.engineController.is('boot') && !(window as any).__pendingAureliaLaunch) {
       Engine.setAppState('menu');
     }
     void this.ensureScoreboard().then((instance) => {
