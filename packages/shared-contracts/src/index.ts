@@ -58,3 +58,19 @@ export * from './snapshot/index';
 // a JSON file on a box is exactly the threat model the parser exists for.
 export * from './news/news-feed';
 export * from './commands/Command';
+
+// Wave 1: shared-contracts foundation — world integration tables.
+// world-regions: acts, regions, connections (authored, placeholder).
+export * from './world/world-regions';
+// world-map-state: discovered regions, completed acts, walked connections,
+// unlocked gates (immutable ledger, follows WaypointDiscoveryState pattern).
+export * from './world/world-map-state';
+// world-progression: abilities, quests, collected items, player level,
+// gate / composite-gate checks.
+export * from './world/world-progression';
+// zone-audio: per-region ambient audio profiles.
+export * from './world/zone-audio';
+// flight-paths: fast-travel routes between regions.
+export * from './world/flight-paths';
+// time-of-day: per-hour lighting lookup.
+export * from './world/time-of-day';
