@@ -36,6 +36,13 @@ ogui.duckdns.org {
 	# /opt/game-server.
 	root * /opt/game-server/client/dist
 
+	# Authenticated MQTT over WebSockets. The broker port itself remains
+	# loopback-only; Caddy terminates public TLS before forwarding the upgrade.
+	@mqtt path /mqtt
+	handle @mqtt {
+		reverse_proxy localhost:9001
+	}
+
 	# WEBSOCKET UPGRADES GO TO THE GAME SERVER, NOT TO THE FILE SERVER.
 	# Without this matcher a websocket handshake is a GET for a path that does
 	# not exist on disk, and it falls through to the API handler below — which

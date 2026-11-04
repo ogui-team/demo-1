@@ -53,7 +53,9 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
 
 import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme'
+import * as EngineRuntimeApi from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi'
 import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES'
+import { requireFeature } from '@engine/2-systems/minigames/ENGINE_FEATURES'
 import { MINIGAME_STAGE_LAYER } from '../../../../client/src/4-runtime/ui/MinigameStage'
 import type { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness'
 
@@ -189,6 +191,10 @@ describe('MainMenu minigames', () => {
     const hint = document.querySelector('#minigame-hint')
     expect(hint).not.toBeNull()
     expect(hint!.textContent).toContain('ESC')
+    const entry = ALL_ACTION_52_GAMES.find((game) => game.id === 'q1_fire_breathers')
+    expect(entry).toBeDefined()
+    expect(document.querySelector('#minigame-feature')?.textContent)
+      .toBe(requireFeature(entry!.feature).summary)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
 
@@ -197,6 +203,23 @@ describe('MainMenu minigames', () => {
     expect(scene.children.find((child) => child.name === 'minigame_stage')).toBeUndefined()
     expect(menu.isVisible()).toBe(true)
     expect(document.querySelector('#minigame-hint')).toBeNull()
+  })
+
+  it('renders minigames while freezing and then restoring the engine loop', () => {
+    const loopWasRunning = EngineRuntimeApi.isEngineLoopRunning()
+    const previousTimeScale = EngineRuntimeApi.getEngineTimeScale()
+    expect(loopWasRunning).toBe(false)
+
+    openBrowser()
+    document.querySelector<HTMLElement>('[data-game-id="q1_fire_breathers"]')!.click()
+
+    expect(EngineRuntimeApi.isEngineLoopRunning()).toBe(true)
+    expect(EngineRuntimeApi.getEngineTimeScale()).toBe(0)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(EngineRuntimeApi.isEngineLoopRunning()).toBe(loopWasRunning)
+    expect(EngineRuntimeApi.getEngineTimeScale()).toBe(previousTimeScale)
   })
 
   it('tears the live game down when the menu is hidden or destroyed', () => {

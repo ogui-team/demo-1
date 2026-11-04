@@ -1,6 +1,45 @@
+/** Shape of the `__ENGINE_PROXY__` global: optional subsystems exposed by the engine proxy. */
+export interface EngineGlobalProxy {
+  time?: { now(): number; date(): Date };
+  random?: { next(): number };
+  timer?: {
+    setTimeout(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): ReturnType<typeof globalThis.setTimeout>;
+    clearTimeout(id: ReturnType<typeof globalThis.setTimeout>): void;
+    setInterval(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): ReturnType<typeof globalThis.setInterval>;
+    clearInterval(id: ReturnType<typeof globalThis.setInterval>): void;
+  };
+}
+
+/** Shape of the `__Engine` global facade, parked by bootstrapClientRuntime. */
+export interface EngineGlobalEngineFacade {
+  [key: string]: unknown;
+}
+
+/** Combined extensions available on the engine globals (`__Engine`, `__ENGINE_PROXY__`, `Engine`). */
+export interface EngineGlobalExtensions {
+  __ENGINE_PROXY__?: EngineGlobalProxy;
+  __Engine?: EngineGlobalEngineFacade;
+  Engine?: EngineGlobalEngineFacade;
+}
+
+declare global {
+  interface Window {
+    __spawnStressTest?: (count: number) => { requested: number; spawned: number };
+    __spatialDebug?: Record<string, unknown>;
+  }
+}
+
+function getGlobalProxy(): EngineGlobalProxy | undefined {
+  return (globalThis as unknown as EngineGlobalExtensions).__ENGINE_PROXY__;
+}
+
+function getGlobalEngine(): EngineGlobalEngineFacade | null {
+  return (globalThis as unknown as EngineGlobalExtensions).__Engine ?? null;
+}
+
 export const time = {
   now(): number {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.time) return proxy.time.now();
     return Date.now();
   },
@@ -8,7 +47,7 @@ export const time = {
     return this.now() / 1000;
   },
   date(): Date {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.time) return proxy.time.date();
     return new Date();
   },
@@ -16,7 +55,7 @@ export const time = {
 
 export const random = {
   next(): number {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.random) return proxy.random.next();
     return Math.random();
   },
@@ -30,14 +69,14 @@ export const random = {
 
 export const timer = {
   setTimeout(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): ReturnType<typeof globalThis.setTimeout> {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.timer?.setTimeout) {
       return proxy.timer.setTimeout(() => handler(...args), timeout ?? 0);
     }
     return globalThis.setTimeout(handler, timeout, ...args);
   },
   clearTimeout(id: ReturnType<typeof globalThis.setTimeout>): void {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.timer?.clearTimeout) {
       proxy.timer.clearTimeout(id);
       return;
@@ -45,14 +84,14 @@ export const timer = {
     globalThis.clearTimeout(id);
   },
   setInterval(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): ReturnType<typeof globalThis.setInterval> {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.timer?.setInterval) {
       return proxy.timer.setInterval(() => handler(...args), timeout ?? 0);
     }
     return globalThis.setInterval(handler, timeout, ...args);
   },
   clearInterval(id: ReturnType<typeof globalThis.setInterval>): void {
-    const proxy = (globalThis as any).__ENGINE_PROXY__;
+    const proxy = getGlobalProxy();
     if (proxy?.timer?.clearInterval) {
       proxy.timer.clearInterval(id);
       return;
@@ -61,8 +100,8 @@ export const timer = {
   },
 };
 
-function resolveRuntimeEngineApi(): any {
-  return (globalThis as any).__Engine ?? null;
+function resolveRuntimeEngineApi(): EngineGlobalEngineFacade | null {
+  return getGlobalEngine();
 }
 
 /**
@@ -112,11 +151,11 @@ function resolveRuntimeEngineApi(): any {
  * Forwarders are cached per name so `Engine.foo === Engine.foo` holds and a
  * hot input path cannot allocate one per call.
  */
-function createRuntimeForwarder(property: string): (...args: any[]) => any {
-  const forwarder = (...args: any[]): any => {
+function createRuntimeForwarder(property: string): (...args: unknown[]) => unknown {
+  const forwarder = (...args: unknown[]): unknown => {
     const api = resolveRuntimeEngineApi();
     if (!api) return null;
-    const member = api[property];
+    const member = (api as Record<string, unknown>)[property];
     if (typeof member !== 'function') return member;
     return member.apply(api, args);
   };
@@ -125,8 +164,8 @@ function createRuntimeForwarder(property: string): (...args: any[]) => any {
 }
 
 export function mountEngineGlobalProxy(): void {
-  const forwarders = new Map<string, (...args: any[]) => any>();
-  const forwarderFor = (property: string): ((...args: any[]) => any) => {
+  const forwarders = new Map<string, (...args: unknown[]) => unknown>();
+  const forwarderFor = (property: string): ((...args: unknown[]) => unknown) => {
     let forwarder = forwarders.get(property);
     if (!forwarder) {
       forwarder = createRuntimeForwarder(property);
@@ -137,14 +176,14 @@ export function mountEngineGlobalProxy(): void {
 
   const target: Record<string, unknown> = { time, random, timer };
 
-  (globalThis as any).Engine = new Proxy(target, {
+  (globalThis as unknown as EngineGlobalExtensions).Engine = new Proxy(target, {
     get(targetObject, property, receiver) {
       if (typeof property !== 'string' || property in targetObject) {
         return Reflect.get(targetObject, property, receiver);
       }
       const api = resolveRuntimeEngineApi();
       if (api) {
-        const member = api[property];
+        const member = (api as Record<string, unknown>)[property];
         if (typeof member !== 'function') return member;
       }
       return forwarderFor(property);
@@ -153,8 +192,9 @@ export function mountEngineGlobalProxy(): void {
 }
 
 export function unmountEngineGlobalProxy(): void {
-  if ((globalThis as any).Engine) {
-    delete (globalThis as any).Engine;
+  const ext = globalThis as unknown as EngineGlobalExtensions;
+  if (ext.Engine) {
+    delete ext.Engine;
   }
 }
 
@@ -170,16 +210,16 @@ export function mountGlobalDebugTools(spawnStressTestHandler: (count: number) =>
     spawnStressTestHandler,
     spatialDebugObject,
   };
-  (window as any).__spawnStressTest = spawnStressTestHandler;
-  (window as any).__spatialDebug = spatialDebugObject;
+  window.__spawnStressTest = spawnStressTestHandler;
+  window.__spatialDebug = spatialDebugObject;
 }
 
 export function unmountGlobalDebugTools(): void {
-  if ((window as any).__spawnStressTest && currentDebugTools?.spawnStressTestHandler) {
-    delete (window as any).__spawnStressTest;
+  if (window.__spawnStressTest && currentDebugTools?.spawnStressTestHandler) {
+    delete window.__spawnStressTest;
   }
-  if ((window as any).__spatialDebug && currentDebugTools?.spatialDebugObject) {
-    delete (window as any).__spatialDebug;
+  if (window.__spatialDebug && currentDebugTools?.spatialDebugObject) {
+    delete window.__spatialDebug;
   }
   currentDebugTools = null;
 }

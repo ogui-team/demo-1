@@ -121,6 +121,27 @@ describe('MinigameStage', () => {
         expect(object.layers.test(stageLayer())).toBe(true)
       })
     })
+
+    it('suspends world shadow passes while the isolated minigame is mounted, then restores them', () => {
+      const worldCaster = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial(),
+      )
+      worldCaster.castShadow = true
+      scene.add(worldCaster)
+
+      const worldLight = new THREE.DirectionalLight(0xffffff, 1)
+      worldLight.castShadow = true
+      scene.add(worldLight)
+
+      stage.mount(group)
+      expect(worldCaster.castShadow).toBe(false)
+      expect(worldLight.castShadow).toBe(false)
+
+      stage.unmount()
+      expect(worldCaster.castShadow).toBe(true)
+      expect(worldLight.castShadow).toBe(true)
+    })
   })
 
   describe('lamps', () => {
@@ -156,7 +177,7 @@ describe('MinigameStage', () => {
 
       // A camera pitched steeper than half its vertical fov puts the horizon
       // ABOVE the top edge of the frame. The frame is then entirely floor, and
-      // the sky dome this file builds is never once in shot - which is precisely
+      // the night sky is never once in shot - which is precisely
       // what "a still of a weird place with no background" was. Measured at the
       // old 34 deg against fov 55 (half = 27.5): zero sky, for all 52 games.
       expect(pitchDegrees).toBeLessThan(halfVerticalFov)
@@ -197,41 +218,42 @@ describe('MinigameStage', () => {
   })
 
   describe('the backdrop', () => {
-    it('owns a floor and a sky, and keeps both out of the tone-mapping grade', () => {
+    it('owns the floor and attaches the engine sky to the isolated stage layer', () => {
       stage.mount(group)
       const apron = group.getObjectByName('minigame_stage_floor') as THREE.Mesh
-      const dome = group.getObjectByName('minigame_sky_dome') as THREE.Mesh
+      const sky = scene.getObjectByName('atmospheric_sky') as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
 
       expect(apron).toBeDefined()
-      expect(dome).toBeDefined()
+      expect(sky).toBeDefined()
+      expect(sky.layers.test(stageLayer())).toBe(true)
+      expect(sky.material.uniforms.uStarVisibility.value).toBeGreaterThan(0.9)
+      expect(stage.getDiagnostics().nightSkyAttached).toBe(true)
 
-      for (const mesh of [apron, dome]) {
-        const material = mesh.material as THREE.MeshBasicMaterial
-        // `toneMapping`/`toneMappingExposure` belong to `EditorLightingSetup`,
-        // which drives them from the runtime mode; a backdrop that opted in
-        // would change brightness when the mode changed. Measured: 0x808080
-        // arrived as #333231 ungraded and #504f4e graded.
-        expect(material.toneMapped).toBe(false)
-        expect(material.fog).toBe(false)
-        expect(material.vertexColors).toBe(true)
-      }
+      const material = apron.material as THREE.MeshBasicMaterial
+      expect(material.toneMapped).toBe(false)
+      expect(material.fog).toBe(false)
+      expect(material.vertexColors).toBe(true)
     })
 
-    it('makes the dome horizon and the apron rim the same colour', () => {
+    it('matches the apron rim to the atmospheric sky horizon', () => {
       stage.mount(group)
       const apron = group.getObjectByName('minigame_stage_floor') as THREE.Mesh
-      const dome = group.getObjectByName('minigame_sky_dome') as THREE.Mesh
+      const sky = scene.getObjectByName('atmospheric_sky') as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
 
       const rim = strongestColour(apron, (x, y) => Math.hypot(x, y), 'max')
-      const horizon = strongestColour(dome, (_x, y) => y, 'min')
+      const horizon = sky.material.uniforms.uSkyHorizon.value as THREE.Color
 
-      // The seam a mismatched horizon leaves is the tell of a backdrop nobody
-      // finished: the floor fades to one blue and the sky starts at another. Two
-      // colours that must meet are ONE constant, so they are asserted equal here
-      // rather than tuned by eye.
-      for (let channel = 0; channel < 3; channel++) {
-        expect(horizon[channel]).toBeCloseTo(rim[channel], 5)
-      }
+      expect(horizon.r).toBeCloseTo(rim[0], 5)
+      expect(horizon.g).toBeCloseTo(rim[1], 5)
+      expect(horizon.b).toBeCloseTo(rim[2], 5)
+    })
+
+    it('advances sky animation only when the minigame stage is ticked', () => {
+      stage.mount(group)
+      const sky = scene.getObjectByName('atmospheric_sky') as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
+
+      stage.syncLayer(0.25)
+      expect(sky.material.uniforms.uTimeSeconds.value).toBeCloseTo(0.25)
     })
   })
 
@@ -285,21 +307,23 @@ describe('MinigameStage', () => {
     it('disposes the geometry and material of everything it created', () => {
       stage.mount(group)
       const apron = group.getObjectByName('minigame_stage_floor') as THREE.Mesh
-      const dome = group.getObjectByName('minigame_sky_dome') as THREE.Mesh
+      const sky = scene.getObjectByName('atmospheric_sky') as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
 
       const spied = [
         vi.spyOn(apron.geometry, 'dispose'),
         vi.spyOn(apron.material as THREE.Material, 'dispose'),
-        vi.spyOn(dome.geometry, 'dispose'),
-        vi.spyOn(dome.material as THREE.Material, 'dispose'),
+        vi.spyOn(sky.geometry, 'dispose'),
+        vi.spyOn(sky.material, 'dispose'),
       ]
 
       stage.unmount()
 
       // Ownership runs one level deeper than the object graph: a material does
-      // not dispose the map it references, and the dome's vertex colours live in
-      // its geometry. Both are created here, so both are released here.
+      // not dispose the map it references. Both the apron and the sky shader
+      // are created here, so their geometry and material are released here.
       for (const spy of spied) expect(spy).toHaveBeenCalled()
+      expect(scene.getObjectByName('atmospheric_sky')).toBeUndefined()
+      expect(stage.getDiagnostics().nightSkyAttached).toBe(false)
     })
 
     it('is idempotent, because teardown runs on paths where no game started', () => {

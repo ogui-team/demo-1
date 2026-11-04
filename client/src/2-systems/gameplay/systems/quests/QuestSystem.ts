@@ -206,7 +206,11 @@ export class QuestSystem {
       return false;
     }
     for (const objective of definition.objectives) {
-      if (!Number.isFinite(objective.required) || objective.required <= 0) {
+      // `have-item` carries its target in `count`; every other kind uses
+      // `required`.
+      const target =
+        objective.kind === 'have-item' ? objective.count : objective.required;
+      if (!Number.isFinite(target) || target <= 0) {
         console.error(
           `[${SYSTEM_ID}] quest '${definition.id}' has a non-positive required count; refusing.`,
         );
@@ -545,13 +549,17 @@ export class QuestSystem {
     for (const definition of this.definitions.values()) {
       const entry = progress?.get(definition.id);
       const objectives = definition.objectives.map((objective, index) => {
-        const current = Math.min(objective.required, entry?.counts[index] ?? 0);
+        // `have-item` carries its target in `count`; every other kind uses
+        // `required`.
+        const required =
+          objective.kind === 'have-item' ? objective.count : objective.required;
+        const current = Math.min(required, entry?.counts[index] ?? 0);
         return {
           kind: objective.kind,
           npcId: objective.kind === 'visit' ? objective.npcId : null,
-          required: objective.required,
+          required,
           current,
-          complete: current >= objective.required,
+          complete: current >= required,
         };
       });
       views.push({

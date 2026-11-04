@@ -49,7 +49,11 @@ describe('MultiplayerClient', () => {
   beforeEach(() => {
     FakeWebSocket.instances = []
     globalThis.WebSocket = FakeWebSocket as any
-    globalThis.fetch = vi.fn()
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      headers: { get: () => 'application/json' },
+    })
     vi.spyOn(EnginePublicApi.gameBus, 'emit').mockImplementation(mockGameBusEmit)
     vi.spyOn(EnginePublicApi, 'logEvent').mockImplementation(mockLogEvent)
     mockGameBusEmit.mockClear()
@@ -75,10 +79,11 @@ describe('MultiplayerClient', () => {
     expect(client.getServerHttpBaseUrl()).toBeNull()
   })
 
-  it('emits network lifecycle events when joinRoom is requested and connected', () => {
+  it('emits network lifecycle events when joinRoom is requested and connected', async () => {
     client.joinRoom('wss://example.com', 'Alice', 'room-1')
 
     expect(mockGameBusEmit).toHaveBeenCalledWith('networkLifecycle', expect.objectContaining({ state: 'join_requested', detail: 'wss://example.com', roomId: 'room-1' }))
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
 
     ws.onopen?.()
@@ -87,10 +92,11 @@ describe('MultiplayerClient', () => {
     expect(mockGameBusEmit).toHaveBeenCalledWith('networkLifecycle', expect.objectContaining({ state: 'connected' }))
   })
 
-  it('emits host_requested and sends HOST_GAME on hostRoom', () => {
+  it('emits host_requested and sends HOST_GAME on hostRoom', async () => {
     client.hostRoom('wss://example.com', 'Alice', { name: 'Test', map: 'map_default', mode: 'ffa', killLimit: 10, roundDurationSec: 60, maxPlayers: 4 })
     expect(mockGameBusEmit).toHaveBeenCalledWith('networkLifecycle', expect.objectContaining({ state: 'host_requested' }))
 
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
     ws.onopen?.()
 

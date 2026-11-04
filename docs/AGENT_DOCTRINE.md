@@ -1152,6 +1152,21 @@ The generalisable lesson, and the reason a unit test could not have found this:
 does.** Constructing the system, ticking it and pressing the key are three
 separate claims, and only the first is observable from inside the system.
 
+### A tick is not a render
+
+The minigame harness had its own `requestAnimationFrame` and advanced correctly,
+but the front-end menu had stopped the engine render loop. The minigame scene
+and camera existed; no engine frame submitted them, so the player saw a blank
+screen. Starting the engine loop for the minigame session while setting the
+gameplay time scale to zero keeps the game paused without stopping rendering.
+Teardown stops only a loop started by the minigame and restores the previous
+time scale.
+
+`minigame-launch-without-render-loop` in
+`scripts/validate-agent-doctrine.mjs` guards the launch path, and
+`test/client/engine/ui/MainMenu.minigames.test.ts` verifies the loop starts and
+the prior runtime state is restored on exit.
+
 ### A ratchet born red protects nothing
 
 The "unread gate" argument above was demonstrated for real by
@@ -1482,4 +1497,3 @@ If the step is purely algorithmic, emit the dispatch payload and execute. If a s
 
 1. **No feature starts on a dirty workspace.** Uncommitted WIP must be branched or named-stashed (`git stash push -u -m "<scope>"`) before new slices begin.
 2. **Redundant stashes must be audited and dropped.** When upstream commits subsume stashed fixes (e.g. bugfixes committed to `main`), the Co-Lead instructs the worker to audit and drop the stale stash.
-

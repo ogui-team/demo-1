@@ -121,6 +121,14 @@ describe('the join payload carries a pointer, not a sheet', () => {
     }
   })
 
+  it('checks initial cosmetic ownership against the account id on both join paths', () => {
+    for (const type of ['HOST_GAME', 'PLAYER_JOIN'] as const) {
+      const body = handlerBody(INDEX_SOURCE, type)
+      expect(body, `${type} must resolve the session identity to its account`)
+        .toMatch(/sanitizeOwnedPlayerAppearance\(\s*msg\.appearance,\s*accountIdOfSessionPlayerId\(playerId\),?\s*\)/)
+    }
+  })
+
   it('freezes the character on BOTH paths, or the lock has a hole in it', () => {
     // The lock is `playedAt`, and the join is what sets it. If only one handler called
     // `markPlayed`, a player could join as a locked character, disconnect, and then edit their

@@ -10,6 +10,7 @@ import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/Ga
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import { getAsset, listRuntimeAssets, registerAsset, getAssetRecord } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { validateModelIntegrity } from '../../2-systems/gameplay/systems/assets/ModelIntegrity';
 import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/world/RuntimeLifecycle';
 import { BUILTIN_PREFABS } from '../../assets/prefabs';
 import {
@@ -101,6 +102,7 @@ export class TitanContentPipeline {
   private systemContext: SystemContext | null = null;
   private currentWorldId: string | null = null;
   private materialSyncTimer = 0;
+  private readonly registeredAssets = new Set<string>();
 
   constructor(private readonly config: TitanContentPipelineConfig) {
     this.chunkSerializer = config.sceneSerializationSystem
@@ -397,9 +399,17 @@ export class TitanContentPipeline {
 
   refreshAssetRegistry(): void {
     const savedAt = Engine.time.now();
+    let skippedAlreadyRegistered = 0;
     for (const prefabName of this.config.prefabSystem.listPrefabs()) {
       const definition = this.config.prefabSystem.getPrefab(prefabName);
       if (!definition) continue;
+
+      // Skip assets already registered in this session â€” prevents duplicate
+      // warnings when refreshAssetRegistry runs more than once.
+      if (this.registeredAssets.has(prefabName)) {
+        skippedAlreadyRegistered += 1;
+        continue;
+      }
 
       const runtimeMetadata = definition.metadata?.runtimeMetadata ?? {};
       const asset: TitanPrefabAsset = {
@@ -416,7 +426,8 @@ export class TitanContentPipeline {
       // not warn. Genuine type/path/schema mismatches fall through to
       // registerAsset, which throws and is handled below.
       const existing = getAssetRecord(prefabName);
-      if (existing && existing.type === 'prefab') {
+      if (existing) {
+        this.registeredAssets.add(prefabName);
         continue;
       }
 
@@ -438,17 +449,23 @@ export class TitanContentPipeline {
             buildMetadata: definition.metadata ?? {},
           },
         });
+        this.registeredAssets.add(prefabName);
       } catch (error) {
         // A prefab whose name collides with an already-registered asset (e.g. a
         // model prop prefab named after its asset key) must not abort the whole
         // world save. The asset is already available under its original type.
+        this.registeredAssets.add(prefabName);
         console.warn('[TitanContentPipeline] Skipping runtime asset registration for', prefabName, error);
       }
+    }
+    if (skippedAlreadyRegistered > 0) {
+      console.log(`[TitanContentPipeline] Skipped ${skippedAlreadyRegistered} already-registered assets`);
     }
   }
 
   buildEditorSpawnLibrary(): EditorSpawnEntry[] {
     this.refreshAssetRegistry();
+    validateModelIntegrity(this.config.prefabSystem);
     return this.config.prefabSystem.getSpawnCatalog().map((catalogEntry) => {
       const definition = this.config.prefabSystem.getPrefab(catalogEntry.id);
       return {

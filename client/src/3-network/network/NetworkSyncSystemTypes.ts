@@ -2,6 +2,9 @@ import { PHYSICS_CONSTANTS } from '../../PhysicsConstants';
 import { Entity, Vector3 } from '../../1-kernel/core/Entity';
 import type { StatusMovementModifier } from './MovementModifierContracts';
 import type { MovementFeelDebugConfig, MovementTuningConfig, ResolvedMovementTuningConfig } from './MovementTuningConfig';
+import type { MovementRuntimeState, MovementCollisionContext } from './NetworkMovementPrediction';
+import type { NetworkInputCommand, NetworkAbilityRequest } from './NetworkRuntimeContracts';
+import type { InputDeliveryCounters } from './InputDelivery';
 
 export interface NetworkManagerAdapter {
   onInputCommand(callback: (command: unknown) => void): () => void;
@@ -181,6 +184,69 @@ export interface ResolvedStatusMovementModifier {
   speedMultiplier: number;
   blockMovement: boolean;
   impulseOverride: Vector3 | null;
+}
+
+/** The shape of the network sync system context that standalone bind/runtime functions operate on. */
+export interface NetworkSyncContext {
+  networkEntityIdsByPlayer: Map<string, string>;
+  bindings: Map<string, NetworkSyncBinding>;
+  replicationSystem: ReplicationSystemAdapter;
+  networkEntityIdRegistrar: NetworkEntityIdRegistrar | null;
+  tryRegisterNetworkEntityMapping(playerId: string, networkEntityId: string): boolean;
+  getVelocity(playerId: string): Vector3;
+  movementState: Map<string, MovementRuntimeState>;
+  tick: number;
+  createMovementRuntimeState(tick?: number): MovementRuntimeState;
+  spatialPartition: SpatialPartitionAdapter;
+  localPlayerId: string | null;
+  movementDebugState: {
+    localPlayerId: string | null;
+    lastQueuedInputCommand: NetworkInputCommand | null;
+    pendingInputCount: number;
+    lastLiveInput: Record<string, unknown> | null;
+    lastLiveInputDt: number | null;
+    lastProcessedAuthoritativeInput: NetworkInputCommand | null;
+    lastMovementIntent: NetworkMovementIntent | null;
+    lastInputSource: string | null;
+    lastMovementIntentSource: string | null;
+    lastBindingResetAt: number | null;
+    lastBindingResetDetails: { playerId: string; entityId: string | null; networkEntityId: string | null } | null;
+    tick: number;
+    timestamp: number;
+    [key: string]: unknown;
+  };
+  pendingInputs: Map<string, NetworkInputCommand[]>;
+  pendingMovementIntent: Map<string, NetworkMovementIntent>;
+  lastProcessedInputSeq: Map<string, number>;
+  statusMovementModifiers: Map<string, StatusMovementModifier>;
+  derivedStatusMovementModifiers: Map<string, StatusMovementModifier>;
+  debugStatusMovementModifiers: Map<string, StatusMovementModifier>;
+  heldInput: NetworkInputCommand | null;
+  commandSink: ((command: NetworkInputCommand) => void) | null;
+  networkManager: NetworkManagerAdapter;
+  lastServerTick: number;
+  tickRate: number;
+  historySeconds: number;
+  inputDeliveryCounters: InputDeliveryCounters;
+  authorityMode: 'local' | 'remote';
+  remotePredictionMode: 'full' | 'rotation-only';
+  liveInputs: Map<string, Record<string, unknown>>;
+  entityManager: NetworkSyncEntityManagerAdapter;
+  bindLocalPlayer(playerId: string, entity: Entity, options: Omit<NetworkSyncBinding, 'playerId' | 'entity'>): void;
+  historyBuffer: Array<{ tick: number; timestamp: number; entities: Map<string, unknown> }>;
+  abilityValidator: ((request: NetworkAbilityRequest) => boolean | string) | null;
+  _stepLocalInputLogCount?: number;
+  localStepAccumulator: number;
+  localInputFixedStep: number;
+  resolvedMovementTuningScratch: ResolvedMovementTuningConfig;
+  movementFeelDebugConfigs: Map<string, MovementFeelDebugConfig>;
+  collisionResolver: ((ctx: MovementCollisionContext) => Vector3) | null;
+  pendingNetworkMappings: Map<string, string>;
+  resolveStatusMovementModifier(playerId: string): ResolvedStatusMovementModifier;
+  resolveReplicatedInstance?(playerId: string): object | undefined;
+  ensureLocalPlayerBinding(): string | null;
+  flushHeldInput(): void;
+  findHistoryFrame(timestamp: number): { timestamp: number; tick?: number; entities: Map<string, unknown> } | undefined;
 }
 
 export function cloneVector(vector: Vector3 | undefined): Vector3 {

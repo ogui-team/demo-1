@@ -1,12 +1,12 @@
 /**
- * AureliaMapRenderer — the drawing half of Aurelia's maps, still ENGINE-FREE.
+ * AureliaMapRenderer Ã¢â‚¬â€ the drawing half of Aurelia's maps, still ENGINE-FREE.
  *
  * WHY THIS IS A SEPARATE FILE FROM THE PROJECTION
  * ----------------------------------------------
- * `AureliaMapProjection` owns arithmetic: world→pixel, colour, zone tests. This
+ * `AureliaMapProjection` owns arithmetic: worldÃ¢â€ â€™pixel, colour, zone tests. This
  * owns paint: terrain blit, roads, discs, markers, labels. Splitting them means
  * the projection stays trivially testable with a fake context, and the paint can
- * evolve — a glow, a pulsing discovered-zone ring — without touching geometry.
+ * evolve Ã¢â‚¬â€ a glow, a pulsing discovered-zone ring Ã¢â‚¬â€ without touching geometry.
  *
  * WHY IT IS WRITTEN FOR REUSE BEYOND AURELIA
  * ------------------------------------------
@@ -14,7 +14,7 @@
  * markers are described by a small neutral shape vocabulary (dot, diamond,
  * triangle, ring, label) and the caller decides what a marker MEANS.
  *
- * That is a deliberate bet on the question "could this be engine-wide?" — yes,
+ * That is a deliberate bet on the question "could this be engine-wide?" Ã¢â‚¬â€ yes,
  * and the bet is that the reuse seam is the marker vocabulary, not a generic
  * `renderMap(worldData)` that every mode would have to configure. The expensive,
  * genuinely reusable part is the machinery: projection, terrain blit, label
@@ -86,7 +86,7 @@ const TONE_FILL: Record<MapMarkerTone, string> = {
  * The bitmap covers the WORLD, and the view covers a WINDOW of the world, so the
  * destination rect is generally larger than the canvas and has to be offset by
  * however far the view has panned. Getting that offset wrong slides the terrain
- * relative to the markers while leaving both looking individually correct — the
+ * relative to the markers while leaving both looking individually correct Ã¢â‚¬â€ the
  * single most confusing failure a map can have, because each layer is fine.
  */
 export function drawBakedTerrain(
@@ -235,7 +235,7 @@ export function drawPlayerMarker(
  * Draw labels, skipping any that would collide with one already placed.
  *
  * COLLISION, because a worldmap with ten zone labels plus settlement names plus
- * player names becomes an unreadable pile the moment two are near each other —
+ * player names becomes an unreadable pile the moment two are near each other Ã¢â‚¬â€
  * and the crowding is worst exactly where the player is looking. A greedy
  * first-wins pass in table order is enough: the authored order puts the starting
  * zone first, so the place the player knows best keeps its label when space is
@@ -316,7 +316,107 @@ function drawPolygon(
   ctx.closePath();
 }
 
+
+/**.Draw a filled region disc for a zone, centred on its world XZ.
+ *
+ * The disc uses the zone authored radius rendered at this view scale.
+ * It is drawn BEFORE the fog so fog holes cut through it, and before markers
+ * so zone pins sit on top of their own region. Muted alpha keeps regions
+ * readable without crowding terrain underneath.
+ *
+ * Returns false when nothing is drawn (off-screen regions are culled).
+ */
+function drawMapRegion(
+  ctx: CanvasRenderingContext2D,
+  view: AureliaMapView,
+  x: number,
+  z: number,
+  radiusMeters: number,
+  color: string,
+): boolean {
+  const pixel = worldToPixel(view, x, z);
+  const radius = Math.max(2, radiusMeters / view.scale);
+  if (pixel.x < -radius || pixel.y < -radius || pixel.x > view.width + radius || pixel.y > view.height + radius) {
+    return false;
+  }
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(pixel.x, pixel.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  return true;
+}
+
+/**
+ * Draw a connection line between two world XZ points.
+ *
+ * Used for zone-to-zone borders, road adjuncts and flight-path segments.
+ * Culled when both endpoints are off-screen; partially visible segments still draw.
+ */
+function drawMapConnection(
+  ctx: CanvasRenderingContext2D,
+  view: AureliaMapView,
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  color: string,
+  lineWidth = 1.5,
+): void {
+  const a = worldToPixel(view, fromX, fromZ);
+  const b = worldToPixel(view, toX, toZ);
+  if ((a.x < 0 && b.x < 0) || (a.x > view.width && b.x > view.width) ||
+      (a.y < 0 && b.y < 0) || (a.y > view.height && b.y > view.height)) {
+    return;
+  }
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw a gate icon: filled ring with central dot, for teleport waypoints.
+ *
+ * Distinct from zone triangle and waypoint square so teleport network reads
+ * as its own layer. Returns false when nothing is drawn.
+ */
+function drawMapGate(
+  ctx: CanvasRenderingContext2D,
+  view: AureliaMapView,
+  x: number,
+  z: number,
+  size: number,
+  color: string,
+): boolean {
+  const pixel = worldToPixel(view, x, z);
+  if (pixel.x < -size || pixel.y < -size || pixel.x > view.width + size || pixel.y > view.height + size) {
+    return false;
+  }
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1, size * 0.14);
+  const outer = size * 0.4;
+  const inner = size * 0.16;
+  ctx.beginPath();
+  ctx.arc(pixel.x, pixel.y, outer, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(pixel.x, pixel.y, inner, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  return true;
+}
+
 /** Convenience re-export so a map HUD needs one import for the common path. */
-export { AURELIA_MAP_COLORS, drawAureliaRoads, isWithinView, worldToPixel, zonePixelRadius };
+export { AURELIA_MAP_COLORS, drawAureliaRoads, drawMapRegion, drawMapConnection, drawMapGate, isWithinView, worldToPixel, zonePixelRadius };
 
 export type { AureliaMapView };

@@ -137,4 +137,11 @@ describeBuild('server/scripts/build.ts', () => {
     expect(result.options).not.toBeNull()
     expect((result.options as CapturedOptions).minify).toBe(true)
   })
+
+  it('keeps the native SQLite addon external for target-platform installation', () => {
+    const result = runBuildScript()
+    expect(result.status).toBe(0)
+    expect(result.options).not.toBeNull()
+    expect((result.options as CapturedOptions).external).toContain('better-sqlite3')
+  })
 })

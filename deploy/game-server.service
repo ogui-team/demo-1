@@ -110,6 +110,9 @@ Environment=GAME_DATA_DIR=/var/lib/game-server
 #     loses the auth cookie — that is the intended trade and it is listed in
 #     the M4 hand-off as a box decision, not an accident.
 Environment=NODE_ENV=production
+# Optional protected transport configuration. Keep secrets in this root-owned
+# file (mode 0640, group gameserver), never in this unit or the repository.
+EnvironmentFile=-/etc/game-server/game-server.env
 
 ExecStart=/usr/bin/node --max-old-space-size=512 --max-semi-space-size=64 --expose-gc --initial-old-space-size=128 /opt/game-server/dist-bundle/server.js
 

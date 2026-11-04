@@ -30,6 +30,8 @@ import {
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
+import { CommerceShopPanel } from './CommerceShopPanel';
+import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnectionResolver';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
 import { MinigameStage } from './MinigameStage';
@@ -37,6 +39,7 @@ import {
   MINIGAME_QUADRANTS,
   createAction52Registry,
 } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
+import { requireFeature } from '@engine/2-systems/minigames/ENGINE_FEATURES';
 import type { MinigameCatalogueEntry } from '@engine/2-systems/minigames/types';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
@@ -242,6 +245,7 @@ export class MainMenu {
   private _onExit: (() => void) | null = null;
   private _onCustomize: (() => void) | null = null;
   private _onCustomizeExit: (() => void) | null = null;
+  private commerceShopPanel: CommerceShopPanel | null = null;
   private _levelProvider: (() => LevelMenuEntry[]) | null = null;
   private _mapListProvider: (() => string[]) | null = null;
   private _featureProvider: (() => { key: string; label: string; enabled: boolean }[]) | null = null;
@@ -577,6 +581,12 @@ export class MainMenu {
         action: () => this.openSettingsScreen(),
       },
       {
+        id: 'cosmetic_shop',
+        label: 'COSMETIC SHOP',
+        description: 'Browse the daily rotation, check account-owned cosmetics, and equip a cape.',
+        action: () => this.openCommerceShop(),
+      },
+      {
         id: 'tools',
         label: 'TOOLS & MAP EDITOR',
         description: 'Standalone room/map editor, level manager, and developer diagnostics.',
@@ -620,6 +630,33 @@ export class MainMenu {
       // were instead of leaving them staring at an empty frame.
       this.show();
     }
+  }
+
+  private openCommerceShop(): void {
+    if (!this.commerceShopPanel) {
+      const httpBaseUrl = new NetworkConnectionResolver().resolveHttpUrl();
+      this.commerceShopPanel = new CommerceShopPanel({
+        httpBaseUrl,
+        onEquip: (productId) => {
+          const stateManager = Engine.getStateManagerInstance();
+          if (!stateManager) {
+            console.error('[MainMenu] Cannot apply the equipped cosmetic: StateManager is unavailable');
+            return;
+          }
+          const playerId = Engine.getRuntimePlayerId();
+          const currentPath = playerId ? `player.${playerId}.appearance` : 'lobby.localPlayer.appearance';
+          const current = stateManager.get(currentPath);
+          const appearance: Record<string, unknown> = current && typeof current === 'object'
+            ? { ...(current as Record<string, unknown>) }
+            : {};
+          appearance.cosmeticProductId = productId;
+          stateManager.set('lobby.localPlayer.appearance', appearance);
+          stateManager.set('player.local.appearance', appearance);
+          if (playerId) stateManager.set(`player.${playerId}.appearance`, appearance);
+        },
+      });
+    }
+    this.commerceShopPanel.open();
   }
 
   private openToolsScreen(): void {
@@ -1572,6 +1609,7 @@ export class MainMenu {
   private _minigameKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private _minigameLastTime = 0;
   private _minigameActive = false;
+  private _minigameLoopState: { wasRunning: boolean; previousTimeScale: number } | null = null;
   /**
    * The only thing on screen that says how to leave a game.
    *
@@ -1817,6 +1855,17 @@ export class MainMenu {
     this._minigameStage = stage;
     this._minigameActive = true;
 
+    // The minigame's RAF advances its own game logic; the engine loop owns the
+    // actual scene render. Run that loop for the session, but freeze the world
+    // update channel so a paused match behind the isolated stage stays paused.
+    const wasRunning = Engine.isEngineLoopRunning();
+    this._minigameLoopState = {
+      wasRunning,
+      previousTimeScale: Engine.getEngineTimeScale(),
+    };
+    Engine.setEngineTimeScale(0);
+    if (!wasRunning) Engine.startEngineLoop();
+
     this._minigameLastTime = performance.now();
     const tick = (time: number): void => {
       if (!this._minigameActive) return;
@@ -1827,7 +1876,7 @@ export class MainMenu {
       // Objects a game spawns inside `tick` are born on layer 0, which this
       // camera does not render. Stamped before the tick so the frame the game
       // builds is the frame that is drawn.
-      this._minigameStage?.syncLayer();
+      this._minigameStage?.syncLayer(dt);
       this._minigameHarness?.tick(dt);
       this._minigameRafId = requestAnimationFrame(tick);
     };
@@ -1843,7 +1892,7 @@ export class MainMenu {
     };
     window.addEventListener('keydown', this._minigameKeyHandler, true);
     this.renderer.setFooter(`MINIGAME — ${entry.label}    [ ESC ] back to menu`);
-    this._minigameHintEl = this._buildMinigameHint(entry.label);
+    this._minigameHintEl = this._buildMinigameHint(entry);
   }
 
   /**
@@ -1854,26 +1903,56 @@ export class MainMenu {
    * strip, and a second bar there would overlap it — the same "two owners of
    * one band" shape as the updates panel over the menu rows.
    */
-  private _buildMinigameHint(label: string): HTMLDivElement {
+  private _buildMinigameHint(entry: MinigameCatalogueEntry): HTMLDivElement {
     const hint = document.createElement('div');
     hint.id = 'minigame-hint';
-    hint.textContent = `MINIGAME — ${label}    [ ESC ] back to menu`;
+    hint.setAttribute('aria-live', 'polite');
+    const title = document.createElement('div');
+    title.textContent = `MINIGAME — ${entry.label}`;
+    const featureLabel = document.createElement('div');
+    featureLabel.textContent = 'ENGINE FEATURE';
+    const feature = document.createElement('div');
+    feature.id = 'minigame-feature';
+    feature.textContent = requireFeature(entry.feature).summary;
+    const exitHint = document.createElement('div');
+    exitHint.textContent = '[ ESC ] back to menu';
+    hint.append(title, featureLabel, feature, exitHint);
     Object.assign(hint.style, {
       position: 'fixed',
       top: '16px',
       left: '0',
       right: '0',
-      width: 'fit-content',
+      width: 'min(560px, calc(100vw - 32px))',
       margin: '0 auto',
-      padding: '6px 14px',
+      boxSizing: 'border-box',
+      padding: '12px 16px',
       borderRadius: '8px',
       background: 'rgba(8, 14, 26, 0.72)',
       border: '1px solid rgba(255, 255, 255, 0.08)',
       color: '#d6e2ff',
       font: '12px Inter, system-ui, sans-serif',
       letterSpacing: '1px',
+      textAlign: 'center',
       pointerEvents: 'none',
       zIndex: String(OGUI.zMenu),
+    } satisfies Partial<CSSStyleDeclaration>);
+    Object.assign(featureLabel.style, {
+      marginTop: '10px',
+      color: '#91a8d7',
+      fontSize: '10px',
+      fontWeight: '700',
+    } satisfies Partial<CSSStyleDeclaration>);
+    Object.assign(feature.style, {
+      marginTop: '4px',
+      color: '#ffffff',
+      fontSize: '13px',
+      lineHeight: '1.4',
+      letterSpacing: '0.2px',
+    } satisfies Partial<CSSStyleDeclaration>);
+    Object.assign(exitHint.style, {
+      marginTop: '8px',
+      color: '#aab8d4',
+      fontSize: '10px',
     } satisfies Partial<CSSStyleDeclaration>);
     document.body.appendChild(hint);
     return hint;
@@ -1904,6 +1983,12 @@ export class MainMenu {
     // while the group it hands back to is still in the graph.
     this._minigameStage?.unmount();
     this._minigameStage = null;
+    if (this._minigameLoopState) {
+      const { wasRunning, previousTimeScale } = this._minigameLoopState;
+      this._minigameLoopState = null;
+      if (!wasRunning) Engine.stopEngineLoop();
+      Engine.setEngineTimeScale(previousTimeScale);
+    }
     this._minigameHarness?.dispose();
     this._minigameHarness = null;
     if (this._minigameHintEl) {
@@ -2267,6 +2352,8 @@ export class MainMenu {
     // longer owns, nor a browser overlay on the document body.
     this._teardownMinigame();
     this._removeMinigameBrowser();
+    this.commerceShopPanel?.destroy();
+    this.commerceShopPanel = null;
     // Stand down rather than restore. There is no loop to cancel and nothing this menu
     // captured to put back, so the only thing left is to make sure a destroyed menu is
     // not still holding the camera — otherwise the next menu's first frame is written
@@ -2290,5 +2377,3 @@ export class MainMenu {
     this.renderer.destroy();
   }
 }
-
-

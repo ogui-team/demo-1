@@ -340,6 +340,14 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
+  /** Put the dome on a caller-owned render layer, such as an isolated minigame layer. */
+  setLayer(layer: number): void {
+    if (!Number.isInteger(layer) || layer < 0 || layer > 31) {
+      throw new RangeError(`[AtmosphericSkyCoordinator] Invalid render layer: ${layer}`);
+    }
+    this.mesh?.layers.set(layer);
+  }
+
   /** Alias for {@link setWeather}; satisfies the {@link AtmosphericSkySink} contract. */
   applyWeather(id: WeatherPresetId): void {
     this.setWeather(id);
@@ -387,4 +395,3 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
     this.uniforms = null;
   }
 }
-

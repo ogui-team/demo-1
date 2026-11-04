@@ -4,6 +4,7 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { createSpotLightComponent } from '../components/LightComponent';
 import type { EntityHandle } from '@engine/1-kernel/core/public-api';
 import type { DummyEnemyVariantId } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem';
+import type { PlayerRespawnAnchor } from '@shared/contracts';
 
 interface SpawnEntityRecord {
   getPosition(): Vector3;
@@ -32,6 +33,16 @@ export interface SpawnPoint {
   weight: number;
   radius: number;
   tags: string[];
+  /**
+   * Free-form authoring data carried on this placement.
+   *
+   * A spawn point cannot say "spawn this variant" or "chest contains X"
+   * without a place to put it, so every registered point may carry params.
+   * They are threaded through `spawnPrefab`/`spawnPlayer` into entity
+   * component data and are never dropped by `listSpawnPoints`/`importState`,
+   * which keeps them observable rather than a dead field.
+   */
+  params?: Record<string, unknown>;
 }
 
 export interface SpawnSelectionOptions {
@@ -39,6 +50,14 @@ export interface SpawnSelectionOptions {
   clearance?: number;
   preferredPosition?: Vector3;
   maxAttempts?: number;
+  /**
+   * Free-form params attached to the spawned entity's component data.
+   *
+   * Mirrors what a registered spawn point may carry (`SpawnPoint.params`);
+   * a caller that spawns directly passes them here, and they survive into
+   * the entity rather than being dropped at the spawn boundary.
+   */
+  params?: Record<string, unknown>;
   /**
    * Whether registered spawn points may satisfy this request at all.
    *
@@ -133,6 +152,14 @@ export class SpawnSystem {
    * and wrong for one that forgot to set it, so the warning stays loud.
    */
   private playerSpawnResolver: (() => Vector3 | null) | null = null;
+  /**
+   * Player-settable "my respawn point", scoped per playerId.
+   *
+   * Mirrors `WaypointDiscoveryState`'s `Map<playerId, Set<...>>` pattern: one
+   * anchor per character, surviving spawn-point clears and (via save/load)
+   * sessions. The spawn resolver consults it before the world origin.
+   */
+  private playerRespawnAnchors = new Map<string, PlayerRespawnAnchor>();
   private systemContext: SystemContext | null = null;
   private networkEntityIdRegistrar: NetworkEntityIdRegistrarAdapter | null = null;
   private enemySpawner: EnemySpawnerAdapter | null = null;
@@ -181,6 +208,34 @@ export class SpawnSystem {
     this.playerSpawnResolver = resolver;
   }
 
+  /**
+   * Sets or clears the player's personal respawn anchor.
+   *
+   * `null` removes the anchor, which returns the player to the world-origin
+   * fallback. The anchor is stored separately from the spawn-point table, so
+   * `clearSpawnPoints` does not wipe it.
+   */
+  setPlayerRespawnAnchor(playerId: string, anchor: PlayerRespawnAnchor | null): void {
+    if (anchor == null) {
+      this.playerRespawnAnchors.delete(playerId);
+      return;
+    }
+    this.playerRespawnAnchors.set(playerId, { ...anchor });
+  }
+
+  /** The player's personal anchor, or null when none is set. */
+  getPlayerRespawnAnchor(playerId: string): PlayerRespawnAnchor | null {
+    return this.playerRespawnAnchors.get(playerId) ?? null;
+  }
+
+  private anchorForPlayer(playerId: string | undefined): Vector3 | null {
+    if (!playerId) return null;
+    const anchor = this.playerRespawnAnchors.get(playerId);
+    if (!anchor) return null;
+    // Y is sampled from the heightfield at spawn time; the anchor carries XZ only.
+    return { x: anchor.x, y: 1, z: anchor.z };
+  }
+
   getCapabilities(): SystemCapabilities {
     return {
       usesEventBus: false,
@@ -201,6 +256,7 @@ export class SpawnSystem {
       weight: Math.max(0.01, point.weight),
       radius: Math.max(0.25, point.radius),
       tags: [...point.tags],
+      params: point.params != null ? { ...point.params } : undefined,
     });
     gameBus.emit('stateMutation', {
       source: 'spawnSystem',
@@ -224,7 +280,12 @@ export class SpawnSystem {
   }
 
   listSpawnPoints(): SpawnPoint[] {
-    return [...this.spawnPoints.values()].map((point) => ({ ...point, position: { ...point.position }, tags: [...point.tags] }));
+    return [...this.spawnPoints.values()].map((point) => ({
+      ...point,
+      position: { ...point.position },
+      tags: [...point.tags],
+      params: point.params != null ? { ...point.params } : undefined,
+    }));
   }
 
   findSpawnPosition(options: SpawnSelectionOptions = {}): Vector3 {
@@ -243,6 +304,7 @@ export class SpawnSystem {
     // about, and callers that pass a `preferredPosition` are unaffected.
     const base = options.preferredPosition
       ?? this.lastKnownPlayerPosition
+      ?? this.anchorForPlayer(options.playerId)
       ?? this.playerSpawnResolver?.()
       ?? { x: 0, y: 1, z: 0 };
     if (options.preferredPosition) {
@@ -325,7 +387,16 @@ export class SpawnSystem {
     }
 
     const position = options.position ?? this.findSpawnPosition(options);
-    return this.prefabSystem.create(prefabName, position);
+    const entity = this.prefabSystem.create(prefabName, position);
+
+    if (options.params != null) {
+      entity.addComponent({
+        name: 'spawnParams',
+        data: { params: { ...options.params } },
+      });
+    }
+
+    return entity;
   }
 
   spawnPlayer(playerId: string, prefabName = 'player_v1', options: SpawnPlayerOptions = {}): Entity {
@@ -415,6 +486,21 @@ export class SpawnSystem {
     this.clearSpawnPoints();
     for (const point of points ?? []) {
       this.registerSpawnPoint(point);
+    }
+  }
+
+  /** One entry per player who has set a personal respawn anchor. */
+  exportAnchors(): { playerId: string; anchor: PlayerRespawnAnchor }[] {
+    return [...this.playerRespawnAnchors.entries()].map(([playerId, anchor]) => ({
+      playerId,
+      anchor: { ...anchor },
+    }));
+  }
+
+  importAnchors(anchors: { playerId: string; anchor: PlayerRespawnAnchor }[] | undefined): void {
+    this.playerRespawnAnchors.clear();
+    for (const { playerId, anchor } of anchors ?? []) {
+      this.playerRespawnAnchors.set(playerId, { ...anchor });
     }
   }
 

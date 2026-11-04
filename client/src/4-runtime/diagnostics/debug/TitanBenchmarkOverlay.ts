@@ -1,5 +1,5 @@
-import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { SimulationKernel } from '@engine/1-kernel/core/public-api';
+import { gameBus, type GameEvents, type SimulationKernel } from '@engine/1-kernel/core/public-api';
+import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import { BinaryTraceExporter } from '@engine/1-kernel/core/BinaryTraceExporter';
 import { initializeTraceAPI } from '@engine/1-kernel/core/TraceWindowAPI';
 
@@ -53,7 +53,7 @@ export class TitanBenchmarkOverlay {
   private ppButton: HTMLButtonElement | null = null;
   private buttons: HTMLButtonElement[] = [];
   private kernel: SimulationKernel | null = null;
-  private dummySystem: any = null;
+  private dummySystem: DummyEnemySystem | null = null;
   private lastTickTime: number = 0;
   private tickTimeHistory: number[] = [];
   private readonly MAX_HISTORY = 60; // Last 60 frames
@@ -289,15 +289,15 @@ export class TitanBenchmarkOverlay {
   // ─── Events ──────────────────────────────────────────────────────────────
 
   private subscribeToEvents(): void {
-    (gameBus as any).on('KERNEL_TICK_TIME', (data: any) => {
+    gameBus.on('KERNEL_TICK_TIME', (data: GameEvents['KERNEL_TICK_TIME']) => {
       this.onKernelTickTime(data);
     });
 
-    (gameBus as any).on('BITE_FRAME_RECORDED', (data: any) => {
+    gameBus.on('BITE_FRAME_RECORDED', (data: GameEvents['BITE_FRAME_RECORDED']) => {
       this.onBiteFrameRecorded(data);
     });
 
-    (gameBus as any).on('DUMMY_ARMY_SPAWNED', (data: any) => {
+    gameBus.on('DUMMY_ARMY_SPAWNED', (data: GameEvents['DUMMY_ARMY_SPAWNED']) => {
       this.onArmySpawned(data);
     });
   }
@@ -313,7 +313,7 @@ export class TitanBenchmarkOverlay {
   /**
    * Set dummy enemy system for spawn control
    */
-  setDummyEnemySystem(system: any): void {
+  setDummyEnemySystem(system: DummyEnemySystem): void {
     this.dummySystem = system;
   }
 

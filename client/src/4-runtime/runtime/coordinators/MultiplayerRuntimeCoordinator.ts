@@ -594,6 +594,7 @@ export class MultiplayerRuntimeCoordinator {
     backendFingerprint?: string;
   }): void {
     void this.runAfterAuthLock('host', async () => {
+      await this.stageOwnedCosmetic(config.httpUrl ?? this.resolveRuntimeHttpUrl());
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
       await this.stageOwnedCharacter(config.httpUrl ?? this.resolveRuntimeHttpUrl());
@@ -630,9 +631,11 @@ export class MultiplayerRuntimeCoordinator {
     allowLateJoin?: boolean;
   }): void {
     void this.runAfterAuthLock('join', async () => {
+      const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
+      await this.stageOwnedCosmetic(httpUrl);
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
-      await this.stageOwnedCharacter(config.httpUrl ?? this.resolveRuntimeHttpUrl());
+      await this.stageOwnedCharacter(httpUrl);
       this.prepareMultiplayerLobby('join_lobby');
       this.logLobbyAttempt('join', '', config.roomId, config.wsUrl ?? this.resolveRuntimeWsUrl());
       this.transitionEngineState('lobby', 'join_lobby');
@@ -641,7 +644,6 @@ export class MultiplayerRuntimeCoordinator {
         return;
       }
 
-      const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
       void this.mpClient.fetchServers(httpUrl).then((servers) => {
         const joinableServers = servers.filter((server) => server.id !== 'auto' && (config.allowLateJoin || server.status !== 'in_game'));
         const target = joinableServers.find((server) => server.status === 'waiting') ?? joinableServers[0];
@@ -682,6 +684,7 @@ export class MultiplayerRuntimeCoordinator {
     void this.runAfterAuthLock('playOnline', async () => {
       const wsUrl = config.wsUrl ?? this.resolveRuntimeWsUrl();
       const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
+      await this.stageOwnedCosmetic(httpUrl);
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
       await this.stageOwnedCharacter(httpUrl);
@@ -1236,7 +1239,43 @@ export class MultiplayerRuntimeCoordinator {
     if (!lobbyAppearance || typeof lobbyAppearance !== 'object') {
       return { ...this.playerModelSystem.getLocalAppearance() };
     }
-    return { ...normalizeAvatarAppearance(lobbyAppearance as Record<string, unknown>) };
+    const appearance = lobbyAppearance as Record<string, unknown>;
+    const normalized = normalizeAvatarAppearance(appearance);
+    return {
+      ...normalized,
+      cosmeticProductId: typeof appearance.cosmeticProductId === 'string'
+        ? appearance.cosmeticProductId
+        : null,
+    };
+  }
+
+  private async stageOwnedCosmetic(httpUrl: string): Promise<void> {
+    try {
+      const response = await fetch(`${httpUrl}/api/commerce/entitlements`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (response.status === 401) return;
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+        console.warn('[MultiplayerRuntimeCoordinator] Equipped cosmetic could not be loaded; joining with the current appearance.');
+        return;
+      }
+
+      const entitlements = await response.json() as { equippedProductId?: unknown };
+      if (entitlements.equippedProductId !== null && typeof entitlements.equippedProductId !== 'string') {
+        throw new Error('The equipped cosmetic response was invalid.');
+      }
+      this.playerModelSystem.setLocalAppearance({
+        ...this.playerModelSystem.getLocalAppearance(),
+        cosmeticProductId: entitlements.equippedProductId ?? null,
+      });
+    } catch (error) {
+      console.warn(
+        '[MultiplayerRuntimeCoordinator] Equipped cosmetic could not be loaded; joining with the current appearance.',
+        error,
+      );
+    }
   }
 
   private getLobbyJoinArchetypeId(): TropicalHorrorArchetypeId {

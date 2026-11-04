@@ -26,6 +26,7 @@
  *   5. the same drop cannot be taken twice
  *   6. and the item exists exactly once afterwards — the "written somewhere that
  *      gets deleted" shape, from the other end
+ *   7. the inventory survives a real server-process restart in an isolated data dir
  *
  * WHAT IT DOES NOT PROVE
  *   That the client RENDERS the drop. There is no browser here, so "a mesh appears"
@@ -46,6 +47,9 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, type ChildProcess } from 'child_process'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { WebSocket } from 'ws'
 import { signGameApiJwt } from '../../server/src/auth/jwt'
 import type { IdentitySnapshot } from '../../server/src/auth/types'
@@ -169,8 +173,24 @@ describe('multiplayer round trip — two sockets, one session', () => {
   let host: TestClient
   let guest: TestClient
   let roomId = ''
+  let gameDataDir = ''
 
   beforeAll(async () => {
+    gameDataDir = mkdtempSync(join(tmpdir(), 'demo-multiplayer-roundtrip-'))
+    await startServer()
+  }, 150_000)
+
+  afterAll(async () => {
+    host?.close()
+    guest?.close()
+    try {
+      await stopServer()
+    } finally {
+      if (gameDataDir) rmSync(gameDataDir, { recursive: true, force: true })
+    }
+  })
+
+  async function startServer(): Promise<void> {
     // `NODE_ENV` and `VITEST` are STRIPPED, not just left alone. `index.ts` ends
     // with `shouldStartServer = NODE_ENV !== 'test' && VITEST !== 'true'` so that
     // importing it from a test does not bind a port — right for an import, fatal for a
@@ -201,6 +221,7 @@ describe('multiplayer round trip — two sockets, one session', () => {
           PORT: String(PORT),
           HOST,
           GAME_API_JWT_SECRET: SECRET,
+          GAME_DATA_DIR: gameDataDir,
           DISABLE_DEBUG_STATUS_HOOKS: '1',
           // Belt and braces: `--transpile-only` above is what actually skips the
           // type pass, this is the env form of the same switch for any sub-process.
@@ -224,13 +245,26 @@ describe('multiplayer round trip — two sockets, one session', () => {
     });
 
     await waitForListener();
-  }, 150_000);
+  }
 
-  afterAll(() => {
-    host?.close();
-    guest?.close();
-    server?.kill();
-  });
+  async function stopServer(): Promise<void> {
+    const current = server
+    if (!current || current.exitCode !== null || current.signalCode !== null) return
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error('server process did not exit after termination'))
+      }, 10_000)
+      current.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+      if (!current.kill()) {
+        clearTimeout(timer)
+        reject(new Error('could not terminate server process'))
+      }
+    })
+  }
 
   /** Poll the port rather than sleeping a guessed interval: a fixed sleep is a race. */
   async function waitForListener(timeoutMs = 90_000): Promise<void> {
@@ -448,4 +482,40 @@ describe('multiplayer round trip — two sockets, one session', () => {
     // a mint, one fewer is the destroy button this whole transport work exists to end.
     expect(total).toBe(before);
   }, 40_000);
+
+  it('restores the same inventory after a real server-process restart', async () => {
+    const returningPlayerId = host.playerId
+    const initialInventory = await hostInventory()
+    const weapon = initialInventory.find((item) => item.itemId.startsWith('weapon_'))
+    expect(weapon, 'the returning player starts with a weapon to persist a change').toBeTruthy()
+
+    guest.clear()
+    host.send({ type: 'ACTION', action: 'inventory_drop', data: { instanceId: weapon!.instanceId } })
+    await guest.waitFor('WORLD_OBJECT_PLACE')
+    const persistedInventory = await hostInventory()
+    expect(persistedInventory).not.toEqual(initialInventory)
+    expect(persistedInventory.some((item) => item.instanceId === weapon!.instanceId)).toBe(false)
+
+    host.close()
+    guest.close()
+    await stopServer()
+    serverOutput = ''
+    await startServer()
+
+    host = new TestClient('returning host')
+    await host.connect(returningPlayerId)
+    const returningRoomId = `room_restart_${Date.now().toString(36)}`
+    host.send({
+      type: 'HOST_GAME',
+      name: 'Alpha',
+      settings: { name: 'RoundTripRestart', map: MAP, mode: 'ffa', maxPlayers: 4 },
+      protocol: protocolFor(returningRoomId),
+    })
+    await host.waitFor('JOIN_ACK')
+    host.send({ type: 'ACTION', action: 'LOBBY_FORCE_START', data: {} })
+    await host.waitFor('GAME_START')
+    const sync = await host.waitFor<{ inventory: { items: InventoryItem[] } }>('INVENTORY_SYNC')
+
+    expect(sync.inventory.items).toEqual(persistedInventory)
+  }, 150_000);
 })

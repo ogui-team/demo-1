@@ -259,7 +259,7 @@ class TelemetryService {
       document.addEventListener('visibilitychange', this.visibilityListener);
     }
 
-    if (typeof window !== 'undefined') {
+    if (typeof (window as any) !== 'undefined') {
       this.unloadListener = () => {
         if (this.queue.length === 0) {
           return;
@@ -290,7 +290,7 @@ class TelemetryService {
           keepalive: true,
         }).catch(() => undefined);
       };
-      window.addEventListener('beforeunload', this.unloadListener);
+      (window as any).addEventListener('beforeunload', this.unloadListener);
     }
   }
 
@@ -300,8 +300,8 @@ class TelemetryService {
       this.visibilityListener = null;
     }
 
-    if (this.unloadListener && typeof window !== 'undefined') {
-      window.removeEventListener('beforeunload', this.unloadListener);
+    if (this.unloadListener && typeof (window as any) !== 'undefined') {
+      (window as any).removeEventListener('beforeunload', this.unloadListener);
       this.unloadListener = null;
     }
   }
@@ -367,7 +367,7 @@ async function installMinecraftSliceWhenReady(attempts = 150): Promise<boolean> 
       }
     }
     await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 100);
+      (window as any).setTimeout(resolve, 100);
     });
   }
   console.warn(
@@ -401,11 +401,11 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // StateManager hydration is performed inside initStateManager() during
   // Engine.init(). At this point we only need a read guard for UI bindings.
   const stateHydrationGuard = new StateHydrationGuard(stateManager);
-  const storage = typeof window !== 'undefined' ? window.localStorage : null;
+  const storage = typeof (window as any) !== 'undefined' ? (window as any).localStorage : null;
   const applyLocalArchetypeSelection = (rawArchetypeId: unknown): TropicalHorrorArchetypeId => {
     const archetypeId = resolveTropicalHorrorArchetypeId(rawArchetypeId)
       ?? resolveTropicalHorrorArchetypeId(stateManager.getRaw(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE))
-      ?? resolveTropicalHorrorArchetypeSelection(typeof window !== 'undefined' ? window.location.search : '', storage);
+      ?? resolveTropicalHorrorArchetypeSelection(typeof (window as any) !== 'undefined' ? (window as any).location.search : '', storage);
 
     persistTropicalHorrorArchetypeSelection(storage, archetypeId);
     stateManager.set(SCHEMA_PATHS.LOBBY_LOCAL_PLAYER_ARCHETYPE, archetypeId);
@@ -416,7 +416,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     return archetypeId;
   };
   let selectedArchetypeId = applyLocalArchetypeSelection(
-    resolveTropicalHorrorArchetypeSelection(typeof window !== 'undefined' ? window.location.search : '', storage),
+    resolveTropicalHorrorArchetypeSelection(typeof (window as any) !== 'undefined' ? (window as any).location.search : '', storage),
   );
 
   (window as any).__tropicalHorrorArchetypes = listTropicalHorrorArchetypes().map((archetype) => ({
@@ -468,7 +468,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
       .catch((error: unknown) => console.error('[MinecraftSlice] uninstall failed:', error));
   };
 
-  if (new URLSearchParams(window.location.search).get('slice') === 'minecraft') {
+  if (new URLSearchParams((window as any).location.search).get('slice') === 'minecraft') {
     void installMinecraftSliceWhenReady();
   }
 
@@ -513,7 +513,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // hidden so a reload resumes where the player left off. Purely additive and
   // defensive: it only writes to localStorage, never reads during boot, and
   // cannot block or fail the bootstrap.
-  if (saveLoadManager && typeof window !== 'undefined') {
+  if (saveLoadManager && typeof (window as any) !== 'undefined') {
     const AUTOSAVE_SLOT = 'autosave';
     const persistWorld = (): void => {
       try {
@@ -526,8 +526,8 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
         // Persistence is best-effort; never disrupt the running session.
       }
     };
-    window.addEventListener('pagehide', persistWorld, { passive: true });
-    window.addEventListener('visibilitychange', persistWorld, { passive: true });
+    (window as any).addEventListener('pagehide', persistWorld, { passive: true });
+    (window as any).addEventListener('visibilitychange', persistWorld, { passive: true });
   }
 
   // ─ DEBUG MENU: Initialize F6-toggled debug UI
@@ -545,7 +545,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   //   webpack builds: true in dev (hub mounts on flag), false in production
   //   (entire branch dead-code-eliminated — dist/ stays hub-free).
   if (process.env.NODE_ENV !== 'production') {
-    const debugMode = new URLSearchParams(window.location.search).get('debug');
+    const debugMode = new URLSearchParams((window as any).location.search).get('debug');
     if (debugMode === 'hub-api') {
       import('@engine/4-runtime/diagnostics/hub/hubApi')
         .then(({ mountDiagnosticsHubApi }) => mountDiagnosticsHubApi())
@@ -563,7 +563,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // THE CONSENT IS READ FROM ITS OWNER, not from localStorage.
   //
   // It used to read the storage key raw:
-  //   `window.localStorage?.getItem('engine_analytics_optin') === 'true'`
+  //   `(window as any).localStorage?.getItem('engine_analytics_optin') === 'true'`
   // while the analytics subsystem read the SAME key through
   // `AnalyticsConsent`. Two readers of one key, and both looked like they
   // worked: the checkbox was labelled and it persisted, and the telemetry
@@ -660,7 +660,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   });
 
   // ─ MINECRAFT SLICE TEARDOWN ─
-  // The slice is installed on demand and owns seven window listeners, two
+  // The slice is installed on demand and owns seven (window as any) listeners, two
   // `document.body` children and two scene groups. `Engine.stop()` and every
   // `__reloadPhase` run the teardown registry, and without an entry here the
   // slice survived them: the listeners stayed bound (still capturing keys for a
@@ -725,17 +725,17 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     return tier0ValidationSuite.runAllTests();
   };
 
-  console.log('[Titan Engine] __runTier0Tests exposed to window');
+  console.log('[Titan Engine] __runTier0Tests exposed to (window as any)');
 
   // ── FrontierCrowdSystem in-browser invariant suite ──────────────────────
   // Opt-in via `?test=crowd`. The host terminal is unavailable, so this is the
   // only way to exercise the solver's invariants against a real bundle; a
   // normal boot must not pay for it, and must not import the suite at all.
   //
-  // The runner is parked on `window` so it can be re-run from the F12 console
+  // The runner is parked on `(window as any)` so it can be re-run from the F12 console
   // without a reload. The dynamic import is inside the branch for the same
   // reason: a static import would pull the suite into every production bundle.
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('test') === 'crowd') {
+  if (typeof (window as any) !== 'undefined' && new URLSearchParams((window as any).location.search).get('test') === 'crowd') {
     void import('../../2-systems/gameplay/systems/frontier/__tests__/FrontierCrowdSystemInBrowserTest')
       .then(({ runFrontierCrowdBrowserSuite }) => {
         (window as any).__frontierCrowdSuite = runFrontierCrowdBrowserSuite;
@@ -759,7 +759,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   const mpClient = phase4Result.systems.multiplayerClient as MultiplayerClient;
 
   // Wire environment sync to atmospheric sky
-  if (typeof window !== "undefined") {
+  if (typeof (window as any) !== "undefined") {
     const sky = (window as any).__atmosphericSky;
     if (sky) {
       mpClient.on("environment_sync", (data: any) => sky.applyEnvironmentSync(data));
@@ -874,8 +874,8 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // `.artifacts/probe/mp-avatar.mjs`.
   //
   // Diagnostic, not API: no feature code may read it. Same category as
-  // `window.__cullReport`.
-  if (typeof window !== 'undefined') (window as any).playerModelSystem = playerModelSystem;
+  // `(window as any).__cullReport`.
+  if (typeof (window as any) !== 'undefined') (window as any).playerModelSystem = playerModelSystem;
   const menuIdentitySystem = phase3Result.systems.menuIdentity as MenuIdentitySystem;
   const characterActorSystem = phase3Result.systems.characterActor as CharacterActorSystem;
   const physicsSystem = phase3Result.systems.physics as PhysicsSystem;
@@ -1007,8 +1007,8 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   Engine.registerRuntimeSystem('horrorSkills', horrorSkills, 'runtime', true);
   Engine.registerRuntimeSystem('socialMechanics', socialMechanics, 'runtime', true);
 
-  // Expose on window for console access.
-  if (typeof window !== 'undefined') {
+  // Expose on (window as any) for console access.
+  if (typeof (window as any) !== 'undefined') {
     (window as any).__projectileSystem = projectileSystem;
     (window as any).__caravanSystem = caravanSystem;
     (window as any).__horrorSkills = horrorSkills;
@@ -1442,7 +1442,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
 
   const runtimeDiagnosticsCoordinator = createRuntimeDiagnosticsCoordinator({
     defaultBaseUrl: defaultServerHttpUrl,
-    search: typeof window !== 'undefined' ? window.location.search : '',
+    search: typeof (window as any) !== 'undefined' ? (window as any).location.search : '',
     multiplayerClient: mpClient,
     stateManager,
     renderingDiagnostics: liveCullingSystem,
@@ -1805,7 +1805,7 @@ void (async () => {
     editorMenu,
     syncEditorPrefabLibrary: () => editorAuthorityCoordinator.syncEditorPrefabLibrary(),
     setLastEditorSnapshot: (snapshot) => editorAuthorityCoordinator.setLastEditorSnapshot(snapshot),
-    search: typeof window !== 'undefined' ? window.location.search : '',
+    search: typeof (window as any) !== 'undefined' ? (window as any).location.search : '',
     serverHttpUrl: multiplayerRuntime?.getServerHttpUrl?.() ?? defaultServerHttpUrl,
     serverWsUrl: defaultServerWsUrl,
     launchActions: {
@@ -1841,7 +1841,7 @@ void (async () => {
     auxiliaryAssemblyRef: () => auxiliaryAssembly,
     worldRuntime,
   });
-  if (typeof window !== 'undefined') (window as any).__runtimeOverlayCoordinator = runtimeOverlayCoordinator;
+  if (typeof (window as any) !== 'undefined') (window as any).__runtimeOverlayCoordinator = runtimeOverlayCoordinator;
   runtimeTeardownRegistry.register(() => runtimeOverlayCoordinator.destroy());
 
   const hitFeedbackBridge = runtimeOverlayCoordinator.getHitFeedbackBridge();
@@ -2341,6 +2341,20 @@ void (async () => {
       localQuestRuntime?.recordVisit(SINGLEPLAYER_PLAYER_ID, npcId);
       publishLocalQuestState();
     },
+    // Same intent-not-a-decision shape as `questVisit`: multiplayer relays to
+    // the server, singleplayer applies to the local runtime.
+    questReachZone: (_playerId, zoneId) => {
+      if (mpClient.connected && mpClient.inGame) {
+        // Multiplayer: the server adjudicates whether the player really
+        // entered the zone. `sendQuestReachZone` is the deliberate next
+        // server endpoint; until it lands, the report is a verified client intent.
+        mpClient.sendQuestReachZone?.(zoneId);
+        return;
+      }
+      ensureLocalQuestRuntime();
+      localQuestRuntime?.recordReachZone(SINGLEPLAYER_PLAYER_ID, zoneId);
+      publishLocalQuestState();
+    },
     // The quest tracker, scoped to the frontier by the director's `setActive`.
     //
     // Wrapped rather than passed straight: the director owns mode scope, and mode
@@ -2472,7 +2486,7 @@ void (async () => {
   //
   // A held ability cannot be triggered by a key-binding test, and its whole
   // behaviour lives in the seconds BETWEEN the press and the release. These
-  // hooks drive that window from the console so it can be inspected without a
+  // hooks drive that (window as any) from the console so it can be inspected without a
   // mouse: `__chargeStart` presses, `__chargeStats` reads, `__chargeRelease`
   // lets go.
   (window as any).__chargeStart = (abilityId: string) => {
@@ -2618,7 +2632,7 @@ const report = {
       packMobCount: packMobCount ?? 0,
       dummyCast: mobs,
       // The refusal branch, when there was one. `castRefusal: null` alongside
-      // `fired > 0` means the last refusal predates this window and is not
+      // `fired > 0` means the last refusal predates this (window as any) and is not
       // evidence about it — which is why it is reported raw rather than
       // interpreted here.
       castRefusal: abilitySystem.getLastRefusal?.() ?? null,
@@ -2845,7 +2859,7 @@ const report = {
     // apart. It read `beforeCount: 0`, which is consistent with both, and sent the
     // operator to the wrong system.
     //
-    // So the same call now also reports whether a cast happened during the window.
+    // So the same call now also reports whether a cast happened during the (window as any).
     // `castsStarted > 0 && beforeCount === 0` is the signature of a projectile
     // that never survives its first frame, which is a DIFFERENT bug from a pack
     // that is not casting.
@@ -2865,7 +2879,7 @@ const report = {
       castsStartedDuringWindow: startedDuringWindow,
       castsFiredDuringWindow: firedDuringWindow,
       verdict: startedDuringWindow === 0
-        ? 'NOTHING FIRED during the window — the pack was not casting.'
+        ? 'NOTHING FIRED during the (window as any) — the pack was not casting.'
         : (startedDuringWindow !== null && firedDuringWindow === 0
           ? `STARTED BUT NOT FIRED — gasRefusal=${JSON.stringify(abilitySystem.getLastRefusal?.() ?? null)}`
           : ((result as { beforeCount: number }).beforeCount === 0
@@ -3398,7 +3412,7 @@ const report = {
   //
   // That function is a chain of `await`s (`initializeInventoryForLaunch`, then
   // `buildActiveWorldBuffer`, then the spawn sync), and `worldRuntime` is not
-  // reachable from any window global — `Engine`'s facade exposes 146 methods
+  // reachable from any (window as any) global — `Engine`'s facade exposes 146 methods
   // and none of them surface this coordinator. So the failing await could not be
   // identified from outside, and the two candidates could not be told apart.
   //
@@ -3720,7 +3734,7 @@ const report = {
 
       // WHAT THREE WILL DO, restated in world space. `projectObject` rejects an
       // object when `frustumCulled` is set and `Frustum.intersectsObject`
-      // fails, and that test runs in the RENDER window against the object's own
+      // fails, and that test runs in the RENDER (window as any) against the object's own
       // bounds — a completely separate sphere from the one this system writes.
       // If `visible` is true and this is false, the mesh is being dropped by the
       // renderer rather than by `CullingSystem`, which no amount of reading the
@@ -3997,7 +4011,7 @@ const report = {
     getCharacterArchetypeId: () => loadFrontierCharacterProfile()?.archetypeId ?? null,
     getPlayExitPolicy: () => playExitPolicy,
   });
-  if (typeof window !== 'undefined') (window as any).__gameLaunchCoordinator = gameLaunchCoordinator;
+  if (typeof (window as any) !== 'undefined') (window as any).__gameLaunchCoordinator = gameLaunchCoordinator;
 
   const phase6Result = bootstrapPhase6_CoordinatorWiring(
     phaseCtx,
@@ -4085,7 +4099,7 @@ const report = {
     scriptedLevelSystem,
   });
 
-  if (typeof window !== 'undefined') {
+  if (typeof (window as any) !== 'undefined') {
     (window as any).__engineRuntimeSystemsRegistered = true;
   }
 
@@ -4117,7 +4131,7 @@ const report = {
   // and `PLAY_ACTIVE` hands the camera back through the same stage.
   //
   // It is attached rather than started, so the ordering question disappears — there is
-  // no window in which the vista could have begun before the stage knew about it. And
+  // no (window as any) in which the vista could have begun before the stage knew about it. And
   // the failure mode of forgetting to stop it is now "the vista never appears", not
   // "the vista never goes away".
   //
@@ -4455,11 +4469,10 @@ const report = {
       logger: createPluginLogger('SDK'),
     };
 
-    void pluginRegistry.initializeAll(pluginContext).then(() => {
-      console.log('[SDK] Built-in plugins initialized', pluginRegistry.getLoadedPlugins());
-    });
+    await pluginRegistry.initializeAll(pluginContext);
+    console.log('[SDK] Built-in plugins initialized', pluginRegistry.getLoadedPlugins());
 
-    // Store on window for plugin access
+    // Store on (window as any) for plugin access
     (window as any).__gameEngineSdk = {
       ...gameEngineSdk,
       pluginRegistry,
@@ -4485,8 +4498,8 @@ const report = {
 
   void pendingMatchResetMode;
   // Auto-save the current world so a reload can resume where the player left off.
-  if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', () => {
+  if (typeof (window as any) !== 'undefined') {
+    (window as any).addEventListener('beforeunload', () => {
       try { Engine.saveMap('autosave'); } catch { /* best effort */ }
     });
   }
@@ -4494,7 +4507,7 @@ const report = {
 }
 
 export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {
-  if (config.telemetryOptIn === true && typeof window !== 'undefined') {
+  if (config.telemetryOptIn === true && typeof (window as any) !== 'undefined') {
     // THROUGH THE OWNER, not a raw write to the storage key. A second writer
     // of the consent key is a second owner of the consent.
     setAnalyticsConsent(true);

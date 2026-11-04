@@ -21,6 +21,7 @@ interface ExecuteLegacySessionActionOptions<TActor extends LegacySessionActor, T
   data: Record<string, unknown>;
   readFiniteNumber: (value: unknown) => number | undefined;
   sanitizePlayerAppearancePayload: (value: unknown) => Record<string, unknown> | null;
+  hasCosmeticEntitlement?: (playerId: string, productId: string) => boolean;
   applyDamage: (targetId: string, amount: number, sourceId: string) => void;
   respawnPlayer: (playerId: string) => void;
   createWorldObjectFromRequest: (data: Record<string, unknown>, actorId: string) => TWorldObject | null;
@@ -53,6 +54,16 @@ export function executeLegacySessionAction<TActor extends LegacySessionActor, TW
     case 'PLAYER_APPEARANCE': {
       const appearance = options.sanitizePlayerAppearancePayload(data.appearance);
       if (!appearance) break;
+      const cosmeticProductId = appearance.cosmeticProductId;
+      if (typeof cosmeticProductId === 'string'
+        && !(options.hasCosmeticEntitlement?.(actor.id, cosmeticProductId) ?? false)) {
+        delete appearance.cosmeticProductId;
+        console.warn('[GameSession] Refused an unowned cosmetic appearance', {
+          playerId: actor.id,
+          productId: cosmeticProductId,
+        });
+      }
+      if (Object.keys(appearance).length === 0) break;
       actor.appearance = { ...appearance };
       options.broadcastOthers(actor.id, {
         type: 'PLAYER_APPEARANCE',

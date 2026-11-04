@@ -1,25 +1,26 @@
 /**
  * 2-systems/minigames/quadrants/q2/sharks/SharksGame.ts
- * Game 15 — Sharks. Avoid sharks in the ocean. Move: arrows/WASD.
- *
- * Upgraded: actual models, environment props, hit feedback.
- * MinigameStage provides camera, lights, floor and sky — this game builds
- * content only.
+ * Game 15 — Sharks. Dodge the oncoming sharks. Move: arrows/WASD.
  */
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
-import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
+import { PALETTE, glowMaterial, bob, spin } from '../../../visuals';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 import { RunState } from '../../../../gameplay/systems/state/RunState';
+
+const SHARK_COUNT = 6;
+const PLAYER_HIT_RADIUS = 0.6;
+const SHARK_HIT_RADIUS = 0.7;
+const SHARK_ENTRY_Z = 9;
+const SHARK_EXIT_Z = -7;
 
 export class SharksGame implements Minigame {
   readonly id = minigameId('q2_sharks');
 
   private scene: THREE.Group | null = null;
-  private player: THREE.Object3D | null = null;
-  private sharks: THREE.Object3D[] = [];
+  private player: THREE.Mesh | null = null;
+  private sharks: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
   private gameOver = false;
@@ -28,77 +29,36 @@ export class SharksGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.score = 0;
+    this.time = 0;
+    this.gameOver = false;
+    this.sharks = [];
+    this.burstEntries = [];
 
-    // ── Environment: trees around the arena ──
-    const treePositions: [number, number][] = [];
-    for (let i = 0; i < 16; i++) {
-      const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
-      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
-    }
-    for (let i = 0; i < treePositions.length; i++) {
-      const [x, z] = treePositions[i];
-      const tree = i % 2 === 0
-        ? createBestAvailableInstance('model_tree_pine')
-        : createBestAvailableInstance('model_tree_dead');
-      if (tree) {
-        tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
-        ctx.scene.add(tree);
-        ctx.registerTeardown(() => ctx.scene?.remove(tree));
-      }
-    }
-
-    // ── Rocks ──
-    for (let i = 0; i < 8; i++) {
-      const rock = createBestAvailableInstance('model_rock_large');
-      if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
-        ctx.scene.add(rock);
-        ctx.registerTeardown(() => ctx.scene?.remove(rock));
-      }
-    }
-
-    // ── Player: player avatar model ──
-    const playerModel = createBestAvailableInstance('model_player_avatar');
-    if (playerModel) {
-      playerModel.position.set(0, 0.5, 0);
-      this.player = playerModel;
-      ctx.scene.add(this.player);
-      ctx.registerTeardown(() => ctx.scene?.remove(this.player!));
-    } else {
-      const pGeo = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
-      const pMat = glowMaterial(PALETTE.neonCyan, 1.2);
-      this.player = new THREE.Mesh(pGeo, pMat);
-      this.player.position.set(0, 0.5, 0);
-      ctx.scene.add(this.player);
-      ctx.registerTeardown(pGeo);
-      ctx.registerTeardown(pMat);
-    }
+    const playerGeometry = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
+    const playerMaterial = glowMaterial(PALETTE.neonCyan, 1.2);
+    this.player = new THREE.Mesh(playerGeometry, playerMaterial);
+    this.player.name = 'sharks_player';
+    this.player.position.set(0, 0.5, 0);
+    ctx.scene.add(this.player);
+    ctx.registerTeardown(playerGeometry);
+    ctx.registerTeardown(playerMaterial);
 
     this.runState = new RunState({ initial: 'playing' });
     this.runState.addTransition({ from: 'playing', to: 'gameOver' });
 
-    // ── Sharks: tiki witchdoctor models ──
-    for (let i = 0; i < 6; i++) {
-      const shark = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-      if (shark) {
-        shark.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 12 - 4);
-        shark.scale.setScalar(0.6);
-        ctx.scene.add(shark);
-        ctx.registerTeardown(() => ctx.scene?.remove(shark));
-        this.sharks.push(shark);
-      } else {
-        const sGeo = new THREE.ConeGeometry(0.4, 0.9, 4);
-        const sMat = mat(PALETTE.neonRed);
-        const shark = new THREE.Mesh(sGeo, sMat);
-        shark.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 12 - 4);
-        ctx.scene.add(shark);
-        ctx.registerTeardown(sGeo);
-        ctx.registerTeardown(sMat);
-        this.sharks.push(shark);
-      }
+    const sharkGeometry = new THREE.ConeGeometry(0.45, 1.2, 5);
+    sharkGeometry.rotateX(-Math.PI / 2);
+    const sharkMaterial = glowMaterial(PALETTE.neonRed, 0.8);
+    ctx.registerTeardown(sharkGeometry);
+    ctx.registerTeardown(sharkMaterial);
+
+    for (let i = 0; i < SHARK_COUNT; i++) {
+      const shark = new THREE.Mesh(sharkGeometry, sharkMaterial);
+      shark.name = 'sharks_enemy';
+      shark.position.set(this.randomLane(), 0.5, this.randomEntryZ());
+      ctx.scene.add(shark);
+      this.sharks.push(shark);
     }
   }
 
@@ -118,14 +78,12 @@ export class SharksGame implements Minigame {
     this.player.position.y = 0.5 + bob(this.time, 3, 0.1);
     spin(this.player, dt, 1);
 
-    const pbox = new THREE.Box3().setFromObject(this.player);
     for (const shark of this.sharks) {
       shark.position.z -= 4 * dt;
-      if (shark.position.z < -7) {
-        shark.position.z = 8;
-        shark.position.x = (Engine.random.next() - 0.5) * 14;
+      if (shark.position.z < SHARK_EXIT_Z) {
+        shark.position.z = this.randomEntryZ();
+        shark.position.x = this.randomLane();
         this.score++;
-        // Hit feedback: particle burst
         const { meshes, geo } = spawnBurst(
           ctx.scene,
           shark.position.x,
@@ -137,26 +95,40 @@ export class SharksGame implements Minigame {
         this.burstEntries.push({ meshes, geo });
       }
       spin(shark, dt, 1);
-      if (new THREE.Box3().setFromObject(shark).intersectsBox(pbox)) {
+
+      const dx = shark.position.x - this.player.position.x;
+      const dz = shark.position.z - this.player.position.z;
+      const hitDistance = PLAYER_HIT_RADIUS + SHARK_HIT_RADIUS;
+      if (dx * dx + dz * dz < hitDistance * hitDistance) {
         this.runState?.transitionTo('gameOver');
         this.gameOver = true;
-        shark.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            (child.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonYellow);
-          }
-        });
+        if (shark.material instanceof THREE.MeshPhongMaterial) {
+          shark.material.color.setHex(PALETTE.neonYellow);
+        }
       }
     }
 
-    // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
   teardown(ctx: MinigameContext): void {
-    if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const shark of this.sharks) ctx.scene?.remove(shark);
+    if (this.player) {
+      ctx.scene.remove(this.player);
+      this.player = null;
+    }
+    for (const shark of this.sharks) ctx.scene.remove(shark);
     this.sharks = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const entry of this.burstEntries) ctx.scene.remove(...entry.meshes);
     this.burstEntries = [];
+    this.runState = null;
+    this.scene = null;
+  }
+
+  private randomLane(): number {
+    return (Engine.random.next() - 0.5) * 14;
+  }
+
+  private randomEntryZ(): number {
+    return SHARK_ENTRY_Z + Engine.random.next() * 3;
   }
 }

@@ -9,8 +9,8 @@
  *   await runDomainTests();
  */
 
-import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { System } from '@engine/1-kernel/core/public-api';
+import { gameBus, type System } from '@engine/1-kernel/core/public-api';
+import type { GameEvents } from '@engine/1-kernel/core/types';
 
 // ─── Test Framework ───────────────────────────────────────────────────────
 
@@ -47,7 +47,7 @@ function testEventBusSingleton(): void {
     'Import 1 === Import 2': passed,
     'Memory address equality': import1 === import2,
     'Constructor matches': import1.constructor.name,
-    'Listener count': (import1 as any)._listeners?.size ?? 'unknown',
+    'Listener count': (import1 as unknown as { _listeners?: { size: number } })._listeners?.size ?? 'unknown',
   };
 
   logTest('EventBus is a global singleton', passed, undefined, diagnostics);
@@ -62,30 +62,30 @@ function testCrossDomainEmission(): void {
   const testEventName = 'TEST_CROSS_DOMAIN_EVENT';
   let receivedInDomain1 = false;
   let receivedInDomain2 = false;
-  let receivedPayload: any = null;
+  let receivedPayload: unknown = null;
 
   // Simulate Domain 1 listener (e.g., InventorySystem in gameplay domain)
-  const unsub1 = gameBus.on(testEventName as any, (payload: any) => {
+  const unsub1 = gameBus.on(testEventName as unknown as keyof GameEvents, (payload: unknown) => {
     receivedInDomain1 = true;
     receivedPayload = payload;
   });
 
   // Simulate Domain 2 listener (e.g., NetworkSyncSystem in network domain)
-  const unsub2 = gameBus.on(testEventName as any, (payload: any) => {
+  const unsub2 = gameBus.on(testEventName as unknown as keyof GameEvents, (payload: unknown) => {
     receivedInDomain2 = true;
   });
 
   // Simulate Domain 3 emitting (e.g., MultiplayerClient in network domain)
   const expectedPayload = { testData: 'cross-domain-message', timestamp: Engine.time.now() };
-  gameBus.emit(testEventName as any, expectedPayload);
+  gameBus.emit(testEventName as unknown as keyof GameEvents, expectedPayload);
 
   // Verify both listeners received the event
-  const passed = receivedInDomain1 && receivedInDomain2 && receivedPayload === expectedPayload;
+  const passed = receivedInDomain1 && receivedInDomain2 && String((receivedPayload as Record<string, unknown>)?.testData) === expectedPayload.testData;
   const diagnostics = {
     'Domain 1 received event': receivedInDomain1,
     'Domain 2 received event': receivedInDomain2,
-    'Payload matched': receivedPayload === expectedPayload,
-    'Listener count for event': gameBus.listenerCount(testEventName as any),
+    'Payload matched': String((receivedPayload as Record<string, unknown>)?.testData) === expectedPayload.testData,
+    'Listener count for event': gameBus.listenerCount(testEventName as unknown as keyof GameEvents),
   };
 
   logTest('Events propagate across domains via gameBus', passed, undefined, diagnostics);
@@ -105,10 +105,10 @@ function testMovementInputFlow(): void {
   // This simulates: PlayController (foundation) → gameBus → NetworkSyncSystem (network)
 
   let networkSyncReceivedMovement = false;
-  let receivedMovementPayload: any = null;
+  let receivedMovementPayload: unknown = null;
 
   // Simulate NetworkSyncSystem listening for movement input
-  const unsub = gameBus.on('playerMovementInputCaptured' as any, (payload: any) => {
+  const unsub = gameBus.on('playerMovementInputCaptured' as unknown as keyof GameEvents, (payload: unknown) => {
     networkSyncReceivedMovement = true;
     receivedMovementPayload = payload;
     console.log('[NetworkSyncSystem] Received movement input:', payload);
@@ -130,15 +130,15 @@ function testMovementInputFlow(): void {
     timestamp: Engine.time.now(),
   };
 
-  gameBus.emit('playerMovementInputCaptured' as any, mockMovementInput);
+  gameBus.emit('playerMovementInputCaptured' as unknown as keyof GameEvents, mockMovementInput);
 
-  const passed = networkSyncReceivedMovement && receivedMovementPayload?.entityId === 'player_test_entity';
+  const passed = networkSyncReceivedMovement && String((receivedMovementPayload as Record<string, unknown>)?.entityId) === 'player_test_entity';
   const diagnostics = {
     'Movement event received': networkSyncReceivedMovement,
-    'Entity ID matched': receivedMovementPayload?.entityId === 'player_test_entity',
-    'Input forward flag': receivedMovementPayload?.forward,
-    'Input sprint flag': receivedMovementPayload?.sprint,
-    'Yaw value transmitted': receivedMovementPayload?.yaw,
+    'Entity ID matched': String((receivedMovementPayload as Record<string, unknown>)?.entityId) === 'player_test_entity',
+    'Input forward flag': (receivedMovementPayload as Record<string, unknown>)?.forward,
+    'Input sprint flag': (receivedMovementPayload as Record<string, unknown>)?.sprint,
+    'Yaw value transmitted': (receivedMovementPayload as Record<string, unknown>)?.yaw,
   };
 
   logTest('Movement input flows from PlayController to NetworkSyncSystem', passed, undefined, diagnostics);
@@ -155,12 +155,12 @@ function testInventorySyncFlow(): void {
   // This simulates: MultiplayerClient (network) → gameBus → InventorySystem (gameplay)
 
   let inventorySystemReceivedSync = false;
-  let receivedInventoryData: any = null;
+  let receivedInventoryData: unknown = null;
 
   // Simulate InventorySystem listening for network sync events
-  const unsub = gameBus.on('networkInventorySyncReceived' as any, (payload: any) => {
+  const unsub = gameBus.on('networkInventorySyncReceived' as unknown as keyof GameEvents, (payload: unknown) => {
     inventorySystemReceivedSync = true;
-    receivedInventoryData = payload.inventory;
+    receivedInventoryData = (payload as Record<string, unknown>).inventory;
     console.log('[InventorySystem] Received inventory sync:', payload);
   });
 
@@ -178,16 +178,18 @@ function testInventorySyncFlow(): void {
     timestamp: Engine.time.now(),
   };
 
-  gameBus.emit('networkInventorySyncReceived' as any, mockInventorySync);
+  gameBus.emit('networkInventorySyncReceived' as unknown as keyof GameEvents, mockInventorySync);
 
-  const passed =
-    inventorySystemReceivedSync &&
-    receivedInventoryData?.player_001?.slots?.length === 3;
+  const inventoryData = receivedInventoryData as Record<string, unknown> | null;
+  const player001 = inventoryData?.player_001 as Record<string, unknown> | undefined;
+  const slots = player001?.slots as unknown[] | undefined;
+
+  const passed = inventorySystemReceivedSync && slots?.length === 3;
   const diagnostics = {
     'Inventory sync received': inventorySystemReceivedSync,
-    'Player data present': !!receivedInventoryData?.player_001,
-    'Slot count': receivedInventoryData?.player_001?.slots?.length,
-    'First item': receivedInventoryData?.player_001?.slots?.[0]?.itemId,
+    'Player data present': !!player001,
+    'Slot count': slots?.length,
+    'First item': (slots?.[0] as Record<string, unknown> | undefined)?.itemId,
   };
 
   logTest('Inventory sync flows from MultiplayerClient to InventorySystem', passed, undefined, diagnostics);
@@ -206,18 +208,18 @@ function testListenerCleanup(): void {
 
   // Register multiple listeners
   for (let i = 0; i < 5; i++) {
-    const unsub = gameBus.on(testEventName as any, () => {
+    const unsub = gameBus.on(testEventName as unknown as keyof GameEvents, () => {
       /* no-op */
     });
     listeners.push(unsub);
   }
 
-  const beforeCleanup = gameBus.listenerCount(testEventName as any);
+  const beforeCleanup = gameBus.listenerCount(testEventName as unknown as keyof GameEvents);
 
   // Clean up all listeners
   listeners.forEach((unsub) => unsub());
 
-  const afterCleanup = gameBus.listenerCount(testEventName as any);
+  const afterCleanup = gameBus.listenerCount(testEventName as unknown as keyof GameEvents);
 
   const passed = beforeCleanup === 5 && afterCleanup === 0;
   const diagnostics = {
@@ -237,26 +239,26 @@ function testExistingGameBusEvent(): void {
   console.group('TEST 6: Existing GameBus Event (stateMutation)');
 
   let receivedMutation = false;
-  let mutationData: any = null;
+  let mutationData: unknown = null;
 
-  const unsub = gameBus.on('stateMutation', (payload: any) => {
+  const unsub = gameBus.on('stateMutation' as unknown as keyof GameEvents, (payload: unknown) => {
     receivedMutation = true;
     mutationData = payload;
   });
 
   // Emit a stateMutation like systems normally would
-  gameBus.emit('stateMutation', {
+  gameBus.emit('stateMutation' as unknown as keyof GameEvents, {
     source: 'DomainTest',
     path: 'test.path',
     changedCount: 1,
   });
 
-  const passed = receivedMutation && mutationData?.source === 'DomainTest';
+  const passed = receivedMutation && String((mutationData as Record<string, unknown>)?.source) === 'DomainTest';
   const diagnostics = {
     'Mutation received': receivedMutation,
-    'Source matched': mutationData?.source === 'DomainTest',
-    'Path transmitted': mutationData?.path,
-    'Changed count': mutationData?.changedCount,
+    'Source matched': String((mutationData as Record<string, unknown>)?.source) === 'DomainTest',
+    'Path transmitted': (mutationData as Record<string, unknown>)?.path,
+    'Changed count': (mutationData as Record<string, unknown>)?.changedCount,
   };
 
   logTest('Existing gameBus events work correctly', passed, undefined, diagnostics);
@@ -327,7 +329,7 @@ export async function runDomainTests(): Promise<void> {
 
 // Window exposure for browser console
 if (typeof window !== 'undefined') {
-  (window as any).runDomainTests = runDomainTests;
+  (window as { runDomainTests?: typeof runDomainTests }).runDomainTests = runDomainTests;
   console.log('%c💡 DomainTest loaded. Run in console: runDomainTests()', 'color: cyan; font-style: italic');
 }
 

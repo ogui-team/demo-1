@@ -12,10 +12,12 @@ import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/S
 import {
   AVATAR_ROOT_OFFSET_Y,
   AvatarAppearance,
+  AvatarAppearanceInput,
   AvatarRig,
   createAvatarGroup,
   disposeAvatarGroup,
   normalizeAvatarAppearance,
+  setAvatarCosmeticProduct,
   setAvatarEquippedItem,
 } from './AvatarBuilder';
 import { ReplicatedPlayerState } from './ReplicatedPlayerState';
@@ -223,6 +225,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localEquippedItemId: string | null = null;
   private localAvatarVisible = false;
   private localAppearance: AvatarAppearance = normalizeAvatarAppearance();
+  private localCosmeticProductId: string | null = null;
   private characterDashboardPanel: CharacterDashboardPanel | null = null;
   private players:        Map<string, PlayerRecord> = new Map();
   private playerGroups:   Map<string, THREE.Group>  = new Map();
@@ -516,18 +519,23 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
   }
 
-  getLocalAppearance(): AvatarAppearance {
-    return { ...this.localAppearance };
+  getLocalAppearance(): AvatarAppearanceInput {
+    return { ...this.localAppearance, cosmeticProductId: this.localCosmeticProductId };
   }
 
-  setLocalAppearance(next: Partial<AvatarAppearance>): void {
+  setLocalAppearance(next: AvatarAppearanceInput): void {
+    if (Object.prototype.hasOwnProperty.call(next, 'cosmeticProductId')) {
+      this.localCosmeticProductId = typeof next.cosmeticProductId === 'string'
+        ? next.cosmeticProductId
+        : null;
+    }
     this.localAppearance = normalizeAvatarAppearance({ ...this.localAppearance, ...next });
     this.persistLocalAppearance();
     this.rebuildLocalAvatarGroup();
     this.characterDashboardPanel?.sync();
     gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
       playerId: this.localPlayerId || 'local',
-      appearance: { ...this.localAppearance },
+      appearance: this.getLocalAppearance(),
     });
   }
 
@@ -654,11 +662,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
     // Fallback safely to normalized appearance if not yet set in state
     const savedAppearance = this.stateManager.get(`player.${playerId}.appearance`);
-    const spawnAppearance: Partial<AvatarAppearance> = (savedAppearance && typeof savedAppearance === 'object')
-      ? (savedAppearance as Partial<AvatarAppearance>)
+    const spawnAppearance: AvatarAppearanceInput = (savedAppearance && typeof savedAppearance === 'object')
+      ? (savedAppearance as AvatarAppearanceInput)
       : normalizeAvatarAppearance();
 
     const group = createAvatarGroup(spawnAppearance);
+    setAvatarCosmeticProduct(group, spawnAppearance.cosmeticProductId);
     group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
     group.rotation.set(0, rotation.y, 0);
     group.userData.playerId = playerId;
@@ -1154,6 +1163,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (!this.localPlayerEntity) return;
 
     this.localAvatarGroup = createAvatarGroup(this.localAppearance, { includeHitbox: false });
+    setAvatarCosmeticProduct(this.localAvatarGroup, this.localCosmeticProductId);
     this.equipLocalAvatar(this.localEquippedItemId);
     this.localAvatarGroup.userData.playerId = this.localPlayerId || 'local';
     this.localAvatarGroup.userData.isLocalPlayerAvatar = true;
@@ -1374,22 +1384,29 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   private _onLocalAppearanceStateChange(next: unknown): void {
     if (!next || typeof next !== 'object') return;
+    const stateAppearance = next as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(stateAppearance, 'cosmeticProductId')) {
+      this.localCosmeticProductId = typeof stateAppearance.cosmeticProductId === 'string'
+        ? stateAppearance.cosmeticProductId
+        : null;
+    }
     this.localAppearance = normalizeAvatarAppearance({
       ...this.localAppearance,
-      ...(next as Partial<AvatarAppearance>),
+      ...(next as Partial<AvatarAppearanceInput>),
     });
     this.rebuildLocalAvatarGroup();
     this.characterDashboardPanel?.sync();
     gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
       playerId: this.localPlayerId || 'local',
-      appearance: { ...this.localAppearance },
+      appearance: this.getLocalAppearance(),
     });
   }
 
   private persistLocalAppearance(): void {
-    this.stateManager.set(LOBBY_LOCAL_APPEARANCE_PATH, { ...this.localAppearance });
+    const appearance = this.getLocalAppearance();
+    this.stateManager.set(LOBBY_LOCAL_APPEARANCE_PATH, appearance);
     if (this.localPlayerId) {
-      this.stateManager.set(`player.${this.localPlayerId}.appearance`, { ...this.localAppearance });
+      this.stateManager.set(`player.${this.localPlayerId}.appearance`, appearance);
     }
   }
 
@@ -1401,9 +1418,14 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const legacyAppearance = this.stateManager.get(LEGACY_LOCAL_APPEARANCE_PATH);
     const source = runtimeAppearance ?? lobbyAppearance ?? legacyAppearance;
     if (!source || typeof source !== 'object') {
+      this.localCosmeticProductId = null;
       return normalizeAvatarAppearance();
     }
-    return normalizeAvatarAppearance(source as Partial<AvatarAppearance>);
+    const appearance = source as AvatarAppearanceInput;
+    this.localCosmeticProductId = typeof appearance.cosmeticProductId === 'string'
+      ? appearance.cosmeticProductId
+      : null;
+    return normalizeAvatarAppearance(appearance);
   }
 
   private bindLocalAppearanceSubscription(): void {
@@ -1419,11 +1441,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   private _applyAppearanceToRemoteGroup(
     playerId: string,
-    appearance: Partial<AvatarAppearance>,
+    appearance: AvatarAppearanceInput,
   ): void {
     const group = this.playerGroups.get(playerId);
     if (!group) return;
     const normalized = normalizeAvatarAppearance(appearance);
+    setAvatarCosmeticProduct(group, appearance.cosmeticProductId);
 
     group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;

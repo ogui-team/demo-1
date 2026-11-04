@@ -53,6 +53,7 @@ import {
   type QuestActionResult,
   type QuestDefinition,
   type QuestId,
+  type QuestProgressRecord,
   type QuestNpcId,
   type QuestProgress,
   type QuestView,
@@ -91,6 +92,8 @@ export interface FrontierQuestRuntimePorts {
    * turn-in — items/gold/steps are the claim, XP is the consequence.
    */
   grantXp: (playerId: string, amount: number) => void;
+  /** Persist a detached snapshot whenever this player's progress changes. */
+  onProgressChanged?: (playerId: string, progress: readonly QuestProgressRecord[]) => void;
   /** Short player-facing message, e.g. "Quest complete: 500 gold". */
   notify?: (playerId: string, message: string, seconds: number) => void;
   enableLogging?: boolean;
@@ -149,7 +152,11 @@ export class FrontierQuestRuntime {
       return false;
     }
     for (const objective of definition.objectives) {
-      if (!Number.isFinite(objective.required) || objective.required <= 0) {
+      // `have-item` carries its target in `count`; every other kind uses
+      // `required`.
+      const target =
+        objective.kind === 'have-item' ? objective.count : objective.required;
+      if (!Number.isFinite(target) || target <= 0) {
         console.error(
           `[quest] quest '${definition.id}' has a non-positive required count; refusing.`,
         );
@@ -237,6 +244,7 @@ export class FrontierQuestRuntime {
     if (definition.cadence === 'daily') entry.dayIndex = questDayIndex(this.ports.now());
     progress.set(questId, entry);
     this.dayByPlayer.set(playerId, questDayIndex(this.ports.now()));
+    this.notifyProgressChanged(playerId);
     if (this.ports.enableLogging) {
       console.log(`[quest] ${playerId} accepted '${questId}'`);
     }
@@ -265,6 +273,7 @@ export class FrontierQuestRuntime {
     if (!progress || progress.size === 0) return;
     if (!Number.isFinite(count) || count <= 0) return;
 
+    let playerChanged = false;
     for (const definition of this.definitions.values()) {
       const entry = progress.get(definition.id);
       // Only an in-flight quest counts. A `ready` one is already satisfied and a
@@ -290,7 +299,9 @@ export class FrontierQuestRuntime {
         entry.state = 'ready';
         this.ports.notify?.(playerId, `${definition.title} — ready to turn in`, 4);
       }
+      if (changed) playerChanged = true;
     }
+    if (playerChanged) this.notifyProgressChanged(playerId);
   }
 
   /**
@@ -307,6 +318,7 @@ export class FrontierQuestRuntime {
     const progress = this.progressByPlayer.get(playerId);
     if (!progress || progress.size === 0) return;
 
+    let playerChanged = false;
     for (const definition of this.definitions.values()) {
       const entry = progress.get(definition.id);
       if (!entry || entry.state !== 'active') continue;
@@ -326,17 +338,53 @@ export class FrontierQuestRuntime {
         entry.state = 'ready';
         this.ports.notify?.(playerId, `${definition.title} — ready to turn in`, 4);
       }
+      if (changed) playerChanged = true;
     }
+    if (playerChanged) this.notifyProgressChanged(playerId);
+  }
+
+  /**
+   * Credits a zone arrival to every active quest the player holds that wants it.
+   *
+   * Separate from `recordVisit` because zone arrival and NPC visits are wired to
+   * different places in the world: visits come from the interaction path, zone
+   * arrivals come from the discovery boundary. A single entrypoint would have to
+   * be told which kind of event it was being handed at every call site.
+   */
+  recordReachZone(playerId: string, zoneId: string): void {
+    if (this.disposed) return;
+    const progress = this.progressByPlayer.get(playerId);
+    if (!progress || progress.size === 0) return;
+
+    let playerChanged = false;
+    for (const definition of this.definitions.values()) {
+      const entry = progress.get(definition.id);
+      if (!entry || entry.state !== 'active') continue;
+
+      let changed = false;
+      for (let index = 0; index < definition.objectives.length; index += 1) {
+        const objective = definition.objectives[index];
+        if (objective.kind !== 'reach-zone' || objective.zoneId !== zoneId) continue;
+        const next = Math.min(objective.required, (entry.counts[index] ?? 0) + 1);
+        if (next !== entry.counts[index]) {
+          entry.counts[index] = next;
+          changed = true;
+        }
+      }
+
+      if (changed && areObjectivesComplete(definition, entry.counts)) {
+        entry.state = 'ready';
+        this.ports.notify?.(playerId, `${definition.title} — ready to turn in`, 4);
+      }
+      if (changed) playerChanged = true;
+    }
+    if (playerChanged) this.notifyProgressChanged(playerId);
   }
 
   /**
    * Credits gathered resource to every active quest the player holds that wants
    * it. Dual-path gather: foliage melee and kill-enemy both call this with the
    * same `resourceId`, so a "collect N plant X" quest advances on either path.
-   *
-   * @param resourceId the resource gathered, matched against the objective's
-   *   `resourceId`.
-   * @param amount how many units were gathered.
    */
   recordGather(playerId: string, resourceId: string, amount = 1): void {
     if (this.disposed) return;
@@ -344,6 +392,7 @@ export class FrontierQuestRuntime {
     if (!progress || progress.size === 0) return;
     if (!Number.isFinite(amount) || amount <= 0) return;
 
+    let playerChanged = false;
     for (const definition of this.definitions.values()) {
       const entry = progress.get(definition.id);
       if (!entry || entry.state !== 'active') continue;
@@ -366,7 +415,9 @@ export class FrontierQuestRuntime {
         entry.state = 'ready';
         this.ports.notify?.(playerId, `${definition.title} — ready to turn in`, 4);
       }
+      if (changed) playerChanged = true;
     }
+    if (playerChanged) this.notifyProgressChanged(playerId);
   }
 
   // ── Claim ──────────────────────────────────────────────────────────────
@@ -485,6 +536,7 @@ export class FrontierQuestRuntime {
 
     entry.state = 'claimed';
     entry.claimedOnDay = questDayIndex(this.ports.now());
+    this.notifyProgressChanged(playerId);
     // XP is the consequence, not the claim: it cannot fail the turn-in, and it flows through
     // the host's award path (shared curve + credits + level-up) rather than a second one.
     if (rewards.xp > 0) {
@@ -512,13 +564,17 @@ export class FrontierQuestRuntime {
     for (const definition of this.definitions.values()) {
       const entry = progress?.get(definition.id);
       const objectives = definition.objectives.map((objective, index) => {
-        const current = Math.min(objective.required, entry?.counts[index] ?? 0);
+        // `have-item` carries its target in `count`; every other kind uses
+        // `required`.
+        const required =
+          objective.kind === 'have-item' ? objective.count : objective.required;
+        const current = Math.min(required, entry?.counts[index] ?? 0);
         return {
           kind: objective.kind,
           npcId: objective.kind === 'visit' ? objective.npcId : null,
-          required: objective.required,
+          required,
           current,
-          complete: current >= objective.required,
+          complete: current >= required,
         };
       });
       views.push({
@@ -544,6 +600,116 @@ export class FrontierQuestRuntime {
   hasAnyProgress(playerId: string): boolean {
     const progress = this.progressByPlayer.get(playerId);
     return progress !== undefined && progress.size > 0;
+  }
+
+  /** Export one player's accepted/claimed progress as detached JSON-safe records. */
+  exportProgress(playerId: string): readonly QuestProgressRecord[] {
+    const progress = this.progressByPlayer.get(playerId);
+    if (!progress) return [];
+    return [...progress.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([questId, entry]) => ({
+        questId,
+        state: entry.state,
+        counts: [...entry.counts],
+        dayIndex: entry.dayIndex,
+        claimedOnDay: entry.claimedOnDay,
+      }));
+  }
+
+  /**
+   * Restore progress after authored quests have been registered.
+   *
+   * Removed quests and expired daily entries are discarded. Objective counts are
+   * bounded by the current authored definition so content changes cannot restore
+   * impossible progress.
+   */
+  restoreProgress(playerId: string, records: readonly QuestProgressRecord[]): void {
+    if (this.disposed) return;
+    const today = questDayIndex(this.ports.now());
+    const progress = new Map<QuestId, QuestProgress>();
+    let rejected = 0;
+    let discarded = 0;
+
+    for (const record of records) {
+      const definition = this.definitions.get(record.questId);
+      if (!definition || progress.has(record.questId)) {
+        rejected += 1;
+        continue;
+      }
+      if (record.counts.length !== definition.objectives.length) {
+        rejected += 1;
+        continue;
+      }
+      if (!Number.isInteger(record.dayIndex) || !Number.isInteger(record.claimedOnDay)) {
+        rejected += 1;
+        continue;
+      }
+      if (definition.cadence === 'daily') {
+        if (record.dayIndex < today) {
+          discarded += 1;
+          continue;
+        }
+        if (record.dayIndex !== today) {
+          rejected += 1;
+          continue;
+        }
+        if (record.state === 'claimed' && record.claimedOnDay !== today) {
+          discarded += 1;
+          continue;
+        }
+      } else if (record.dayIndex !== -1) {
+        rejected += 1;
+        continue;
+      }
+
+      const counts: number[] = [];
+      let valid = true;
+      for (let index = 0; index < definition.objectives.length; index += 1) {
+        const rawCount = record.counts[index];
+        if (!Number.isInteger(rawCount) || rawCount < 0) {
+          valid = false;
+          break;
+        }
+        const objective = definition.objectives[index];
+        const required = objective.kind === 'have-item' ? objective.count : objective.required;
+        counts.push(Math.min(required, rawCount));
+      }
+      if (!valid) {
+        rejected += 1;
+        continue;
+      }
+
+      const complete = areObjectivesComplete(definition, counts);
+      if ((record.state === 'claimed' || record.state === 'ready') && !complete) {
+        rejected += 1;
+        continue;
+      }
+      if (record.state === 'active' && complete) {
+        progress.set(record.questId, {
+          state: 'ready',
+          counts,
+          dayIndex: record.dayIndex,
+          claimedOnDay: record.claimedOnDay,
+        });
+      } else {
+        progress.set(record.questId, {
+          state: record.state,
+          counts,
+          dayIndex: record.dayIndex,
+          claimedOnDay: record.claimedOnDay,
+        });
+      }
+    }
+
+    if (progress.size > 0) this.progressByPlayer.set(playerId, progress);
+    else this.progressByPlayer.delete(playerId);
+    this.dayByPlayer.set(playerId, today);
+
+    if (rejected > 0) {
+      console.error(`[quest] Rejected ${rejected} invalid saved quest progress record(s) for ${playerId}.`);
+    }
+    if (discarded > 0 || rejected > 0) this.notifyProgressChanged(playerId);
   }
 
   // ── Tick ───────────────────────────────────────────────────────────────
@@ -583,6 +749,7 @@ export class FrontierQuestRuntime {
     this.dayByPlayer.set(playerId, today);
     const progress = this.progressByPlayer.get(playerId);
     if (!progress) return;
+    let changed = false;
     for (const [questId, entry] of progress) {
       const definition = this.definitions.get(questId);
       if (!definition || definition.cadence !== 'daily') continue;
@@ -591,10 +758,16 @@ export class FrontierQuestRuntime {
       // intent explicit rather than dependent on call ordering.
       if (entry.dayIndex === today) continue;
       progress.delete(questId);
+      changed = true;
     }
     // An emptied map is the same fact as no map, and keeping it means every later
     // read has to test for an empty Map before it can test for anything.
     if (progress.size === 0) this.progressByPlayer.delete(playerId);
+    if (changed) this.notifyProgressChanged(playerId);
+  }
+
+  private notifyProgressChanged(playerId: string): void {
+    this.ports.onProgressChanged?.(playerId, this.exportProgress(playerId));
   }
 
   // ── Derived state ──────────────────────────────────────────────────────

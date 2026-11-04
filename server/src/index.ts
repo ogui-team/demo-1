@@ -42,6 +42,7 @@ import {
   type AnalyticsIngestStats,
 } from './session/AnalyticsIngest';
 import { loadNewsFeed } from './news/NewsFeedStore';
+import { MqttGameGateway } from './mqtt/MqttGameGateway';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
 import { sessionMiddleware } from './auth/session-middleware';
 import { requireAdminApi } from './auth/admin-guard';
@@ -51,7 +52,9 @@ import { webSocketIdentityTunnel } from './auth/websocket-identity';
 import { inventorySessionGuard } from './auth/inventory-session-guard';
 import { resolvePlayerIdForConnection } from './auth/player-id';
 import { characterStore } from './auth/character-store';
-import { mintSessionPlayerId } from './session/sessionIdentity';
+import { closeCommerceLedgerStore, openCommerceLedgerStore } from './persistence/CommercePersistence';
+import { createCommerceRouter, createCommerceWebhookRouter } from './persistence/CommerceRoutes';
+import { accountIdOfSessionPlayerId, mintSessionPlayerId } from './session/sessionIdentity';
 import { loadWorld, saveWorld, type LoadOutcome } from './world/FrontierWorldPersistence';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -63,6 +66,22 @@ import {
   type MovementTechnique,
   MOVEMENT_TECHNIQUES,
 } from '@shared/contracts';
+
+function sanitizeOwnedPlayerAppearance(value: unknown, ownerUserId: string): Record<string, unknown> | null {
+  const appearance = sanitizePlayerAppearancePayload(value);
+  if (!appearance || typeof appearance.cosmeticProductId !== 'string') return appearance;
+  try {
+    if (openCommerceLedgerStore().hasCosmetic(ownerUserId, appearance.cosmeticProductId)) return appearance;
+  } catch (error) {
+    console.error('[Server] Could not verify cosmetic entitlement during player appearance setup:', error);
+  }
+  console.warn('[Server] Refused an unowned cosmetic in the player appearance payload', {
+    ownerUserId,
+    productId: appearance.cosmeticProductId,
+  });
+  delete appearance.cosmeticProductId;
+  return Object.keys(appearance).length > 0 ? appearance : null;
+}
 
 function migrateLegacyInventoryForJoin(ws: WebSocket, ownerUserId: string): boolean {
   const lastPlayed = characterStore.findSessionCharacter(ownerUserId);
@@ -118,6 +137,7 @@ interface SocketGuardState {
 
 const app    = express();
 const server = createServer(app);
+const mqttGameGateway = new MqttGameGateway();
 // The payload ceiling comes from the ONE module that reads the environment
 // (B1's `CapacityConfig`). It used to be a second, local `process.env` read
 // right here, which meant two modules could disagree about the limit and the
@@ -310,9 +330,26 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.use('/api/commerce/webhooks', createCommerceWebhookRouter(() => openCommerceLedgerStore()));
 app.use(express.json({ limit: HTTP_JSON_LIMIT }));
 app.use(sessionMiddleware);
 app.use('/auth', oauthRouter);
+app.post('/auth/mqtt-credential', async (req, res) => {
+  const identity = req.authContext?.identitySnapshot;
+  if (!identity) {
+    res.status(401).json({ error: 'Authentication context is missing.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const credentials = await mqttGameGateway.issueCredentials(identity);
+    res.status(201).json(credentials);
+  } catch (error) {
+    console.error('[Server] Could not issue authenticated MQTT credentials:', error);
+    res.status(503).json({ error: 'Authenticated MQTT transport is unavailable.' });
+  }
+});
+app.use('/api/commerce', createCommerceRouter(() => openCommerceLedgerStore()));
 
 // ─── Shared clients set ───────────────────────────────────────────────────────
 
@@ -1006,7 +1043,12 @@ lobbyManager.onGameStart((room) => {
   // number in a docblock. The rate now travels to the client in the handshake's
   // `simulation` block, so this literal was the last thing standing between an
   // operator and a 3x cheaper server tick.
-  const session = new GameSession(room, capacityConfig.tickRateHz);
+  const session = new GameSession(
+    room,
+    capacityConfig.tickRateHz,
+    (sessionPlayerId, productId) => openCommerceLedgerStore()
+      .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+  );
   // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
   //
   // `GameSession._gameTick` is private and `GameSession.ts` is lead-only in
@@ -1237,7 +1279,10 @@ wss.on('connection', (ws: WebSocket, req) => {
         inventorySessionGuard.bind(ws, playerId);
         const name = (msg.name as string) || playerId;
         const settings = (msg.settings as RoomCreateOptions | undefined) ?? {};
-        const appearance = sanitizePlayerAppearancePayload(msg.appearance);
+        const appearance = sanitizeOwnedPlayerAppearance(
+          msg.appearance,
+          accountIdOfSessionPlayerId(playerId),
+        );
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
         // THE CHARACTER SHEET IS NOT READ FROM THIS MESSAGE.
         //
@@ -1392,7 +1437,10 @@ wss.on('connection', (ws: WebSocket, req) => {
         const name = (msg.name as string) || playerId;
         const requestedRoomId = msg.roomId as string | undefined;
         const allowLateJoin = msg.allowLateJoin === true;
-        const appearance = sanitizePlayerAppearancePayload(msg.appearance);
+        const appearance = sanitizeOwnedPlayerAppearance(
+          msg.appearance,
+          accountIdOfSessionPlayerId(playerId),
+        );
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
         // Same rule as `HOST_GAME`: the sheet comes from the identity, never from the message.
         // See `characterStore.characterForJoin` — a `characterId` a player does not own is read
@@ -2453,17 +2501,31 @@ function collectWorldSnapshots(): number {
  */
 function installShutdownHandler(): void {
   process.on('SIGTERM', () => {
+    void shutdownServer();
+  });
+}
+
+async function shutdownServer(): Promise<void> {
     console.log('[Server] SIGTERM: saving frontier worlds before exit.');
     const saved = collectWorldSnapshots();
     if (frontierSnapshotTimer) clearInterval(frontierSnapshotTimer);
     if (metricsTimer) clearInterval(metricsTimer);
     instrumentation?.stop();
+    try {
+      await mqttGameGateway.stop();
+    } catch (error) {
+      console.error('[Server] Could not stop the MQTT game gateway cleanly:', error);
+    }
+    try {
+      closeCommerceLedgerStore();
+    } catch (error) {
+      console.error(`[Server] Could not close commerce ledger: ${(error as Error).message}`);
+    }
     console.log(`[Server] SIGTERM: saved ${saved} frontier world(s). Exiting.`);
     // Exit explicitly rather than letting the event loop drain. A WebSocket server holds open
     // handles indefinitely, so there is nothing to drain to and the process would hang until
     // Render killed it — which loses whatever the next save would have written.
     process.exit(0);
-  });
 }
 
 export { collectWorldSnapshots, installShutdownHandler };
@@ -2471,7 +2533,15 @@ export { collectWorldSnapshots, installShutdownHandler };
 // ─── Start ────────────────────────────────────────────────────────────────────
 
 if (shouldStartServer) {
+  openCommerceLedgerStore();
   installShutdownHandler();
+  if (mqttGameGateway.enabled) {
+    void mqttGameGateway.start().then(() => {
+      console.log('[Server] Authenticated MQTT transport is ready.');
+    }).catch((error: unknown) => {
+      console.error('[Server] Authenticated MQTT transport could not start; WebSocket fallback remains available:', error);
+    });
+  }
   // THE INSTRUMENTATION STARTS WITH THE SERVER, NOT AFTER IT.
   //
   // "Constructed" is not "wired" and "wired" is not "ticked": a collector

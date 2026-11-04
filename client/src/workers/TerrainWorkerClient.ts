@@ -36,6 +36,11 @@ interface ChunkData {
   indices: Uint32Array;
 }
 
+interface ErrorMsg {
+  type: 'error';
+  message: string;
+}
+
 interface ChunkReadyMsg {
   type: 'chunkReady';
   chunkX: number;
@@ -50,13 +55,12 @@ interface ReadyMsg {
   type: 'ready';
 }
 
-type WorkerMessage = ChunkReadyMsg | ReadyMsg;
+type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg;
 
 export class TerrainWorkerClient {
   private worker: Worker | null = null;
   private workerReady = false;
-  private readonly chunkResponses = new Map<string, Promise<ChunkData>>();
-  private resolveChunk!: (chunk: ChunkData) => void;
+  private readonly pendingChunks = new Map<string, { resolve: (chunk: ChunkData) => void; reject: (reason?: any) => void }>();
 
   constructor() {
     // `new URL(..., import.meta.url)` lets webpack emit the worker as its own
@@ -70,14 +74,21 @@ export class TerrainWorkerClient {
       if (type === 'ready') {
         this.workerReady = true;
       } else if (type === 'chunkReady') {
-        this.resolveChunk({
-          chunkX: event.data.chunkX,
-          chunkZ: event.data.chunkZ,
-          positions: event.data.positions,
-          colors: event.data.colors,
-          uvs: event.data.uvs,
-          indices: event.data.indices,
-        });
+        const key = `${event.data.chunkX},${event.data.chunkZ}`;
+        const pending = this.pendingChunks.get(key);
+        if (pending) {
+          pending.resolve({
+            chunkX: event.data.chunkX,
+            chunkZ: event.data.chunkZ,
+            positions: event.data.positions,
+            colors: event.data.colors,
+            uvs: event.data.uvs,
+            indices: event.data.indices,
+          });
+          this.pendingChunks.delete(key);
+        }
+      } else if (type === 'error') {
+        console.error('[TerrainWorkerClient] Worker reported error:', event.data.message);
       }
     };
 
@@ -89,30 +100,55 @@ export class TerrainWorkerClient {
   async init(config: TerrainWorkerInit): Promise<void> {
     if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
 
+    console.log('[TerrainWorkerClient] Sending init to worker', config);
+
     this.worker.postMessage({ type: 'init', ...config });
 
     // Wait for the worker's 'ready' response (with timeout).
+    // A worker error during init rejects immediately instead of waiting for the
+    // 30s timeout, so the real failure surfaces instead of a silent hang.
+    let initReject: ((reason?: any) => void) | null = null;
+    const initPromise = new Promise<void>((_resolve, reject) => {
+      initReject = reject;
+    });
+
+    const worker = this.worker;
+    if (!worker) throw new Error('[TerrainWorkerClient] Worker not created');
+    const originalHandler = worker.onmessage;
+    worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      const { type } = event.data;
+      if (type === 'error' && initReject) {
+        const reject = initReject;
+        initReject = null;
+        reject(new Error(`[TerrainWorkerClient] Worker init failed: ${event.data.message}`));
+        return;
+      }
+      if (originalHandler) {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        (originalHandler as (event: MessageEvent<WorkerMessage>) => void)(event);
+      }
+    };
+
     const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('[TerrainWorkerClient] Worker init timeout')), 30000)
+      setTimeout(() => reject(new Error('[TerrainWorkerClient] Worker init timeout after 30s')), 30000)
     );
     while (!this.workerReady) {
-      await Promise.race([new Promise((resolve) => setTimeout(resolve, 10)), timeout]);
+      await Promise.race([initPromise, new Promise((resolve) => setTimeout(resolve, 10)), timeout]);
     }
+    initReject = null;
+    console.log('[TerrainWorkerClient] Worker ready');
   }
 
   private async buildChunk(chunkX: number, chunkZ: number): Promise<ChunkData> {
     if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
 
     const key = `${chunkX},${chunkZ}`;
-    const existing = this.chunkResponses.get(key);
-    if (existing) return existing;
 
-    const promise = new Promise<ChunkData>((resolve) => {
-      this.resolveChunk = resolve;
+    const promise = new Promise<ChunkData>((resolve, reject) => {
+      this.pendingChunks.set(key, { resolve, reject });
       this.worker!.postMessage({ type: 'buildChunk', chunkX, chunkZ });
     });
 
-    this.chunkResponses.set(key, promise);
     return promise;
   }
 
@@ -140,6 +176,9 @@ export class TerrainWorkerClient {
       this.worker.terminate();
       this.worker = null;
     }
-    this.chunkResponses.clear();
+    for (const { reject } of this.pendingChunks.values()) {
+      reject(new Error('[TerrainWorkerClient] Worker disposed'));
+    }
+    this.pendingChunks.clear();
   }
 }

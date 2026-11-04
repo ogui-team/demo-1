@@ -188,6 +188,20 @@ re-roll points against a sheet that cannot change, and every edit vanished on co
 disables every `button, input, select, textarea` in the panel, so the next control added is
 covered without anyone remembering to add it.
 
+### Frontier quest progress belongs to the selected character
+
+The server's `FrontierQuestRuntime` remains the runtime owner, keyed by the session player id.
+On an Aurelia Frontier join, `GameSession` restores its saved snapshot from the selected
+character record before sending `QUEST_STATE`. Accepts, objective changes, claims, and daily
+rollovers write the snapshot back through `FileCharacterStore` and the existing atomic
+`record-store` writer. The client cannot set this field through the character request; old files
+without it migrate to an empty quest log. Malformed quest entries are logged and ignored without
+discarding the rest of the character.
+
+This is event-based file persistence, not a transaction spanning the quest record and the
+separate inventory files. A process failure between reward delivery and saving the claimed state
+can therefore still replay a reward; this change does not claim exactly-once reward delivery.
+
 ## 7. Still missing
 
 - **No costed respec.** §6 is the interim rule, and it is explainable to a player in one
@@ -210,8 +224,9 @@ covered without anyone remembering to add it.
 |---|---|
 | `test/server/DurableIdentity.test.ts` | the same `usr_` id after a restart; corrupt files reported not swallowed; atomic writes leave the previous file intact |
 | `test/server/AuthTokenExpiry.test.ts` | expiry and forgery are named differently; a forged token can never present itself as refreshable |
-| `test/server/OwnedCharacter.test.ts` | another player's `characterId` is powerless; the lock is *played*, not created; a record with no `playedAt` migrates |
+| `test/server/OwnedCharacter.test.ts` | another player's `characterId` is powerless; the lock is *played*, not created; quest progress survives a file restart and cannot be supplied by a character request |
 | `test/server/JoinCharacterAuthority.test.ts` | the join handlers read no sheet and freeze the character on **both** paths, in the right order |
+| `test/server/FrontierQuestRuntime.test.ts`, `test/server/GameSession.test.ts` | quest snapshots restore active/claimed progress and daily cleanup; the frontier join restores before `QUEST_STATE`, and runtime changes persist through the character store |
 | `test/client/ui/CharacterLock.test.ts` | a locked allocator does not write, disables *every* control, and says why |
 | `test/server/PlayerIdAuthority.test.ts` | rewritten — see below |
 

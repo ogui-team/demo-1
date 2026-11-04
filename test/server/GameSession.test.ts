@@ -69,7 +69,9 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 
 import * as broadcastRuntime from '../../server/src/session/broadcastRuntime'
 import { GameSession, sanitizePlayerAppearancePayload } from '../../server/src/core/GameSession'
+import { characterStore, InMemoryCharacterStore } from '../../server/src/auth/character-store'
 import { inventoryManager } from '../../server/src/system/InventoryManager'
+import { mintSessionPlayerId } from '../../server/src/session/sessionIdentity'
 import { FRONTIER_ARCHETYPES } from '../../packages/shared-contracts/src/gameplay/frontier-archetypes'
 
 const createRoom = (): any => ({
@@ -158,6 +160,44 @@ describe('GameSession', () => {
     expect(inventory?.items.map((item) => item.itemId)).toContain('tome_frost_nova')
     expect(inventory?.items.map((item) => item.itemId)).toContain('torch')
     expect(inventoryManager.get('account_session_test')).toBeNull()
+  })
+
+  it('restores saved frontier quests before join state and persists runtime changes', () => {
+    const ownerUserId = 'player-quest-persistence'
+    const sessionPlayerId = mintSessionPlayerId(ownerUserId, 'connection-2', true)
+    const characters = new InMemoryCharacterStore()
+    const character = characters.createOrFetch(ownerUserId, {
+      name: 'Quest Tester',
+      archetypeId: 'vanguard',
+      allocation: { ...FRONTIER_ARCHETYPES.vanguard.baseAllocation },
+    }).character
+    characters.markPlayed(character.characterId, 1_000)
+    characters.updateQuestProgress(character.characterId, [{
+      questId: 'frontier_kill_50',
+      state: 'active',
+      counts: [17],
+      dayIndex: -1,
+      claimedOnDay: -1,
+    }], 2_000)
+
+    vi.spyOn(characterStore, 'findSessionCharacter').mockImplementation((ownerUserId) =>
+      characters.findSessionCharacter(ownerUserId),
+    )
+    vi.spyOn(characterStore, 'updateQuestProgress').mockImplementation((characterId, progress, now) =>
+      characters.updateQuestProgress(characterId, progress, now),
+    )
+
+    const frontierSession = new GameSession({ ...createRoom(), selectedMap: 'aurelia_frontier' }, 60)
+    frontierSession.addPlayer(mockWs, sessionPlayerId, 'Quest Tester')
+
+    const questPacket = mockWs.send.mock.calls
+      .map(([payload]: [string]) => JSON.parse(payload))
+      .find((message: { type?: string }) => message.type === 'QUEST_STATE')
+    expect(questPacket.quests.find((quest: { id: string }) => quest.id === 'frontier_kill_50')
+      .objectives[0].current).toBe(17)
+
+    frontierSession['questRuntime'].recordKill(sessionPlayerId, null, 1)
+    expect(characters.findSessionCharacter(ownerUserId)?.questProgress[0]?.counts).toEqual([18])
   })
 
   it('includes FFA bots in client snapshots and refuses bots in other modes', () => {

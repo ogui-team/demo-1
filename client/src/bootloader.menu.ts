@@ -556,8 +556,6 @@ export async function bootloader() {
       menu.hide();
 
       if (isAurelia) {
-        // Delay launch to let async SDK plugin init settle.
-        await new Promise((resolve) => setTimeout(resolve, 100));
         const glc = (window as any).__gameLaunchCoordinator;
         if (glc) {
           try {

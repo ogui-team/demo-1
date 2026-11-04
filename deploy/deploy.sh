@@ -329,7 +329,7 @@ do_backup() {
 }
 
 # ── The release ───────────────────────────────────────────────────────────────
-# FOUR things are shipped, and the list is not a guess: each one is a file the
+# SIX things are shipped, and the list is not a guess: each one is a file the
 # server READS AT RUNTIME, and two of them are read at MODULE LOAD, where a
 # missing file is a server that cannot boot.
 #
@@ -344,6 +344,8 @@ do_backup() {
 #   client/src/assets/         -> client/src/assets/    MapCollisionData reads
 #                          mapColliders.json              mapColliders.json from
 #                                                        the working directory
+#   deploy/compose.mqtt.yml    -> deploy/                the optional authenticated
+#   deploy/mosquitto/*         -> deploy/mosquitto/       MQTT broker
 do_release() {
   step "copying the release to $RELEASE_DIR"
   local rsync_common=(-a --delete)
@@ -358,6 +360,11 @@ do_release() {
     target_mkdir "$RELEASE_DIR/client/src/assets"
     rsync -a "$REPO_ROOT/client/src/assets/mapColliders.json" "$RELEASE_DIR/client/src/assets/mapColliders.json" \
       || fail "rsync failed for the shared collider data"
+    target_mkdir "$RELEASE_DIR/deploy/mosquitto"
+    rsync -a "$REPO_ROOT/deploy/compose.mqtt.yml" "$RELEASE_DIR/deploy/compose.mqtt.yml" \
+      || fail "rsync failed for the MQTT compose file"
+    rsync -a --delete "$REPO_ROOT/deploy/mosquitto/" "$RELEASE_DIR/deploy/mosquitto/" \
+      || fail "rsync failed for the Mosquitto configuration"
   else
     rsync -az --delete -e "ssh -o BatchMode=yes" "$REPO_ROOT/server/dist-bundle/" "$HOST:$RELEASE_DIR/dist-bundle/" \
       || fail "rsync failed for the server bundle"
@@ -369,7 +376,23 @@ do_release() {
       || fail "could not create $RELEASE_DIR/client/src/assets on the box"
     rsync -az -e "ssh -o BatchMode=yes" "$REPO_ROOT/client/src/assets/mapColliders.json" "$HOST:$RELEASE_DIR/client/src/assets/mapColliders.json" \
       || fail "rsync failed for the shared collider data"
+    ssh -o BatchMode=yes "$HOST" mkdir -p "$RELEASE_DIR/deploy/mosquitto" \
+      || fail "could not create $RELEASE_DIR/deploy/mosquitto on the box"
+    rsync -az -e "ssh -o BatchMode=yes" "$REPO_ROOT/deploy/compose.mqtt.yml" "$HOST:$RELEASE_DIR/deploy/compose.mqtt.yml" \
+      || fail "rsync failed for the MQTT compose file"
+    rsync -az --delete -e "ssh -o BatchMode=yes" "$REPO_ROOT/deploy/mosquitto/" "$HOST:$RELEASE_DIR/deploy/mosquitto/" \
+      || fail "rsync failed for the Mosquitto configuration"
   fi
+}
+
+# better-sqlite3 is a native addon: install it on the target so npm selects
+# or builds the Linux binary for the server's Node runtime, never the build
+# machine's platform. Express and ws are external to the bundle as well.
+install_runtime_dependencies() {
+  step "installing production server dependencies"
+  run_target npm install --prefix "$RELEASE_DIR" --no-save --omit=dev --no-package-lock \
+    "better-sqlite3@12.11.1" "express@^4.18.2" "ws@^8.14.2" \
+    || fail "could not install production server dependencies on the target"
 }
 
 # THE RELEASE IS CHECKED AGAINST WHAT THE SERVER ACTUALLY READS. This is the
@@ -383,6 +406,10 @@ verify_release() {
     "$RELEASE_DIR/prefabs/player_v1.json"
     "$RELEASE_DIR/client/dist/index.html"
     "$RELEASE_DIR/client/src/assets/mapColliders.json"
+    "$RELEASE_DIR/deploy/compose.mqtt.yml"
+    "$RELEASE_DIR/deploy/mosquitto/mosquitto.conf"
+    "$RELEASE_DIR/deploy/mosquitto/entrypoint.sh"
+    "$RELEASE_DIR/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
   )
   local path
   for path in "${required[@]}"; do
@@ -503,6 +530,7 @@ fi
 
 do_backup
 do_release
+install_runtime_dependencies
 verify_release
 do_restart
 wait_for_health

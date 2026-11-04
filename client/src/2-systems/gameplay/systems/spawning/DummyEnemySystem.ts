@@ -18,7 +18,7 @@
 
 import type * as THREE from 'three';
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
-import { gameBus, setInvisible } from '@engine/1-kernel/core/public-api';
+import { gameBus, type GameEvents, setInvisible } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle, SimulationKernel } from '@engine/1-kernel/core/public-api';
 import type { EntityManager } from '@engine/1-kernel/core/EntityManager';
 import type { Entity } from '@engine/1-kernel/core/Entity';
@@ -848,16 +848,16 @@ export class DummyEnemySystem {
     });
 
     // Subscribe to damage events to track deaths
-    (gameBus as any).on('ENTITY_TOOK_DAMAGE', (payload: any) => {
+    gameBus.on('ENTITY_TOOK_DAMAGE', (payload: GameEvents['ENTITY_TOOK_DAMAGE']) => {
       this.onEntityTookDamage(payload);
     });
-    (gameBus as any).on('healthChanged', (payload: any) => {
+    gameBus.on('healthChanged', (payload: GameEvents['healthChanged']) => {
       this.onHealthChanged(payload);
     });
-    (gameBus as any).on('ENTITY_HIT', (payload: any) => {
+    gameBus.on('ENTITY_HIT', (payload: GameEvents['ENTITY_HIT']) => {
       this.onEntityHit(payload);
     });
-    (gameBus as any).on('hordeClearEnemiesRequested', () => {
+    gameBus.on('hordeClearEnemiesRequested', () => {
       this.clearAll();
     });
 
@@ -1214,7 +1214,7 @@ export class DummyEnemySystem {
         sourceId: dummy.visualEntityId ?? 'enemy_zombie',
       });
     } else {
-      (gameBus as any).emit('APPLY_DAMAGE_REQUESTED', {
+      (gameBus as unknown as { emit: (event: string, payload: unknown) => void }).emit('APPLY_DAMAGE_REQUESTED', {
         targetId,
         damageAmount: damage,
         damageType: 'melee',
@@ -1988,7 +1988,7 @@ let fired = false;
     if (this.devLoggingEnabled) {
       console.log('[DummyEnemySystem] Dummy spawned:', {
         handle,
-        position: [x, spawnY, z],
+      position: { x, y: spawnY, z },
         baseY: spawnY,
         health: levelMaxHealth,
         variantId,
@@ -2005,9 +2005,9 @@ let fired = false;
     // DETERMINISTIC roll without re-reading mutable state � `handle` and
     // `level` together are a stable seed for a given spawn, whereas
     // `createdAt` or the position would drift between replays.
-    (gameBus as any).emit('DUMMY_SPAWNED', {
+    gameBus.emit('DUMMY_SPAWNED', {
       handle,
-      position: [x, spawnY, z],
+      position: { x, y: spawnY, z },
       enemyType,
       variantId,
       level: effectiveLevel,
@@ -4056,12 +4056,12 @@ let fired = false;
 
     // Announce the kill so world rules (e.g. the Aurelia gold economy) can pay
     // out a loot reward exactly once per enemy.
-    (gameBus as any).emit('DUMMY_ENEMY_KILLED', {
+    gameBus.emit('DUMMY_ENEMY_KILLED' as keyof GameEvents, {
       handle,
       variantId: dummy.variantId,
       enemyType: dummy.enemyType,
       position: { x: dummy.position[0], y: dummy.position[1], z: dummy.position[2] },
-    });
+    } as unknown as GameEvents['DUMMY_ENEMY_KILLED']);
 
     const denseIndex = this.kernel.entities.getDenseIndex(handle);
     if (denseIndex >= 0) {
@@ -4078,7 +4078,7 @@ let fired = false;
       this.collisionAuthoritySystem?.removeDynamicCollider(dummy.visualEntityId);
     }
 
-    (gameBus as any).emit('DUMMY_DIED', {
+    gameBus.emit('DUMMY_DIED', {
       handle,
     });
   }
@@ -4231,7 +4231,7 @@ let fired = false;
     });
 
     // Emit batch event for UI/recorder coordination
-    (gameBus as any).emit('DUMMY_ARMY_SPAWNED', {
+    gameBus.emit('DUMMY_ARMY_SPAWNED', {
       count: spawnedHandles.length,
       handles: spawnedHandles,
       origin,
@@ -4465,7 +4465,7 @@ let fired = false;
       });
     }
 
-    (gameBus as any).emit('APPLY_DAMAGE_REQUESTED', {
+    gameBus.emit('APPLY_DAMAGE_REQUESTED', {
       targetId: targetPlayerId,
       damageAmount: damage,
       damageType,

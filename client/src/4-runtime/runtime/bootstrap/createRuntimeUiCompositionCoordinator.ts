@@ -1665,11 +1665,17 @@ metadata: {
       topActionBar.setPlayControlsVisible(false);
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
+      const editorScene = Engine.getEngineScene();
+      const editorRenderer = Engine.getEntityRenderer();
+      if (editorScene && editorRenderer) editorRenderer.rebindSceneMeshes(editorScene);
     },
     onEnterPlay: () => {
       topActionBar.setPlayControlsVisible(true);
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
+      const playScene = Engine.getEngineScene();
+      const playRenderer = Engine.getEntityRenderer();
+      if (playScene && playRenderer) playRenderer.rebindSceneMeshes(playScene);
     },
   });
   if (disposeModeListener) cleanupFns.push(disposeModeListener);

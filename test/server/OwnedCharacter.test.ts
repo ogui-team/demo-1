@@ -489,6 +489,75 @@ describe('characters survive a restart', () => {
     expect(found?.jobId).toBe('hunter')
   })
 
+  it('persists detached quest progress with the selected character', () => {
+    const file = tempRecordFile('characters.json')
+    const before = new FileCharacterStore(file)
+    const character = before.createOrFetch('usr_quest', sheet()).character
+    const progress = [{
+      questId: 'frontier_kill_50',
+      state: 'active' as const,
+      counts: [17],
+      dayIndex: -1,
+      claimedOnDay: -1,
+    }]
+
+    before.updateQuestProgress(character.characterId, progress, 2_000)
+    progress[0]!.counts[0] = 999
+
+    const afterRestart = new FileCharacterStore(file)
+    const restored = afterRestart.findById(character.characterId)
+    expect(restored?.questProgress).toEqual([{
+      questId: 'frontier_kill_50',
+      state: 'active',
+      counts: [17],
+      dayIndex: -1,
+      claimedOnDay: -1,
+    }])
+    expect(restored?.updatedAt).toBe(2_000)
+  })
+
+  it('does not accept quest progress from a character request', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_untrusted', sheet({
+      questProgress: [{
+        questId: 'frontier_kill_50',
+        state: 'claimed',
+        counts: [50],
+        dayIndex: -1,
+        claimedOnDay: -1,
+      }],
+    }))
+
+    expect(character.questProgress).toEqual([])
+  })
+
+  it('ignores malformed quest entries without dropping the character record', () => {
+    const file = tempRecordFile('characters.json')
+    const created = new FileCharacterStore(file).createOrFetch('usr_quest_corrupt', sheet()).character
+    const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as Array<Record<string, unknown>>
+    raw[0]!.questProgress = [
+      { questId: 'broken', state: 'active', counts: ['not-a-count'], dayIndex: -1, claimedOnDay: -1 },
+      { questId: 'frontier_kill_50', state: 'active', counts: [17], dayIndex: -1, claimedOnDay: -1 },
+    ]
+    fs.writeFileSync(file, JSON.stringify(raw), 'utf-8')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const loaded = new FileCharacterStore(file).findById(created.characterId)
+      expect(loaded?.questProgress).toEqual([{
+        questId: 'frontier_kill_50',
+        state: 'active',
+        counts: [17],
+        dayIndex: -1,
+        claimedOnDay: -1,
+      }])
+      expect(error).toHaveBeenCalledWith(
+        '[CharacterStore] Ignored 1 malformed saved quest progress record(s).',
+      )
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it('rejects a record from disk whose allocation would be rejected on the way in', () => {
     // A file is not more trusted than a request. Loading an over-budget sheet would put back
     // into the store a record this server would refuse to create.
@@ -626,6 +695,7 @@ describe('a sheet written before the lock existed is treated as unplayed', () =>
       const loaded = store.findByOwner('usr_legacy')
       expect(loaded).not.toBeNull()
       expect(loaded?.playedAt).toBeNull()
+      expect(loaded?.questProgress).toEqual([])
 
       // And it is therefore still editable, which is the point of the migration —
       // addressed by NAMING it, since an unnamed request cannot pick it out of several.

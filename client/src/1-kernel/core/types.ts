@@ -395,6 +395,10 @@ export interface GameEvents {
     packRole?: number;
     /** Silhouette multiplier actually applied to the visual. */
     visualScale?: number;
+    /** Max health of the spawned mob. */
+    maxHealth?: number;
+    /** Source spawner id, or null for zone spawns. */
+    sourceSpawnerId?: string | null;
   };
 
   /**
@@ -1739,4 +1743,31 @@ export interface GameEvents {
     socketId: string;
     timestamp: number;
   };
+
+  /** Benchmark tick timing, published by the kernel each tick. */
+  KERNEL_TICK_TIME: { ms: number; tick: number };
+
+  /** Benchmark BITE frame recorded by BinaryTraceExporter. */
+  BITE_FRAME_RECORDED: { frameIndex: number; timestamp: number };
+
+  /** Dummy army spawned by DummyEnemySystem. */
+  DUMMY_ARMY_SPAWNED: { count: number; handles: number[]; origin: { x: number; y: number; z: number }; spacing: number; timestamp: number };
+
+  /** Entity took damage. */
+  ENTITY_TOOK_DAMAGE: { entityId: string; amount: number; source?: string };
+
+  /** Horde clear enemies requested. */
+  hordeClearEnemiesRequested: undefined;
+
+  /** Apply damage request. */
+  APPLY_DAMAGE_REQUESTED: { targetId: string; damageAmount: number; damageType: string; sourceId: string };
+
+  /** Dummy enemy died. */
+  DUMMY_DIED: { handle: number };
+
+  /** DomainTest cross-domain event payload. */
+  TEST_CROSS_DOMAIN_EVENT: { testData: string; timestamp: number };
+
+  /** DomainTest cleanup event payload. */
+  TEST_CLEANUP_EVENT: undefined;
 }

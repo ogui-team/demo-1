@@ -1,4 +1,5 @@
 const path = require('path');
+const fs = require('fs');
 const crypto = require('node:crypto');
 const webpack = require('webpack');
 const HtmlPlugin = require('html-webpack-plugin');
@@ -6,8 +7,6 @@ const { BundleAnalyzerPlugin } = require('webpack-bundle-analyzer');
 const SpeedMeasurePlugin = require('speed-measure-webpack-plugin');
 
 const smp = new SpeedMeasurePlugin();
-
-const BUILD_HASH = crypto.createHash('sha1').update(String(Date.now())).digest('hex').slice(0, 12);
 
 class VersionJsonPlugin {
   apply(compiler) {
@@ -97,6 +96,17 @@ function sourceTreeVersion(...roots) {
   }
   return hash.digest('hex').slice(0, 16);
 }
+
+const SOURCE_TREE_VERSION = sourceTreeVersion(
+  path.resolve(__dirname, 'src'),
+  path.resolve(__dirname, '../packages/shared-contracts/src'),
+);
+const BUILD_HASH = crypto.createHash('sha1').update(JSON.stringify({
+  sourceTreeVersion: SOURCE_TREE_VERSION,
+  serverUrl: process.env.SERVER_URL ?? '',
+  serverHttpUrl: process.env.SERVER_HTTP_URL ?? '',
+  serverWsUrl: process.env.SERVER_WS_URL ?? '',
+})).digest('hex').slice(0, 12);
 
 /**
  * Normalise a native absolute path into a forward-slash glob root.
@@ -202,10 +212,7 @@ module.exports = (_env, argv = {}) => {
           // that covered only the first one left the build able to emit a
           // chunk pointing at an asset it never produced, the moment a shared
           // contract changed.
-          version: sourceTreeVersion(
-            path.resolve(__dirname, 'src'),
-            path.resolve(__dirname, '../packages/shared-contracts/src'),
-          ),
+          version: BUILD_HASH,
           buildDependencies: {
             config: [__filename],
           },
@@ -230,6 +237,12 @@ module.exports = (_env, argv = {}) => {
         ? '[name].[contenthash].bundle.js'
         : '[name].bundle.js',
       clean: true,
+      // Web Workers run in a DedicatedWorkerGlobalScope, not a Window.
+      // Without this, webpack emits code that references `window`, which does
+      // not exist in a worker, so the worker bundle silently fails to start
+      // and the main thread waits forever for a `ready` message that never
+      // arrives (the TerrainWorkerClient timeout bug).
+      globalObject: 'self',
     },
     module: {
       rules: [

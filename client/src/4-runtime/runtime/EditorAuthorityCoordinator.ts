@@ -2,6 +2,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import { validateModelIntegrity } from '../../2-systems/gameplay/systems/assets/ModelIntegrity';
 import { resolvePrefabVisualSource } from '../../2-systems/gameplay/systems/assets/PrefabVisualSource';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
@@ -135,6 +136,8 @@ export class EditorAuthorityCoordinator {
   syncEditorPrefabLibrary(): void {
     if (!this.editorMenu) return;
 
+    validateModelIntegrity(this.prefabSystem);
+
     const catalogEntries = this.prefabSystem.getSpawnCatalog?.() ?? this.prefabSystem.listPrefabs().map((prefabName) => {
       const prefab = this.prefabSystem.getPrefab(prefabName);
       return {
@@ -198,12 +201,19 @@ export class EditorAuthorityCoordinator {
                         color,
                         geometry: { compositeParts: visual.compositeParts },
                       };
-                   case 'primitive':
-                     return {
-                       meshType: 'box',
-                       color,
-                       geometry: { width: 1, height: 1, depth: 1 },
-                     };
+                    case 'primitive':
+                      return {
+                        meshType: 'box',
+                        color,
+                        geometry: { width: 1, height: 1, depth: 1 },
+                      };
+                    default:
+                      console.warn('[EditorAuthorityCoordinator] unexpected visual kind:', visual.kind);
+                      return {
+                        meshType: 'box',
+                        color,
+                        geometry: { width: 1, height: 1, depth: 1 },
+                      };
                   }
                 })()
               : {

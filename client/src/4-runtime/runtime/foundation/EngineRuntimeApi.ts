@@ -6,7 +6,7 @@ import { initRenderer, render, setRendererSize, getRenderer } from '@engine/2-sy
 import { initLights, updateGlobalSunlight, setAmbientIntensity, setDirectionalColor, setDirectionalIntensity, setSunAngles } from '@engine/2-systems/render/Lights';
 import { initFog, setFogDensity, setFogColor, getFogConfig } from '@engine/2-systems/render/Fog';
 import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
-import { startGameLoop, stopGameLoop, onUpdate, onRender, getGameLoopStats } from './GameLoop';
+import { startGameLoop, stopGameLoop, onUpdate, onRender, getGameLoopStats, isGameLoopRunning } from './GameLoop';
 import {
   setEngineTimeScale,
   getEngineTimeScale,
@@ -611,6 +611,10 @@ export function runRuntimeCleanup(): void {
 
 export function startEngineLoop(): void {
   startGameLoop();
+}
+
+export function isEngineLoopRunning(): boolean {
+  return isGameLoopRunning();
 }
 
 export function stopEngineLoop(): void {
@@ -1766,5 +1770,4 @@ export function getAureliaSpawnResolver(): { x: number; y: number; z: number } |
 }
 
 export { time, random, timer } from '@engine/0-foundation/foundation/EngineGlobals';
-
 

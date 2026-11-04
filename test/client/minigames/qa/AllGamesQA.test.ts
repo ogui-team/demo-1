@@ -9,11 +9,18 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
+import { MINIGAME_QUADRANTS } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
 import { scoreGame } from '@engine/2-systems/minigames/qa/game-scorer';
 import type { QAResult } from '@engine/2-systems/minigames/qa/qa-types';
 
 const results: QAResult[] = [];
+const QA_ENTRIES = MINIGAME_QUADRANTS.flatMap((quadrant, quadrantIndex) =>
+  quadrant.games.map((entry, index) => ({
+    entry,
+    quadrant: quadrantIndex + 1,
+    index: index + 1,
+  })),
+);
 
 beforeAll(() => {
   vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
@@ -41,10 +48,10 @@ afterAll(() => {
 });
 
 describe('All 52 minigames QA', () => {
-  for (const entry of ALL_ACTION_52_GAMES) {
-    it(`Q${entry.quadrant} game ${entry.index} (${entry.id}) reaches QA threshold`, () => {
+  for (const { entry, quadrant, index } of QA_ENTRIES) {
+    it(`Q${quadrant} game ${index} (${entry.id}) reaches QA threshold`, () => {
       const game = entry.create();
-      const result = scoreGame(game, entry.label, entry.quadrant, entry.index);
+      const result = scoreGame(game, entry.label, quadrant, index);
       results.push(result);
 
       expect(result.total).toBeGreaterThanOrEqual(8);

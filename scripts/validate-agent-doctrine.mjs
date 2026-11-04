@@ -657,6 +657,34 @@ function collectSharedContractsSubpathFindings(relativePath, masked) {
   return findings
 }
 
+function collectMinigameRenderLoopFindings(relativePath, lines) {
+  if (relativePath !== 'client/src/4-runtime/ui/MainMenu.ts') return []
+
+  const start = lines.findIndex((line) => /^ {2}private\s+_launchMinigame\s*\(/.test(line))
+  if (start === -1) return []
+
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (indentOf(lines[i]) === 2 && METHOD_SIGNATURE.test(lines[i])) {
+      end = i
+      break
+    }
+  }
+
+  const launchMethod = lines.slice(start, end).join('\n')
+  if (/\bEngine\.startEngineLoop\s*\(/.test(launchMethod)) return []
+
+  return [
+    createFinding(
+      'minigame-launch-without-render-loop',
+      'error',
+      relativePath,
+      start + 1,
+      'starts minigame logic without starting the engine render loop. The minigame RAF advances its harness but does not render the scene.',
+    ),
+  ]
+}
+
 export function collectDoctrineFindings(relativePath, content) {
   const masked = maskComments(content)
   const lines = masked.split('\n')
@@ -673,6 +701,7 @@ export function collectDoctrineFindings(relativePath, content) {
     ...collectAtomicsWaitMainThreadFindings(relativePath, masked),
     ...collectTypeDiscriminatingElseFindings(relativePath, lines),
     ...collectSharedContractsSubpathFindings(relativePath, masked),
+    ...collectMinigameRenderLoopFindings(relativePath, lines),
   ]
 
   return findings.filter((finding) => !hasSuppression(rawLines[finding.line - 1] ?? ''))

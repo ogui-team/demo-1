@@ -122,6 +122,35 @@ export interface GatherObjective {
 }
 
 /**
+ * Reach a zone.
+ *
+ * Credited when the player enters the zone — the same discovery boundary
+ * waypoints use, so a quest that says "find the northern pass" shares its
+ * arrival test with the compass rather than inventing a second boundary.
+ *
+ * `required` is the number of distinct arrivals that count; it is normally 1.
+ */
+export interface ReachZoneObjective {
+  readonly kind: 'reach-zone';
+  readonly zoneId: string;
+  readonly required: number;
+}
+
+/**
+ * Carry N units of an item at claim time.
+ *
+ * Gathering an item earlier and dropping it again does not count: the
+ * inventory must hold `count` copies when the quest turns in. The payout
+ * path credits items, so this kind pairs naturally with `have-item`
+ * objectives in a single quest line.
+ */
+export interface HaveItemObjective {
+  readonly kind: 'have-item';
+  readonly itemId: string;
+  readonly count: number;
+}
+
+/**
  * The objective vocabulary.
  *
  * A union, not a bag of optional fields. An objective with `required: 0` and no
@@ -129,7 +158,12 @@ export interface GatherObjective {
  * satisfied must be a compile error at the content site rather than a quest that
  * silently completes itself.
  */
-export type QuestObjective = KillObjective | VisitObjective | GatherObjective;
+export type QuestObjective =
+  KillObjective
+  | VisitObjective
+  | GatherObjective
+  | ReachZoneObjective
+  | HaveItemObjective;
 
 /** An item granted on completion. */
 export interface QuestRewardItem {
@@ -208,6 +242,15 @@ export interface QuestProgress {
   claimedOnDay: number;
 }
 
+/** JSON-safe quest progress saved with the owning character record. */
+export interface QuestProgressRecord {
+  readonly questId: QuestId;
+  readonly state: QuestProgress['state'];
+  readonly counts: readonly number[];
+  readonly dayIndex: number;
+  readonly claimedOnDay: number;
+}
+
 /** A read-only projection for the HUD. Never holds the mutable state object. */
 export interface QuestView {
   readonly id: QuestId;
@@ -284,7 +327,11 @@ export function areObjectivesComplete(
   counts: readonly number[],
 ): boolean {
   for (let index = 0; index < definition.objectives.length; index += 1) {
-    const required = definition.objectives[index].required;
+    const objective = definition.objectives[index];
+    // `have-item` carries its target in `count`; every other kind uses
+    // `required`. Reading the wrong field would make a have-item objective
+    // never fail (its `required` is undefined) and silently complete.
+    const required = objective.kind === 'have-item' ? objective.count : objective.required;
     const current = counts[index] ?? 0;
     if (current < required) return false;
   }

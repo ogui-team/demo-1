@@ -28,6 +28,7 @@ import {
   FRONTIER_QUESTS,
   QUEST_DAILY_PERIOD_MS,
   type QuestDefinition,
+  type QuestProgressRecord,
 } from '@shared/contracts';
 
 const PLAYER = 'player_under_test';
@@ -530,6 +531,79 @@ describe('visits and the daily rollover', () => {
     // Rolling a `once` quest would be the one way to hand a player the same ladder
     // rung twice, and the state would read `available` with no way back.
     expect(harness.state('frontier_kill_50')?.state).toBe('claimed');
+  });
+});
+
+describe('saved quest progress', () => {
+  it('exports detached progress and restores active and claimed once-quests', () => {
+    let now = 1_000_000;
+    const saved: Array<{ playerId: string; progress: readonly QuestProgressRecord[] }> = [];
+    const createRuntime = () => {
+      const runtime = new FrontierQuestRuntime({
+        now: () => now,
+        canAfford: () => true,
+        spendGold: () => true,
+        creditItem: () => true,
+        grantPlusTierSteps: () => true,
+        grantXp: () => {},
+        onProgressChanged: (playerId, progress) => saved.push({ playerId, progress }),
+      });
+      runtime.registerQuest(killQuest('persisted_active', 0, 4, false));
+      runtime.registerQuest(killQuest('persisted_claimed', 0, 1, false));
+      return runtime;
+    };
+
+    const beforeRestart = createRuntime();
+    expect(beforeRestart.accept(PLAYER, 'persisted_active').ok).toBe(true);
+    beforeRestart.recordKill(PLAYER, null, 2);
+    expect(beforeRestart.accept(PLAYER, 'persisted_claimed').ok).toBe(true);
+    beforeRestart.recordKill(PLAYER, null, 1);
+    expect(beforeRestart.claim(PLAYER, 'persisted_claimed').ok).toBe(true);
+
+    const snapshot = beforeRestart.exportProgress(PLAYER);
+    expect(saved.at(-1)?.progress).toEqual(snapshot);
+    const restarted = createRuntime();
+    restarted.restoreProgress(PLAYER, snapshot);
+
+    expect(restarted.exportProgress(PLAYER)).toEqual(snapshot);
+    expect(restarted.getState(PLAYER).find((quest) => quest.id === 'persisted_active')?.objectives[0].current).toBe(3);
+    expect(restarted.getState(PLAYER).find((quest) => quest.id === 'persisted_claimed')?.state).toBe('claimed');
+
+    const detached = restarted.exportProgress(PLAYER);
+    expect(detached).not.toBe(snapshot);
+    expect(detached[0]!.counts).not.toBe(snapshot[0]!.counts);
+  });
+
+  it('discards an expired daily quest and requests persistence of the cleanup', () => {
+    let now = 1_000_000;
+    const saved: Array<readonly QuestProgressRecord[]> = [];
+    const createRuntime = () => {
+      const runtime = new FrontierQuestRuntime({
+        now: () => now,
+        canAfford: () => true,
+        spendGold: () => true,
+        creditItem: () => true,
+        grantPlusTierSteps: () => true,
+        grantXp: () => {},
+        onProgressChanged: (_playerId, progress) => saved.push(progress),
+      });
+      runtime.registerQuest({
+        ...killQuest('persisted_daily', 0, 1, false),
+        cadence: 'daily',
+      });
+      return runtime;
+    };
+
+    const beforeRestart = createRuntime();
+    expect(beforeRestart.accept(PLAYER, 'persisted_daily').ok).toBe(true);
+    const yesterday = beforeRestart.exportProgress(PLAYER);
+    now += QUEST_DAILY_PERIOD_MS;
+
+    const restarted = createRuntime();
+    restarted.restoreProgress(PLAYER, yesterday);
+
+    expect(restarted.getState(PLAYER).find((quest) => quest.id === 'persisted_daily')?.state).toBe('available');
+    expect(saved.at(-1)).toEqual([]);
   });
 });
 

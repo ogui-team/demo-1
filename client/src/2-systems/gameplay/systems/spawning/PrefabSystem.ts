@@ -6,7 +6,7 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/Sy
 import { createBoxCollider, createCapsuleCollider, createSphereCollider } from '../../game/components/ColliderComponent';
 import { createRenderComponent } from '../../game/components/RenderComponent';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';
-type MultiplayerEventSource = any;
+type MultiplayerEventSource = unknown;
 import { registerBuiltinModelAssets } from '@engine/assets/models';
 import { BUILTIN_PREFABS } from '@engine/assets/prefabs';
 import type {

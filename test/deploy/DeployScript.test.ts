@@ -128,6 +128,24 @@ describeShell('deploy/deploy.sh', () => {
     expect(stubLog(workspace).some((line) => line.startsWith('systemctl'))).toBe(true)
   }, SHELL_TEST_TIMEOUT)
 
+  it('does not restart when target-platform runtime dependency installation fails', async () => {
+    const workspace = createWorkspace()
+    const result = await runDeploy(workspace, localArgs(workspace), { FAKE_NPM_CODE: '1' })
+    expect(result.status).not.toBe(0)
+    expect(result.output).not.toContain(SUCCESS_MARKER)
+    expect(result.stderr).toContain('could not install production server dependencies')
+    expect(stubLog(workspace).some((line) => line.startsWith('systemctl'))).toBe(false)
+  }, SHELL_TEST_TIMEOUT)
+
+  it('refuses to restart when npm succeeds without producing the SQLite native addon', async () => {
+    const workspace = createWorkspace()
+    const result = await runDeploy(workspace, localArgs(workspace), { FAKE_NPM_OMIT_NATIVE: '1' })
+    expect(result.status).not.toBe(0)
+    expect(result.output).not.toContain(SUCCESS_MARKER)
+    expect(result.stderr).toContain('better_sqlite3.node')
+    expect(stubLog(workspace).some((line) => line.startsWith('systemctl'))).toBe(false)
+  }, SHELL_TEST_TIMEOUT)
+
   it('fails when the server never becomes healthy, and says how long it waited', async () => {
     const workspace = createWorkspace()
     const result = await runDeploy(
@@ -213,12 +231,28 @@ describeShell('deploy/deploy.sh', () => {
     expect(result.stdout.trim().endsWith(SUCCESS_MARKER)).toBe(true)
     expect(result.stderr).not.toContain('DEPLOY_FAILED')
 
-    // The order is the contract: copy, then restart, then verify.
+    // The order is the contract: copy, install target-native dependencies,
+    // then restart.
     const log = stubLog(workspace)
     const firstRsync = log.findIndex((line) => line.startsWith('rsync'))
+    const install = log.findIndex((line) => line.startsWith('npm install'))
     const restart = log.findIndex((line) => line.startsWith('systemctl'))
     expect(firstRsync).toBeGreaterThanOrEqual(0)
-    expect(restart).toBeGreaterThan(firstRsync)
+    expect(install).toBeGreaterThan(firstRsync)
+    expect(restart).toBeGreaterThan(install)
+    expect(log[install]).toContain('better-sqlite3@12.11.1')
+  }, SHELL_TEST_TIMEOUT)
+
+  it('ships the authenticated MQTT broker config with the server release', async () => {
+    const workspace = createWorkspace()
+    const result = await runDeploy(workspace, localArgs(workspace))
+    expect(result.status).toBe(0)
+    expect(fs.readFileSync(path.join(workspace.releaseDir, 'deploy', 'compose.mqtt.yml'), 'utf8'))
+      .toContain('services:')
+    expect(fs.readFileSync(path.join(workspace.releaseDir, 'deploy', 'mosquitto', 'mosquitto.conf'), 'utf8'))
+      .toContain('allow_anonymous false')
+    expect(fs.readFileSync(path.join(workspace.releaseDir, 'deploy', 'mosquitto', 'entrypoint.sh'), 'utf8'))
+      .toContain('exec mosquitto')
   }, SHELL_TEST_TIMEOUT)
 
   it('takes a VERIFIED backup before it touches the release, and keeps the saves', async () => {

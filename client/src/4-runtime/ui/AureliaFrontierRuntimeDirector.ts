@@ -947,6 +947,14 @@ export class AureliaFrontierRuntimeDirector {
    */
   questVisit?: (playerId: string, npcId: string) => void;
   /**
+   * Report that the player arrived in a zone, so a `reach-zone` quest objective
+   * can advance.
+   *
+   * Same intent-not-a-decision shape as `questVisit`: the multiplayer wiring
+   * relays it to the server, singleplayer applies it to the local runtime.
+   */
+  questReachZone?: (playerId: string, zoneId: string) => void;
+  /**
    * ms remaining on a soulstone station's one-hour cooldown for a
    * player; 0 when ready.
    *
@@ -2520,6 +2528,8 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         biome: zone.biome,
       });
       this.notifyPlayer(zone.discoveryLine, 6);
+      // Credit `reach-zone` quest objectives for arriving in this zone.
+      this.config.questReachZone?.(playerId, zone.id);
     }
   }
 

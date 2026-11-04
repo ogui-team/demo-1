@@ -1016,6 +1016,15 @@ export class UICompositionCoordinator {
       return;
     }
 
+    // Aurelia Frontier is a play-only gamemode: the editor has no authoring
+    // surface for it (the world is procedurally generated), so the P toggle is
+    // disabled while it is active. Pressing P during an Aurelia session does
+    // nothing — the player stays in play.
+    if (this.activeGameModeId === 'aurelia_frontier') {
+      this.config.mainMenu.log('[App] Editor toggle blocked: Aurelia Frontier is play-only');
+      return;
+    }
+
     const currentlyInGame = this.config.keyboard.isInGame();
     const inPlayInEditor = this.config.keyboard.isPlayInEditor?.() === true;
     const menuVisible = this.isMenuVisible();

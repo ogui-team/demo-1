@@ -139,7 +139,7 @@ import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/Folia
 // `applyRenderOriginToLevelGroup`.
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { createWaypointDiscoveryState, discoverWaypoint, getDiscoveredWaypointDefs, hasDiscoveredWaypoint } from '@shared/contracts';
-import type { FrontierWaypoint, WaypointDiscoveryState, FRONTIER_WAYPOINTS } from '@shared/contracts';
+import type { FrontierWaypoint, WaypointDiscoveryState, FRONTIER_WAYPOINTS, PlayerRespawnAnchor } from '@shared/contracts';
 import {
   hardResetRuntimeStateHelper,
   cleanupEditorTransitionRuntimeStateHelper,
@@ -2400,5 +2400,23 @@ teleportToWaypoint(target: FrontierWaypoint): FrontierWaypoint | null {
     const ground = this.collisionAuthoritySystem.getTerrainHeightAt?.(target.x, target.z) ?? 1;
     setPosition(player, this.stateManager, { x: target.x, y: ground + 1.0, z: target.z });
     return target;
+  }
+
+  /**
+   * Set or clear the local player's personal respawn anchor.
+   *
+   * Delegates to `SpawnSystem`, which stores one anchor per `playerId` and
+   * consults it in `findSpawnPosition` before the world origin. Passing
+   * `null` clears the anchor so the player respawns at the default ring.
+   */
+  setRespawnAnchor(anchor: PlayerRespawnAnchor | null): void {
+    const playerId = this.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    this.spawnSystem.setPlayerRespawnAnchor(playerId, anchor);
+  }
+
+  /** The local player's current respawn anchor, if any. */
+  getRespawnAnchor(): PlayerRespawnAnchor | null {
+    const playerId = this.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    return this.spawnSystem.getPlayerRespawnAnchor(playerId);
   }
 }

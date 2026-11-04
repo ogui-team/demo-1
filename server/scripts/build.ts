@@ -3,8 +3,8 @@
 // THE PRODUCTION SERVER BUNDLE
 // ============================
 // One esbuild call produces `server/dist-bundle/server.js`, which is the file
-// the systemd unit runs (`/opt/game-server/dist-bundle/server.js`) and the
-// only thing a deploy ships for the server side.
+// the systemd unit runs (`/opt/game-server/dist-bundle/server.js`). Native
+// modules stay external so the deploy can install the target platform binary.
 //
 // WHY `minify: true`
 // ------------------
@@ -50,7 +50,7 @@ function main() {
     platform: 'node',
     target: 'node20',
     format: 'cjs',
-    external: ['express', 'ws'],
+    external: ['express', 'ws', 'better-sqlite3'],
     logLevel: 'info',
     sourcemap: true,
     // The production bundle is minified. See the note at the top of the file.

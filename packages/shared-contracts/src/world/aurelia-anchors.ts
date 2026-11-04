@@ -124,3 +124,29 @@ export const AURELIA_RESPAWN_ANCHORS: readonly AureliaAnchor[] = (() => {
   );
   return alreadyCovered ? base : [...base, STARTING_RESPAWN_ANCHOR];
 })();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Player-owned respawn anchor (2026-11-02)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A player-settable "my respawn point" that survives sessions.
+ *
+ * Scoped per `playerId`, matching `WaypointDiscoveryState`'s
+ * `Map<playerId, Set<...>>` pattern. The anchor is set through an
+ * anchor/waypoint interaction and consulted by the spawn resolver before
+ * the world origin. Stored client-side and mirrored to the server save
+ * state so it persists across sessions.
+ *
+ * Y is deliberately absent: it is sampled from the heightfield at spawn
+ * time, the same way world anchors are resolved. Only XZ plus the zone
+ * the anchor sits in travel here.
+ */
+export interface PlayerRespawnAnchor {
+  readonly zoneId: string;
+  readonly x: number;
+  readonly z: number;
+}
+
+/** One player's personal anchor: `Map<playerId, PlayerRespawnAnchor>`. */
+export type PlayerRespawnAnchorState = Map<string, PlayerRespawnAnchor>;

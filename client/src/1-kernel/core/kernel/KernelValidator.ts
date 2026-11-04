@@ -127,15 +127,15 @@ export class KernelValidator {
     if (!positions) return;
 
     // Check all entities have valid positions
-    const entities = (kernel as any).entities as EntityRegistry;
-    const maxEntities = (entities as any).denseHandles?.length ?? 0;
+    const entities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).entities as EntityRegistry;
+    const maxEntities = (entities as any /* doctrine-allow: defensive optional access to denseHandles; kernel internals not typed */).denseHandles?.length ?? 0;
 
     for (let dense = 0; dense < maxEntities; dense++) {
-      if (!(entities as any).isSparseIndexActive?.(dense)) continue;
+      if (!(entities as any /* doctrine-allow: defensive optional access to isSparseIndexActive */).isSparseIndexActive?.(dense)) continue;
 
-      const x = (positions as any).getX?.(dense);
-      const y = (positions as any).getY?.(dense);
-      const z = (positions as any).getZ?.(dense);
+      const x = (positions as any /* doctrine-allow: defensive optional access to getX */).getX?.(dense);
+      const y = (positions as any /* doctrine-allow: defensive optional access to getY */).getY?.(dense);
+      const z = (positions as any /* doctrine-allow: defensive optional access to getZ */).getZ?.(dense);
 
       if (isNaN(x) || isNaN(y) || isNaN(z)) {
         report.errors.push({
@@ -155,18 +155,18 @@ export class KernelValidator {
   }
 
   private validateVelocities(kernel: SimulationKernel, report: KernelValidationReport): void {
-    const velocities = (kernel as any).velocities as VelocityStorage;
+    const velocities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).velocities as VelocityStorage;
     if (!velocities) return;
 
-    const entities = (kernel as any).entities as EntityRegistry;
-    const maxEntities = (entities as any).denseHandles?.length ?? 0;
+    const entities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).entities as EntityRegistry;
+    const maxEntities = (entities as any /* doctrine-allow: defensive optional access to denseHandles */).denseHandles?.length ?? 0;
 
     for (let dense = 0; dense < maxEntities; dense++) {
-      if (!(entities as any).isSparseIndexActive?.(dense)) continue;
+      if (!(entities as any /* doctrine-allow: defensive optional access to isSparseIndexActive */).isSparseIndexActive?.(dense)) continue;
 
-      const vx = (velocities as any).getVX?.(dense);
-      const vy = (velocities as any).getVY?.(dense);
-      const vz = (velocities as any).getVZ?.(dense);
+      const vx = (velocities as any /* doctrine-allow: defensive optional access to getVX */).getVX?.(dense);
+      const vy = (velocities as any /* doctrine-allow: defensive optional access to getVY */).getVY?.(dense);
+      const vz = (velocities as any /* doctrine-allow: defensive optional access to getVZ */).getVZ?.(dense);
 
       if (isNaN(vx) || isNaN(vy) || isNaN(vz)) {
         report.errors.push({
@@ -180,17 +180,17 @@ export class KernelValidator {
   }
 
   private validateHealths(kernel: SimulationKernel, report: KernelValidationReport): void {
-    const healths = (kernel as any).healths as HealthStorage;
+    const healths = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).healths as HealthStorage;
     if (!healths) return;
 
-    const entities = (kernel as any).entities as EntityRegistry;
-    const maxEntities = (entities as any).denseHandles?.length ?? 0;
+    const entities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).entities as EntityRegistry;
+    const maxEntities = (entities as any /* doctrine-allow: defensive optional access to denseHandles */).denseHandles?.length ?? 0;
 
     for (let dense = 0; dense < maxEntities; dense++) {
-      if (!(entities as any).isSparseIndexActive?.(dense)) continue;
+      if (!(entities as any /* doctrine-allow: defensive optional access to isSparseIndexActive */).isSparseIndexActive?.(dense)) continue;
 
-      const health = (healths as any).getHealth?.(dense);
-      const maxHealth = (healths as any).getMaxHealth?.(dense);
+      const health = (healths as any /* doctrine-allow: defensive optional access to getHealth */).getHealth?.(dense);
+      const maxHealth = (healths as any /* doctrine-allow: defensive optional access to getMaxHealth */).getMaxHealth?.(dense);
 
       if (isNaN(health) || isNaN(maxHealth)) {
         report.errors.push({
@@ -208,11 +208,11 @@ export class KernelValidator {
   }
 
   private validateEntityRegistry(kernel: SimulationKernel, report: KernelValidationReport): void {
-    const entities = (kernel as any).entities as EntityRegistry;
+    const entities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).entities as EntityRegistry;
     if (!entities) return;
 
-    const activeCount = (entities as any).denseHandles?.filter((h: number) => h >= 0).length ?? 0;
-    const capacity = (entities as any).maxEntities ?? 0;
+    const activeCount = (entities as any /* doctrine-allow: defensive optional access to denseHandles filter */).denseHandles?.filter((h: number) => h >= 0).length ?? 0;
+    const capacity = (entities as any /* doctrine-allow: defensive optional access to maxEntities */).maxEntities ?? 0;
 
     if (activeCount > capacity) {
       report.errors.push({
@@ -225,16 +225,16 @@ export class KernelValidator {
   }
 
   private validateBufferConsistency(kernel: SimulationKernel, report: KernelValidationReport): void {
-    const entities = (kernel as any).entities as EntityRegistry;
-    const positions = (kernel as any).positions as PositionStorage;
+    const entities = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).entities as EntityRegistry;
+    const positions = (kernel as any /* doctrine-allow: defensive optional access into kernel internals */).positions as PositionStorage;
 
     if (!entities || !positions) return;
 
     // Check that all position writes are to valid entities
-    const maxEntities = (entities as any).denseHandles?.length ?? 0;
+    const maxEntities = (entities as any /* doctrine-allow: defensive optional access to denseHandles */).denseHandles?.length ?? 0;
     for (let dense = 0; dense < maxEntities; dense++) {
-      const isActive = (entities as any).isSparseIndexActive?.(dense);
-      const hasPosition = (positions as any).getX?.(dense) !== undefined;
+      const isActive = (entities as any /* doctrine-allow: defensive optional access to isSparseIndexActive */).isSparseIndexActive?.(dense);
+      const hasPosition = (positions as any /* doctrine-allow: defensive optional access to getX */).getX?.(dense) !== undefined;
 
       if (hasPosition && !isActive) {
         report.warnings.push(

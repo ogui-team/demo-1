@@ -40,7 +40,7 @@
  */
 
 import type { WeaponDefinition } from '@shared/contracts';
-type GameMode = any;
+type GameMode = unknown;
 
 // ── UI theme overrides ────────────────────────────────────────────────────────
 

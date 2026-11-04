@@ -10,6 +10,86 @@ Everything an operator needs to install, deploy and verify the game server.
 
 ---
 
+## Authenticated MQTT transport
+
+The optional Mosquitto service provides an MQTT 5 WebSocket listener for the
+game transport. Anonymous access is disabled. Mosquitto Dynamic Security
+creates a random broker account and an exact per-connection input/output topic
+ACL when an authenticated game client requests `/auth/mqtt-credential`.
+Credentials expire after at most ten minutes and are revoked by the game
+server. MQTT packets are bridged into the existing authoritative WebSocket
+session handler; no gameplay authority or message rules move into the broker.
+The WebSocket client remains the fallback when MQTT is not configured or
+unavailable.
+
+On a development machine, set `MQTT_ADMIN_USERNAME` and a unique,
+high-entropy `MQTT_ADMIN_PASSWORD` in the shell environment, then run
+`docker compose -f deploy/compose.mqtt.yml up -d`. Both broker ports bind only
+to loopback (`1883` for the server-to-broker control connection and `9001` for
+the WebSocket listener). The persistent named volume keeps Dynamic Security
+accounts and broker state across container restarts. Stop with the matching
+`down` command; do not remove the volume unless intentionally deleting broker
+state.
+
+For the Hetzner host, install Docker Engine with the Compose plugin. The deploy
+copies the broker definition to `/opt/game-server/deploy/`; start it from that
+location using the same protected environment file that configures the game
+server. Put these values in `/etc/game-server/game-server.env`, owned by
+`root:gameserver` with mode `0640`:
+
+```ini
+MQTT_SERVER_URL=mqtt://127.0.0.1:1883
+MQTT_PUBLIC_URL=wss://ogui.duckdns.org/mqtt
+MQTT_ADMIN_USERNAME=game-server-control
+MQTT_ADMIN_PASSWORD=<unique high-entropy secret>
+MQTT_CREDENTIAL_TTL_MS=600000
+```
+
+The Dynamic Security plugin must be initialized with the same admin username
+and password, must deny anonymous access, and must be configured for both
+listeners. The public Caddy route forwards only `/mqtt` to the loopback-bound
+WebSocket listener; never expose port `1883` or `9001` directly. Restart
+Mosquitto and `game-server` after changing the protected environment file.
+If the broker is down, credential issuance fails explicitly and clients use
+the WebSocket fallback. A live TLS/broker handshake still needs verification
+on the target host; it cannot be proven from this checkout alone.
+
+After deploying the release and creating the protected environment file, wire
+up the broker and API with:
+
+```sh
+docker compose --env-file /etc/game-server/game-server.env \
+  -f /opt/game-server/deploy/compose.mqtt.yml up -d
+systemctl restart game-server
+docker compose --env-file /etc/game-server/game-server.env \
+  -f /opt/game-server/deploy/compose.mqtt.yml ps
+journalctl -u game-server -n 100 --no-pager
+```
+
+The server log must report `Authenticated MQTT transport is ready.` The
+container must be running, and the browser's multiplayer connection should
+then receive HTTP 201 from `/auth/mqtt-credential`; without broker credentials
+or if the broker is unavailable it will use the existing WebSocket transport.
+Do not paste the environment file or its values into logs or chat.
+
+---
+
+## Optional commerce configuration
+
+The server-side shop and its Stripe/PayPal webhook handlers are documented in
+[`docs/COMMERCE_LEDGER.md`](../docs/COMMERCE_LEDGER.md). Supply provider keys,
+webhook secrets/ids, product JSON, and the fixed return URL through a protected
+systemd `EnvironmentFile` or deployment secret manager; never commit them to
+this repository. `GAME_DATA_DIR` already points outside the release directory,
+so the commerce SQLite file is included with that data volume and its backups.
+Do not enable live provider credentials until the client shop and cosmetic
+appearance consumer are connected and a sandbox checkout has been verified
+through webhook confirmation, entitlement refresh, equip, multiplayer join,
+and refund/chargeback revocation. The client and server paths have automated
+coverage, but no provider sandbox or live transaction has been exercised here.
+
+---
+
 ## 1. First install on the box
 
 These are the steps that CANNOT be done from a repository, and the ones that
@@ -69,10 +149,14 @@ The script:
 2. runs `deploy/backup.sh` on the box and verifies the backup;
 3. rsyncs `server/dist-bundle/`, `server/src/prefabs/`, `client/dist/` and
    `client/src/assets/mapColliders.json` into the release directory;
-4. asserts the release contains every file the server reads at runtime;
-5. `systemctl restart game-server`;
-6. polls the health endpoint;
-7. **compares the bytes the public URL serves with the bytes that were
+4. installs the production Node dependencies on the target, including
+   `better-sqlite3@12.11.1`, so its native addon matches the target OS and
+   Node ABI;
+5. asserts the release contains every file the server reads at runtime,
+   including `better_sqlite3.node`;
+6. `systemctl restart game-server`;
+7. polls the health endpoint;
+8. **compares the bytes the public URL serves with the bytes that were
    built**, file by file, and fails if they differ or if it compared nothing.
 
 It prints `DEPLOY_OK` as its last line, and only if every one of those
@@ -82,14 +166,15 @@ the `DEPLOY_FAILED:` line above it.
 Useful flags: `--dry-run` (print the plan, change nothing), `--skip-build`
 (deploy the build that is already there), `--health-timeout SEC`.
 
-### Why four things are shipped, and not two
+### Why the runtime files and native dependencies are installed
 
 `SpawnSystem` reads `player_v1.json` from the filesystem **at module load**
 and throws without it — a missing prefab is a server that cannot boot, not a
 degraded server. `MapCollisionData` reads `mapColliders.json` from the working
 directory. The client bundle is needed by Caddy AND by the server's own
-static handler. The deploy asserts all four landed before it restarts
-anything.
+static handler. The SQLite addon is deliberately not copied from the build
+machine: it is installed on the target by npm, and the deploy asserts its
+native binary exists before restarting anything.
 
 ## 3. Restoring from a backup
 

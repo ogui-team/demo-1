@@ -155,6 +155,15 @@ describe('the three families exist in BOTH catalogs', () => {
       expect(serverById.get(material.id)?.maxStack).toBe(material.maxStack);
     }
   });
+
+  it('mirrors the authored rune stack caps into both catalogs', () => {
+    const clientById = new Map(FALLBACK_ITEM_CATALOG.map((item) => [item.id, item]));
+    const serverById = new Map(ITEM_CATALOG.map((item) => [item.id, item]));
+    for (const rune of FRONTIER_RUNE_DEFINITIONS) {
+      expect(clientById.get(rune.id)?.maxStack).toBe(rune.maxStack);
+      expect(serverById.get(rune.id)?.maxStack).toBe(rune.maxStack);
+    }
+  });
 });
 
 describe('charm footprints', () => {

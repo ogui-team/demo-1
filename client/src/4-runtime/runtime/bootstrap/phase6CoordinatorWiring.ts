@@ -7,7 +7,7 @@ import type { InventorySystem } from '../../../2-systems/gameplay/systems/invent
 import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
-import type { RegistryPort } from '@engine/1-kernel/core/public-api';
+import type { RegistryAdminPort, RegistryPort } from '@engine/1-kernel/core/public-api';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
 import type { EditorAuthorityCoordinator } from '../EditorAuthorityCoordinator';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
@@ -32,7 +32,7 @@ interface Phase6CoordinatorWiringOptions {
   inventorySystem: InventorySystem;
   phaseResults: Map<string, PhaseResult>;
   phaseCtx: BootstrapPhaseContext;
-  systemRegistry: RegistryPort | null;
+  systemRegistry: RegistryAdminPort | null;
   healthSystem: HealthSystem;
   weaponSystem: WeaponSystem;
   mpClient: MultiplayerClient;
@@ -45,22 +45,52 @@ interface Phase6CoordinatorWiringOptions {
   kernelMovementIntegration: KernelMovementIntegration;
 }
 
+/** Typed shape of the debug globals mounted on `window` by Phase 6 coordinator wiring. */
+interface BootstrapWindowGlobals {
+  __gameLaunchCoordinator?: GameLaunchCoordinator;
+  __multiplayerRuntime?: MultiplayerRuntimeCoordinator;
+  __PrefabSystem?: PrefabSystem;
+  __InventorySystem?: InventorySystem;
+  __bootstrapState?: {
+    phaseResults: Map<string, PhaseResult>;
+    phaseCtx: BootstrapPhaseContext;
+  systemRegistry: RegistryAdminPort | null;
+    systems: {
+      healthSystem: HealthSystem;
+      weaponSystem: WeaponSystem;
+      prefabSystem: PrefabSystem;
+      mpClient: MultiplayerClient;
+    };
+    refs: {
+      gameHUD: HUDSystem;
+      inventorySystem: InventorySystem;
+      gasBridge: GASBridge;
+    };
+  };
+  __reloadAllPhases?: () => Promise<void>;
+  __reloadPhase?: (phaseId: string) => Promise<void>;
+}
+
+function getBootstrapGlobals(): BootstrapWindowGlobals {
+  return window as unknown as BootstrapWindowGlobals;
+}
+
 export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiringOptions): void {
   // C2: explicit corridor lifecycle flag — replaces the corridor's global
   // __bootstrapState sniffing. Set AFTER all coordinator wiring below so
   // "registration complete" means the full boot sequence finished.
   // Expose to window for bootloader access (freeplay auto-start)
-  (window as any).__gameLaunchCoordinator = options.gameLaunchCoordinator;
+  getBootstrapGlobals().__gameLaunchCoordinator = options.gameLaunchCoordinator;
 
   // Expose multiplayerRuntime for auto-transitioning to lobby on multiplayer mode start
-  (window as any).__multiplayerRuntime = options.multiplayerRuntime;
+  getBootstrapGlobals().__multiplayerRuntime = options.multiplayerRuntime;
 
   // Expose prefab/inventory systems for debug menu helpers
-  (window as any).__PrefabSystem = options.prefabSystem;
-  (window as any).__InventorySystem = options.inventorySystem;
+  getBootstrapGlobals().__PrefabSystem = options.prefabSystem;
+  getBootstrapGlobals().__InventorySystem = options.inventorySystem;
 
   // Expose bootstrap state for reload/idempotency tools
-  (window as any).__bootstrapState = {
+  getBootstrapGlobals().__bootstrapState = {
     phaseResults: options.phaseResults,
     phaseCtx: options.phaseCtx,
     systemRegistry: options.systemRegistry,
@@ -137,14 +167,14 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
   // Expose hot reload for idempotency validation.
   // Expose a full in-place reload of all runtime phases (dev HMR boundary).
   // Order: phase5 (UI), phase3 (gameplay), phase4 (networking).
-  (window as any).__reloadAllPhases = async function() {
+  getBootstrapGlobals().__reloadAllPhases = async function() {
     try {
-      const state = (window as any).__bootstrapState;
+      const state = getBootstrapGlobals().__bootstrapState;
       if (!state) {
         console.error('[HMR] Bootstrap state not available');
         return;
       }
-      const reloadPhase = (window as any).__reloadPhase;
+      const reloadPhase = getBootstrapGlobals().__reloadPhase;
       if (typeof reloadPhase !== 'function') {
         console.error('[HMR] __reloadPhase not available');
         return;
@@ -159,9 +189,9 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
     }
   };
 
-  (window as any).__reloadPhase = async function(phaseId: string) {
+  getBootstrapGlobals().__reloadPhase = async function(phaseId: string) {
     try {
-      const state = (window as any).__bootstrapState;
+      const state = getBootstrapGlobals().__bootstrapState;
       if (!state) {
         console.error('[Hot Reload] Bootstrap state not available');
         return;
@@ -253,7 +283,7 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
  */
 export function bootstrapPhase6_CoordinatorWiring(
   _ctx: BootstrapPhaseContext,
-  systems: Record<string, any>,
+  systems: Record<string, unknown>,
   wire: () => void,
 ): PhaseResult {
   wire();

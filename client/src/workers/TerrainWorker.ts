@@ -248,17 +248,24 @@ self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
   const { type } = event.data;
 
   if (type === 'init') {
-    const { worldHalf: wh, worldSize: ws, terrainSegments: ts, terrainChunks: tc, seaLevel: sl } = event.data;
-    worldHalf = wh;
-    worldSize = ws;
-    terrainChunks = tc;
-    seaLevel = sl;
-    terrainLatticeWidth = ts + 1;
-    terrainLatticeStep = ws / ts;
-    terrainChunkSegments = ts / tc;
-    terrainChunkVerts = terrainChunkSegments + 1;
-    buildLattice();
-    self.postMessage({ type: 'ready' });
+    try {
+      const { worldHalf: wh, worldSize: ws, terrainSegments: ts, terrainChunks: tc, seaLevel: sl } = event.data;
+      worldHalf = wh;
+      worldSize = ws;
+      terrainChunks = tc;
+      seaLevel = sl;
+      terrainLatticeWidth = ts + 1;
+      terrainLatticeStep = ws / ts;
+      terrainChunkSegments = ts / tc;
+      terrainChunkVerts = terrainChunkSegments + 1;
+      console.log('[TerrainWorker] Building lattice, width=', terrainLatticeWidth);
+      buildLattice();
+      console.log('[TerrainWorker] Lattice built, posting ready');
+      self.postMessage({ type: 'ready' });
+    } catch (error) {
+      console.error('[TerrainWorker] init failed:', error);
+      self.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    }
     return;
   }
 

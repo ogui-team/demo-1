@@ -326,6 +326,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
      transparent: true,
      opacity: 0.78,
      flatShading: true,
+     side: THREE.DoubleSide,
      map: waterTex,
      emissive: 0x0a2a3a,
    });
@@ -476,6 +477,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const terrainMaterial = new THREE.MeshLambertMaterial({
     vertexColors: true,
     flatShading: true,
+    side: THREE.DoubleSide,
     map: terrainTex,
   });
 

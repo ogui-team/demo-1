@@ -387,6 +387,61 @@ describe('validate-agent-doctrine', () => {
     })
   })
 
+  describe('minigame-launch-without-render-loop', () => {
+    const mainMenuPath = 'client/src/4-runtime/ui/MainMenu.ts'
+
+    it('flags a minigame RAF that ticks the harness but never starts engine rendering', () => {
+      const source = [
+        'class MainMenu {',
+        '  private _launchMinigame(entry: Entry): void {',
+        '    requestAnimationFrame(() => harness.tick());',
+        '  }',
+        '  private _teardownMinigame(): void {}',
+        '}',
+      ].join('\n')
+
+      const findings = findingsFor(source, mainMenuPath)
+      expect(findings).toHaveLength(1)
+      expect(findings[0]).toMatchObject({
+        rule: 'minigame-launch-without-render-loop',
+        severity: 'error',
+        line: 2,
+      })
+    })
+
+    it('accepts a minigame launch that starts the engine render loop', () => {
+      const source = [
+        'class MainMenu {',
+        '  private _launchMinigame(entry: Entry): void {',
+        '    Engine.startEngineLoop();',
+        '    requestAnimationFrame(() => harness.tick());',
+        '  }',
+        '  private _teardownMinigame(): void {}',
+        '}',
+      ].join('\n')
+
+      expect(findingsFor(source, mainMenuPath)).toHaveLength(0)
+    })
+
+    it('does not count a render-loop start in another method', () => {
+      const source = [
+        'class MainMenu {',
+        '  private _startOtherScreen(): void {',
+        '    Engine.startEngineLoop();',
+        '  }',
+        '  private _launchMinigame(entry: Entry): void {',
+        '    requestAnimationFrame(() => harness.tick());',
+        '  }',
+        '  private _teardownMinigame(): void {}',
+        '}',
+      ].join('\n')
+
+      const findings = findingsFor(source, mainMenuPath)
+      expect(findings).toHaveLength(1)
+      expect(findings[0].rule).toBe('minigame-launch-without-render-loop')
+    })
+  })
+
   describe('shared-contracts-subpath-import', () => {
     // The real trap, three times in one week: `ClientWorldRuntimeCoordinator`
     // imported `@shared/contracts/src/gameplay/frontier-waypoints`, then the

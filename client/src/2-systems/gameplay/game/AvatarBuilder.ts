@@ -22,6 +22,7 @@ export const AVATAR_TEXTURE_STYLES: readonly CharacterTextureStyle[] = [
 ];
 
 export interface AvatarAppearanceInput extends Partial<AvatarAppearance> {
+  cosmeticProductId?: string | null;
   heightScale?: number;
   widthScale?: number;
 }
@@ -342,6 +343,48 @@ export function setAvatarEquippedItem(group: THREE.Group, itemId: string | null 
   rightArm.userData.equipmentClass = nextClass;
   rightArm.userData.equipmentWeaponKey = resolveRemoteWeaponKey(nextId) ?? '';
   group.userData.equippedItemId = nextId;
+}
+
+function cosmeticCapeColor(productId: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < productId.length; index += 1) {
+    hash ^= productId.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hue = (hash >>> 0) / 0x1_0000_0000;
+  return new THREE.Color().setHSL(hue, 0.72, 0.42).getHex();
+}
+
+export function setAvatarCosmeticProduct(
+  group: THREE.Group,
+  productId: string | null | undefined,
+): void {
+  const nextId = typeof productId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(productId)
+    ? productId
+    : '';
+  if (group.userData.cosmeticProductId === nextId) return;
+
+  const previous = group.userData.cosmeticMesh as THREE.Mesh | undefined;
+  if (previous) {
+    group.remove(previous);
+    const materials = Array.isArray(previous.material) ? previous.material : [previous.material];
+    for (const material of materials) material.dispose();
+  }
+  group.userData.cosmeticMesh = undefined;
+  group.userData.cosmeticProductId = nextId;
+  if (!nextId) return;
+
+  const geometry = getSharedGeometry('avatar:commerce-cape', () => new THREE.BoxGeometry(0.42, 0.65, 0.045));
+  const material = new THREE.MeshLambertMaterial({
+    color: cosmeticCapeColor(nextId),
+    flatShading: true,
+  });
+  const cape = new THREE.Mesh(geometry, material);
+  cape.position.set(0, 0.88, -0.17);
+  cape.userData.isCosmeticMesh = true;
+  cape.userData.playerModel = true;
+  group.add(cape);
+  group.userData.cosmeticMesh = cape;
 }
 
 type AvatarGeometryProfile = {
@@ -984,6 +1027,7 @@ export function createAvatarGroup(
   root.traverse((obj) => {
     obj.userData.playerModel = true;
   });
+  setAvatarCosmeticProduct(root, appearanceInput.cosmeticProductId);
 
   return root;
 }

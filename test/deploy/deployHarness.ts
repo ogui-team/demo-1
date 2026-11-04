@@ -175,6 +175,23 @@ code="\${FAKE_SYSTEMCTL_CODE:-0}"
 exit 0
 `
 
+const NPM_STUB = `#!/bin/sh
+echo "npm $*" >> "$STUB_LOG"
+code="\${FAKE_NPM_CODE:-0}"
+[ "$code" = "0" ] || exit "$code"
+prefix=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --prefix) prefix="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$prefix" ] || exit 2
+if [ "\${FAKE_NPM_OMIT_NATIVE:-0}" = "1" ]; then exit 0; fi
+mkdir -p "$prefix/node_modules/better-sqlite3/build/Release" || exit 1
+printf 'native-addon-fixture\\n' > "$prefix/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+`
+
 const SSH_STUB = `#!/bin/sh
 echo "ssh $*" >> "$STUB_LOG"
 code="\${FAKE_SSH_CODE:-0}"
@@ -254,6 +271,7 @@ export function createWorkspace(options: { withSave?: boolean } = {}): DeployWor
 
   writeFile(path.join(binDir, 'rsync'), RSYNC_STUB)
   writeFile(path.join(binDir, 'systemctl'), SYSTEMCTL_STUB)
+  writeFile(path.join(binDir, 'npm'), NPM_STUB)
   writeFile(path.join(binDir, 'ssh'), SSH_STUB)
   writeFile(path.join(binDir, 'curl'), CURL_STUB)
   fs.writeFileSync(logFile, '', 'utf8')
@@ -264,6 +282,9 @@ export function createWorkspace(options: { withSave?: boolean } = {}): DeployWor
   writeFile(path.join(repoDir, 'client', 'dist', 'index.html'), INDEX_CONTENTS)
   writeFile(path.join(repoDir, 'client', 'dist', BUNDLE_NAME), BUNDLE_CONTENTS)
   writeFile(path.join(repoDir, 'client', 'src', 'assets', 'mapColliders.json'), '{"maps":{}}\n')
+  writeFile(path.join(repoDir, 'deploy', 'compose.mqtt.yml'), 'services:\n  mosquitto: {}\n')
+  writeFile(path.join(repoDir, 'deploy', 'mosquitto', 'mosquitto.conf'), 'allow_anonymous false\n')
+  writeFile(path.join(repoDir, 'deploy', 'mosquitto', 'entrypoint.sh'), '#!/bin/sh\nexec mosquitto\n')
 
   // What the public URL serves. Identical to the build, so the verification
   // passes until a test makes it stale.
@@ -307,6 +328,7 @@ function runShell(
     DEPLOY_STUB_BIN: STUB_BIN_RELATIVE,
     FAKE_RSYNC_CODE: '0',
     FAKE_SYSTEMCTL_CODE: '0',
+    FAKE_NPM_CODE: '0',
     FAKE_SSH_CODE: '0',
     FAKE_HEALTH_CODE: '0',
     ...extraEnv,

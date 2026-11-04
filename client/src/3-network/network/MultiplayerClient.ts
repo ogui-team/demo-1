@@ -32,6 +32,12 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
+import {
+  MqttTransportSocket,
+  WebSocketTransportSocket,
+  type MqttTransportCredential,
+  type MultiplayerTransportSocket,
+} from './MultiplayerTransportSocket';
 import { InputRedundancyWindow, MAX_REDUNDANCY_MESSAGES_PER_SECOND } from './InputRedundancy';
 import { validateSnapshotPositionHash } from './SnapshotHashValidator';
 import { DEFAULT_SERVER_TICK_RATE_HZ, readSimulationProfile } from './NetworkManager';
@@ -579,8 +585,26 @@ type EventMap = {
 
 type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
 
+function isMqttTransportCredential(value: unknown): value is MqttTransportCredential {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.url === 'string'
+    && /^wss?:\/\//i.test(candidate.url)
+    && typeof candidate.username === 'string'
+    && typeof candidate.password === 'string'
+    && typeof candidate.clientId === 'string'
+    && typeof candidate.inputTopic === 'string'
+    && typeof candidate.outputTopic === 'string'
+    && typeof candidate.disconnectTopic === 'string'
+    && typeof candidate.expiresAt === 'number'
+    && Number.isFinite(candidate.expiresAt)
+    && candidate.expiresAt > Date.now()
+    && candidate.expiresAt <= Date.now() + 600_000;
+}
+
 export class MultiplayerClient {
-  private ws: WebSocket | null = null;
+  private ws: MultiplayerTransportSocket | null = null;
+  private _connectGeneration = 0;
   private listeners: Map<string, Set<Function>> = new Map();
 
   /** Optional hook to the client world runtime coordinator (set at bootstrap). */
@@ -829,6 +853,7 @@ export class MultiplayerClient {
   }
 
   disconnect(): void {
+    this._connectGeneration += 1;
     if (this._reconnectTimer) {
       Engine.timer.clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
@@ -1248,6 +1273,16 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   sendQuestVisit(npcId: string): void {
     this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_visit', data: { npcId } });
+  }
+
+  /**
+   * Report that the player arrived in a zone (reach-zone quest intent).
+   *
+   * An INTENT. The server validates the player's position against the zone's
+   * discovery boundary before crediting.
+   */
+  sendQuestReachZone(zoneId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_reach_zone', data: { zoneId } });
   }
 
   /**
@@ -1944,19 +1979,111 @@ sendItemPickupIntent(dropId: string): boolean {
   }
 
   private _connectNow(allowLateJoin: boolean): void {
+    const generation = ++this._connectGeneration;
+    void this._connectWithMqttFallback(allowLateJoin, generation);
+  }
+
+  private async _connectWithMqttFallback(allowLateJoin: boolean, generation: number): Promise<void> {
+    const credential = await this._requestMqttCredential();
+    if (generation !== this._connectGeneration || this._reconnectSuspended) return;
+    if (credential) {
+      try {
+        this._attachTransportSocket(
+          await MqttTransportSocket.create(credential),
+          allowLateJoin,
+          generation,
+          true,
+        );
+        return;
+      } catch (error) {
+        console.warn('[MultiplayerClient] MQTT connection could not be created; falling back to WebSocket.', error);
+      }
+    }
+    this._openWebSocketFallback(allowLateJoin, generation);
+  }
+
+  private async _requestMqttCredential(): Promise<MqttTransportCredential | null> {
+    const origin = this._httpOriginFor(this._serverUrl);
+    if (!origin || typeof fetch !== 'function') return null;
+    const headers: Record<string, string> = {};
+    const jwt = this._readStoredJwt();
+    if (jwt) headers.Authorization = `Bearer ${jwt}`;
     try {
-      this.ws = new WebSocket(this._buildWebSocketUrl());
+      const response = await fetch(`${origin}/auth/mqtt-credential`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      });
+      if (!response.ok) {
+        if (response.status !== 503) {
+          console.warn('[MultiplayerClient] MQTT credential request was rejected; using WebSocket fallback.', {
+            status: response.status,
+          });
+        }
+        return null;
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        console.error('[MultiplayerClient] MQTT credential endpoint returned a non-JSON response.', { contentType });
+        return null;
+      }
+      const value: unknown = await response.json();
+      if (!isMqttTransportCredential(value)) {
+        console.error('[MultiplayerClient] MQTT credential endpoint returned an invalid response.');
+        return null;
+      }
+      return value;
+    } catch (error) {
+      console.warn('[MultiplayerClient] MQTT credential request failed; using WebSocket fallback.', error);
+      return null;
+    }
+  }
+
+  private _openWebSocketFallback(allowLateJoin: boolean, generation: number): void {
+    try {
+      this._attachTransportSocket(
+        new WebSocketTransportSocket(this._buildWebSocketUrl()),
+        allowLateJoin,
+        generation,
+        false,
+      );
     } catch (error) {
       this.emit('error', { message: `Connection failed: ${String(error)}` });
-      return;
     }
+  }
 
+  private _attachTransportSocket(
+    socket: MultiplayerTransportSocket,
+    allowLateJoin: boolean,
+    generation: number,
+    mqttTransport: boolean,
+  ): void {
+    this.ws = socket;
     // Binary frames arrive as ArrayBuffer rather than Blob. Without this the
     // server's `SNAPSHOT_BINARY=1` frames arrive undecodable — the browser
     // default is 'blob', and a Blob cannot be read synchronously here.
-    this.ws.binaryType = 'arraybuffer';
+    socket.binaryType = 'arraybuffer';
 
-    this.ws.onopen = () => {
+    let didOpen = false;
+    let fellBack = false;
+    const fallbackBeforeOpen = (): void => {
+      if (!mqttTransport || didOpen || fellBack || generation !== this._connectGeneration) return;
+      fellBack = true;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
+      if (this.ws === socket) this.ws = null;
+      this._openWebSocketFallback(allowLateJoin, generation);
+    };
+
+    socket.onopen = () => {
+      if (generation !== this._connectGeneration) {
+        socket.close();
+        return;
+      }
+      didOpen = true;
       this._connected = true;
       this._reconnectAttempts = 0;
       logEvent('network', 'WebSocket connected');
@@ -1993,7 +2120,7 @@ sendItemPickupIntent(dropId: string): boolean {
       this._startPing();
     };
 
-    this.ws.onmessage = (event: MessageEvent) => {
+    socket.onmessage = (event: MessageEvent) => {
       // Frames arrive in one of two encodings. The server sends JSON text
       // for everything, and BINARY for WORLD_DELTA when `SNAPSHOT_BINARY=1`
       // is set on the server. `String(event.data)` on an ArrayBuffer is
@@ -2032,7 +2159,12 @@ sendItemPickupIntent(dropId: string): boolean {
       this._recordIncoming('[binary]', 'unknown', false);
     };
 
-    this.ws.onclose = (event: CloseEvent) => {
+    socket.onclose = (event: CloseEvent) => {
+      if (generation !== this._connectGeneration || fellBack) return;
+      if (!didOpen && mqttTransport) {
+        fallbackBeforeOpen();
+        return;
+      }
       this._connected = false;
       this._inGame = false;
       this._stopPing();
@@ -2068,7 +2200,11 @@ sendItemPickupIntent(dropId: string): boolean {
       }
     };
 
-    this.ws.onerror = () => {
+    socket.onerror = () => {
+      if (!didOpen && mqttTransport) {
+        fallbackBeforeOpen();
+        return;
+      }
       logEvent('network', 'WebSocket error');
       this.emit('error', { message: 'WebSocket error' });
     };

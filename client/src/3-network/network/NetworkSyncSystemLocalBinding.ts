@@ -1,14 +1,14 @@
-import { NetworkSyncBinding, cloneVector } from './NetworkSyncSystemTypes';
+import { NetworkSyncBinding, cloneVector, NetworkSyncContext } from './NetworkSyncSystemTypes';
 import { DEFAULT_MOVEMENT_TUNING_CONFIG } from './MovementTuningConfig';
 import { createMovementRuntimeState } from './NetworkMovementPrediction';
-import { Vector3 } from '../../1-kernel/core/Entity';
+import { Entity, Vector3 } from '../../1-kernel/core/Entity';
 
-export function ensureLocalPlayerBinding(context: any): string | null {
+export function ensureLocalPlayerBinding(context: NetworkSyncContext): string | null {
   if (context.localPlayerId && context.bindings.has(context.localPlayerId)) {
     return context.localPlayerId;
   }
 
-  const entity = context.entityManager.getEntities().find((candidate: any) => candidate.hasComponent('localPlayer'));
+  const entity = context.entityManager.getEntities().find((candidate: Entity) => candidate.hasComponent('localPlayer'));
   if (!entity) return null;
   const fallbackPlayerId = context.networkManager.getLocalPlayerId();
   if (!fallbackPlayerId) {
@@ -29,7 +29,7 @@ export function ensureLocalPlayerBinding(context: any): string | null {
   return fallbackPlayerId;
 }
 
-export function tryRegisterNetworkEntityMapping(context: any, playerId: string, networkEntityId: string): boolean {
+export function tryRegisterNetworkEntityMapping(context: NetworkSyncContext, playerId: string, networkEntityId: string): boolean {
   const registrar = context.networkEntityIdRegistrar;
   if (!registrar) {
     context.pendingNetworkMappings.set(playerId, networkEntityId);
@@ -46,7 +46,7 @@ export function tryRegisterNetworkEntityMapping(context: any, playerId: string, 
   return false;
 }
 
-export function flushPendingNetworkMappings(context: any): void {
+export function flushPendingNetworkMappings(context: NetworkSyncContext): void {
   if (context.pendingNetworkMappings.size === 0) {
     return;
   }
@@ -56,11 +56,11 @@ export function flushPendingNetworkMappings(context: any): void {
   }
 }
 
-export function getVelocity(context: any, playerId: string): Vector3 {
+export function getVelocity(context: NetworkSyncContext, playerId: string): Vector3 {
   return cloneVector(context.movementState.get(playerId)?.velocity);
 }
 
-export function getLocalPlayerTransform(context: any): { position: Vector3; rotation: Vector3; velocity: Vector3 } | null {
+export function getLocalPlayerTransform(context: NetworkSyncContext): { position: Vector3; rotation: Vector3; velocity: Vector3 } | null {
   const localPlayerId = context.ensureLocalPlayerBinding();
   if (!localPlayerId) return null;
   const binding = context.bindings.get(localPlayerId);
@@ -72,7 +72,7 @@ export function getLocalPlayerTransform(context: any): { position: Vector3; rota
   };
 }
 
-export function getLocalResolvedMovementState(context: any): { isCrouching: boolean; isAirborne: boolean; groundHeight: number; velocity: Vector3 } | null {
+export function getLocalResolvedMovementState(context: NetworkSyncContext): { isCrouching: boolean; isAirborne: boolean; groundHeight: number; velocity: Vector3 } | null {
   const localPlayerId = context.ensureLocalPlayerBinding();
   if (!localPlayerId) return null;
   const runtime = context.movementState.get(localPlayerId);
@@ -85,7 +85,7 @@ export function getLocalResolvedMovementState(context: any): { isCrouching: bool
   };
 }
 
-export function getLocalBindingStatus(context: any): {
+export function getLocalBindingStatus(context: NetworkSyncContext): {
   playerId: string | null;
   entityId: string | null;
   networkEntityId: string | null;
@@ -110,7 +110,7 @@ export function getLocalBindingStatus(context: any): {
   };
 }
 
-export function dropNetworkEntityCache(context: any, networkEntityId: string, reason = 'unspecified'): void {
+export function dropNetworkEntityCache(context: NetworkSyncContext, networkEntityId: string, reason = 'unspecified'): void {
   context.replicationSystem.unregisterBinding(networkEntityId);
 
   for (const [playerId, mappedNetworkEntityId] of [...context.networkEntityIdsByPlayer.entries()]) {

@@ -38,14 +38,18 @@ import {
 import {
   drawAureliaRoads,
   drawBakedTerrain,
+  drawMapConnection,
+  drawMapGate,
   drawMapLabels,
   drawMapMarker,
+  drawMapRegion,
   drawMapVignette,
   drawPlayerMarker,
   isWithinView,
   type MapMarker,
 } from '../runtime/coordinators/AureliaMapRenderer';
-import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs } from '@shared/contracts';
+import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs, type AureliaBiome } from '@shared/contracts';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { MinimapFigure } from './AureliaMinimapHUD';
 
 const PANEL_SIZE = 720;
@@ -56,6 +60,19 @@ const VIEWPORT_MARGIN = 0.94;
 const CHROME_HEIGHT = 76;
 /** Smallest map we will render, so it never collapses into an unreadable stamp. */
 const MIN_SIZE = 260;
+
+/** Fill RGB for each biome, used for region polygons. Alpha applied at draw time. */
+const REGION_RGB: Record<AureliaBiome, [number, number, number]> = {
+  lowland: [78, 107, 65],
+  deepwood: [47, 70, 48],
+  shore: [138, 127, 94],
+  marsh: [90, 110, 100],
+  citadel: [154, 144, 128],
+  road: [156, 138, 99],
+  mountain: [140, 130, 120],
+  downs: [130, 140, 110],
+  coast: [100, 120, 130],
+};
 
 /**
  * The map edge for a viewport: the 720 design size, capped to 94% of the
@@ -81,9 +98,9 @@ const STYLE = {
     'inset:0',
     // Above the character gate (13000)? No — BELOW it, deliberately. The gate is
     // a modal the player must answer before the world exists, and a map opened
-    // over it would show a world the player has not entered yet. 8500 puts the
-    // map above gameplay HUD (7900) and below any modal gate.
-    'z-index:8500',
+    // over it would show a world the player has not entered yet.
+    // OGUI.zDialog - 1000 puts the map above gameplay HUD (7900) and below any modal gate.
+    'z-index:' + String(OGUI.zDialog - 1000),
     'display:none',
     'align-items:center',
     'justify-content:center',
@@ -515,6 +532,14 @@ export class AureliaWorldMapOverlay {
     const discoveredWaypoints = this.ports.getDiscoveredWaypointIds?.() ?? null;
     const discoveredWaypointSet = discoveredWaypoints ? new Set(discoveredWaypoints) : null;
 
+    // ── Region polygons: filled zone discs, under fog ──────────────────────
+    for (const zone of listMapZones()) {
+      const isKnown = discoveredZoneSet === null ? true : discoveredZoneSet.has(zone.id);
+      const [r, g, b] = REGION_RGB[zone.biome];
+      const alpha = isKnown ? 0.15 : 0.05;
+      drawMapRegion(ctx, view, zone.x, zone.z, zone.radius, `rgba(${r},${g},${b},${alpha})`);
+    }
+
     // ── Pass 1: the land ───────────────────────────────────────────────────
     drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
     drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
@@ -557,6 +582,41 @@ export class AureliaWorldMapOverlay {
       fogCtx.globalCompositeOperation = 'source-over';
     }
 
+    // ── Connection lines: zone neighbours and flight paths ─────────────────
+    const allZones = listMapZones();
+    for (let i = 0; i < allZones.length; i += 1) {
+      for (let j = i + 1; j < allZones.length; j += 1) {
+        const a = allZones[i];
+        const b = allZones[j];
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        if (dx * dx + dz * dz <= 500 * 500) {
+          const knownA = discoveredZoneSet === null ? true : discoveredZoneSet.has(a.id);
+          const knownB = discoveredZoneSet === null ? true : discoveredZoneSet.has(b.id);
+          const alpha = (knownA && knownB) ? 0.35 : 0.12;
+          drawMapConnection(markerCtx, view, a.x, a.z, b.x, b.z, `rgba(156,138,99,${alpha})`, 1);
+        }
+      }
+    }
+    // Flight paths between discovered waypoints
+    const flightWaypoints = FRONTIER_WAYPOINTS.filter(
+      (wp) => discoveredWaypointSet === null || discoveredWaypointSet.has(wp.id)
+    );
+    for (let i = 0; i < flightWaypoints.length; i += 1) {
+      for (let j = i + 1; j < flightWaypoints.length; j += 1) {
+        drawMapConnection(
+          markerCtx,
+          view,
+          flightWaypoints[i].x,
+          flightWaypoints[i].z,
+          flightWaypoints[j].x,
+          flightWaypoints[j].z,
+          'rgba(6,182,212,0.25)',
+          1,
+        );
+      }
+    }
+
     // ── Pass 3: the markers, ABOVE the fog ─────────────────────────────────
     // Draw zone markers
     this.markerScratch.length = 0;
@@ -586,22 +646,25 @@ export class AureliaWorldMapOverlay {
       });
     }
 
-    // Draw waypoint markers
+    // ── Zone audio indicators: subtle dot on each discovered zone ────────────
+    for (const zone of listMapZones()) {
+      const isKnown = discoveredZoneSet === null ? false : discoveredZoneSet.has(zone.id);
+      if (!isKnown) continue;
+      const pixel = worldToPixel(view, zone.x, zone.z);
+      const [r, g, b] = REGION_RGB[zone.biome];
+      markerCtx.save();
+      markerCtx.fillStyle = `rgba(${r},${g},${b},0.75)`;
+      markerCtx.beginPath();
+      markerCtx.arc(pixel.x, pixel.y, 3, 0, Math.PI * 2);
+      markerCtx.fill();
+      markerCtx.restore();
+    }
+
+    // Draw waypoint markers as gate icons (ring + dot), distinct from zone triangles
     for (const wp of FRONTIER_WAYPOINTS) {
       const isDiscovered = discoveredWaypointSet === null ? false : discoveredWaypointSet.has(wp.id);
-      if (discoveredWaypointSet !== null && !isDiscovered) {
-        // Undiscovered waypoint: draw as a faint ring (player knows something is there but not what)
-        this.markerScratch.push({
-          id: wp.id,
-          x: wp.x,
-          z: wp.z,
-          shape: 'ring',
-          tone: 'muted',
-          visible: true,
-          radiusMeters: wp.radius,
-        });
-      } else {
-        // Discovered waypoint: draw as a square (distinct from zone triangles)
+      drawMapGate(markerCtx, view, wp.x, wp.z, 13, isDiscovered ? '#06b6d4' : 'rgba(6,182,212,0.35)');
+      if (isDiscovered) {
         this.markerScratch.push({
           id: wp.id,
           x: wp.x,

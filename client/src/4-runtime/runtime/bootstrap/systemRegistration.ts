@@ -684,6 +684,7 @@ export function registerSaveLoadHandlers(options: RegisterSaveLoadHandlersOption
   saveLoadManager?.registerSystemDataHandler('inventories', () => inventorySystem.exportState(), (data) => inventorySystem.importState(data as never));
   saveLoadManager?.registerSystemDataHandler('prefabs', () => prefabSystem.exportState(), (data) => prefabSystem.importState(data as never));
   saveLoadManager?.registerSystemDataHandler('spawns', () => spawnSystem.exportState(), (data) => spawnSystem.importState(data as never));
+  saveLoadManager?.registerSystemDataHandler('spawnAnchors', () => spawnSystem.exportAnchors(), (data) => spawnSystem.importAnchors(data as never));
   saveLoadManager?.registerSystemDataHandler('gameModes', () => engineGameModes.captureSnapshot(), (data) => {
     if (data) engineGameModes.restoreSnapshot(data as never);
   });

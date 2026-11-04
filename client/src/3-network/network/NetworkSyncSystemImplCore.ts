@@ -46,6 +46,7 @@ import {
   applyLiveLocalInput as applyLiveLocalInputImpl,
   broadcastSnapshot as broadcastSnapshotImpl,
   captureHistoryFrame as captureHistoryFrameImpl,
+  findHistoryFrame as findHistoryFrameImpl,
   validateHitscan as validateHitscanImpl,
   validateAbilityRequest as validateAbilityRequestImpl,
   handleAbilityValidation as handleAbilityValidationImpl,
@@ -71,7 +72,7 @@ import {
   unbindRemotePlayer as unbindRemotePlayerImpl,
   setAbilityValidator as setAbilityValidatorImpl,
   queueLocalInput as queueLocalInputImpl,
-  flushHeldInput,
+  flushHeldInput as flushHeldInputImpl,
   stepLocalInput as stepLocalInputImpl,
   setLiveLocalInput as setLiveLocalInputImpl,
   clearLiveLocalInput as clearLiveLocalInputImpl,
@@ -123,6 +124,7 @@ import type {
   HistoryFrame,
   PendingAuthorityBinding,
   ResolvedStatusMovementModifier,
+  NetworkSyncContext,
 } from './NetworkSyncSystemTypes';
 
 interface MovementDebugState {
@@ -146,6 +148,7 @@ interface MovementDebugState {
   } | null;
   tick: number;
   timestamp: number;
+  [key: string]: unknown;
 }
 
 function createMovementDebugState(): MovementDebugState {
@@ -180,39 +183,39 @@ export type {
   MovementTuningDebugState,
 } from './NetworkSyncSystemTypes';
 
-export class NetworkSyncSystem {
-  private readonly networkManager!: NetworkManagerAdapter;
-  private entityManager!: NetworkSyncEntityManagerAdapter;
-  private replicationSystem!: ReplicationSystemAdapter;
-  private spatialPartition!: SpatialPartitionAdapter;
-  private readonly tickRate!: number;
-  private readonly fixedStep!: number;
-  private readonly localInputFixedStep!: number;
-  private readonly historySeconds!: number;
-  private readonly relevanceRadius!: number;
-  private readonly simulateAuthority!: boolean;
+export class NetworkSyncSystem implements NetworkSyncContext {
+  public readonly networkManager!: NetworkManagerAdapter;
+  public entityManager!: NetworkSyncEntityManagerAdapter;
+  public replicationSystem!: ReplicationSystemAdapter;
+  public spatialPartition!: SpatialPartitionAdapter;
+  public readonly tickRate!: number;
+  public readonly fixedStep!: number;
+  public readonly localInputFixedStep!: number;
+  public readonly historySeconds!: number;
+  public readonly relevanceRadius!: number;
+  public readonly simulateAuthority!: boolean;
 
-  private readonly bindings = new Map<string, NetworkSyncBinding>();
-  private readonly networkEntityIdsByPlayer = new Map<string, string>();
-  private readonly pendingInputs = new Map<string, NetworkInputCommand[]>();
-  private readonly liveInputs = new Map<string, Record<string, unknown>>();
-  private readonly authoritativeInputQueue: NetworkInputCommand[] = [];
-  private readonly historyBuffer: HistoryFrame[] = [];
-  private readonly lastProcessedInputSeq = new Map<string, number>();
-  private readonly movementState = new Map<string, MovementRuntimeState>();
-  private readonly pendingMovementIntent = new Map<string, NetworkMovementIntent>();
-  private readonly statusMovementModifiers = new Map<string, StatusMovementModifier>();
-  private readonly derivedStatusMovementModifiers = new Map<string, StatusMovementModifier>();
-  private readonly debugStatusMovementModifiers = new Map<string, StatusMovementModifier>();
-  private readonly movementFeelDebugConfigs = new Map<string, MovementFeelDebugConfig>();
-  private readonly pendingNetworkMappings = new Map<string, string>();
-  private readonly movementDebugState = createMovementDebugState();
+  public readonly bindings = new Map<string, NetworkSyncBinding>();
+  public readonly networkEntityIdsByPlayer = new Map<string, string>();
+  public readonly pendingInputs = new Map<string, NetworkInputCommand[]>();
+  public readonly liveInputs = new Map<string, Record<string, unknown>>();
+  public readonly authoritativeInputQueue: NetworkInputCommand[] = [];
+  public readonly historyBuffer: HistoryFrame[] = [];
+  public readonly lastProcessedInputSeq = new Map<string, number>();
+  public readonly movementState = new Map<string, MovementRuntimeState>();
+  public readonly pendingMovementIntent = new Map<string, NetworkMovementIntent>();
+  public readonly statusMovementModifiers = new Map<string, StatusMovementModifier>();
+  public readonly derivedStatusMovementModifiers = new Map<string, StatusMovementModifier>();
+  public readonly debugStatusMovementModifiers = new Map<string, StatusMovementModifier>();
+  public readonly movementFeelDebugConfigs = new Map<string, MovementFeelDebugConfig>();
+  public readonly pendingNetworkMappings = new Map<string, string>();
+  public readonly movementDebugState = createMovementDebugState();
 
   /** ─ AWAIT-READY HANDSHAKE: Entities waiting for complete authoritativeSnapshot before bind ─ */
-  private readonly pendingAuthorityBindings = new Map<string, PendingAuthorityBinding>();
+  public readonly pendingAuthorityBindings = new Map<string, PendingAuthorityBinding>();
 
   /** Kernel bridge — registered by bootstrap to keep DOD buffers in sync with network bindings. */
-  private networkEntityIdRegistrar: NetworkEntityIdRegistrar | null = null;
+  public networkEntityIdRegistrar: NetworkEntityIdRegistrar | null = null;
   /**
    * Mints the `replicatedInstance` for a local bind when the caller supplied
    * none. Installed by the runtime coordinator, which owns the concrete mirror
@@ -220,29 +223,29 @@ export class NetworkSyncSystem {
    * below 2-systems in the dependency direction and a 2 → 3 import is what the
    * architecture forbids.
    */
-  private replicatedStateFactory: ((playerId: string) => object) | null = null;
+  public replicatedStateFactory: ((playerId: string) => object) | null = null;
   /** Emitted once per session when the first snapshot containing the local player is applied. */
-  private hasEmittedFullSyncData = false;
+  public hasEmittedFullSyncData = false;
 
-  private authorityMode: NetworkAuthorityMode = 'local';
-  private remotePredictionMode: RemotePredictionMode = 'full';
-  private predictionEnabled = true;
-  private localReconciliationEnabled = false;
-  private visualCorrectionEnabled = false;
-  private reconciliationOverrideEnabled = false;
+  public authorityMode: NetworkAuthorityMode = 'local';
+  public remotePredictionMode: RemotePredictionMode = 'full';
+  public predictionEnabled = true;
+  public localReconciliationEnabled = false;
+  public visualCorrectionEnabled = false;
+  public reconciliationOverrideEnabled = false;
   private reconciliationThreshold = 0.5;
   private softReconciliationThreshold = 1.1;
-  private localPlayerId: string | null = null;
+  public localPlayerId: string | null = null;
   private lastAppliedSnapshotTick: number | null = null;
   private lastLocalSnapshotTick: number | null = null;
-  private lastServerTick: number = 0; // MILESTONE 1: Track server tick for Tick-Ack protocol
+  public lastServerTick: number = 0; // MILESTONE 1: Track server tick for Tick-Ack protocol
   /** Server-to-client clock offset in ms: `serverTimestamp - clientNow` at snapshot receipt. */
   private serverClockOffsetMs: number = 0; // MILESTONE 1: Cloud-synced global time offset
   private fixedAccumulator = 0;
-  private localStepAccumulator = 0;
-  private tick = 0;
-  private abilityValidator: ((request: NetworkAbilityRequest) => boolean | string) | null = null;
-  private commandSink: ((command: NetworkInputCommand) => void) | null = null;
+  public localStepAccumulator = 0;
+  public tick = 0;
+  public abilityValidator: ((request: NetworkAbilityRequest) => boolean | string) | null = null;
+  public commandSink: ((command: NetworkInputCommand) => void) | null = null;
   /**
    * A CLIENT-LOCAL fact: all four `PlayerInitPhase` entries (entity,
    * inventory, abilities, avatar) are marked ready.
@@ -268,16 +271,17 @@ export class NetworkSyncSystem {
    * path. The newest one wins; it is delivered as soon as the authority is
    * reachable. `null` when there is nothing waiting.
    */
-  private heldInput: NetworkInputCommand | null = null;
+  public heldInput: NetworkInputCommand | null = null;
   /**
    * What happened to every outbound input command. The observable half of
    * the input-queue fix — a counter is still true an hour later, and a
    * twenty-hertz `console.warn` is not.
    */
-  private readonly inputDeliveryCounters = createInputDeliveryCounters();
-  private collisionResolver: ((context: MovementCollisionContext) => Vector3) | null = null;
+  public readonly inputDeliveryCounters = createInputDeliveryCounters();
+  public collisionResolver: ((context: MovementCollisionContext) => Vector3) | null = null;
   private systemContext: SystemContext | null = null;
-  private readonly resolvedMovementTuningScratch = createResolvedMovementTuningConfig();
+  public readonly resolvedMovementTuningScratch = createResolvedMovementTuningConfig();
+  public _stepLocalInputLogCount?: number;
 
   constructor(config: NetworkSyncConfig) {
     initializeNetworkSyncSystem(this, config);
@@ -372,7 +376,7 @@ export class NetworkSyncSystem {
   setCommandSink(sink: ((command: NetworkInputCommand) => void) | null): void {
     this.commandSink = sink;
     if (sink) {
-      flushHeldInput(this);
+      flushHeldInputImpl(this);
     } else {
       this.heldInput = null;
     }
@@ -493,7 +497,7 @@ export class NetworkSyncSystem {
     this.replicatedStateFactory = factory;
   }
 
-  private resolveReplicatedInstance(playerId: string): object | undefined {
+  public resolveReplicatedInstance(playerId: string): object | undefined {
     if (!this.replicatedStateFactory) return undefined;
     try {
       return this.replicatedStateFactory(playerId);
@@ -635,7 +639,7 @@ export class NetworkSyncSystem {
     return hasConfirmedNetworkHandleImpl(this, playerId);
   }
 
-  private tryRegisterNetworkEntityMapping(playerId: string, networkEntityId: string): boolean {
+  public tryRegisterNetworkEntityMapping(playerId: string, networkEntityId: string): boolean {
     return tryRegisterNetworkEntityMapping(this, playerId, networkEntityId);
   }
 
@@ -736,8 +740,16 @@ export class NetworkSyncSystem {
     return getDiagnosticsImpl(this);
   }
 
-  private ensureLocalPlayerBinding(): string | null {
+  public ensureLocalPlayerBinding(): string | null {
     return ensureLocalPlayerBinding(this);
+  }
+
+  flushHeldInput(): void {
+    flushHeldInputImpl(this);
+  }
+
+  findHistoryFrame(timestamp: number): { timestamp: number; tick?: number; entities: Map<string, unknown> } | undefined {
+    return findHistoryFrameImpl(this, timestamp);
   }
 
   private processAuthoritativeInputs(): void {
@@ -838,7 +850,7 @@ export class NetworkSyncSystem {
     return parseStatusMovementModifier(raw);
   }
 
-  private resolveStatusMovementModifier(playerId: string): ResolvedStatusMovementModifier {
+  public resolveStatusMovementModifier(playerId: string): ResolvedStatusMovementModifier {
     return resolveStatusMovementModifier(
       playerId,
       this.statusMovementModifiers,
@@ -855,7 +867,7 @@ export class NetworkSyncSystem {
     return normalizePlanarIntentDirection(direction);
   }
 
-  private createMovementRuntimeState(): MovementRuntimeState {
+  public createMovementRuntimeState(): MovementRuntimeState {
     return createMovementRuntimeState(this.tick);
   }
 

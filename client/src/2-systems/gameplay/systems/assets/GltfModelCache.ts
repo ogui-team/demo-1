@@ -212,6 +212,9 @@ const cache = new BoundedCache<string, CacheEntry>(
   (_key, entry) => disposeEntry(entry),
 );
 
+/** Asset keys for which the shoulder-pivot warning has already been logged. */
+const warnedModels = new Set<string>();
+
 /** In-flight loads, so N entities asking for the same key issue one request.
  *
  * Self-bounding: a key is deleted the moment its load settles, so
@@ -600,7 +603,8 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
       : 'No arm pivot nodes found — the model will render but procedural arm animation will be a no-op.',
   };
   reports.set(key, report);
-  if (!armPivotsResolved) {
+  if (!armPivotsResolved && !warnedModels.has(key)) {
+    warnedModels.add(key);
     console.warn('[GltfModelCache] Authored model exposes no shoulder pivots.', {
       key,
       hint: 'Name the nodes LeftArm/RightArm (or L_Shoulder/R_Shoulder) before exporting.',

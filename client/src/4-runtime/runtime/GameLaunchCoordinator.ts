@@ -12,7 +12,7 @@ import {
 import { showSpawnFanfare } from '../ui/SpawnFanfare';
 import {
   AURELIA_SPAWN_CLEARANCE,
-  getAureliaTerrainHeight,
+  getAureliaWalkableSurfaceHeight,
 } from './coordinators/AureliaFrontierTerrain';
 import { AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
 // Phase 3: lets the multiplayer launch recognise the frontier by MAP rather than
@@ -1019,6 +1019,12 @@ export class GameLaunchCoordinator {
     this.config.ensurePlayerRuntimeState(playerId);
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+    // Transition to in_game BEFORE showGameplayUi(), otherwise syncRuntimeMode()
+    // sees state='menu' with runtimeMode='play' and resets to editor — disabling
+    // WASD and leaving the player unable to move.
+    if (!this.config.isInGame()) {
+      this.config.transitionState('in_game', 'aurelia_frontier');
+    }
     this.config.showGameplayUi();
     this.activateLocalGameplayInput('aurelia_frontier');
     this.config.requestGameplayPointerCapture?.();
@@ -1061,7 +1067,7 @@ export class GameLaunchCoordinator {
     const startX = AURELIA_STARTING_SPAWN.x;
     const startZ = AURELIA_STARTING_SPAWN.z;
     const spawnPosition = this.selectSpawnPosition(
-      { x: startX, y: getAureliaTerrainHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
+      { x: startX, y: getAureliaWalkableSurfaceHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
       'freeplay',
       false,
     );
@@ -1097,7 +1103,7 @@ export class GameLaunchCoordinator {
     if (isAureliaFrontierMap(map)) {
       const x = AURELIA_STARTING_SPAWN.x;
       const z = AURELIA_STARTING_SPAWN.z;
-      return { x, y: getAureliaTerrainHeight(x, z) + AURELIA_SPAWN_CLEARANCE, z };
+      return { x, y: getAureliaWalkableSurfaceHeight(x, z) + AURELIA_SPAWN_CLEARANCE, z };
     }
     // Non-frontier maps are arenas centred on the origin, so the origin IS their
     // spawn — and it is stated here rather than left implicit so that a map which is
@@ -1316,6 +1322,25 @@ export class GameLaunchCoordinator {
       if (levelGroup) {
         this.config.registerStaticLevelGeometryForCulling(levelGroup);
       }
+      // Snapshot the hub into the active world buffer so a later P-toggle
+      // back into the editor restores THIS world instead of falling back to
+      // freeplay_test (10 boxes).
+      this.config.markLaunchStep?.('hub:buffer:start');
+      const hubBufferResult = await this.config.buildActiveWorldBuffer('aurelia_hub');
+      this.config.markLaunchStep?.('hub:buffer:done');
+      if (!hubBufferResult.success) {
+        console.warn('[GameLaunch] Failed to snapshot hub world buffer', {
+          reason: hubBufferResult.reason ?? 'unknown',
+        });
+      } else {
+        console.log('[GameLaunch] Aurelia hub world buffer snapshotted');
+      }
+      // Transition to in_game BEFORE showGameplayUi(), otherwise syncRuntimeMode()
+      // sees state='menu' with runtimeMode='play' and resets to editor + re-shows
+      // the menu - leaving it overlaid on the game world.
+      if (!this.config.isInGame()) {
+        this.config.transitionState('in_game', 'aurelia_hub');
+      }
       const playerId = this.resolveLaunchPlayerId('aurelia_hub');
       this.config.setRuntimePlayerId(playerId);
       this.config.setRuntimePlayerIdInState(playerId);
@@ -1335,7 +1360,7 @@ export class GameLaunchCoordinator {
       const startX = AURELIA_STARTING_SPAWN.x;
       const startZ = AURELIA_STARTING_SPAWN.z;
       const spawnPosition = this.selectSpawnPosition(
-        { x: startX, y: getAureliaTerrainHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
+        { x: startX, y: getAureliaWalkableSurfaceHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
         'freeplay',
         false,
       );

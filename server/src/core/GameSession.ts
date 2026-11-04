@@ -216,6 +216,12 @@ export function sanitizePlayerAppearancePayload(value: unknown): Record<string, 
   if (candidate.gender === 'masculine' || candidate.gender === 'feminine' || candidate.gender === 'neutral') {
     sanitized.gender = candidate.gender;
   }
+  if (typeof candidate.cosmeticProductId === 'string'
+    && /^[a-zA-Z0-9_-]{1,80}$/.test(candidate.cosmeticProductId)) {
+    sanitized.cosmeticProductId = candidate.cosmeticProductId;
+  } else if (candidate.cosmeticProductId === null) {
+    sanitized.cosmeticProductId = null;
+  }
   if (candidate.textureStyle === 'flat' || candidate.textureStyle === 'checker' || candidate.textureStyle === 'stripes' || candidate.textureStyle === 'digital') {
     sanitized.textureStyle = candidate.textureStyle;
   }
@@ -359,6 +365,7 @@ export class GameSession {
   });
   private readonly spawnSystem: SpawnSystem;
   private readonly spawnPointRegistry: SpawnPointRegistry;
+  private readonly hasCosmeticEntitlement: (playerId: string, productId: string) => boolean;
   private snapshotDiagnostics: SnapshotDiagnostics = createInitialSnapshotDiagnostics();
 
   private tick = 0;
@@ -371,10 +378,15 @@ export class GameSession {
 
   private roundState: RoundState;
 
-  constructor(room: LobbyRoom, tickRate = 60) { // FIXED: Default param changed from 20 to 60
+  constructor(
+    room: LobbyRoom,
+    tickRate = 60,
+    hasCosmeticEntitlement: (playerId: string, productId: string) => boolean = () => false,
+  ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
     this.room = room;
     this.tickRate = tickRate;
+    this.hasCosmeticEntitlement = hasCosmeticEntitlement;
     // Assigned here rather than in a field initialiser, because `sessionId` is
     // set on the line above and a field initialiser would have run first.
     this.frontierMobRandom = createSeededRandom(hashSessionId(this.sessionId));
@@ -429,6 +441,22 @@ export class GameSession {
       grantPlusTierSteps: (playerId, steps) => this._grantPlusTierSteps(playerId, steps),
       // Quest XP through the shared award path: one curve, one credit rule, one broadcast.
       grantXp: (playerId, amount) => this._awardXp(playerId, amount),
+      onProgressChanged: (playerId, progress) => {
+        const character = this.characterForPlayer(playerId);
+        if (!character) {
+          console.error('[GameSession] Quest progress changed without a selected character; it is not persistent.', {
+            playerId,
+          });
+          return;
+        }
+        const saved = characterStore.updateQuestProgress(character.characterId, progress);
+        if (!saved) {
+          console.error('[GameSession] Quest progress could not be saved for the active character.', {
+            playerId,
+            characterId: character.characterId,
+          });
+        }
+      },
       notify: (playerId, message) => {
         const player = this.players.get(playerId);
         if (!player?.ws) return;
@@ -891,6 +919,8 @@ export class GameSession {
     // session is constructed — the map vote resolves immediately before the start
     // callback fires — so this is never racing the lobby.
     if (this.isAureliaFrontierSession()) {
+      const character = this.characterForPlayer(id);
+      if (character) this.questRuntime.restoreProgress(id, character.questProgress);
       this._pushQuestState(id);
     }
 
@@ -1238,6 +1268,7 @@ export class GameSession {
       data,
       readFiniteNumber: (value: unknown) => this._readFiniteNumber(value),
       sanitizePlayerAppearancePayload,
+      hasCosmeticEntitlement: this.hasCosmeticEntitlement,
       applyDamage: (targetId: string, amount: number, sourceId: string) => this.applyDamage(targetId, amount, sourceId),
       respawnPlayer: (playerId: string) => this._respawnPlayer(playerId),
       createWorldObjectFromRequest: (nextData: Record<string, unknown>, actorId: string) => this._createWorldObjectFromRequest(nextData, actorId),
@@ -2004,8 +2035,7 @@ export class GameSession {
     if (!(amount > 0)) return;
     const player = this.players.get(killerPlayerId);
     if (!player || player.dead) return;
-    // player.id IS the owner id (see `characterForJoin(playerId, …)` at the join handler).
-    const record = characterStore.findSessionCharacter(player.id);
+    const record = this.characterForPlayer(player.id);
     if (record) {
       const result = characterStore.awardXp(record.characterId, amount);
       if (result) {
@@ -2034,8 +2064,7 @@ export class GameSession {
     if (!(amount > 0)) return;
     const player = this.players.get(playerId);
     if (!player) return;
-    // player.id IS the owner id (see `characterForJoin(playerId, …)` at the join handler).
-    const record = characterStore.findSessionCharacter(player.id);
+    const record = this.characterForPlayer(player.id);
     if (record) {
       const result = characterStore.awardXp(record.characterId, amount);
       if (result) {
@@ -2062,7 +2091,7 @@ export class GameSession {
    * refetch: new level, credits earned, and the spendable balance.
    */
   private _broadcastLevelUp(player: PlayerState, levelsGained: number, creditsEarned: number): void {
-    const record = characterStore.findSessionCharacter(player.id);
+    const record = this.characterForPlayer(player.id);
     this._broadcastAll({
       type: 'PLAYER_LEVELED_UP',
       playerId: player.id,
@@ -2846,7 +2875,7 @@ export class GameSession {
     const weaponState = this.weaponStates.get(player.id);
     // Resolved once: the snapshot path runs per entity per tick, and two lookups per player
     // would double the store reads for fields that always travel together.
-    const sessionCharacter = characterStore.findSessionCharacter(player.id);
+    const sessionCharacter = this.characterForPlayer(player.id);
     return {
       id: player.id,
       type: 'player',
@@ -3463,6 +3492,10 @@ export class GameSession {
 
   private inventoryIdFor(playerId: string): string {
     return this.inventoryIdByPlayer.get(playerId) ?? accountIdOfSessionPlayerId(playerId);
+  }
+
+  private characterForPlayer(playerId: string) {
+    return characterStore.findSessionCharacter(accountIdOfSessionPlayerId(playerId));
   }
 
   private _sendTo(ws: WebSocket, message: unknown): void {

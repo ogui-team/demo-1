@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, setAvatarEquippedItem, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX, type AvatarRig } from '../../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
+import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, setAvatarCosmeticProduct, setAvatarEquippedItem, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX, type AvatarRig } from '../../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
 
 describe('AvatarBuilder', () => {
   it('normalizes appearance defaults and clamps scale values', () => {
@@ -150,6 +150,30 @@ describe('AvatarBuilder', () => {
     expect(lights[0].color.getHex()).toBe(0xffb45f)
     expect(lights[0].castShadow).toBe(false)
     expect(group.userData.equippedItemId).toBe('torch')
+    disposeAvatarGroup(group)
+  })
+
+  it('equips, replaces, and removes the cosmetic cape idempotently', () => {
+    const group = createAvatarGroup({}, { includeHitbox: false })
+
+    setAvatarCosmeticProduct(group, 'cape_ember')
+    const firstCape = group.userData.cosmeticMesh as THREE.Mesh
+    expect(firstCape.userData.isCosmeticMesh).toBe(true)
+    expect(group.userData.cosmeticProductId).toBe('cape_ember')
+
+    setAvatarCosmeticProduct(group, 'cape_ember')
+    expect(group.userData.cosmeticMesh).toBe(firstCape)
+
+    setAvatarCosmeticProduct(group, 'cape_frost')
+    const secondCape = group.userData.cosmeticMesh as THREE.Mesh
+    expect(secondCape).not.toBe(firstCape)
+    expect(firstCape.parent).toBeNull()
+    expect(group.userData.cosmeticProductId).toBe('cape_frost')
+
+    setAvatarCosmeticProduct(group, null)
+    expect(group.userData.cosmeticMesh).toBeUndefined()
+    expect(group.userData.cosmeticProductId).toBe('')
+    expect(secondCape.parent).toBeNull()
     disposeAvatarGroup(group)
   })
 })

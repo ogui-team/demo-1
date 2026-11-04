@@ -58,6 +58,7 @@ import {
   resolveAuthoritativeCharacter,
   sanitizeCharacterGender,
   sanitizeFrontierJobId,
+  type QuestProgressRecord,
 } from '@shared/contracts';
 import { loadRecords, resolveRecordFile, saveRecords, type RecordFileCodec } from './record-store';
 
@@ -100,6 +101,8 @@ export interface CharacterRecord {
   readonly level: number;
   readonly skillCredits: number;
   readonly skills: Readonly<Record<string, number>>;
+  /** Server-owned frontier quest progress; absent on legacy files means no progress. */
+  readonly questProgress: readonly QuestProgressRecord[];
 }
 
 /**
@@ -166,7 +169,7 @@ const CHARACTER_NAME_MAX_LENGTH = 24;
  * field stricter: only the award and spend paths write those, and a sheet re-entry carrying
  * them would wipe earned progress with whatever the browser claims.
  */
-type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt' | 'exp' | 'level' | 'skillCredits' | 'skills'>;
+type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt' | 'exp' | 'level' | 'skillCredits' | 'skills' | 'questProgress'>;
 
 /**
  * The character a request claims to be about, or null.
@@ -279,6 +282,66 @@ function readProgressionFields(value: Record<string, unknown>): {
   return { exp, level, skillCredits, skills };
 }
 
+function readQuestProgress(value: Record<string, unknown>): readonly QuestProgressRecord[] {
+  const raw = value.questProgress;
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    console.error('[CharacterStore] Ignoring malformed saved quest progress.');
+    return [];
+  }
+
+  const records: QuestProgressRecord[] = [];
+  const questIds = new Set<string>();
+  let rejected = 0;
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      rejected += 1;
+      continue;
+    }
+    const record = entry as Record<string, unknown>;
+    if (typeof record.questId !== 'string' || record.questId.length === 0 || questIds.has(record.questId)) {
+      rejected += 1;
+      continue;
+    }
+    if (record.state !== 'active' && record.state !== 'ready' && record.state !== 'claimed') {
+      rejected += 1;
+      continue;
+    }
+    if (!Array.isArray(record.counts)) {
+      rejected += 1;
+      continue;
+    }
+    const counts: number[] = [];
+    let validCounts = true;
+    for (const count of record.counts) {
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+        validCounts = false;
+        break;
+      }
+      counts.push(count);
+    }
+    if (!validCounts
+      || typeof record.dayIndex !== 'number' || !Number.isInteger(record.dayIndex)
+      || typeof record.claimedOnDay !== 'number' || !Number.isInteger(record.claimedOnDay)) {
+      rejected += 1;
+      continue;
+    }
+
+    questIds.add(record.questId);
+    records.push({
+      questId: record.questId,
+      state: record.state,
+      counts,
+      dayIndex: record.dayIndex,
+      claimedOnDay: record.claimedOnDay,
+    });
+  }
+  if (rejected > 0) {
+    console.error(`[CharacterStore] Ignored ${rejected} malformed saved quest progress record(s).`);
+  }
+  return records;
+}
+
 const characterCodec: RecordFileCodec<CharacterRecord> = {
   onInvalid: () => {
     // Counted and reported by `loadRecords`.
@@ -341,6 +404,7 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
     // repairing it into something the player did not earn.
     const progression = readProgressionFields(value);
     if (!progression) return null;
+    const questProgress = readQuestProgress(value);
     return {
       characterId: value.characterId,
       ownerUserId: value.ownerUserId,
@@ -354,6 +418,7 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
       createdAt,
       updatedAt,
       ...progression,
+      questProgress,
     };
   },
 };
@@ -522,6 +587,23 @@ export class InMemoryCharacterStore {
     return [...this.byCharacterId.values()];
   }
 
+  updateQuestProgress(
+    characterId: string,
+    questProgress: readonly QuestProgressRecord[],
+    now: number = Date.now(),
+  ): CharacterRecord | null {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return null;
+    const existing = this.byCharacterId.get(characterId);
+    if (!existing) return null;
+    const updated: CharacterRecord = {
+      ...existing,
+      questProgress: questProgress.map((record) => ({ ...record, counts: [...record.counts] })),
+      updatedAt: now,
+    };
+    this.put(updated);
+    return updated;
+  }
+
   clear(): void {
     this.byCharacterId.clear();
     this.byOwner.clear();
@@ -602,6 +684,7 @@ export class InMemoryCharacterStore {
       level: 1,
       skillCredits: 0,
       skills: {},
+      questProgress: [],
     };
     this.put(record);
     return { character: record, created: true, locked: false, updated: false };
@@ -811,6 +894,17 @@ export class FileCharacterStore extends InMemoryCharacterStore {
     if (result.created || result.updated) {
       this.persist();
     }
+    return result;
+  }
+
+  override updateQuestProgress(
+    characterId: string,
+    questProgress: readonly QuestProgressRecord[],
+    now?: number,
+  ): CharacterRecord | null {
+    this.ensureHydrated();
+    const result = super.updateQuestProgress(characterId, questProgress, now);
+    if (result) this.persist();
     return result;
   }
 

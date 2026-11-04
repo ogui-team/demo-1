@@ -133,7 +133,7 @@ was *correct*, and every test written about it passed.
 | E does not pick anything up. Drop and inventory work. | `InteractionManager` and `PickupSystem` are complete, and `PickupSystem.grant.test.ts` passes | Three independent breaks, each reproducing the identical symptom. (1) `bootstrapCoreEngine` binds `interactionManager: null, pickupSystem: null`; the only construction was in `EngineBootstrapper`, reachable solely via `Engine.init()`, which has no call site. (2) Neither `update()` had a call site *anywhere* — a proximity target is a per-frame answer, and a system nobody ticks has none. (3) `InputRouter.interactionSystem` was constructor-ONLY, so the live route could not fill it and the `physGun → interactionSystem → …` chain short-circuited on `undefined`. |
 | Drop the last weapon; it stays in the viewport and is still shootable | `resolveHeldModelKey` reads the toolbar, which is the documented source of truth for the held item | It read `?.getActiveSlot()?.itemId` and fell through to `weaponSystem.getEquipped()` on a *falsy* result — which cannot tell "no toolbar" from "empty slot". And the stale store had an answer, because nothing ever told `WeaponSystem` the weapon was gone: `_notify()` reaches the toolbar, `ToolbarSystem._activateSlot` **refuses an empty slot**, so `activeSlotCallbacks` never fired. `removeWeapon` existed for exactly this, with zero call sites. |
 
-Four rules, and the first two are new:
+Five rules, and the first two are new:
 
 - **A correct answer to a question nobody asked is still a dead feature.** The
   `||`-chain in `handleKeyDown` was right; the handler was not in it. Walk the
@@ -141,6 +141,12 @@ Four rules, and the first two are new:
   read the dispatch logic and infer it works.
 - **"Constructed" is not "wired", and "wired" is not "ticked".** Three separate
   pieces of evidence, each of which can be present alone and mean nothing.
+- **A tick is not a render.** The minigame's own RAF advanced its harness while
+  the engine render loop was stopped, leaving a valid scene that never reached
+  the screen. Start rendering for the minigame session, freeze gameplay updates,
+  and restore the prior loop and time scale on exit. The
+  `minigame-launch-without-render-loop` doctrine rule and
+  `MainMenu.minigames.test.ts` guard this lifecycle.
 - **An optimistic local removal is not a fact.** `dropItem` removes the item and
   only then asks the server; on refusal it restores and calls `_notify()`. So
   `onChange` fires for a drop that did not happen, and any consumer that acts on

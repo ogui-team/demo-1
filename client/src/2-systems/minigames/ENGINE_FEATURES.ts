@@ -49,7 +49,7 @@ export interface EngineFeatureSpec {
   readonly module: string;
   /** 1 = module exists today, 2 = module has to be built. */
   readonly wave: 1 | 2;
-  /** One line on what the game proves. Shown in reports; not user-facing UI. */
+  /** One-line feature description used by reports and the in-game minigame card. */
   readonly summary: string;
 }
 
@@ -99,7 +99,7 @@ const SPECS: readonly EngineFeatureSpec[] = [
   spec('trigger-zone-volume', '@engine/2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem', 1,
     'Score zones are trigger volumes with enter/exit, not per-frame box tests.'),
   spec('run-death-state', '@engine/2-systems/gameplay/systems/state/RunState', 2,
-    'Sharks ends the run through an explicit state machine instead of freezing tick.'),
+    'Dodge oncoming sharks with arrows/WASD; a hit ends the run through RunState.'),
   spec('contact-hit-flash', '@engine/2-systems/gameplay/systems/feel/HitFlash', 1,
     'Touching a monster flashes the hit through the feel layer.'),
   spec('axis-locked-catch', '@engine/2-systems/gameplay/systems/controls/AxisLock', 2,
@@ -109,7 +109,7 @@ const SPECS: readonly EngineFeatureSpec[] = [
   spec('grid-segment-follow', '@engine/2-systems/gameplay/systems/grid/GridChain', 2,
     'Snake body is a reusable segment chain with a fixed step, not per-eat meshes.'),
   spec('inertial-drift-momentum', '@engine/2-systems/gameplay/systems/physics/InertialDrift', 2,
-    'Ship drift has real momentum and damping instead of instant velocity.'),
+    'Release the controls to coast; steer the other way to brake the ship.'),
   spec('persistent-grid-state', '@engine/2-systems/gameplay/systems/grid/GridStateStore', 2,
     'Painted tiles live in a grid store with dirty flags, not userData on meshes.'),
   spec('cellular-automaton-spread', '@engine/2-systems/gameplay/systems/simulation/CellularAutomaton', 2,

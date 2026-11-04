@@ -42,7 +42,7 @@
  *    from the day/night sample. A stage that installed a `THREE.Fog` with its
  *    own horizon colour had that colour replaced by the world's day sky
  *    (`#cfe0f2`) within one frame, so the apron faded to a pale wall that did
- *    not match the dome above it - the exact "the horizon stop must equal the
+ *    not match the sky above it - the exact "the horizon stop must equal the
  *    fog colour" seam, caused by a writer three files away.
  *  - adopts the scene's BRIGHTEST directional light as the world sun and
  *    re-aims it at the moon/sun position around the camera. The stage's key
@@ -58,9 +58,8 @@
  *
  *  - `scene.fog` is set to `null` while the stage is mounted and restored
  *    verbatim on unmount. The distance fade is BAKED into the apron's vertex
- *    colours instead, where no other subsystem can reach it, and the dome's
- *    horizon uses the same constant as the apron's rim, so the two agree by
- *    construction rather than by tuning.
+ *    colours instead, where no other subsystem can reach it. The night sky is
+ *    the engine's atmospheric shader, attached only to the stage's render layer.
  *  - the lights are `PointLight`s. `resolveWorldLights` only ever adopts a
  *    Directional, Ambient or Hemisphere light - its own docblock says "a point
  *    or spot light is a lamp, not a sky body, and must never be aimed at the
@@ -71,13 +70,12 @@
  * Camera pose, camera fov, camera layers, `scene.fog` and every GPU resource
  * this file creates are saved or owned, and restored or disposed in
  * {@link MinigameStage.unmount}. `scene.background` is deliberately NOT taken:
- * it already has a per-frame owner (the same day/night pass), and the sky here
- * is a dome, which is the only sky whose horizon colour can sit exactly on the
- * apron's rim.
+ * it already has a per-frame owner (the same day/night pass).
  */
 
 import * as THREE from 'three';
 import { getCameraStateAdapter } from '@engine/2-systems/camera/CameraStateAdapter';
+import { AtmosphericSkyCoordinator } from '@engine/2-systems/render/sky/AtmosphericSkyCoordinator';
 
 /**
  * The camera layer a minigame renders on, and the ONLY layer it renders on.
@@ -98,7 +96,7 @@ const CAMERA_FOV_DEG = 55;
  * with no horizon is a frame entirely filled by floor, which is what "a still of
  * a weird place with no background" looked like. Measured at the old 34 deg with
  * fov 55 (half = 27.5): the entire game sat on a black floor that filled 100% of
- * the screen, and the sky dome this file builds was never once in shot.
+ * the screen, and the sky was never once in shot.
  *
  * 22 deg puts the horizon 11% down from the top edge: a readable band of sky,
  * still a clear 3/4 view of the props.
@@ -118,12 +116,6 @@ const APRON_SEGMENTS = 32;
 /** Fade band, as a fraction of the apron's half-span measured from its centre. */
 const APRON_FADE_START = 0.2;
 const APRON_FADE_END = 1;
-/** Dome radius as a multiple of the framing distance (capped by the far plane). */
-const SKY_RADIUS_FACTOR = 40;
-/** Dome tessellation. It is a gradient, not a silhouette, so this is plenty. */
-const SKY_WIDTH_SEGMENTS = 24;
-const SKY_HEIGHT_SEGMENTS = 16;
-
 /**
  * A plane counts as ground when its normal is within ~26 degrees of up. Used
  * only to keep a game's authored floor slab out of the CAMERA fit - a 30x30
@@ -153,10 +145,8 @@ const GROUND_PLANE_NORMAL_Y = 0.9;
  */
 /** Reads as `#2b3552` on screen: the near floor. */
 const FLOOR_COLOR = 0x727d9b;
-/** Reads as `#8698bd` on screen. Shared by the apron rim and the dome's horizon - the seam fix. */
-const HORIZON_COLOR = 0xbfcae0;
-/** Reads as `#222c4d` on screen: overhead, darker than the horizon. */
-const ZENITH_COLOR = 0x657395;
+/** Matches the clear-night sky shader's horizon stop. */
+const HORIZON_COLOR = 0x05070e;
 const KEY_COLOR = 0xfff4e0;
 const FILL_COLOR = 0x9ec7ff;
 const KEY_INTENSITY = 1.0;
@@ -227,69 +217,13 @@ function measureStageBounds(group: THREE.Group, all: THREE.Box3, props: THREE.Bo
 }
 
 /**
- * A gradient dome whose colour is a function of HEIGHT, not of screen position.
- *
- * That is the whole point: the horizon stop lands on the horizon, so the apron's
- * rim and the sky agree where the floor fades out. Painted as vertex colours on
- * a back-facing sphere - no texture, no per-frame uniform, and it cannot be
- * left behind because the geometry belongs to the stage.
- *
- * The bottom stop IS {@link HORIZON_COLOR}, the same constant the apron fades
- * to. Two colours that must meet are one constant, never two hex literals.
- */
-function buildSkyDome(radius: number): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(radius, SKY_WIDTH_SEGMENTS, SKY_HEIGHT_SEGMENTS);
-  const position = geometry.getAttribute('position');
-  const colours = new Float32Array(position.count * 3);
-  const horizon = new THREE.Color(HORIZON_COLOR);
-  const zenith = new THREE.Color(ZENITH_COLOR);
-  const mixed = new THREE.Color();
-
-  for (let i = 0; i < position.count; i++) {
-    const height = THREE.MathUtils.clamp(position.getY(i) / radius, 0, 1);
-    // The exponent keeps the horizon band tight: only the bottom few degrees of
-    // the dome are ever in shot, and a linear ramp washes that sliver out.
-    mixed.copy(horizon).lerp(zenith, Math.pow(height, 0.55));
-    colours[i * 3] = mixed.r;
-    colours[i * 3 + 1] = mixed.g;
-    colours[i * 3 + 2] = mixed.b;
-  }
-
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.BackSide,
-    depthWrite: false,
-    // There is no scene fog while the stage is mounted; keeping this false means
-    // the dome stays a backdrop even if one is put back mid-frame.
-    fog: false,
-    // BACKDROPS ARE NOT GRADED, because tone mapping here belongs to someone
-    // else: `EditorLightingSetup` owns `renderer.toneMapping`/`toneMappingExposure`
-    // and drives them from the runtime mode, so a backdrop that opted into
-    // grading would change brightness when the mode changes. `toneMapped: false`
-    // also keeps the dome's horizon and the apron's rim EXACTLY equal - two
-    // surfaces that must meet cannot both be correct if only one of them is run
-    // through a curve. Measured: authored 0x808080 arrived as #333231 with
-    // grading off and #504f4e with it on, so this is a real choice, not a no-op.
-    toneMapped: false,
-  });
-
-  const dome = new THREE.Mesh(geometry, material);
-  dome.name = 'minigame_sky_dome';
-  dome.renderOrder = -1;
-  return dome;
-}
-
-/**
  * A floor whose distance fade is baked into its vertices.
  *
  * This is the replacement for `scene.fog`, which the day/night pass rewrites
  * every frame (see the header). A `MeshBasicMaterial` with vertex colours is a
  * backdrop, not a lit surface: it reads the same under any light rig, so the
  * horizon is a constant of the stage rather than a function of the sun. It is
- * also `toneMapped: false` for the same reason the dome is - see the note in
- * {@link buildSkyDome}.
+ * also `toneMapped: false`, so it is not changed by the menu's render grade.
  */
 function buildApron(span: number): THREE.Mesh {
   const geometry = new THREE.PlaneGeometry(span, span, APRON_SEGMENTS, APRON_SEGMENTS);
@@ -334,7 +268,11 @@ export class MinigameStage {
   private readonly owned: THREE.Object3D[] = [];
   /** The game's own floor slabs, suspended while mounted, with their prior `visible`. */
   private readonly suspendedFloors = new Map<THREE.Object3D, boolean>();
+  /** Scene casters, suspended while the camera is isolated to the minigame layer. */
+  private readonly suspendedShadowCasting = new Map<THREE.Object3D, boolean>();
   private mounted = false;
+  private atmosphericSky: AtmosphericSkyCoordinator | null = null;
+  private advanceSky: ((deltaTime: number) => void) | null = null;
 
   private savedFog: THREE.Scene['fog'] = null;
   private savedLayerMask = 0;
@@ -344,7 +282,6 @@ export class MinigameStage {
 
   private framedDistance = 0;
   private apronSpan = 0;
-  private domeRadius = 0;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.scene = scene;
@@ -369,6 +306,8 @@ export class MinigameStage {
     this.group = group;
 
     this.saveBorrowedState();
+    // The main camera's layer mask does not filter light shadow cameras.
+    this.scene.traverse(this.suspendShadowCasting);
 
     // The framing maths below is solved for this fov, so the camera is switched
     // to it BEFORE the fit rather than after; otherwise the distance and the
@@ -446,18 +385,6 @@ export class MinigameStage {
     );
     this.addOwned(apron);
 
-    // ── sky ──────────────────────────────────────────────────────────────
-    // Centred on the CAMERA, so the dome is equidistant in every direction and
-    // cannot poke through the far plane on one side only. The camera's position
-    // is a WORLD position and the dome is a child of the stage group, so the
-    // translation is undone once here rather than left as a 1.35 m offset that
-    // nothing would ever point at.
-    this.domeRadius = Math.min(this.camera.far * 0.9, distance * SKY_RADIUS_FACTOR);
-    const dome = buildSkyDome(this.domeRadius);
-    const domeLocalPosition = group.worldToLocal(this.camera.position.clone());
-    dome.position.copy(domeLocalPosition);
-    this.addOwned(dome);
-
     // ── atmosphere ───────────────────────────────────────────────────────
     // NOT `scene.fog`: see the header. The apron's vertex colours carry the
     // fade, and suspending the world's fog keeps a 10 km frontier haze off a
@@ -467,6 +394,28 @@ export class MinigameStage {
     // ── isolation ────────────────────────────────────────────────────────
     this.syncLayer();
     this.camera.layers.set(MINIGAME_STAGE_LAYER);
+
+    // Reuse the engine sky shader without starting its world-lighting tandem.
+    // The minigame already owns its lights, floor, and isolated render layer.
+    const radius = Math.min(this.camera.far * 0.9, distance * 40);
+    this.atmosphericSky = new AtmosphericSkyCoordinator(
+      { getScene: () => this.scene, getCamera: () => this.camera },
+      { radius },
+    );
+    this.atmosphericSky.setWeather('clear_night');
+    this.atmosphericSky.setTimeOfDay(0);
+    this.atmosphericSky.setMoonPhase(0.5);
+    if (typeof window !== 'undefined') {
+      this.atmosphericSky.setResolution(window.innerWidth, window.innerHeight);
+    }
+    this.atmosphericSky.attach((callback) => {
+      this.advanceSky = callback;
+      return () => {
+        this.advanceSky = null;
+      };
+    });
+    this.atmosphericSky.setLayer(MINIGAME_STAGE_LAYER);
+    this.atmosphericSky.update(0);
   }
 
   /**
@@ -491,8 +440,9 @@ export class MinigameStage {
    * pass that stamps the layer. The previous value is remembered and put back on
    * unmount, because the flag is the game's, not this file's.
    */
-  syncLayer(): void {
+  syncLayer(deltaTime = 0): void {
     this.group?.traverse(this.stampLayer);
+    this.advanceSky?.(deltaTime);
   }
 
   /**
@@ -503,6 +453,10 @@ export class MinigameStage {
   unmount(): void {
     if (!this.mounted) return;
     this.mounted = false;
+
+    this.atmosphericSky?.dispose();
+    this.atmosphericSky = null;
+    this.advanceSky = null;
 
     for (const object of this.owned) {
       this.group?.remove(object);
@@ -515,6 +469,10 @@ export class MinigameStage {
       object.visible = visible;
     }
     this.suspendedFloors.clear();
+    for (const [object, castShadow] of this.suspendedShadowCasting) {
+      (object as THREE.Mesh | THREE.Light).castShadow = castShadow;
+    }
+    this.suspendedShadowCasting.clear();
 
     this.scene.fog = this.savedFog;
     this.savedFog = null;
@@ -529,7 +487,6 @@ export class MinigameStage {
     this.group = null;
     this.framedDistance = 0;
     this.apronSpan = 0;
-    this.domeRadius = 0;
   }
 
   /** Diagnostics for tests and for the menu's own debug surface. */
@@ -540,7 +497,7 @@ export class MinigameStage {
     cameraPitchDegrees: number;
     cameraFovDegrees: number;
     apronSpan: number;
-    domeRadius: number;
+    nightSkyAttached: boolean;
     fogSuspended: boolean;
     ownedObjects: number;
     stageLayerObjects: number;
@@ -557,7 +514,7 @@ export class MinigameStage {
       cameraPitchDegrees: CAMERA_PITCH_DEG,
       cameraFovDegrees: this.camera.fov,
       apronSpan: this.apronSpan,
-      domeRadius: this.domeRadius,
+      nightSkyAttached: this.atmosphericSky?.isAttached() ?? false,
       fogSuspended: this.mounted && this.scene.fog === null,
       ownedObjects: this.owned.length,
       stageLayerObjects,
@@ -631,6 +588,7 @@ export class MinigameStage {
   }
 
   private readonly stampLayer = (object: THREE.Object3D): void => {
+    this.suspendShadowCasting(object);
     object.layers.enable(MINIGAME_STAGE_LAYER);
     // The stage's own floor is also a flat plane, and it is the one that must
     // stay visible. Ownership, not a name prefix, decides it.
@@ -642,12 +600,21 @@ export class MinigameStage {
     object.visible = false;
   };
 
+  private readonly suspendShadowCasting = (object: THREE.Object3D): void => {
+    const caster = object as THREE.Mesh | THREE.Light;
+    if (caster.castShadow !== true) return;
+    if (!this.suspendedShadowCasting.has(object)) {
+      this.suspendedShadowCasting.set(object, true);
+    }
+    caster.castShadow = false;
+  };
+
   /**
    * Dispose the GPU resources of one stage-owned object.
    *
    * Ownership runs one level deeper than the object graph: a material does not
-   * dispose the map it references, and the dome's vertex colours live in its
-   * geometry. Both are created here, so both are released here.
+   * dispose the map it references. Both the apron and the sky shader geometry
+   * are created here, so they are released here.
    */
   private disposeObject(object: THREE.Object3D): void {
     const mesh = object as Partial<THREE.Mesh>;
