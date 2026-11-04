@@ -100,7 +100,7 @@ export const AURELIA_MAP_TEXEL_METRES = (AURELIA_MAP_HALF * 2) / AURELIA_MAP_BAK
  * map is mirrored about the horizontal axis, which looks plausible enough to
  * ship and is completely wrong.
  */
-export interface AureliaMapView {
+export interface MapProjectionView {
   /** Canvas width in CSS pixels. */
   readonly width: number;
   /** Canvas height in CSS pixels. */
@@ -122,7 +122,7 @@ export function createMapView(
   centerX: number,
   centerZ: number,
   scale: number,
-): AureliaMapView {
+): MapProjectionView {
   return {
     width,
     height,
@@ -144,7 +144,7 @@ export function createMapView(
  * than the alternative of stretching X and Z by different factors, which turns
  * every circle on the map into an ellipse.
  */
-export function createWorldMapView(size: number, centerX = 0, centerZ = 0): AureliaMapView {
+export function createWorldMapView(size: number, centerX = 0, centerZ = 0): MapProjectionView {
   return createMapView(size, size, centerX, centerZ, (AURELIA_MAP_HALF * 2) / size);
 }
 
@@ -160,7 +160,7 @@ export function createLocalMapView(
   centerX: number,
   centerZ: number,
   radiusMeters: number,
-): AureliaMapView {
+): MapProjectionView {
   return createMapView(size, size, centerX, centerZ, (radiusMeters * 2) / size);
 }
 
@@ -207,7 +207,7 @@ export function readCompassBearing(rotation: { y?: number } | null | undefined):
 }
 
 /** World XZ → canvas pixel. Z is inverted so north is up. */
-export function worldToPixel(view: AureliaMapView, x: number, z: number): { x: number; y: number } {
+export function worldToPixel(view: MapProjectionView, x: number, z: number): { x: number; y: number } {
   return {
     x: (x - view.originX) / view.scale,
     y: (z - view.originZ) / view.scale,
@@ -215,7 +215,7 @@ export function worldToPixel(view: AureliaMapView, x: number, z: number): { x: n
 }
 
 /** Canvas pixel → world XZ. The inverse of {@link worldToPixel}. */
-export function pixelToWorld(view: AureliaMapView, px: number, py: number): { x: number; z: number } {
+export function pixelToWorld(view: MapProjectionView, px: number, py: number): { x: number; z: number } {
   return {
     x: view.originX + px * view.scale,
     z: view.originZ + py * view.scale,
@@ -223,7 +223,7 @@ export function pixelToWorld(view: AureliaMapView, px: number, py: number): { x:
 }
 
 /** True when a world XZ falls inside the canvas rect of `view`. */
-export function isWithinView(view: AureliaMapView, x: number, z: number): boolean {
+export function isWithinView(view: MapProjectionView, x: number, z: number): boolean {
   const pixel = worldToPixel(view, x, z);
   return pixel.x >= 0 && pixel.y >= 0 && pixel.x <= view.width && pixel.y <= view.height;
 }
@@ -427,7 +427,7 @@ function makeTerrainRenderer(canvas: HTMLCanvasElement): AureliaBakedMap['render
  */
 export function drawAureliaRoads(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   lineWidth: number,
   color: string,
 ): void {
@@ -461,7 +461,7 @@ export function listMapZones(): readonly AureliaSpawnZone[] {
  * Drawing the leash would tell the player where mobs stop moving, which is not
  * what a zone boundary means.
  */
-export function zonePixelRadius(view: AureliaMapView, zone: AureliaSpawnZone): number {
+export function zonePixelRadius(view: MapProjectionView, zone: AureliaSpawnZone): number {
   return zone.radius / view.scale;
 }
 

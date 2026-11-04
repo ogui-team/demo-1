@@ -33,7 +33,7 @@ import {
   worldToPixel,
   zonePixelRadius,
   type AureliaBakedMap,
-  type AureliaMapView,
+  type MapProjectionView,
 } from '../runtime/coordinators/AureliaMapProjection';
 import {
   drawAureliaRoads,
@@ -488,7 +488,7 @@ export class AureliaWorldMapOverlay {
     this.render();
   }
 
-  private currentView(): AureliaMapView {
+  private currentView(): MapProjectionView {
     const base = createWorldMapView(this.size, this.centerX, this.centerZ);
     if (this.zoom === 1) return base;
     // Zoom by shrinking the scale while keeping the centre fixed, then let the

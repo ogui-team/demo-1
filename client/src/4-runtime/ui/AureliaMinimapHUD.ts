@@ -58,7 +58,7 @@ import {
   listMapZones,
   readCompassBearing,
   type AureliaBakedMap,
-  type AureliaMapView,
+  type MapProjectionView,
 } from '../runtime/coordinators/AureliaMapProjection';
 // The director that owns both maps feeds the world-map's player arrow through
 // its own port and cannot add an import of the projection module without
@@ -355,7 +355,7 @@ export class AureliaMinimapHUD {
     return { x: position.x, y: position.y, z: position.z, bearing };
   }
 
-  private collectZoneMarkers(_view: AureliaMapView, discovered: Set<string> | null): void {
+  private collectZoneMarkers(_view: MapProjectionView, discovered: Set<string> | null): void {
     for (const zone of listMapZones()) {
       // `discovered === null` means the registry could not be reached, which is
       // NOT the same as "nothing discovered". Showing only the unlocked zone
@@ -377,7 +377,7 @@ export class AureliaMinimapHUD {
   }
 
   private collectLabelEntries(
-    view: AureliaMapView,
+    view: MapProjectionView,
     discovered: Set<string> | null,
   ): Array<{ id: string; label: string; x: number; z: number; tone: MapMarker['tone'] }> {
     const entries: Array<{ id: string; label: string; x: number; z: number; tone: MapMarker['tone'] }> = [];

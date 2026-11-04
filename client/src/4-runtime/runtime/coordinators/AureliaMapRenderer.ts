@@ -31,7 +31,7 @@ import {
   isWithinView,
   worldToPixel,
   zonePixelRadius,
-  type AureliaMapView,
+  type MapProjectionView,
 } from './AureliaMapProjection';
 
 /**
@@ -91,7 +91,7 @@ const TONE_FILL: Record<MapMarkerTone, string> = {
  */
 export function drawBakedTerrain(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   baked: { size: number; render(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void },
   bakedWorldHalf: number,
 ): void {
@@ -111,7 +111,7 @@ export function drawBakedTerrain(
  */
 export function drawMapVignette(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   strength = 0.28,
 ): void {
   const gradient = ctx.createLinearGradient(0, 0, 0, view.height);
@@ -129,7 +129,7 @@ export function drawMapVignette(
  */
 export function drawMapMarker(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   marker: MapMarker,
   size: number,
 ): boolean {
@@ -203,7 +203,7 @@ export function drawMapMarker(
  */
 export function drawPlayerMarker(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   x: number,
   z: number,
   bearing: number,
@@ -247,7 +247,7 @@ export function drawPlayerMarker(
  */
 export function drawMapLabels(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   entries: Array<{ id: string; label: string; x: number; z: number; tone: MapMarkerTone }>,
   options: { fontSize?: number; minZoomScale?: number } = {},
 ): string[] {
@@ -328,7 +328,7 @@ function drawPolygon(
  */
 function drawMapRegion(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   x: number,
   z: number,
   radiusMeters: number,
@@ -356,7 +356,7 @@ function drawMapRegion(
  */
 function drawMapConnection(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   fromX: number,
   fromZ: number,
   toX: number,
@@ -390,7 +390,7 @@ function drawMapConnection(
  */
 function drawMapGate(
   ctx: CanvasRenderingContext2D,
-  view: AureliaMapView,
+  view: MapProjectionView,
   x: number,
   z: number,
   size: number,
@@ -419,4 +419,4 @@ function drawMapGate(
 /** Convenience re-export so a map HUD needs one import for the common path. */
 export { AURELIA_MAP_COLORS, drawAureliaRoads, drawMapRegion, drawMapConnection, drawMapGate, isWithinView, worldToPixel, zonePixelRadius };
 
-export type { AureliaMapView };
+export type { MapProjectionView };
