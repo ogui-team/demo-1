@@ -100,3 +100,5 @@ export * from './bank';
 export * from './player-trading';
 export * from './gathering-skills';
 export * from './social-list';
+export * from './pokeemerald-flags';
+export * from './pokeemerald-object-events';
