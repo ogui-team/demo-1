@@ -997,10 +997,17 @@ export function getDeterministicSurfaceHeight(
   const islandCap = islandHeightAt(config.islands, x, z);
   if (islandCap !== null) return islandCap;
 
-  // Multi-tiered terrace quantization for mid-range elevations.
-  if (height > 10 && height < 60) {
-    height = Math.round(height / 30) * 30;
-  }
+  // No height quantisation here, deliberately.
+  //
+  // `cca6cb94` ("fix: Safely access playerModelSystem when setting local avatar
+  // visibility" - a commit about neither terrain nor elevation) added
+  // `Math.round(height / 30) * 30` for 10 < height < 60. That replaces every
+  // mid-elevation square metre with a 30 m or 60 m shelf and a 30 m wall at the
+  // boundary, and because it ran after the roads, pads and river carves it
+  // swallowed their work: the authored river channel came back refilled and
+  // `verdant-basin` stopped subtracting its authored relief.
+  // `test/shared/aurelia-landforms.test.ts` failed on both within one run;
+  // `test/spatial/aureliaTerrain.test.ts` now pins the absence.
 
   return height;
 }
