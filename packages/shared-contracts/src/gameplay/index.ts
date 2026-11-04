@@ -62,6 +62,15 @@ export * from './frontier-pack';
 // replaced. See the header of `loot-drop-render.ts` for why the parts live here
 // rather than on either side.
 export * from './loot-drop-render';
+// Diablo 2-style treasure class loot — TreasureClass definitions, drop rolling,
+// quality determination. Shared side of d2decomped Phase 3: the server roll
+// (W9, Wave 2) and the client singleplayer roll read the same table, and
+// Frontier's own drop tables are not duplicated here — this layers on top.
+export * from './d2-loot-rules';
+// Diablo 2 inventory grid semantics — cell math and the placement rule, once.
+// Shared side of d2decomped Phase 4: the client renders the grid, the server
+// validates moves against it, and both read one footprint source.
+export * from './d2-inventory-grid';
 // Quests became server-authoritative on 2026-10-02, so the shapes and the
 // authored content moved here for the same reason the zone table did: the server
 // has to READ them, and a second copy of the definitions on each side is how the
