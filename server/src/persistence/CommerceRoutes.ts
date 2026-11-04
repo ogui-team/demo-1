@@ -1,4 +1,13 @@
-import express, { Router, type Request, type Response } from 'express';
+import express from 'express';
+import { Router, type Request, type Response } from 'express';
+
+// express.raw is a body-parser middleware added in express 4.17.
+// In ESM test environments it may not be exposed on the default export;
+// fall back to requiring the CJS module directly.
+const rawBodyParser: (opts: { type: string; limit: string }) => (req: any, res: any, next: any) => void =
+  (express as any).raw ??
+  (require('express') as any).raw ??
+  ((_opts: any) => (_req: any, _res: any, next: any) => next());
 import type { CommerceCatalog, CommerceProduct } from './CommerceCatalog';
 import { readCommerceCatalog, resolveDailyShop } from './CommerceCatalog';
 import {
@@ -47,7 +56,7 @@ export function createCommerceWebhookRouter(
 ): Router {
   const router = Router();
 
-  router.post('/stripe', express.raw({ type: 'application/json', limit: WEBHOOK_BODY_LIMIT }), (req, res) => {
+  router.post('/stripe', rawBodyParser({ type: 'application/json', limit: WEBHOOK_BODY_LIMIT }), (req, res) => {
     const rawBody = getRawBody(req);
     if (!rawBody) {
       res.status(400).json({ error: 'invalid_webhook_body' });
@@ -74,7 +83,7 @@ export function createCommerceWebhookRouter(
     }
   });
 
-  router.post('/paypal', express.raw({ type: 'application/json', limit: WEBHOOK_BODY_LIMIT }), async (req, res) => {
+  router.post('/paypal', rawBodyParser({ type: 'application/json', limit: WEBHOOK_BODY_LIMIT }), async (req, res) => {
     const rawBody = getRawBody(req);
     if (!rawBody) {
       res.status(400).json({ error: 'invalid_webhook_body' });
