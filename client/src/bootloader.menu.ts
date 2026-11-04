@@ -17,6 +17,7 @@
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { GameModeLaunchOptions } from './4-runtime/ui/MainMenu';
 import './4-runtime/runtime/UpdateManager';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
@@ -564,6 +565,10 @@ export async function bootloader() {
               roundLengthSeconds: 0,
               botCount: 0,
             });
+            // Ensure state stays in_game after async operations settle.
+            setTimeout(() => {
+              Engine.setAppState('in_game');
+            }, 500);
           } catch (e) {
             console.error('[Bootloader] Failed to launch Aurelia:', e);
           }
