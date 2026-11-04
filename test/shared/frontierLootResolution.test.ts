@@ -10,33 +10,36 @@
  * drop that silently does not exist.
  *
  * So this checks the direction that actually bites: every `itemId` in the table
- * must appear as a `defineItem('<id>'` in the inventory, because that is the
- * only thing that makes a pickup real. Read from source rather than by
- * instantiating the system, for the same reason `WeaponVisualProfiles` does it â€”
+ * must be a row in the item catalog, because that is the only thing that makes
+ * a pickup real. The catalog is one shared contract array since the W15
+ * extraction (`packages/shared-contracts/src/gameplay/item-catalog.ts`) and is
+ * imported here rather than source-scanned: the old regex searched
+ * `InventoryGridManager.ts` for an `id:`/`label:` shape that the extraction
+ * removed, matched nothing, and made every id read as dead. It reads the catalog
+ * without instantiating the system, for the same reason `WeaponVisualProfiles` does it â€”
  * a roster-versus-registry check that needs a running inventory is a check that
  * runs late and in one place only.
  */
 
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { FRONTIER_ELITE_DROP_TABLE, FRONTIER_ELITE_DROP_TABLE_IDS } from '../../client/src/2-systems/gameplay/systems/frontier/FrontierLootContract';
+import { ITEM_CATALOG } from '../../packages/shared-contracts/src/gameplay/item-catalog';
 import { WEAPON_PRESETS } from '../../packages/shared-contracts/src/gameplay/weapons';
 
-const read = (relative: string): string =>
-  readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
-
-const INVENTORY_SOURCE = read(
-  '../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager.ts',
-);
-
-const DEFINED_ITEM_IDS = new Set(
-  // Matched on the id:/label: pair, not on id: alone -- the catalog also
-  // carries id: inside stats and the affix tables.
-  [...INVENTORY_SOURCE.matchAll(/id:\s*'([^']+)',\s*\n\s*label:/g)].map((match) => match[1]),
-);
+const DEFINED_ITEM_IDS = new Set(ITEM_CATALOG.map((item) => item.id));
 
 describe('the elite drop table resolves', () => {
+  it('reads a catalog that is actually there', () => {
+    // The guard for every case below. An empty or renamed catalog would make the
+    // dead-id check fail for the wrong reason ("39 dead ids") and let "no id
+    // twice" pass over nothing at all -- the source-scan this replaced did
+    // exactly that on 2026-11-04.
+    expect(
+      DEFINED_ITEM_IDS.size,
+      'the shared item catalog came back empty - was it moved again?',
+    ).toBeGreaterThan(100);
+  });
+
   it('declares every id the inventory knows', () => {
     // Reported per id: "3 ids are dead" is not actionable, and
     // "weapon_halberdEclipse is not defined" is.

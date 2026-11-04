@@ -197,6 +197,12 @@ const aliasMap: Record<string, string> = {
   // The assault rifle exists in the inventory catalog but the atlas frame is
   // the plain rifle; the two are the same silhouette at icon size.
   weapon_rifle_ar: 'weapon_rifle',
+  // The unprefixed `soulstone` row and `material_soulstone` are the same item
+  // under two ids (both labelled "Soulstone"), so it reuses the drawn frame
+  // rather than duplicating it. Found 2026-11-04, when the W15 catalog
+  // unification made the item catalog the single list the icon test reads: the
+  // three ids below reached `unknown_item` and nothing had compared them.
+  soulstone: 'material_soulstone',
 };
 
 let atlasCache: AtlasBundle | null = null;
@@ -1130,7 +1136,10 @@ const CATEGORY_FALLBACK: ReadonlyArray<readonly [RegExp, string]> = [
   [/potion|stim|medkit|health|heal/i,                   'health_small'],
   [/(rune|shard|sigil)/i,                              'rune_elemental'],
   [/(rifle|pistol|mag|9mm|shell|ammo)/i,                'ammo_9mm_mag'],
-  [/armor|leather|chain|plate|mail|robe|cloak|vest/i,  'armor_chainmail'],
+  // Target was `armor_chainmail`, a frame this atlas never draws, so the
+  // pattern matched, resolved to nothing, and every armour id fell through to
+  // `unknown_item`. `armor_vest` is the frame the family actually has.
+  [/armor|leather|chain|plate|mail|robe|cloak|vest/i,  'armor_vest'],
   [/shield|buckler|tower/i,                            'shield_tower'],
   [/(charm|talisman|amulet)/i,                          'charm_widgets'],
   [/(ring|band|signet)/i,                              'ring_aether'],

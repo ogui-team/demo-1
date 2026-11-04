@@ -5,7 +5,7 @@
  * --------------------
  * The roster is 42 presets. Each one needs four things to be real, and they
  * live in four different files that agree on nothing: a silhouette class (or it
- * is drawn as a pistol), a row in each item catalog (or a drop is refused), a
+ * is drawn as a pistol), a row in the item catalog (or a drop is refused), a
  * resolver entry (or the toolbar cannot equip it), and a feel profile (or it
  * borrows a pistol's recoil). Nothing in the tree asserted that a new weapon
  * got all four, and the way each one fails is silent:
@@ -21,11 +21,25 @@
  * unreachable is indistinguishable from a feature nobody asked for.
  *
  * WHAT IS ASSERTED, per preset:
- *   1. the grid id resolves to the preset (both catalogs and the toolbar);
- *   2. a server catalog row exists for it, under its own id or a documented
+ *   1. the grid id resolves to the preset (the shared alias table and the
+ *      toolbar);
+ *   2. a row exists in the item catalog, under its own id or a documented
  *      legacy one;
- *   3. a client catalog row exists, likewise;
- *   4. it is NOT drawn as a sidearm unless it actually is one.
+ *   3. it is NOT drawn as a sidearm unless it actually is one.
+ *
+ * ONE CATALOG, NOT ONE PER READER (changed 2026-11-04)
+ * ---------------------------------------------------
+ * This file used to read two hand-maintained catalogs -- `server/src/data/
+ * itemCatalog.ts` and the client's copy inside `InventoryGridManager.ts` -- and
+ * assert a row in each. The W15 extraction collapsed them into
+ * `packages/shared-contracts/src/gameplay/item-catalog.ts`: the server file is a
+ * re-export shell and the client manager exports
+ * `FALLBACK_ITEM_CATALOG = SHARED_ITEM_CATALOG`.
+ *
+ * Keeping both cases would have left two identical assertions over one string.
+ * They are replaced by one catalog check plus a structural guard that the
+ * catalog IS still one source -- which is the assertion the old pair could not
+ * make, and the one that catches the next re-fork.
  *
  * `debug_fireball` is excluded throughout and named: it is a developer test
  * projectile the physgun and the spell tools cast, not content, and it must
@@ -43,8 +57,14 @@ import {
 const read = (relative: string): string =>
   readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
 
-const serverCatalog = read('../../server/src/data/itemCatalog.ts');
-const clientCatalog = read('../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager.ts');
+/** The one catalog. */
+const CATALOG_PATH = '../../packages/shared-contracts/src/gameplay/item-catalog.ts';
+const catalogSource = read(CATALOG_PATH);
+/** The two sites that used to own their own copy, which must stay shells. */
+const serverCatalogFile = read('../../server/src/data/itemCatalog.ts');
+const clientCatalogFile = read(
+  '../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager.ts',
+);
 
 /** Presets that are not content: a dev projectile, excluded by name on purpose. */
 const NOT_CONTENT = new Set(['debug_fireball']);
@@ -57,14 +77,14 @@ const NOT_CONTENT = new Set(['debug_fireball']);
 const GENUINE_SIDEARMS = new Set(['pistol', 'flareGun', 'revolver', 'machinePistol', 'duelingPistol']);
 
 /**
- * Client catalog ids that are not the preset key verbatim.
+ * Catalog ids that are not the preset key verbatim.
  *
- * `rifle` is the one case: the client row is the legacy `weapon_rifle_ar`,
+ * `rifle` is the one case: the catalog row is the legacy `weapon_rifle_ar`,
  * which the shared alias table maps to `rifle`. That is the documented
  * mechanism rather than a gap, and it is listed here so the test measures the
  * reachability rather than the spelling.
  */
-const CLIENT_ID_OVERRIDES: Readonly<Record<string, string>> = {
+const CATALOG_ID_OVERRIDES: Readonly<Record<string, string>> = {
   rifle: 'weapon_rifle_ar',
 };
 
@@ -89,19 +109,31 @@ describe('the weapon roster is reachable', () => {
     expect(unresolved.map((key) => `weapon_${key}`)).toEqual([]);
   });
 
-  it('has a server catalog row for every content weapon', () => {
-    const missing = contentPresets.filter(
-      (key) => !serverCatalog.includes(`id: 'weapon_${key}'`),
-    );
-    expect(missing.map((key) => `weapon_${key}`)).toEqual([]);
+  it('has a catalog row for every content weapon', () => {
+    const missing = contentPresets.filter((key) => {
+      const id = CATALOG_ID_OVERRIDES[key] ?? `weapon_${key}`;
+      return !catalogSource.includes(`id: '${id}'`);
+    });
+    expect(missing.map((key) => `weapon_${CATALOG_ID_OVERRIDES[key] ?? key}`)).toEqual([]);
   });
 
-  it('has a client catalog row for every content weapon', () => {
-    const missing = contentPresets.filter((key) => {
-      const id = CLIENT_ID_OVERRIDES[key] ?? `weapon_${key}`;
-      return !clientCatalog.includes(`id: '${id}'`);
-    });
-    expect(missing.map((key) => `weapon_${CLIENT_ID_OVERRIDES[key] ?? key}`)).toEqual([]);
+  it('keeps the catalog one source, not a copy per reader', () => {
+    // The failure this replaced: two hand-maintained row sets, either of which
+    // could be missing the weapon. W15 made them one array. If a future edit
+    // re-forks it -- a local array beside the shared one, or the server file
+    // regaining rows -- the two drift again with nothing to notice. So the
+    // shells get asserted as shells, and the row count gets a floor so this
+    // cannot pass over a catalog that was emptied or renamed.
+    const rows = [...catalogSource.matchAll(/id: '(weapon_[a-zA-Z_]+)'/g)].map((match) => match[1]);
+    expect(rows.length, 'the shared weapon catalog came back empty - moved again?').toBeGreaterThanOrEqual(40);
+
+    // Server: a re-export shell, no rows of its own.
+    expect(serverCatalogFile).toContain('ITEM_CATALOG');
+    expect(serverCatalogFile, 'server catalog regrew its own rows').not.toMatch(/id: 'weapon_/);
+
+    // Client: an alias of the shared array, not a second listing.
+    expect(clientCatalogFile).toContain('FALLBACK_ITEM_CATALOG = SHARED_ITEM_CATALOG');
+    expect(clientCatalogFile, 'client catalog regrew its own rows').not.toMatch(/id: 'weapon_/);
   });
 
   it('draws no weapon as a pistol unless it is one', () => {
@@ -132,10 +164,10 @@ describe('the weapon roster is reachable', () => {
   it('never makes the dev projectile purchasable', () => {
     // `debug_fireball` is excluded from the catalog checks above. This is the
     // assertion that the exclusion is deliberate rather than a hole: it must
-    // not acquire a catalog row by accident, or the developer's test orb
-    // becomes an item the economy can roll.
-    expect(serverCatalog).not.toContain(`id: 'weapon_debug_fireball'`);
-    expect(clientCatalog).not.toContain(`id: 'weapon_debug_fireball'`);
+    // not acquire a *purchasable* row by accident, or the developer's test orb
+    // becomes an item the economy can roll. The row that does exist is the
+    // unprefixed `debug_fireball`, which is outside every `weapon_` lookup.
+    expect(catalogSource).not.toContain(`id: 'weapon_debug_fireball'`);
   });
 
   it('ships no duplicate catalog id', () => {
@@ -143,7 +175,7 @@ describe('the weapon roster is reachable', () => {
     // twice while filling the gaps, and `CATALOG_MAP` is built with a
     // last-wins fold, so a duplicate silently discards a row rather than
     // failing. Duplicate ids are a second source of truth for one item.
-    const ids = [...serverCatalog.matchAll(/id: '(weapon_[a-zA-Z_]+)'/g)].map((match) => match[1]);
+    const ids = [...catalogSource.matchAll(/id: '(weapon_[a-zA-Z_]+)'/g)].map((match) => match[1]);
     const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
     expect(duplicates).toEqual([]);
   });

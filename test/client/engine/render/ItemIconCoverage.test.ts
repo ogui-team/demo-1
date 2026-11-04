@@ -34,6 +34,17 @@ const atlasPath = path.resolve(import.meta.dirname, '../../../../client/src/2-sy
 const itemsPath = path.resolve(import.meta.dirname, '../../../../packages/shared-contracts/src/gameplay/frontier-items.ts');
 const archetypesPath = path.resolve(import.meta.dirname, '../../../../packages/shared-contracts/src/gameplay/frontier-archetypes.ts');
 const managerPath = path.resolve(import.meta.dirname, '../../../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager.ts');
+/**
+ * The one item catalog. Until 2026-11-04 this case read `managerPath`: the
+ * client kept its own row set inside `InventoryGridManager.ts`. The W15
+ * extraction moved it to `@shared/contracts`, left the manager holding
+ * `FALLBACK_ITEM_CATALOG = SHARED_ITEM_CATALOG`, and the manager then held zero
+ * `id: '...'` rows. `extractCatalogIds` fails on its count floor, so the case
+ * broke loudly rather than passing over an empty list -- but it broke as
+ * "the extraction region is wrong", which is the correct diagnosis of a stale
+ * path. The path now points at the catalog itself.
+ */
+const catalogPath = path.resolve(import.meta.dirname, '../../../../packages/shared-contracts/src/gameplay/item-catalog.ts');
 
 const atlasSource = readFileSync(atlasPath, 'utf8');
 
@@ -113,8 +124,11 @@ describe('item icon coverage â€” no catalog id may reach the unknown frame'
     expect(unmapped, `unmapped ids: ${unmapped.join(', ')}`).toEqual([]);
   });
 
-  it('covers every id in the client inventory catalog', () => {
-    const ids = extractCatalogIds(managerPath, /\bid:\s*'([^']+)'/g, 25, 'weapon_pistol');
+  it('covers every id in the shared item catalog', () => {
+    // `weapon_pistol` is the known-good anchor: the catalog is 160+ rows, so the
+    // floor also catches an emptied or relocated catalog instead of reporting
+    // "0 unmapped ids" over nothing.
+    const ids = extractCatalogIds(catalogPath, /\bid:\s*'([^']+)'/g, 100, 'weapon_pistol');
     const unmapped = ids.filter((id) => !resolvesToRealFrame(id));
     expect(unmapped, `unmapped ids: ${unmapped.join(', ')}`).toEqual([]);
   });
