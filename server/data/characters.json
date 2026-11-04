@@ -284,5 +284,49 @@
     "level": 1,
     "skillCredits": 0,
     "skills": {}
+  },
+  {
+    "characterId": "chr_1d2540713996428c9085196ca560f123",
+    "ownerUserId": "guest_pOO8zUXmOXrfexDKntOexw",
+    "name": "Ranger",
+    "archetypeId": "vanguard",
+    "allocation": {
+      "strength": 20,
+      "dexterity": 10,
+      "vitality": 22,
+      "energy": 8
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "feminine",
+    "playedAt": 1792788009983,
+    "createdAt": 1792788008951,
+    "updatedAt": 1792788008951,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_077a09cc5aaf4e45abb5c85a21bb9e3a",
+    "ownerUserId": "guest_pOO8zUXmOXrfexDKntOexw",
+    "name": "Ranger",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 6,
+      "dexterity": 12,
+      "vitality": 10,
+      "energy": 24
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1792799394977,
+    "createdAt": 1792799393914,
+    "updatedAt": 1792799393914,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   }
 ]
