@@ -34,6 +34,7 @@ import {
   type Combatant,
   type Hitbox,
 } from './CheetahmenCombat';
+import { InvulnerabilityFrames } from '@engine/2-systems/gameplay/systems/combat/InvulnerabilityFrames';
 
 const BROTHER_TYPES: BrotherType[] = ['aries', 'hercules', 'apollo'];
 const BROTHER_NAMES: Record<BrotherType, string> = {
@@ -83,7 +84,8 @@ interface Enemy {
 export class CheetahmenGame implements Minigame {
   readonly id = minigameId('cheetahmen');
 
-  private scene: THREE.Group | null = null;
+    private _iFrames: InvulnerabilityFrames | null = null;
+private scene: THREE.Group | null = null;
   private arena: THREE.Group | null = null;
   private brothers: BrotherState[] = [];
   private activeIndex = 0;
@@ -353,6 +355,11 @@ export class CheetahmenGame implements Minigame {
     this.updateProjectiles(dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     // Remove projectiles and dispose
     for (const p of this.projectiles) {

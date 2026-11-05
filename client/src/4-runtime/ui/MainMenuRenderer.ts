@@ -116,6 +116,8 @@ export class MainMenuRenderer {
 
   /** Set by `destroy()`. A fetch that resolves late must not write into a dead panel. */
   private _destroyed = false;
+  /** Whether the news feed has been requested visible in the accessory column. */
+  private _updatesVisible = false;
 
   constructor() {
     injectOGUIStylesheet();
@@ -346,11 +348,46 @@ export class MainMenuRenderer {
    * same three declarations of CSS then put it in a different place on different
    * navigations, which is what "the updates panel jumped around" was.
    */
+  /**
+   * Show or hide the latest-updates feed in the right-hand accessory column.
+   *
+   * The feed shares the accessory column with custom panels (settings, character
+   * sheet, ...): a custom panel mounted via `setAccessoryPanel` takes over the
+   * column and the feed steps aside, then returns when the custom panel is
+   * cleared. The feed is (re)mounted into the column here rather than left as a
+   * permanent constructor child, so `setAccessoryPanel(null)` can never tear it
+   * down and leave the root screen without news — that was the bug where the
+   * panel was detached from the DOM on every root render and never showed.
+   */
   setUpdatesPanelVisible(visible: boolean): void {
+    this._updatesVisible = visible;
     this.updatesBelow.style.display = visible ? 'grid' : 'none';
+    if (visible) {
+      // A custom panel owns the column; the feed is restored when it clears.
+      if (this.accessoryHost.firstElementChild) return;
+      this.accessoryHost.style.display = 'block';
+      if (!this.accessoryHost.contains(this.updatesBelow)) {
+        this.accessoryHost.appendChild(this.updatesBelow);
+      }
+    } else if (!this.accessoryHost.firstElementChild) {
+      this.accessoryHost.style.display = 'none';
+    }
   }
 
+  /**
+   * Mount a custom panel in the right-hand accessory column, replacing the news
+   * feed. `null` clears the column and restores the feed when it is set visible.
+   *
+   * Separate from `setUpdatesPanelVisible` on purpose: the two hosts are
+   * independent, and a screen that wants one must not have the other silently
+   * emptied by a later render. Every screen decides its own panels in
+   * `renderCurrent`, and the `else` branch there is what clears both.
+   */
   setAccessoryPanel(element: HTMLElement | null): void {
+    // The news feed shares this column; detach it so a custom panel has the
+    // column to itself. `setUpdatesPanelVisible` restores it when the column
+    // clears and the feed is still requested.
+    this.updatesBelow.remove();
     this.accessoryHost.innerHTML = '';
     if (!element) {
       this.accessoryHost.style.display = 'none';

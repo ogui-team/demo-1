@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { GroundCursorDecal } from '@engine/2-systems/render/GroundCursorDecal';
 
 export class ShootingGalleryGame implements Minigame {
   readonly id = minigameId('q3_shooting_gallery');
 
-  private scene: THREE.Group | null = null;
+    private _groundCursor: GroundCursorDecal | null = null;
+private scene: THREE.Group | null = null;
   private aim: THREE.Object3D | null = null;
   private targets: THREE.Object3D[] = [];
   private score = 0;
@@ -161,6 +163,11 @@ export class ShootingGalleryGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.aim) { ctx.scene?.remove(this.aim); this.aim = null; }
     for (const t of this.targets) ctx.scene?.remove(t);

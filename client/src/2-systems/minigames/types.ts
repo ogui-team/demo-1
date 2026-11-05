@@ -94,15 +94,10 @@ export interface MinigameInput {
 export interface Minigame {
   readonly id: MinigameId;
   setup(ctx: MinigameContext): void;
-  /**
-   * Advance one frame. `input` is REQUIRED of the harness — the harness always
-   * supplies a live snapshot — but a game is free to declare it optional and
-   * ignore it, which is what the demos do because they bind their listeners
-   * directly. Declaring it optional here would have made "the harness forgot to
-   * pass input" indistinguishable from "this game needs none".
-   */
   tick(ctx: MinigameContext, dt: number, input: MinigameInput): void;
   teardown(ctx: MinigameContext): void;
+  /** Score earned in the current session — used for the high-score toplist. */
+  getScore(): number;
 }
 
 export interface MinigameFactory {
@@ -178,7 +173,7 @@ export interface MinigameQuadrant {
  */
 export type HarnessEventMap = {
   game_started: { id: MinigameId };
-  game_stopped: { id: MinigameId };
+  game_stopped: { id: MinigameId; score: number; newBest: boolean };
   game_switched: { from: MinigameId | null; to: MinigameId };
   game_error: { id: MinigameId; error: Error };
   harness_disposed: undefined;

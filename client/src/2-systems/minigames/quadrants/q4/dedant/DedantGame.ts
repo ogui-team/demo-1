@@ -167,6 +167,11 @@ export class DedantGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.ant) { ctx.scene?.remove(this.ant); this.ant = null; }
     for (const s of this.sugars) ctx.scene?.remove(s);

@@ -152,6 +152,11 @@ export class NonHumanGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.robot) { ctx.scene?.remove(this.robot); this.robot = null; }
     for (const wall of this.walls) ctx.scene?.remove(wall);

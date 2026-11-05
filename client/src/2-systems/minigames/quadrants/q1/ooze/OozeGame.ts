@@ -169,6 +169,11 @@ export class OozeGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.ooze) { ctx.scene?.remove(this.ooze); this.ooze = null; }
     for (const b of this.blobs) ctx.scene?.remove(b);

@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { EnemyAISystem } from '@engine/2-systems/gameplay/systems/ai/EnemyAI';
 
 export class HauntedHallsGame implements Minigame {
   readonly id = minigameId('q1_haunted_halls');
 
-  private scene: THREE.Group | null = null;
+    private _ai: EnemyAISystem | null = null;
+private scene: THREE.Group | null = null;
   private player: THREE.Object3D | null = null;
   private ghosts: THREE.Object3D[] = [];
   private souls: THREE.Object3D[] = [];
@@ -198,6 +200,11 @@ export class HauntedHallsGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
     for (const g of this.ghosts) ctx.scene?.remove(g);

@@ -136,6 +136,11 @@ export class CriticalBypassGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.core) { ctx.scene?.remove(this.core); this.core = null; }
     for (const n of this.nodes) ctx.scene?.remove(n);

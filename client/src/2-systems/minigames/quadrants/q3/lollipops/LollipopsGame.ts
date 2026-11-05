@@ -198,6 +198,11 @@ export class LollipopsGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
+
   teardown(ctx: MinigameContext): void {
     if (this.kid) { ctx.scene?.remove(this.kid); this.kid = null; }
     for (const l of this.lollipops) ctx.scene?.remove(l);

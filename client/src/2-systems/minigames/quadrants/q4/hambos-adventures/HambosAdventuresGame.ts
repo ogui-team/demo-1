@@ -161,6 +161,11 @@ export class HambosAdventuresGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.hambo) { ctx.scene?.remove(this.hambo); this.hambo = null; }
     for (const b of this.bananas) ctx.scene?.remove(b);

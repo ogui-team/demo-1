@@ -92,6 +92,11 @@ export class StormOverDesertGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.plane) { ctx.scene?.remove(this.plane); this.plane = null; }

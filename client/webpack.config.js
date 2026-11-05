@@ -308,6 +308,7 @@ module.exports = (_env, argv = {}) => {
     },
     resolve: {
       extensions: ['.ts', '.tsx', '.js', '.jsx'],
+      modules: [path.resolve(__dirname, 'node_modules'), path.resolve(__dirname, '..', 'node_modules'), 'node_modules'],
       alias: {
         '@engine': path.resolve(__dirname, './src'),
         '@engine/0-foundation': path.resolve(__dirname, './src/0-foundation'),

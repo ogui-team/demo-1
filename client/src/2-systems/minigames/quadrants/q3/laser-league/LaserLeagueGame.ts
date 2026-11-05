@@ -93,6 +93,11 @@ export class LaserLeagueGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.arena) { ctx.scene?.remove(this.arena); this.arena = null; }
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }

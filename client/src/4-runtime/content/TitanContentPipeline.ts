@@ -57,6 +57,7 @@ import {
   buildPrefabRenderData,
   cloneJson,
 } from './TitanContentPipelineUtils';
+import { throttledWarn } from '../debug/Logger';
 
 const TITAN_WORLD_STORAGE_PREFIX = 'titan_world_';
 const TITAN_WORLD_FORMAT = 'titan-world-v1';
@@ -455,7 +456,7 @@ export class TitanContentPipeline {
         // model prop prefab named after its asset key) must not abort the whole
         // world save. The asset is already available under its original type.
         this.registeredAssets.add(prefabName);
-        console.warn('[TitanContentPipeline] Skipping runtime asset registration for', prefabName, error);
+        throttledWarn('[TitanContentPipeline] Skipping runtime asset registration for ' + prefabName, error);
       }
     }
     if (skippedAlreadyRegistered > 0) {

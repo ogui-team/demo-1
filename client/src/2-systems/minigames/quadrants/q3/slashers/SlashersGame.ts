@@ -175,6 +175,11 @@ export class SlashersGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }
     for (const enemy of this.enemies) ctx.scene?.remove(enemy);

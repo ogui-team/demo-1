@@ -172,6 +172,12 @@ export class RuntimeOverlayCoordinator {
     };
   }
 
+  /** Open the map/room editor from the main menu. Lazily builds the UI composition coordinator if needed. */
+  async openEditor(): Promise<void> {
+    const coordinator = await this.ensureUiCompositionCoordinator();
+    await coordinator.openEditor();
+  }
+
   getNetGraphBridge() {
     return {
       toggle: (): void => {

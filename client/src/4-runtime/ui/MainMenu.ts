@@ -35,6 +35,7 @@ import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnec
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
 import { MinigameStage } from './MinigameStage';
+import { MinigameHighScoreStore } from '@engine/2-systems/minigames/MinigameHighScoreStore';
 import {
   MINIGAME_QUADRANTS,
   createAction52Registry,
@@ -603,6 +604,12 @@ export class MainMenu {
         label: 'MINIGAMES',
         description: 'Play 52 classic minigames from the Quadrant Model.',
         action: () => this.openMinigamesScreen(),
+      },
+      {
+        id: 'account',
+        label: 'ACCOUNT',
+        description: 'Sign in, manage your profile, and link providers.',
+        action: () => this.openLoginScreen(),
       },
       {
         id: 'exit',
@@ -1620,6 +1627,8 @@ export class MainMenu {
    * `_teardownMinigame()`.
    */
   private _minigameHintEl: HTMLDivElement | null = null;
+  /** Persisted high scores for all 52 minigames, shared with the toplist. */
+  private _minigameHighScores: MinigameHighScoreStore | null = null;
 
   private openMinigamesScreen(): void {
     this.screen = 'root'; // stay on root, just show minigames options in the items
@@ -1777,6 +1786,62 @@ export class MainMenu {
       grid.appendChild(card);
     }
 
+    // ── High-score toplist ──
+    if (this._minigameHighScores) {
+      const toplist = this._minigameHighScores.getToplist();
+      if (toplist.length > 0) {
+        const toplistSection = document.createElement('div');
+        toplistSection.style.marginBottom = '20px';
+        toplistSection.style.borderTop = '1px solid rgba(255,255,255,0.15)';
+        toplistSection.style.borderBottom = '1px solid rgba(255,255,255,0.15)';
+        toplistSection.style.padding = '10px 0';
+
+        const toplistTitle = document.createElement('div');
+        toplistTitle.textContent = 'ALL-TIME HIGH SCORES';
+        Object.assign(toplistTitle.style, {
+          fontSize: '12px',
+          fontWeight: '700',
+          color: '#ffd166',
+          marginBottom: '8px',
+          letterSpacing: '1px',
+        });
+        toplistSection.appendChild(toplistTitle);
+
+        const toplistList = document.createElement('div');
+        toplistList.style.display = 'flex';
+        toplistList.style.flexDirection = 'column';
+        toplistList.style.gap = '4px';
+
+        const topN = toplist.slice(0, 10);
+        for (const row of topN) {
+          const entry = MINIGAME_QUADRANTS.flatMap((q) => q.games).find((e) => e.id === row.id);
+          const label = entry ? entry.label : row.id;
+          const rowEl = document.createElement('div');
+          rowEl.style.display = 'flex';
+          rowEl.style.justifyContent = 'space-between';
+          rowEl.style.padding = '4px 12px';
+          rowEl.style.borderBottom = '1px solid rgba(255,255,255,0.06)';
+          rowEl.style.fontSize = '12px';
+          rowEl.style.color = '#d6e2ff';
+
+          const name = document.createElement('span');
+          name.textContent = label;
+
+          const score = document.createElement('span');
+          score.textContent = String(row.score);
+          score.style.fontWeight = '700';
+          score.style.color = '#ffd166';
+
+          rowEl.appendChild(name);
+          rowEl.appendChild(score);
+          toplistList.appendChild(rowEl);
+        }
+
+        toplistSection.appendChild(toplistList);
+        container.insertBefore(toplistSection, grid);
+      }
+    }
+
     container.appendChild(grid);
     document.body.appendChild(container);
   }
@@ -1835,6 +1900,29 @@ export class MainMenu {
 
     this._minigameGroup = group;
     this._minigameHarness = harness;
+    this._minigameHighScores = new MinigameHighScoreStore();
+
+    // Show score + high score in the hint as the session progresses.
+    harness.on('game_stopped', ({ id, score, newBest }) => {
+      const highScore = this._minigameHighScores?.getHighScore(id) ?? 0;
+      if (this._minigameHintEl) {
+        const scoreLine = this._minigameHintEl.querySelector('#minigame-score');
+        if (scoreLine) {
+          scoreLine.textContent = `SCORE: ${score}  BEST: ${highScore}${newBest ? ' — NEW BEST!' : ''}`;
+        } else {
+          const line = document.createElement('div');
+          line.id = 'minigame-score';
+          Object.assign(line.style, {
+            marginTop: '8px',
+            color: '#ffd166',
+            fontSize: '11px',
+            fontWeight: '700',
+          });
+          line.textContent = `SCORE: ${score}  BEST: ${highScore}${newBest ? ' — NEW BEST!' : ''}`;
+          this._minigameHintEl.appendChild(line);
+        }
+      }
+    });
 
     // The stage owns the room: 3/4 camera, light, floor, sky, and the layer
     // mask that keeps the engine's world out of the frame. It borrows the
@@ -1917,6 +2005,19 @@ export class MainMenu {
     const exitHint = document.createElement('div');
     exitHint.textContent = '[ ESC ] back to menu';
     hint.append(title, featureLabel, feature, exitHint);
+
+    // Current score / best score line, filled in live by the game_stopped handler.
+    const scoreLine = document.createElement('div');
+    scoreLine.id = 'minigame-score';
+    const best = this._minigameHighScores?.getHighScore(entry.id) ?? 0;
+    scoreLine.textContent = `SCORE: 0  BEST: ${best}`;
+    Object.assign(scoreLine.style, {
+      marginTop: '8px',
+      color: '#ffd166',
+      fontSize: '11px',
+      fontWeight: '700',
+    });
+    hint.appendChild(scoreLine);
     Object.assign(hint.style, {
       position: 'fixed',
       top: '16px',

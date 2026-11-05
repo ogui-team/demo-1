@@ -23,8 +23,11 @@ import './4-runtime/runtime/UpdateManager';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { DisplayController } from '@engine/2-systems/render/DisplayController';
+import { getScene } from '@engine/2-systems/render/Scene';
+import { getPerspectiveCamera } from '@engine/2-systems/render/Camera';
 import { ErrorBoundary, setErrorBoundary } from '@engine/4-runtime/runtime/foundation/ErrorBoundary';
 import { createCrashDialog, createErrorPanel } from '@engine/4-runtime/ui/ErrorPanel';
+import { LoginVista, getLoginVista } from '@engine/4-runtime/runtime/login/LoginVista';
 import { saveMap } from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   applyPersistedAnalyticsConsent,
@@ -527,6 +530,25 @@ export async function bootloader() {
     // Phase 3: Initialize minimal runtime (kernel only)
     bootloaderState.phase = 'initializing';
     await bootstrapMinimalRuntime(canvas);
+
+    // Start the render loop now. `bootstrapMinimalRuntime` registers the render
+    // callbacks but does not start the loop itself, and nothing else starts it
+    // for the main menu — without this the canvas never paints and the menu
+    // shows a grey/dark screen even though the DOM is interactive.
+    Engine.startEngineLoop();
+
+    // Build the main-menu backdrop here rather than waiting for the lazy
+    // full-runtime load. `bootstrapClientRuntime` only constructs the LoginVista
+    // when "Play" is clicked, which is too late for the menu's first frame.
+    // Reusing the scene/camera the kernel already created keeps one backdrop
+    // instance for the whole session, driven by `FrontEndCameraStage`.
+    const loginVistaScene = getScene();
+    const loginVistaCamera = getPerspectiveCamera();
+    if (loginVistaScene !== null && loginVistaCamera !== null) {
+      const loginVista = new LoginVista(loginVistaScene, loginVistaCamera);
+      loginVista.attachToCameraStage();
+    }
+
     const kernelReadyTime = performance.now();
     const bootloaderToKernelTime = kernelReadyTime - bootloaderStartTime;
     window.__boot_metrics.push({ key: 'kernel_init_end', timestamp: kernelReadyTime });
@@ -538,6 +560,14 @@ export async function bootloader() {
     // Render the main menu immediately. The game runtime is NOT loaded yet.
     const { MainMenu } = await import('./4-runtime/ui/MainMenu');
     const menu = new MainMenu({ showOnCreate: true });
+
+    // Tell the backdrop which picture each screen wants. Injected here because
+    // the LoginVista is constructed above (before the menu exists), so the menu
+    // cannot import it directly. `null` at construction is expected — the menu
+    // resolves it on every screen change.
+    menu.setBackdropComposition((composition) => {
+      getLoginVista()?.setComposition(composition);
+    });
 
     // Hide the bootloader UI now that the menu is visible.
     const bootUiEl = document.getElementById('bootloader-ui');
@@ -559,25 +589,37 @@ export async function bootloader() {
       await bootstrapExtendedRuntime();
       menu.hide();
 
+      const glc = (window as any).__gameLaunchCoordinator;
+      if (!glc || typeof glc.startLaunchMode !== 'function') {
+        console.error('[Bootloader] Game launch coordinator not available after runtime bootstrap');
+        return;
+      }
+
       if (isAurelia) {
-        const glc = (window as any).__gameLaunchCoordinator;
-        if (glc) {
-          try {
-            glc.startLaunchMode('aurelia_frontier', {
-              mapId: 'aurelia_frontier',
-              roundLengthSeconds: 0,
-              botCount: 0,
-            });
-            delete (window as any).__pendingAureliaLaunch;
-            // Ensure state stays in_game after async operations settle.
-            setTimeout(() => {
-              Engine.setAppState('in_game');
-            }, 500);
-          } catch (e) {
-            console.error('[Bootloader] Failed to launch Aurelia:', e);
-            delete (window as any).__pendingAureliaLaunch;
-          }
+        try {
+          glc.startLaunchMode('aurelia_frontier', {
+            mapId: 'aurelia_frontier',
+            roundLengthSeconds: 0,
+            botCount: 0,
+          });
+          delete (window as any).__pendingAureliaLaunch;
+          // Ensure state stays in_game after async operations settle.
+          setTimeout(() => {
+            Engine.setAppState('in_game');
+          }, 500);
+        } catch (e) {
+          console.error('[Bootloader] Failed to launch Aurelia:', e);
+          delete (window as any).__pendingAureliaLaunch;
         }
+        return;
+      }
+
+      const modeId = launchMode?.modeId ?? 'freeplay';
+      const options = launchMode?.options ?? {};
+      try {
+        glc.startLaunchMode(modeId, options);
+      } catch (e) {
+        console.error('[Bootloader] Failed to launch mode:', modeId, e);
       }
     };
 
@@ -596,6 +638,28 @@ export async function bootloader() {
       void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
     });
     menu.onOpenMultiplayer(startGame);
+
+    // Open the map/room editor from the main menu. The editor needs the full
+    // game runtime (world build service, docking layout, editor tools), so
+    // bootstrap it lazily here rather than at menu boot — then hand off to the
+    // runtime overlay coordinator's editor entry point.
+    const openEditor = async (): Promise<void> => {
+      updateBootloaderMessage('Opening editor...', 'Phase 2/2: Game');
+      const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
+      await bootstrapExtendedRuntime();
+      menu.hide();
+      const overlay = (window as any).__runtimeOverlayCoordinator;
+      if (!overlay || typeof overlay.openEditor !== 'function') {
+        console.error('[Bootloader] Runtime overlay coordinator not available after runtime bootstrap');
+        return;
+      }
+      try {
+        await overlay.openEditor();
+      } catch (e) {
+        console.error('[Bootloader] Failed to open editor:', e);
+      }
+    };
+    menu.onOpenEditor(openEditor);
 
     // Start telemetry (gated on consent).
     try {

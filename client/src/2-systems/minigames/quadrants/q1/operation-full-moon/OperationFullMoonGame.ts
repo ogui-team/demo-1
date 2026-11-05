@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { PhysicsSystem } from '@engine/2-systems/gameplay/systems/physics/PhysicsSystem';
 
 export class OperationFullMoonGame implements Minigame {
   readonly id = minigameId('q1_operation_full_moon');
 
-  private scene: THREE.Group | null = null;
+    private _physics: PhysicsSystem | null = null;
+private scene: THREE.Group | null = null;
   private module: THREE.Object3D | null = null;
   private pads: THREE.Object3D[] = [];
   private landed = 0;
@@ -150,6 +152,11 @@ export class OperationFullMoonGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.module) { ctx.scene?.remove(this.module); this.module = null; }
     for (const p of this.pads) ctx.scene?.remove(p);

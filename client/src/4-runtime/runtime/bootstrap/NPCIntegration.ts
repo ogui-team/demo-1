@@ -19,6 +19,7 @@ import { AURELIA_NPCS } from '@shared/contracts';
 import { NPCProximitySystem } from '@engine/2-systems/gameplay/systems/npc/NPCProximitySystem';
 import { NPCConversationSystem } from '@engine/2-systems/gameplay/systems/npc/NPCConversationSystem';
 import { NPCConversationUI } from '@engine/4-runtime/ui/NPCConversationUI';
+import type { MumblePort } from '@engine/2-systems/gameplay/systems/audio/MumbleSpeech';
 import type { MultiplayerClient } from '@engine/3-network/network/MultiplayerClient';
 
 interface NPCIntegrationPorts {
@@ -30,6 +31,8 @@ interface NPCIntegrationPorts {
     setConvoyGate: (gate: () => boolean) => void;
   };
   localPlayerId: string;
+  /** Optional mumble port for voiced dialogue (typed out letter by letter). */
+  mumble?: MumblePort;
 }
 
 export class NPCIntegration {
@@ -43,7 +46,7 @@ export class NPCIntegration {
   constructor(ports: NPCIntegrationPorts) {
     this.ports = ports;
 
-    this.ui = new NPCConversationUI();
+    this.ui = new NPCConversationUI({ mumble: ports.mumble });
     this.conversation = new NPCConversationSystem(
       {
         sendQuestAccept: (questId) => {

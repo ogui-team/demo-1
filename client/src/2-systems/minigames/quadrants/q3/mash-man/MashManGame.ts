@@ -114,6 +114,11 @@ export class MashManGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }

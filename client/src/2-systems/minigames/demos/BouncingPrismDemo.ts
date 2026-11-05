@@ -43,6 +43,11 @@ export class BouncingPrismDemo implements Minigame {
     this.mesh.rotation.z += dt * 0.5;
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.mesh) {
       ctx.scene.remove(this.mesh);

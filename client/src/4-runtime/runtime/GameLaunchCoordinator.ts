@@ -457,8 +457,13 @@ export class GameLaunchCoordinator {
    * knows.
    */
   private resolveLaunchPlayerId(mode: string): string {
-    const runtimeId = this.config.getActiveRuntimePlayerId();
-    if (runtimeId) return runtimeId;
+    // Prefer the live multiplayer player id read directly from the client.
+    // getActiveRuntimePlayerId() falls back to LOCAL_FREEPLAY_PLAYER_ID when
+    // engineController.is('in_game') is true (e.g. during a P-toggle), which
+    // hands every connected client the same offline id and breaks anything
+    // keyed on player id (inventory, status, save/load).
+    const currentId = this.config.getCurrentPlayerId();
+    if (currentId) return currentId;
     const freeplayId = this.config.getLocalFreeplayPlayerId();
     console.log(`[GameLaunch] ${mode}: no session; using offline id ${freeplayId}`);
     return freeplayId;

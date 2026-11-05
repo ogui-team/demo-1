@@ -207,6 +207,11 @@ export class RobbieAndRobotsGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.robbie) { ctx.scene?.remove(this.robbie); this.robbie = null; }
     for (const b of this.batteries) ctx.scene?.remove(b);

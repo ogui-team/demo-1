@@ -103,13 +103,19 @@ export class TopActionBar {
     this.root = document.createElement('div');
     this.root.style.cssText = [
       'pointer-events:auto',
-      'height:100%',
+      'position:fixed',
+      'top:0',
+      'left:0',
+      'right:0',
+      'z-index:1300',
+      'height:40px',
       'display:flex',
       'align-items:center',
       'justify-content:space-between',
       'gap:8px',
       'padding:0 10px',
       'border:1px solid var(--suite-border)',
+      'border-bottom:none',
       'background:color-mix(in srgb, var(--suite-bg-0) 92%, transparent)',
       'box-sizing:border-box',
     ].join(';');

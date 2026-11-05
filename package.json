@@ -33,7 +33,7 @@
     "validate:authority": "node scripts/validate-authority-enforcement.mjs",
     "validate:deletions": "node scripts/validate-no-silent-deletion.mjs",
     "validate:test-types": "node scripts/validate-test-typecheck.mjs",
-    "validate:architecture": "npm run validate:layers && npm run validate:leakage && npm run validate:literals && npm run validate:doctrine && npm run validate:zero-allocation",
+    "validate:architecture": "node scripts/validate-layer-boundaries.mjs && node scripts/validate-domain-leakage.mjs && node scripts/validate-template-literals.mjs && node scripts/validate-agent-doctrine.mjs && node scripts/validate-zero-allocation.mjs",
     "test:integration": "npx vitest run --config test/vitest.config.ts test/client/runtime",
     "validate:network": "npm run validate:streaming",
     "profile:spawn": "npm run perf:showcase",

@@ -164,6 +164,11 @@ export class ThrustersGame implements Minigame {
     this.shake?.update(dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     // Releases the camera channels before anything else can read a camera
     // pose the shake is still written into.

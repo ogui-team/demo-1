@@ -175,7 +175,9 @@ describe('MinigameHarness lifecycle', () => {
     harness.switchTo(DODGER_ID);
 
     expect(switched).toHaveBeenCalledWith({ from: PRISM_ID, to: DODGER_ID });
-    expect(stopped).toHaveBeenCalledWith({ id: PRISM_ID });
+    expect(stopped).toHaveBeenCalledWith(
+      expect.objectContaining({ id: PRISM_ID, score: expect.any(Number), newBest: expect.any(Boolean) }),
+    );
   });
 
   it('disposes everything across 52 swaps with no scene-graph or teardown leakage', () => {

@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { AbilitySystem } from '@engine/2-systems/gameplay/systems/gas/AbilitySystem';
 
 export class DamBustersGame implements Minigame {
   readonly id = minigameId('q1_dam_busters');
 
-  private scene: THREE.Group | null = null;
+    private _abilitySystem: AbilitySystem | null = null;
+private scene: THREE.Group | null = null;
   private plane: THREE.Object3D | null = null;
   private bombs: THREE.Mesh[] = [];
   private targets: THREE.Object3D[] = [];
@@ -185,6 +187,11 @@ export class DamBustersGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.plane) { ctx.scene?.remove(this.plane); this.plane = null; }
     for (const b of this.bombs) ctx.scene?.remove(b);

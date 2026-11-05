@@ -197,6 +197,11 @@ export class JigsawGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
     if (this.zone) { ctx.scene?.remove(this.zone); this.zone = null; }

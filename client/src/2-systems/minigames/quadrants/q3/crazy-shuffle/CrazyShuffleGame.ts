@@ -171,6 +171,11 @@ export class CrazyShuffleGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.wheel) ctx.scene?.remove(this.wheel);
     if (this.selector) { ctx.scene?.remove(this.selector); this.selector = null; }

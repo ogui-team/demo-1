@@ -188,6 +188,11 @@ export class SilverSwordGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.hero) { ctx.scene?.remove(this.hero); this.hero = null; }
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }

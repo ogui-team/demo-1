@@ -93,7 +93,7 @@ import {
 } from '../../2-systems/gameplay/systems/rendering/CullingSystem.selftest';
 import { OriginRebaseSystem } from '../../2-systems/render/world/OriginRebaseSystem';
 import { runTerrainResidencyPolicySelfTest } from '../../2-systems/render/world/terrain/TerrainResidencyPolicy.selftest';
-import { LoginVista } from './login/LoginVista';
+import { LoginVista, getLoginVista } from './login/LoginVista';
 import type { FoliageEntityBridgeSystem } from '../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import { EditorCommandHistory } from '../../4-runtime/editor/commands/EditorCommandHistory';
 import { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
@@ -104,6 +104,7 @@ import { ScriptedLevelSystem } from '../../2-systems/gameplay/game/ScriptedLevel
 import { V010_LEVELS } from '../../2-systems/gameplay/game/levels/v010Levels';
 import { logEvent } from '../../1-kernel/core/EventLogger';
 import { gameBus } from '../../1-kernel/core/EventBus';
+import { ScriptingSystem } from '../../1-kernel/core/ScriptingSystem';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
@@ -111,6 +112,7 @@ import { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySyste
 import { MountSystem } from '../../2-systems/gameplay/systems/frontier/MountSystem';
 import { ChatIntegration, createChatIntegration } from './bootstrap/ChatIntegration';
 import { createNPCIntegration, type NPCIntegration } from './bootstrap/NPCIntegration';
+import { MumbleSpeech } from '../../2-systems/gameplay/systems/audio/MumbleSpeech';
 import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
@@ -1749,6 +1751,41 @@ void (async () => {
   Engine.bindExternalSystemContext('weatherVFX', weatherVFX);
   runtimeTeardownRegistry.register(() => weatherVFX.dispose());
   Engine.bindExternalSystemContext('audioSystem', audioSystem);
+
+  // ─── ScriptingSystem (was unbound — now wired into the frame loop) ───
+  // Provides onSpawn/onUpdate/onHit/onDestroy script hooks for authored
+  // entities. Trigger volumes (BlockoutTriggerRuntimeSystem) dispatch
+  // trigger.enter/trigger.exit into it, making any spawned box a
+  // scriptable zone / kill trigger.
+  const scriptingSystem = new ScriptingSystem();
+  const _entityManager = Engine.getEntityManager()!;
+  const _entityRenderer = Engine.getEntityRenderer();
+  scriptingSystem.setAPI({
+    spawnObject: (def) => {
+      const entity = _entityManager.createEntity(def.name, {
+        position: def.transform?.position ?? { x: 0, y: 0, z: 0 },
+        rotation: def.transform?.rotation ?? { x: 0, y: 0, z: 0 },
+        scale: def.transform?.scale ?? { x: 1, y: 1, z: 1 },
+      });
+      if (def.components) {
+        for (const comp of def.components) {
+          entity.addComponent(comp as never);
+        }
+      }
+      _entityRenderer?.syncEntity(entity);
+      return entity.id;
+    },
+    getTransform: (objectId) => {
+      const entity = _entityManager.getEntity(objectId);
+      return entity?.getTransform();
+    },
+    sendEvent: (targetId, evt, data) => {
+      scriptingSystem.dispatch(targetId, evt, data);
+    },
+  });
+  Engine.bindExternalSystemContext('scriptingSystem', scriptingSystem);
+  const _scriptingUnsub = Engine.onEngineUpdate((dt) => scriptingSystem.update(dt));
+  runtimeTeardownRegistry.register(_scriptingUnsub);
   // Publish the REAL enemy runtime under a collision-proof id. The id
   // `dummyEnemySystem` is already taken by RuntimeAuxiliaryAssembly's
   // update-only shim, which registers later and silently upserts over this
@@ -1959,6 +1996,7 @@ void (async () => {
         },
       },
       localPlayerId: mpClient?.playerId ?? '',
+      mumble: audioSystem.getAudioBackend().playToneAt ? new MumbleSpeech(audioSystem.getAudioBackend()) : undefined,
     };
     npcIntegration = createNPCIntegration(npcPorts);
     Engine.registerRuntimeSystem('npcIntegration', npcIntegration, 'runtime', true);
@@ -4143,8 +4181,11 @@ const report = {
   // then fails somewhere else entirely.
   const loginVistaScene = getScene();
   const loginVistaCamera = getPerspectiveCamera();
+  // Reuse a backdrop already built at main-menu boot (bootloader.menu.ts
+  // constructs it so the menu's first frame paints). Without this the extended
+  // runtime would build a second LoginVista on top of the first one.
   const loginVista = loginVistaScene && loginVistaCamera
-    ? new LoginVista(loginVistaScene, loginVistaCamera)
+    ? (getLoginVista() ?? new LoginVista(loginVistaScene, loginVistaCamera))
     : null;
   if (loginVista === null) {
     console.warn('[LoginVista] no scene or no perspective camera — the login backdrop is disabled');

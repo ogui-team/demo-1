@@ -7,6 +7,7 @@ import {
 import type { PhysicsSystem } from '../physics/PhysicsSystem';
 import type { HealthSystem } from '../HealthSystem';
 import type { TriggerVolumeComponent, TriggerVolumeType } from '../../game/components/TriggerVolumeComponent';
+import type { ScriptingSystem } from '@engine/1-kernel/core/ScriptingSystem';
 
 interface EntityManagerAdapter {
   getEntity(entityId: string): Entity | undefined;
@@ -28,6 +29,7 @@ export class BlockoutTriggerRuntimeSystem {
   private readonly configuredTriggerIds = new Set<string>();
   private readonly lifecycleDisposers: Array<() => void> = [];
   private entityManager: EntityManagerAdapter | null = null;
+  private scriptingSystem: ScriptingSystem | null = null;
 
   constructor(
     physicsSystem: PhysicsSystem,
@@ -44,6 +46,7 @@ export class BlockoutTriggerRuntimeSystem {
     const entityManager = ctx.entityManager as unknown as EntityManagerAdapter | null;
     if (!entityManager) return;
     this.entityManager = entityManager;
+    this.scriptingSystem = ctx.systems?.scriptingSystem as ScriptingSystem | null;
     this.lifecycleDisposers.push(
       entityManager.onEntityCreated((entity) => this.syncTriggerBody(entity)),
       entityManager.onEntityUpdated((entity) => this.syncTriggerBody(entity)),
@@ -140,6 +143,15 @@ export class BlockoutTriggerRuntimeSystem {
       emitNamedEvent(customEvent, {
         triggerId: trigger.entity.id,
         entityId: enteringEntity.id,
+        position,
+        timestamp: Date.now(),
+      });
+    }
+    if (this.scriptingSystem) {
+      this.scriptingSystem.dispatch(trigger.entity.id, 'trigger.enter', {
+        entityId: enteringEntity.id,
+        triggerType,
+        customEvent,
         position,
         timestamp: Date.now(),
       });

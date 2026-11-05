@@ -18,6 +18,7 @@ export class UndergroundGame implements Minigame {
   private scene: THREE.Group | null = null;
   private digger: THREE.Mesh | null = null;
   private diggerTrail: TrailEffect | null = null;
+  private floor: THREE.Mesh | null = null;
   private dirt: THREE.Mesh[] = [];
   private gems: THREE.Mesh[] = [];
   private score = 0;
@@ -30,10 +31,10 @@ export class UndergroundGame implements Minigame {
 
     const floorGeo = new THREE.PlaneGeometry(24, 24);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.5;
+    ctx.scene.add(this.floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
@@ -132,9 +133,15 @@ export class UndergroundGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.diggerTrail) { this.diggerTrail.destroy(); this.diggerTrail = null; }
     if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.digger) { ctx.scene?.remove(this.digger); this.digger = null; }
     for (const b of this.dirt) ctx.scene?.remove(b);
     this.dirt = [];

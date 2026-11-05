@@ -2020,6 +2020,44 @@ export class EditorMenu {
 
         ${attributesSection}
         ${appearanceSection}
+
+        <!-- trigger & script testing panel -->
+        <div style="margin-bottom:10px;padding-top:10px;border-top:1px solid rgba(80,80,80,0.3);">
+          <div style="color:#909090;font-size:10px;letter-spacing:1px;margin-bottom:8px;">TRIGGER &amp; SCRIPT</div>
+          <div style="margin-bottom:8px;">
+            <div style="color:#727272;font-size:9px;margin-bottom:4px;">Trigger Type</div>
+            <select id="ep_trigger_type" style="width:100%;background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.45);padding:4px 6px;font-family:'Courier New',Courier,monospace;font-size:11px;">
+              <option value="none">None</option>
+              <option value="KillZone">Kill Zone</option>
+              <option value="Checkpoint">Checkpoint</option>
+              <option value="JumpPad">Jump Pad</option>
+              <option value="CustomEvent">Custom Event</option>
+            </select>
+          </div>
+          <div style="margin-bottom:8px;">
+            <div style="color:#727272;font-size:9px;margin-bottom:4px;">Custom Event</div>
+            <input id="ep_trigger_event" type="text" placeholder="e.g. door.open" style="width:100%;background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.45);padding:4px 6px;font-family:'Courier New',Courier,monospace;font-size:11px;">
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
+            <input type="checkbox" id="ep_trigger_enabled" style="accent-color:#a0a0a0;cursor:pointer;">
+            <span style="font-size:10px;color:#c0c0c0;">Enabled</span>
+          </label>
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <button id="ep_trigger_add" style="flex:1;padding:6px;background:rgba(80,160,80,0.12);color:#90e090;border:1px solid rgba(80,160,80,0.35);font-family:'Courier New',Courier,monospace;font-size:11px;cursor:pointer;">ADD TRIGGER</button>
+            <button id="ep_trigger_remove" style="flex:1;padding:6px;background:rgba(160,80,80,0.12);color:#e09090;border:1px solid rgba(160,80,80,0.35);font-family:'Courier New',Courier,monospace;font-size:11px;cursor:pointer;">REMOVE</button>
+          </div>
+          <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(80,80,80,0.3);">
+            <div style="color:#909090;font-size:10px;letter-spacing:1px;margin-bottom:6px;">SCRIPT</div>
+            <select id="ep_script_template" style="width:100%;background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.45);padding:4px 6px;font-family:'Courier New',Courier,monospace;font-size:11px;">
+              <option value="">-- attach script --</option>
+              <option value="kill">Kill on touch</option>
+              <option value="spin">Spin continuously</option>
+              <option value="message">Log on enter</option>
+            </select>
+            <button id="ep_script_detach" style="margin-top:6px;width:100%;padding:6px;background:rgba(120,120,120,0.12);color:#b0b0b0;border:1px solid rgba(120,120,120,0.35);font-family:'Courier New',Courier,monospace;font-size:11px;cursor:pointer;">DETACH SCRIPTS</button>
+            <div id="ep_script_status" style="font-size:9px;color:#727272;margin-top:4px;">No script attached</div>
+          </div>
+        </div>
       </div>
     `;
 
@@ -2125,6 +2163,137 @@ export class EditorMenu {
       this.refreshSelectedEntity();
       Engine.getGizmoSystem()?.attachEntity(entity);
     });
+
+    // ─── Trigger & Script testing panel wiring ───
+    const triggerVolume = entity.getComponent('triggerVolume')?.data as {
+      triggerType?: string; customEvent?: string; enabled?: boolean; impulse?: number;
+    } | undefined;
+    const typeSelect = propertiesContent.querySelector('#ep_trigger_type') as HTMLSelectElement | null;
+    const eventInput = propertiesContent.querySelector('#ep_trigger_event') as HTMLInputElement | null;
+    const enabledCheckbox = propertiesContent.querySelector('#ep_trigger_enabled') as HTMLInputElement | null;
+    const addBtn = propertiesContent.querySelector('#ep_trigger_add') as HTMLButtonElement | null;
+    const removeBtn = propertiesContent.querySelector('#ep_trigger_remove') as HTMLButtonElement | null;
+    const scriptSelect = propertiesContent.querySelector('#ep_script_template') as HTMLSelectElement | null;
+    const detachBtn = propertiesContent.querySelector('#ep_script_detach') as HTMLButtonElement | null;
+    const statusEl = propertiesContent.querySelector('#ep_script_status') as HTMLDivElement | null;
+
+    if (typeSelect) {
+      typeSelect.value = triggerVolume?.triggerType ?? 'none';
+      typeSelect.addEventListener('change', () => {
+        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
+          entityId: entity.id, componentName: 'triggerVolume', path: ['triggerType'],
+          value: typeSelect.value, source: 'editor_inspector', timestamp: Engine.time.now(),
+        });
+      });
+    }
+    if (eventInput) {
+      eventInput.value = triggerVolume?.customEvent ?? '';
+      eventInput.addEventListener('change', () => {
+        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
+          entityId: entity.id, componentName: 'triggerVolume', path: ['customEvent'],
+          value: eventInput.value, source: 'editor_inspector', timestamp: Engine.time.now(),
+        });
+      });
+    }
+    if (enabledCheckbox) {
+      enabledCheckbox.checked = triggerVolume?.enabled !== false;
+      enabledCheckbox.addEventListener('change', () => {
+        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
+          entityId: entity.id, componentName: 'triggerVolume', path: ['enabled'],
+          value: enabledCheckbox.checked, source: 'editor_inspector', timestamp: Engine.time.now(),
+        });
+      });
+    }
+    if (addBtn) {
+      addBtn.addEventListener('click', () => {
+        // Ensure a trigger collider exists so the volume actually overlaps.
+        if (!entity.getComponent('collider')) {
+          entity.addComponent({
+            name: 'collider',
+            data: {
+              type: 'collider', shape: 'box',
+              size: { width: 1, height: 1, depth: 1 },
+              offset: { x: 0, y: 0, z: 0 },
+              isTrigger: true, isStatic: true, layer: 'trigger',
+            },
+          });
+        }
+        const tvData = {
+          ...(triggerVolume ?? {}),
+          triggerType: typeSelect?.value ?? 'CustomEvent',
+          customEvent: eventInput?.value ?? 'trigger.custom',
+          enabled: enabledCheckbox?.checked !== false,
+        };
+        entity.addComponent({ name: 'triggerVolume', data: tvData });
+        entity.touch();
+        const physics = Engine.getSystemContext()?.systems?.physicsSystem as {
+          addBody?: (id: string, cfg: unknown) => void;
+        } | undefined;
+        const colliderData = entity.getComponent('collider')?.data as {
+          size?: { width?: number; height?: number; depth?: number };
+        } | undefined;
+        const size = colliderData?.size ?? {};
+        physics?.addBody?.(entity.id, {
+          shape: 'aabb',
+          halfExtents: {
+            x: Math.max(0.005, Number(size.width ?? 1) * 0.5),
+            y: Math.max(0.005, Number(size.height ?? 1) * 0.5),
+            z: Math.max(0.005, Number(size.depth ?? 1) * 0.5),
+          },
+          layer: 'trigger', isStatic: true, isTrigger: true, isSensor: true,
+        });
+        this.updatePropertiesPanel();
+      });
+    }
+    if (removeBtn) {
+      removeBtn.addEventListener('click', () => {
+        entity.removeComponent('triggerVolume');
+        entity.removeComponent('collider');
+        entity.touch();
+        const physics = Engine.getSystemContext()?.systems?.physicsSystem as {
+          removeBody?: (id: string) => void;
+        } | undefined;
+        physics?.removeBody?.(entity.id);
+        this.updatePropertiesPanel();
+      });
+    }
+    const scripting = Engine.getSystemContext()?.systems?.scriptingSystem as {
+      attach?: (id: string, script: unknown) => string;
+      detachAll?: (id: string) => void;
+    } | undefined;
+    const templates: Record<string, unknown> = {
+      kill: { onHit: (api: unknown) => { (api as { destroySelf: () => void }).destroySelf?.(); } },
+      message: { onEvent: (api: unknown, event: string) => { (api as { setState: (k: string, v: unknown) => void }).setState?.('lastEvent', event); } },
+      spawn: { onEvent: (api: unknown, event: string) => {
+        if (event === 'trigger.enter') { (api as { spawnObject: (d: unknown) => void }).spawnObject?.({ name: 'debug_fireball' }); }
+      } },
+    };
+    if (scriptSelect) {
+      scriptSelect.addEventListener('change', () => {
+        const key = scriptSelect.value;
+        if (!key || !scripting?.attach) return;
+        const script = templates[key];
+        if (!script) return;
+        scripting.attach(entity.id, script as never);
+        entity.addComponent({ name: 'objectBehavior', data: { type: 'objectBehavior', effects: [] } });
+        entity.touch();
+        if (statusEl) statusEl.textContent = `Script attached: ${key}`;
+        scriptSelect.value = '';
+        this.updatePropertiesPanel();
+      });
+    }
+    if (detachBtn) {
+      detachBtn.addEventListener('click', () => {
+        scripting?.detachAll?.(entity.id);
+        entity.removeComponent('objectBehavior');
+        entity.touch();
+        if (statusEl) statusEl.textContent = 'No script attached';
+        this.updatePropertiesPanel();
+      });
+    }
+    if (statusEl) {
+      statusEl.textContent = entity.getComponent('objectBehavior') ? 'Script attached' : 'No script attached';
+    }
   }
 
   /**

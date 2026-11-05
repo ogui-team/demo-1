@@ -154,6 +154,11 @@ export class FrenchBakerGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.tray) { ctx.scene?.remove(this.tray); this.tray = null; }
     for (const b of this.baguettes) ctx.scene?.remove(b);

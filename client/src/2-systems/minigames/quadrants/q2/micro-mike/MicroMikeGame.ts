@@ -18,6 +18,7 @@ export class MicroMikeGame implements Minigame {
   private scene: THREE.Group | null = null;
   private sub: THREE.Mesh | null = null;
   private subTrail: TrailEffect | null = null;
+  private floor: THREE.Mesh | null = null;
   private cells: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
@@ -29,10 +30,10 @@ export class MicroMikeGame implements Minigame {
 
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.5;
+    ctx.scene.add(this.floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
@@ -119,9 +120,15 @@ export class MicroMikeGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.subTrail) { this.subTrail.destroy(); this.subTrail = null; }
     if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.sub) { ctx.scene?.remove(this.sub); this.sub = null; }
     for (const c of this.cells) ctx.scene?.remove(c);
     this.cells = [];

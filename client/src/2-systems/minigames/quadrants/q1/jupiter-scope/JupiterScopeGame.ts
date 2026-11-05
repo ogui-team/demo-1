@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { LockOnSelector } from '@engine/2-systems/gameplay/systems/targeting/LockOnSelector';
 
 export class JupiterScopeGame implements Minigame {
   readonly id = minigameId('q1_jupiter_scope');
 
-  private scene: THREE.Group | null = null;
+    private _lockOn: LockOnSelector | null = null;
+private scene: THREE.Group | null = null;
   private scope: THREE.Object3D | null = null;
   private planets: THREE.Object3D[] = [];
   private score = 0;
@@ -167,6 +169,11 @@ export class JupiterScopeGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.scope) { ctx.scene?.remove(this.scope); this.scope = null; }
     for (const p of this.planets) ctx.scene?.remove(p);

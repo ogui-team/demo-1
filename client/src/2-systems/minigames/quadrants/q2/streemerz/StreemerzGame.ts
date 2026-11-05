@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { GridStateStore } from '@engine/2-systems/gameplay/systems/grid/GridStateStore';
 
 export class StreemerzGame implements Minigame {
   readonly id = minigameId('q2_streemerz');
 
-  private scene: THREE.Group | null = null;
+    private _gridStore: GridStateStore | null = null;
+private scene: THREE.Group | null = null;
   private painter: THREE.Object3D | null = null;
   private tiles: THREE.Object3D[] = [];
   private painted = 0;
@@ -144,6 +146,11 @@ export class StreemerzGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.painter) { ctx.scene?.remove(this.painter); this.painter = null; }
     for (const t of this.tiles) ctx.scene?.remove(t);

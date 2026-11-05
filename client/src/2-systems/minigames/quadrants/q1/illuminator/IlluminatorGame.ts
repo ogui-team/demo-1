@@ -204,6 +204,11 @@ export class IlluminatorGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.light) { ctx.scene?.remove(this.light); this.light = null; }
     // The pool owns every light it promoted — removing them is its dispose().

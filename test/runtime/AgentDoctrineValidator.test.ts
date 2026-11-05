@@ -267,6 +267,36 @@ describe('validate-agent-doctrine', () => {
 
       expect(findingsFor(source)).toHaveLength(0)
     })
+
+    /**
+     * Regression: the first implementation compiled two RegExp PER (line x
+     * binding) — O(lines x bindings) regex construction. On the real tree that
+     * was 190s of a 193s gate (88% of it in this one function), and it scaled
+     * quadratically: a 12,000-line / 4,600-binding file took 280,504ms.
+     *
+     * The budget is deliberately loose (~20x the measured 234ms) so it cannot
+     * flake on a slow CI host, while still failing the old shape by 50x+. The
+     * finding count is asserted alongside it so the rule cannot "pass" this
+     * test by silently scanning nothing.
+     */
+    it('scans a large file without recompiling a regex per binding per line', () => {
+      const bindings = Array.from({ length: 600 }, (_, index) => `vec${index}`)
+      const lines: string[] = []
+      for (let i = 0; i < 4000; i += 1) {
+        const name = bindings[i % bindings.length]
+        lines.push(`const ${name} = new THREE.Vector3();`)
+        lines.push(`const other${i} = ${name}.clone().normalize();`)
+        lines.push(`${name}.cross(dir${i});`)
+      }
+      const source = lines.join('\n')
+
+      const started = performance.now()
+      const findings = findingsFor(source)
+      const elapsed = performance.now() - started
+
+      expect(findings).toHaveLength(4000)
+      expect(elapsed).toBeLessThan(5000)
+    })
   })
 
   describe('instanced-geometry-world-bake', () => {

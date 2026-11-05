@@ -18,6 +18,7 @@ export class BubblegumRosieGame implements Minigame {
   private scene: THREE.Group | null = null;
   private rosie: THREE.Mesh | null = null;
   private rosieTrail: TrailEffect | null = null;
+  private floor: THREE.Mesh | null = null;
   private bubbles: THREE.Mesh[] = [];
   private blowTimer = 0;
   private score = 0;
@@ -30,10 +31,10 @@ export class BubblegumRosieGame implements Minigame {
 
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.5;
+    ctx.scene.add(this.floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
@@ -121,9 +122,15 @@ export class BubblegumRosieGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.rosieTrail) { this.rosieTrail.destroy(); this.rosieTrail = null; }
     if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.rosie) { ctx.scene?.remove(this.rosie); this.rosie = null; }
     for (const b of this.bubbles) ctx.scene?.remove(b);
     this.bubbles = [];

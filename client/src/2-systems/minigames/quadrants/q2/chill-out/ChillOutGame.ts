@@ -13,11 +13,13 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { BlockoutTriggerRuntimeSystem } from '@engine/2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
 
 export class ChillOutGame implements Minigame {
   readonly id = minigameId('q2_chill_out');
 
-  private scene: THREE.Group | null = null;
+    private _triggerSystem: BlockoutTriggerRuntimeSystem | null = null;
+private scene: THREE.Group | null = null;
   private skater: THREE.Object3D | null = null;
   private zones: THREE.Object3D[] = [];
   private score = 0;
@@ -140,6 +142,11 @@ export class ChillOutGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.skater) { ctx.scene?.remove(this.skater); this.skater = null; }
     for (const z of this.zones) ctx.scene?.remove(z);

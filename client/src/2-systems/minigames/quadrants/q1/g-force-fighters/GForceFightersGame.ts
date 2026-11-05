@@ -13,12 +13,14 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { SpatialHashGrid } from '@engine/2-systems/gameplay/systems/world/SpatialHashGrid';
 
 
 export class GForceFightersGame implements Minigame {
   readonly id = minigameId('q1_g_force_fighters');
 
-  private scene: THREE.Group | null = null;
+    private _grid: SpatialHashGrid<number> | null = null;
+private scene: THREE.Group | null = null;
   private jet: THREE.Object3D | null = null;
   private enemies: THREE.Object3D[] = [];
   private locked: THREE.Object3D | null = null;
@@ -181,6 +183,11 @@ export class GForceFightersGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.jet) { ctx.scene?.remove(this.jet); this.jet = null; }
     for (const e of this.enemies) ctx.scene?.remove(e);

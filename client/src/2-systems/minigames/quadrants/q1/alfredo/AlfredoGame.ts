@@ -23,16 +23,17 @@ export class AlfredoGame implements Minigame {
   private score = 0;
   private time = 0;
   private hitFlash: HitFlashEffect | null = null;
+  private floor: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
 
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.5;
+    ctx.scene.add(this.floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
@@ -125,8 +126,14 @@ export class AlfredoGame implements Minigame {
     for (const t of this.targets) spin(t, dt, 1);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.launcher) { ctx.scene?.remove(this.launcher); this.launcher = null; }
     for (const p of this.projectiles) ctx.scene?.remove(p.mesh);
     this.projectiles = [];

@@ -148,6 +148,11 @@ export class ManchesterGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.goalie) { ctx.scene?.remove(this.goalie); this.goalie = null; }
     if (this.ball) { ctx.scene?.remove(this.ball); this.ball = null; }

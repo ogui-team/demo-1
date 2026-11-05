@@ -177,6 +177,11 @@ export class CrybabyGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.cloud) { ctx.scene?.remove(this.cloud); this.cloud = null; }
     for (const tear of this.tears) ctx.scene?.remove(tear);

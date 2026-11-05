@@ -109,6 +109,11 @@ export class TheyCameGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.turret) { ctx.scene?.remove(this.turret); this.turret = null; }

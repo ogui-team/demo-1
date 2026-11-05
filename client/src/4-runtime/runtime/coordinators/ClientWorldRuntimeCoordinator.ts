@@ -120,6 +120,7 @@ import { publishEditorGroundCollision } from './EditorGroundCollision';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
 import { WeatherSystem } from '@engine/2-systems/render/weather/WeatherSystem';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
 import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
 import {
@@ -2216,6 +2217,14 @@ export class ClientWorldRuntimeCoordinator {
     const camera = Engine.getEngineCamera();
     if (!scene || !camera) return;
 
+    // Drive precipitation from the live sky weather preset so rain/snow only
+    // falls when the sky actually calls for it (storm_front, overcast_mist).
+    // Without this the weather system defaulted to always-on rain at full
+    // intensity — the "black rain" that tanked performance and painted over
+    // every map regardless of the sky preset.
+    const skyControl = getAtmosphericSkyControl();
+    const skyWeather = skyControl ? skyControl.getWeather() : null;
+
     this.weatherSystem = new WeatherSystem({
       scene,
       camera,
@@ -2228,6 +2237,7 @@ export class ClientWorldRuntimeCoordinator {
       snowThreshold: 30,
     });
 
+    this.weatherSystem.setWeatherPreset(skyWeather);
     this.weatherDisposer = this.weatherSystem.attach((cb) => onUpdate(cb));
   }
 

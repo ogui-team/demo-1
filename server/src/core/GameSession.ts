@@ -29,6 +29,15 @@ import {
   getPlayerDiscoveredWaypoints,
   validateWaypointTeleport,
 } from '../gameplay/FrontierWaypoint';
+import {
+  createWorldMapLedger,
+  tryWalkConnection,
+  tryCompleteAct,
+  tryUnlockGate,
+  tryDiscoverRegion,
+  discoverRegionsNear,
+  type WorldMapLedgerState,
+} from '../gameplay/WorldMapStateLedger';
 import { FrontierQuestRuntime } from '../actor/FrontierQuestRuntime';
 import type {
   PlayerState,
@@ -487,6 +496,7 @@ export class GameSession {
     // entire session lifecycle. Discovery is account/character-wide and
     // persists across sessions via this ledger.
     this.waypointLedger = createWaypointLedger();
+    this.worldMapLedger = createWorldMapLedger();
 
     this.serverAudioEngine = new ServerAudioEngine({
       sessionId: this.sessionId,
@@ -701,6 +711,7 @@ export class GameSession {
    * client cannot fake discoveries.
    */
   private readonly waypointLedger: WaypointDiscoveryLedger;
+  private readonly worldMapLedger: WorldMapLedgerState;
 
   /** W8: server-side bank state (one bank per player, shared storage). */
   private bankState: BankState = createBankState({
@@ -1119,6 +1130,10 @@ export class GameSession {
       // Phase 6: waypoint discovery and teleport. Same fail-closed gating.
       discoverWaypoint: (playerId, waypointId, playerX, playerZ) => this._handleWaypointDiscover(playerId, waypointId, playerX, playerZ),
       teleportToWaypoint: (playerId, targetWaypointId, playerX, playerZ) => this._handleWaypointTeleport(playerId, targetWaypointId, playerX, playerZ),
+      // Phase 7: world map progress. Fail-closed gating: only wired in frontier sessions.
+      walkWorldConnection: (playerId, connectionId) => this._handleWorldMapWalkConnection(playerId, connectionId),
+      completeWorldAct: (playerId, actId) => this._handleWorldMapCompleteAct(playerId, actId),
+      unlockWorldGate: (playerId, gateId) => this._handleWorldMapUnlockGate(playerId, gateId),
       // Mount handlers. Same fail-closed gating: only wired in frontier sessions.
       summonMount: (playerId, variantId, position) => this._handleMountSummon(playerId, variantId, position),
       dismissMount: (playerId) => this._handleMountDismiss(playerId),
@@ -1812,6 +1827,10 @@ export class GameSession {
       }
     }
     this.purgeDisallowedReplicatedObjects('tick');
+    // Phase 7: world map — proximity-based region discovery per tick.
+    for (const player of this.players.values()) {
+      this.discoverNearbyWorldRegions(player.id, player.position.x, player.position.z);
+    }
     this._captureHistoryFrame(now);
     this._broadcastWorldDelta();
   }
@@ -2410,7 +2429,90 @@ export class GameSession {
    * Creates a mount entity with the variant's stats, attaches it to the player,
    * and broadcasts the mount state.
    */
-  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string } {
+  /**
+   * Phase 7: world map — walk a connection between two regions.
+   *
+   * An INTENT. The client reports the connection id; the session validates
+   * it against the authored table and credits the walk. Broadcasts
+   * WORLD_MAP_CONNECTION_WALKED on a new walk.
+   */
+  private _handleWorldMapWalkConnection(playerId: string, connectionId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryWalkConnection(this.worldMapLedger, playerId, connectionId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_CONNECTION_WALKED',
+        playerId,
+        connectionId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — mark an act as completed.
+   */
+  private _handleWorldMapCompleteAct(playerId: string, actId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryCompleteAct(this.worldMapLedger, playerId, actId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_ACT_COMPLETED',
+        playerId,
+        actId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — unlock a gate.
+   */
+  private _handleWorldMapUnlockGate(playerId: string, gateId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryUnlockGate(this.worldMapLedger, playerId, gateId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_GATE_UNLOCKED',
+        playerId,
+        gateId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — server-side proximity discovery.
+   *
+   * Called from the movement tick. Discovers any region the player is within
+   * `discoveryRadius` of, and broadcasts `WORLD_MAP_REGION_DISCOVERED` for
+   * each NEW discovery. Returns the list of newly discovered region ids.
+   */
+  public discoverNearbyWorldRegions(playerId: string, x: number, z: number): string[] {
+    if (!this.isAureliaFrontierSession()) return [];
+    const player = this.players.get(playerId);
+    if (!player) return [];
+    const newly = discoverRegionsNear(this.worldMapLedger, playerId, x, z);
+    for (const regionId of newly) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_REGION_DISCOVERED',
+        playerId,
+        regionId,
+      });
+    }
+    return newly;
+  }
+
+  /**
+   * Phase 7: world map — mount summon.
+   */
+  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; cooldownMs?: number; reason?: string; mountId?: string } {
     if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
 
     // Validate variant

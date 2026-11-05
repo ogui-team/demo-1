@@ -163,6 +163,11 @@ export class StarEvilGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.ship) { ctx.scene?.remove(this.ship); this.ship = null; }
     // The pool owns scene membership: releasing takes each active shot out.

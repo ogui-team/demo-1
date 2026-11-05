@@ -543,3 +543,57 @@ describe('GameplayCommands â€” mount summon wire shape', () => {
     expect(options.summonMount).not.toHaveBeenCalled()
   })
 })
+
+
+describe('GameplayCommands — world map intents', () => {
+  const makeOpts = () => {
+    const o: any = {
+      actor: { id: 'player-1', dead: false },
+      command: 'worldmap_walk_connection',
+      data: {},
+      walkWorldConnection: vi.fn(),
+      completeWorldAct: vi.fn(),
+      unlockWorldGate: vi.fn(),
+      readFiniteNumber: (v: any) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined),
+    }
+    return o
+  }
+
+  it('dispatches walk connection', () => {
+    const o = makeOpts()
+    o.command = 'worldmap_walk_connection'
+    o.data = { connectionId: 'conn_sunwell_to_willowmere' }
+    executeGameplayCommand(o)
+    expect(o.walkWorldConnection).toHaveBeenCalledWith('player-1', 'conn_sunwell_to_willowmere')
+  })
+
+  it('dispatches complete act', () => {
+    const o = makeOpts()
+    o.command = 'worldmap_complete_act'
+    o.data = { actId: 'act_prologue' }
+    executeGameplayCommand(o)
+    expect(o.completeWorldAct).toHaveBeenCalledWith('player-1', 'act_prologue')
+  })
+
+  it('dispatches unlock gate', () => {
+    const o = makeOpts()
+    o.command = 'worldmap_unlock_gate'
+    o.data = { gateId: 'gate_a' }
+    executeGameplayCommand(o)
+    expect(o.unlockWorldGate).toHaveBeenCalledWith('player-1', 'gate_a')
+  })
+
+  it('skips on empty payload', () => {
+    const o = makeOpts()
+    o.command = 'worldmap_walk_connection'
+    o.data = {}
+    executeGameplayCommand(o)
+    expect(o.walkWorldConnection).not.toHaveBeenCalled()
+  })
+
+  it('maps legacy actions', () => {
+    expect(mapLegacyGameplayAction('WORLD_MAP_WALK_CONNECTION')).toBe('worldmap_walk_connection')
+    expect(mapLegacyGameplayAction('WORLD_MAP_COMPLETE_ACT')).toBe('worldmap_complete_act')
+    expect(mapLegacyGameplayAction('WORLD_MAP_UNLOCK_GATE')).toBe('worldmap_unlock_gate')
+  })
+})

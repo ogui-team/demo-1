@@ -493,35 +493,55 @@ function collectBlackHoleClassifierFindings(relativePath, lines) {
  */
 function collectInPlaceVectorMutationFindings(relativePath, masked) {
   const findings = []
-  const constBindings = new Set()
+  // Declaration order, not just membership: when one line mutates two const
+  // bindings the rule reports the one declared first, which is what the
+  // per-binding loop below used to do for free.
+  const constBindings = new Map()
   for (const match of collectMatches(masked, /\b(?:const|readonly)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]*)?=/g)) {
-    constBindings.add(match.capture)
+    if (!constBindings.has(match.capture)) constBindings.set(match.capture, constBindings.size)
   }
   if (constBindings.size === 0) return findings
 
   const lines = masked.split('\n')
+  // ONE pattern matching any receiver, filtered against the binding map — not
+  // two `new RegExp` per (line x binding). The old shape compiled
+  // O(lines x bindings) RegExp objects per file (4,538 lines x ~800 bindings
+  // = ~7M compiles in tropical_dark_fantasy_bundle.ts alone) and measured as
+  // 88% of the whole doctrine gate: 190s -> 3.3s on the real tree.
+  // Regression guard: "scans a large file without recompiling a regex per
+  // binding per line" in test/runtime/AgentDoctrineValidator.test.ts.
+  const callPattern = new RegExp(`\\b([A-Za-z_$][\\w$]*)\\s*(?:\\?\\.)?\\.\\s*${IN_PLACE_MUTATOR}\\s*\\(`, 'g')
+
   for (let i = 0; i < lines.length; i += 1) {
-    if (hasSuppression(lines[i])) continue
-    for (const name of constBindings) {
+    const line = lines[i]
+    if (hasSuppression(line)) continue
+
+    let best = null
+    for (const match of line.matchAll(callPattern)) {
+      const name = match[1]
+      const order = constBindings.get(name)
+      if (order === undefined) continue
+      if (best !== null && order >= best.order) continue
+      // A `.clone()` receiver on the same line means the mutator ran on a copy,
+      // so the const binding itself was never overwritten.
       const safe = new RegExp(`\\b${escapeRegExp(name)}\\s*(?:\\?\\.)?\\.\\s*clone\\s*\\(\\s*\\)\\s*\\.\\s*${IN_PLACE_MUTATOR}\\s*\\(`)
-      if (safe.test(lines[i])) continue
-      const mutated = new RegExp(`\\b${escapeRegExp(name)}\\s*(?:\\?\\.)?\\.\\s*${IN_PLACE_MUTATOR}\\s*\\(`)
-      const match = mutated.exec(lines[i])
-      if (!match) continue
-      findings.push(
-        createFinding(
-          'in-place-vector-mutation',
-          'warn',
-          relativePath,
-          i + 1,
-          `\`${name}.${match[1]}()\` mutates a \`const\` vector in place. `
-          + 'Three.js vector operators are half in-place, so the binding keeps its name while its value changes â€” '
-          + 'which silently corrupted a rotation axis in GizmoSystem.applyRotation. '
-          + 'Use the copying form (crossVectors/addVectors) or `.clone()`.',
-        ),
-      )
-      break
+      if (safe.test(line)) continue
+      best = { name, order, mutator: match[2] }
     }
+    if (best === null) continue
+
+    findings.push(
+      createFinding(
+        'in-place-vector-mutation',
+        'warn',
+        relativePath,
+        i + 1,
+        `\`${best.name}.${best.mutator}()\` mutates a \`const\` vector in place. `
+        + 'Three.js vector operators are half in-place, so the binding keeps its name while its value changes â€” '
+        + 'which silently corrupted a rotation axis in GizmoSystem.applyRotation. '
+        + 'Use the copying form (crossVectors/addVectors) or `.clone()`.',
+      ),
+    )
   }
   return findings
 }

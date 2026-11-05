@@ -76,6 +76,11 @@ export class VoidDodgerDemo implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return 0;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.player) {
       ctx.scene.remove(this.player);

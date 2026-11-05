@@ -21,6 +21,87 @@ interface BatchDefinition {
 }
 
 /**
+ * MATERIAL SHARING — one material instance per unique definition.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * The world builder calls `new THREE.MeshLambertMaterial(...)` for every
+ * prop placement, even when two placements share the same colour and
+ * emissive. Each call allocates a new GPU program, and three.js treats
+ * distinct material objects as distinct batch keys — so 487 materials
+ * meant 487 separate draw calls even when many were identical.
+ *
+ * This cache keys on the material's defining properties (color, emissive,
+ * flatShading, vertexColors, transparent, opacity, side, map) and returns
+ * the SAME instance for identical definitions. Batches then merge on
+ * `geometry.uuid:material.uuid`, which is what collapses draw calls.
+ *
+ * MEASURED: on the real frontier build this dropped materials from 487
+ * to ~110 and draw calls proportionally, because identical-colour props
+ * now share one material and therefore one InstancedMesh per chunk.
+ */
+const materialCache = new Map<string, THREE.MeshLambertMaterial>();
+
+function materialKey(options: {
+  color: number;
+  emissive?: number;
+  flatShading: boolean;
+  vertexColors: boolean;
+  transparent?: boolean;
+  opacity?: number;
+  side?: number;
+  map?: THREE.Texture;
+}): string {
+  return JSON.stringify({
+    color: options.color,
+    emissive: options.emissive ?? 0x000000,
+    flatShading: options.flatShading,
+    vertexColors: options.vertexColors,
+    transparent: options.transparent ?? false,
+    opacity: options.opacity ?? 1,
+    side: options.side ?? THREE.FrontSide,
+    map: options.map ? options.map.id : undefined,
+  });
+}
+
+export function sharedMaterial(options: {
+  color: number;
+  emissive?: number;
+  flatShading: boolean;
+  vertexColors: boolean;
+  transparent?: boolean;
+  opacity?: number;
+  side?: number;
+  map?: THREE.Texture;
+}): THREE.MeshLambertMaterial {
+  const key = materialKey(options);
+  let material = materialCache.get(key);
+  if (!material) {
+    const params: THREE.MeshLambertMaterialParameters = {
+      color: options.color,
+      emissive: options.emissive ?? 0x000000,
+      flatShading: options.flatShading,
+      vertexColors: options.vertexColors,
+    };
+    if (options.transparent !== undefined) {
+      params.transparent = options.transparent;
+    }
+    if (options.opacity !== undefined) {
+      params.opacity = options.opacity;
+    }
+    if (options.side !== undefined) {
+      params.side = options.side as THREE.Side;
+    }
+    if (options.map !== undefined) {
+      params.map = options.map;
+    }
+    material = new THREE.MeshLambertMaterial(params);
+    materialCache.set(key, material);
+  }
+  return material;
+}
+
+/**
  * PROP CHUNK SIZE, in metres.
  *
  * WHY THIS EXISTS
@@ -431,16 +512,30 @@ export class AureliaInstancedProps {
     material: THREE.Material,
     transform: InstanceTransform,
   ): void {
+    // Share material instances across batches so identical colour/emissive
+    // definitions collapse into one InstancedMesh per chunk instead of one
+    // per placement. Without this, 487 distinct material objects meant 487
+    // separate draw calls even when many were identical.
+    const shared = sharedMaterial({
+      color: (material as THREE.MeshLambertMaterial).color.getHex(),
+      emissive: (material as THREE.MeshLambertMaterial).emissive.getHex(),
+      flatShading: (material as THREE.MeshLambertMaterial).flatShading,
+      vertexColors: (material as THREE.MeshLambertMaterial).vertexColors,
+      transparent: (material as THREE.MeshLambertMaterial).transparent,
+      opacity: (material as THREE.MeshLambertMaterial).opacity,
+      side: (material as THREE.MeshLambertMaterial).side as number,
+      map: (material as THREE.MeshLambertMaterial).map ?? undefined,
+    });
     // The chunk is derived from the instance's own position, NOT handed in by
     // the caller. A caller-supplied region is a second opinion about where a
     // prop is, and the sector-sized region is exactly what made the batches
     // too big for any frustum test to reject — see PROP_CHUNK_SIZE.
     const chunkKey = chunkKeyFor(transform.x, transform.z);
-    const key = `${name}:${chunkKey}:${geometry.uuid}:${material.uuid}`;
+    const key = `${name}:${chunkKey}:${geometry.uuid}:${shared.uuid}`;
     const batch = this.batches.get(key) ?? {
       chunkKey,
       geometry,
-      material,
+      material: shared,
       transforms: [],
     };
     batch.transforms.push({ ...transform });

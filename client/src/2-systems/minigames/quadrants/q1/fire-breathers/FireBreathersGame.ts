@@ -178,6 +178,11 @@ export class FireBreathersGame implements Minigame {
     this.vfx?.update(dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.dragon) { ctx.scene?.remove(this.dragon); this.dragon = null; }
     if (this.fire) { ctx.scene?.remove(this.fire); this.fire = null; }

@@ -207,6 +207,11 @@ export class BillyBobGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.cowboy) { ctx.scene?.remove(this.cowboy); this.cowboy = null; }
     for (const t of this.targets) ctx.scene?.remove(t);

@@ -67,13 +67,13 @@ interface EmitterConfig {
   maxHeight: number;
 }
 
-const DEFAULT_CAPACITY = 400;
+const DEFAULT_CAPACITY = 200;   // was 400 — half the particles per emitter
 const DEFAULT_SNOW_THRESHOLD = 30;
 
 /** Rain: fast, small, blue-grey, short-lived. */
 const RAIN_CONFIG: EmitterConfig = {
   label: 'Rain',
-  spawnRate: 260,
+  spawnRate: 60,   // was 260 — 4x fewer particles per second
   lifetime: { min: 0.4, max: 0.9 },
   size: { min: 0.05, max: 0.12 },
   velocity: { x: 0, y: -10, z: 0 },
@@ -90,7 +90,7 @@ const RAIN_CONFIG: EmitterConfig = {
 /** Snow: slow, larger, white, long-lived, drifts sideways. */
 const SNOW_CONFIG: EmitterConfig = {
   label: 'Snow',
-  spawnRate: 110,
+  spawnRate: 30,   // was 110 — fewer particles per second
   lifetime: { min: 1.2, max: 2.4 },
   size: { min: 0.14, max: 0.3 },
   velocity: { x: 0, y: -2.2, z: 0 },
@@ -125,8 +125,8 @@ export class WeatherSystem {
   private readonly getTerrainHeight: (x: number, z: number) => number;
   private readonly snowThreshold: number;
 
-  private mode: WeatherMode = 'auto';
-  private intensity = 1;
+  private mode: WeatherMode = 'off';   // was 'off' — weather starts disabled until a preset drives it
+  private intensity = 0;               // was 1 — no precipitation until a sky preset enables it
   private active = false;
   private rain: Emitter | null = null;
   private snow: Emitter | null = null;
@@ -157,37 +157,41 @@ export class WeatherSystem {
     this.refreshVisibility();
   }
 
-  /** 0 disables precipitation, 1 is full spawn rate. */
-  setIntensity(intensity: number): void {
-    this.intensity = clamp01(intensity);
-    this.refreshVisibility();
-  }
-
-  /**
-   * Map a sky weather preset to a weather mode.
-   * `storm_front` -> heavy rain, `overcast_mist` -> light rain, else off.
-   */
+  /** Map a sky weather preset to a weather mode. `null` disables precipitation. */
   setWeatherPreset(preset: WeatherPresetId | null): void {
     if (!preset) {
       this.setMode('off');
+      this.setIntensity(0);
       return;
     }
     switch (preset) {
       case 'clear_day':
         this.setMode('off');
+        this.setIntensity(0);
         break;
-      case 'storm_front':
-        this.setMode('rain');
-        this.setIntensity(1);
+      case 'clear_night':
+        this.setMode('off');
+        this.setIntensity(0);
         break;
       case 'overcast_mist':
         this.setMode('rain');
         this.setIntensity(0.35);
         break;
-      default:
+      case 'storm_front':
+        this.setMode('rain');
+        this.setIntensity(1);
+        break;
+      case 'lunar_eclipse':
         this.setMode('off');
+        this.setIntensity(0);
         break;
     }
+  }
+
+  /** 0 disables precipitation, 1 is full spawn rate. */
+  setIntensity(intensity: number): void {
+    this.intensity = clamp01(intensity);
+    this.refreshVisibility();
   }
 
   /** Pump particles one frame. Called from the game loop. */
@@ -282,7 +286,7 @@ export class WeatherSystem {
     const geometry = new THREE.PlaneGeometry(1, 1);
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = true;   // was false — cull weather emitters outside the frustum
     mesh.count = 0;
     mesh.userData.isWeatherEmitter = true;
     mesh.name = `weather_${id}`;

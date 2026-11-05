@@ -176,6 +176,11 @@ export class MeongGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.head) { ctx.scene?.remove(this.head); this.head = null; }
     if (this.food) { ctx.scene?.remove(this.food); this.food = null; }

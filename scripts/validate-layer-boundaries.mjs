@@ -11,15 +11,34 @@ const SERVER_SRC = path.join(ROOT_DIR, 'server', 'src');
 const SHARED_CONTRACTS_SRC = path.join(ROOT_DIR, 'packages', 'shared-contracts', 'src');
 
 // Layer hierarchy (lower index = lower layer, cannot import higher index)
+//
+// `games` and `workers` were MISSING from this map until 2026-11-05, which
+// made every file under them invisible to this gate: getLayerOfPath returned
+// null, analyzeClientFile returned before the first rule, and
+// CLIENT_IMPORTING_SERVER - the one rule those 42 files must never break -
+// never ran on any of them. The levels below are not chosen for symmetry,
+// they are FORCED by the existing import graph:
+//
+//   games    imports {0,2,4} and is imported by 4-runtime  -> only L4 is clean
+//   workers  imports {0,1}   and is imported by 4-runtime  -> L1..L4, take L1
+//            (the most restrictive against future upward imports)
+//
+// `assets` stays OUT of this map on purpose. AGENTS.md declares
+// `client/src/assets/` layer-null, and it has a genuine cycle with 2-systems
+// (11 imports each way) that no single level can express: at L2 both
+// directions are same-level and therefore unchecked, so assigning a level
+// would buy nothing while contradicting the documented contract. Instead the
+// CLIENT_IMPORTING_SERVER rule below no longer depends on layer membership at
+// all, which is what actually closes the gap for assets.
 const LAYER_ORDER = {
   '0-foundation': 0,
   '1-kernel': 1,
   '2-systems': 2,
   '3-network': 3,
   '4-runtime': 4,
+  workers: 1,
+  games: 4,
 };
-
-const violations = [];
 
 function getAllFiles(dir, ext = '.ts') {
   if (!fs.existsSync(dir)) return [];
@@ -77,12 +96,23 @@ function extractImportPath(line) {
   return null;
 }
 
-function analyzeClientFile(filePath) {
+/**
+ * Findings for ONE client file. Pure: takes the content so tests can feed
+ * synthetic source without touching the filesystem.
+ *
+ * There is deliberately NO `if (!currentLayer) return` here. The original had
+ * one, and it meant every file under `client/src/{assets,games,workers}` (42
+ * files) skipped ALL rules — including CLIENT_IMPORTING_SERVER, which is the
+ * one rule those files must never break. A file with no layer still cannot
+ * import the server; it merely has no position in the upward-ordering check.
+ */
+export function collectClientFileFindings(filePath, content) {
+  const findings = [];
   const currentLayer = getLayerOfPath(filePath);
-  if (!currentLayer) return;
-
-  const currentLevel = LAYER_ORDER[currentLayer];
-  const content = fs.readFileSync(filePath, 'utf-8');
+  // null for unlayered dirs. Must be checked explicitly: `null < 2` is true in
+  // JS, so a bare `currentLevel < targetLevel` would flag assets importing
+  // 2-systems as an upward violation.
+  const currentLevel = currentLayer === null ? null : LAYER_ORDER[currentLayer];
   const lines = content.split('\n');
 
   lines.forEach((line, index) => {
@@ -103,11 +133,11 @@ function analyzeClientFile(filePath) {
       targetLayer = getLayerOfPath(absImport);
     }
 
-    if (targetLayer !== null) {
+    if (currentLevel !== null && targetLayer !== null) {
       const targetLevel = LAYER_ORDER[targetLayer];
       // RULE: Lower layer cannot import from higher layer
       if (currentLevel < targetLevel) {
-        violations.push({
+        findings.push({
           file: path.relative(ROOT_DIR, filePath),
           line: index + 1,
           importPath,
@@ -117,9 +147,10 @@ function analyzeClientFile(filePath) {
       }
     }
 
-    // Check for direct server imports inside client
+    // Check for direct server imports inside client. Runs for EVERY client
+    // file, layered or not.
     if (importPath.includes('/server/') || importPath.startsWith('server/')) {
-      violations.push({
+      findings.push({
         file: path.relative(ROOT_DIR, filePath),
         line: index + 1,
         importPath,
@@ -128,9 +159,15 @@ function analyzeClientFile(filePath) {
       });
     }
   });
+
+  return findings;
 }
 
-function analyzeServerFile(filePath) {
+function analyzeClientFile(filePath, violations) {
+  violations.push(...collectClientFileFindings(filePath, fs.readFileSync(filePath, 'utf-8')));
+}
+
+function analyzeServerFile(filePath, violations) {
   const content = fs.readFileSync(filePath, 'utf-8');
   const lines = content.split('\n');
 
@@ -150,7 +187,7 @@ function analyzeServerFile(filePath) {
   });
 }
 
-function analyzeSharedContractsFile(filePath) {
+function analyzeSharedContractsFile(filePath, violations) {
   const content = fs.readFileSync(filePath, 'utf-8');
   const lines = content.split('\n');
 
@@ -170,29 +207,44 @@ function analyzeSharedContractsFile(filePath) {
   });
 }
 
-// Run audit
-const clientFiles = getAllFiles(CLIENT_SRC);
-const serverFiles = getAllFiles(SERVER_SRC);
-const sharedFiles = getAllFiles(SHARED_CONTRACTS_SRC);
+/** Run the whole audit and return every violation. Exported for tests. */
+export function scanLayerBoundaries() {
+  const clientFiles = getAllFiles(CLIENT_SRC);
+  const serverFiles = getAllFiles(SERVER_SRC);
+  const sharedFiles = getAllFiles(SHARED_CONTRACTS_SRC);
 
-clientFiles.forEach(analyzeClientFile);
-serverFiles.forEach(analyzeServerFile);
-sharedFiles.forEach(analyzeSharedContractsFile);
+  const violations = [];
+  clientFiles.forEach((filePath) => analyzeClientFile(filePath, violations));
+  serverFiles.forEach((filePath) => analyzeServerFile(filePath, violations));
+  sharedFiles.forEach((filePath) => analyzeSharedContractsFile(filePath, violations));
 
-console.log('====================================================');
-console.log('🏛️ LAYER BOUNDARY & ARCHITECTURE AUDIT REPORT');
-console.log('====================================================');
-console.log(`Scanned ${clientFiles.length} Client files, ${serverFiles.length} Server files, ${sharedFiles.length} Shared files.`);
-console.log(`Total Violations Found: ${violations.length}\n`);
+  return { violations, clientFiles, serverFiles, sharedFiles };
+}
 
-if (violations.length > 0) {
-  violations.forEach((v) => {
-    console.log(`❌ [${v.rule}] ${v.file}:${v.line}`);
-    console.log(`   Import: "${v.importPath}"`);
-    console.log(`   Detail: ${v.detail}\n`);
-  });
-  process.exit(1);
-} else {
-  console.log('✅ ALL LAYER BOUNDARY RULES RESPECTED!');
-  process.exit(0);
+function main() {
+  const { violations, clientFiles, serverFiles, sharedFiles } = scanLayerBoundaries();
+
+  console.log('====================================================');
+  console.log('🏛️ LAYER BOUNDARY & ARCHITECTURE AUDIT REPORT');
+  console.log('====================================================');
+  console.log(`Scanned ${clientFiles.length} Client files, ${serverFiles.length} Server files, ${sharedFiles.length} Shared files.`);
+  console.log(`Total Violations Found: ${violations.length}\n`);
+
+  if (violations.length > 0) {
+    violations.forEach((v) => {
+      console.log(`❌ [${v.rule}] ${v.file}:${v.line}`);
+      console.log(`   Import: "${v.importPath}"`);
+      console.log(`   Detail: ${v.detail}\n`);
+    });
+    process.exit(1);
+  } else {
+    console.log('✅ ALL LAYER BOUNDARY RULES RESPECTED!');
+    process.exit(0);
+  }
+}
+
+// Only run when invoked as a script — importing this module in a test must not
+// scan the tree or call process.exit.
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
 }

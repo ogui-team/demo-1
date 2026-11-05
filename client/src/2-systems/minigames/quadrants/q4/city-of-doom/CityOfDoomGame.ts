@@ -157,6 +157,11 @@ export class CityOfDoomGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.city) { ctx.scene?.remove(this.city); this.city = null; }
     for (const o of this.debris) ctx.scene?.remove(o);

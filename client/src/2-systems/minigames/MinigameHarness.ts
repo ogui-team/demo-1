@@ -25,6 +25,7 @@ import type {
   TeardownTarget,
 } from './types';
 import { MinigameRegistry } from './MinigameRegistry';
+import { MinigameHighScoreStore } from './MinigameHighScoreStore';
 
 /**
  * Every spelling of one physical key that a minigame may test for.
@@ -62,6 +63,8 @@ export class MinigameHarness {
   private readonly events = new EventBus<HarnessEventMap>();
   /** Disposables owned by the currently active game. Disposed on every swap. */
   private readonly gameTeardowns = new TeardownRegistry();
+  /** Persisted high scores across sessions and game swaps. */
+  private readonly highScores = new MinigameHighScoreStore();
   private active: Minigame | null = null;
   private activeId: MinigameId | null = null;
   private disposed = false;
@@ -315,7 +318,10 @@ export class MinigameHarness {
       console.error(`[MinigameHarness] Teardown error for game "${id}":`, error);
     } finally {
       this.gameTeardowns.dispose(); // geometries, materials, maps, registered listeners
-      this.events.emit('game_stopped', { id });
+      // Persist the session score as a candidate high score.
+      const score = typeof game.getScore === 'function' ? game.getScore() : 0;
+      const newBest = this.highScores.setHighScore(id, score);
+      this.events.emit('game_stopped', { id, score, newBest });
     }
   }
 

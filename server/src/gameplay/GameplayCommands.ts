@@ -54,10 +54,29 @@ export type GameplayCommand =
    * Mount: summon a mount (2s cast, cooldown after dismiss).
    */
   | 'mount_summon'
+  | 'mount_dismiss'
   /**
    * Mount: dismiss the current mount.
    */
-  | 'mount_dismiss'
+  /**
+   * Phase 7: world map — walk a connection between two regions.
+   *
+   * An INTENT. The client reports the connection id; the session validates
+   * that both endpoints are discovered regions before crediting the walk.
+   */
+  | 'worldmap_walk_connection'
+  /**
+   * Phase 7: world map — mark an act as completed.
+   *
+   * An INTENT. The client reports the act id; the session validates it.
+   */
+  | 'worldmap_complete_act'
+  /**
+   * Phase 7: world map — unlock a gate.
+   *
+   * An INTENT. The client reports the gate id; the session validates it.
+   */
+  | 'worldmap_unlock_gate'
   /**
    * Mount: equip gear in a slot (saddle, barding, saddlebags).
    */
@@ -176,6 +195,18 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * Optional so non-frontier sessions keep working.
    */
   teleportToWaypoint?: (playerId: string, targetWaypointId: string, playerX: number, playerZ: number) => { ok: boolean; message?: string };
+  /**
+   * Phase 7: world map — walk a connection between two regions.
+   */
+  walkWorldConnection?: (playerId: string, connectionId: string) => boolean;
+  /**
+   * Phase 7: world map — mark an act as completed.
+   */
+  completeWorldAct?: (playerId: string, actId: string) => boolean;
+  /**
+   * Phase 7: world map — unlock a gate.
+   */
+  unlockWorldGate?: (playerId: string, gateId: string) => boolean;
   /**
    * Raycast the server-authoritative frontier mob population.
    *
@@ -582,6 +613,24 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       options.teleportToWaypoint?.(actor.id, targetWaypointId, playerX, playerZ);
       break;
     }
+    case 'worldmap_walk_connection': {
+      const connectionId = typeof data.connectionId === 'string' ? data.connectionId.trim() : '';
+      if (!connectionId) break;
+      options.walkWorldConnection?.(actor.id, connectionId);
+      break;
+    }
+    case 'worldmap_complete_act': {
+      const actId = typeof data.actId === 'string' ? data.actId.trim() : '';
+      if (!actId) break;
+      options.completeWorldAct?.(actor.id, actId);
+      break;
+    }
+    case 'worldmap_unlock_gate': {
+      const gateId = typeof data.gateId === 'string' ? data.gateId.trim() : '';
+      if (!gateId) break;
+      options.unlockWorldGate?.(actor.id, gateId);
+      break;
+    }
     case 'mount_summon': {
       // Mount summon: player requests to summon a mount.
       // The session validates combat lock, cooldown, and spawns the mount.
@@ -777,6 +826,12 @@ export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand
       return 'waypoint_discover';
     case 'WAYPOINT_TELEPORT':
       return 'waypoint_teleport';
+    case 'WORLD_MAP_WALK_CONNECTION':
+      return 'worldmap_walk_connection';
+    case 'WORLD_MAP_COMPLETE_ACT':
+      return 'worldmap_complete_act';
+    case 'WORLD_MAP_UNLOCK_GATE':
+      return 'worldmap_unlock_gate';
     default:
       console.warn(`mapLegacyGameplayAction: unknown action "${action}", returning null`);
       return null;

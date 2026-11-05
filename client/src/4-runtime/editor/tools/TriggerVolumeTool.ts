@@ -20,12 +20,13 @@ interface EntityRendererAdapter {
   syncEntity(entity: Entity): void;
 }
 
-interface LegacyTriggerVolumeToolConfig {
+export interface LegacyTriggerVolumeToolConfig {
   scene: THREE.Scene;
   toolCoordinator: ToolCoordinatorAdapter;
   placementSystem: PrefabPlacementSystem;
   entityManager: EntityManagerAdapter;
   entityRenderer: EntityRendererAdapter;
+  camera?: THREE.Camera | null;
   enableLogging?: boolean;
   defaultHeight?: number;
   minDimension?: number;
@@ -36,7 +37,7 @@ interface TriggerPreviewState {
   current: { x: number; y: number; z: number };
 }
 
-class LegacyTriggerVolumeTool implements RoutedInputHandler {
+export class LegacyTriggerVolumeTool implements RoutedInputHandler {
   private readonly scene: THREE.Scene;
   private readonly toolCoordinator: ToolCoordinatorAdapter;
   private readonly placementSystem: PrefabPlacementSystem;
@@ -338,5 +339,7 @@ class LegacyTriggerVolumeTool implements RoutedInputHandler {
 // Whoever picks this up should decide which tool the editor is supposed to
 // offer. Both paths are small; picking by accident is what produced the current
 // state.
-export { WhiteboxTool as TriggerVolumeTool } from './WhiteboxTool';
-export type { WhiteboxToolConfig as TriggerVolumeToolConfig } from './WhiteboxTool';
+export { LegacyTriggerVolumeTool as TriggerVolumeTool };
+export type { LegacyTriggerVolumeToolConfig as TriggerVolumeToolConfig };
+export { WhiteboxTool } from './WhiteboxTool';
+export type { WhiteboxToolConfig } from './WhiteboxTool';

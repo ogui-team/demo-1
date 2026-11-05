@@ -66,7 +66,7 @@ const MINIGAMES_SRC = path.join(CLIENT_SRC, '2-systems', 'minigames');
  * difference. A list entry that is NOT a real wire is a detector bug — fix the
  * detector, never the number.
  */
-const EXPECTED_WIRED = 42;
+const EXPECTED_WIRED = 52;
 
 // ── Source-level helpers ─────────────────────────────────────────────────────
 

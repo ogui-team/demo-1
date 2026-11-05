@@ -1062,8 +1062,9 @@ export class UICompositionCoordinator {
         // downgraded the session to the flat test arena. resumeGameMode also
         // restores the world from the in-memory buffer instead of re-running
         // the staged cold build, which is what made the toggle feel slow.
-        if (this.activeGameModeId && this.activeGameModeId !== 'freeplay') {
-          await this.config.mainMenu.resumeGameMode?.(this.activeGameModeId);
+        const currentMode = this.config.mainMenu.getCurrentGameMode?.() ?? this.activeGameModeId;
+        if (currentMode && currentMode !== 'freeplay') {
+          await this.config.mainMenu.resumeGameMode?.(currentMode);
         } else {
           await this.config.mainMenu.onFreeplay(true);
         }

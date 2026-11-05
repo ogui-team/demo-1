@@ -512,7 +512,9 @@ export class ComponentInspector {
   private isCreatableComponent(componentName: string): boolean {
     return componentName === 'objectBehavior'
       || componentName === 'health'
-      || componentName === 'spawnPoint';
+      || componentName === 'spawnPoint'
+      || componentName === 'triggerVolume'
+      || componentName === 'collider';
   }
 
   /**
@@ -535,6 +537,26 @@ export class ComponentInspector {
         };
       case 'health':
         return { maxHp: 100, armor: 0 };
+      case 'triggerVolume':
+        return {
+          type: 'triggerVolume',
+          size: { x: 1, y: 1, z: 1 },
+          enabled: true,
+          tags: [],
+          triggerType: 'CustomEvent',
+          customEvent: 'trigger.custom',
+          impulse: 12,
+        };
+      case 'collider':
+        return {
+          type: 'collider',
+          shape: 'box',
+          size: { width: 1, height: 1, depth: 1 },
+          offset: { x: 0, y: 0, z: 0 },
+          isTrigger: false,
+          isStatic: false,
+          layer: 0,
+        };
       default:
         return null;
     }

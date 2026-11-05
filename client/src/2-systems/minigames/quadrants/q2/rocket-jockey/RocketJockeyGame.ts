@@ -18,6 +18,7 @@ export class RocketJockeyGame implements Minigame {
   private scene: THREE.Group | null = null;
   private rocket: THREE.Mesh | null = null;
   private rocketTrail: TrailEffect | null = null;
+  private floor: THREE.Mesh | null = null;
   private targets: THREE.Mesh[] = [];
   private score = 0;
   private time = 0;
@@ -29,10 +30,10 @@ export class RocketJockeyGame implements Minigame {
 
     const floorGeo = new THREE.PlaneGeometry(40, 40);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.5;
-    ctx.scene.add(floor);
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.5;
+    ctx.scene.add(this.floor);
     ctx.registerTeardown(floorGeo);
     ctx.registerTeardown(floorMat);
 
@@ -125,9 +126,15 @@ export class RocketJockeyGame implements Minigame {
     }
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.rocketTrail) { this.rocketTrail.destroy(); this.rocketTrail = null; }
     if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.rocket) { ctx.scene?.remove(this.rocket); this.rocket = null; }
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];

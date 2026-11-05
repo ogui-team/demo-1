@@ -257,48 +257,53 @@ describe('MainMenuRenderer updates panel placement', () => {
       indexHtmlResponse()) as unknown as typeof fetch)
   })
 
-  it('hangs the panel off the root, NOT off the accessory column', () => {
-    // Mounts the renderer, so the root exists before it is queried.
-    const style = mountedPanelComputedStyle()
+  it('mounts the news panel in the right-hand accessory column beside the menu', () => {
+    const renderer = new MainMenuRenderer()
+    renderer.setUpdatesPanelVisible(true)
+
     const root = document.getElementById('cs-main-menu')
     expect(root).not.toBeNull()
 
-    // It is a direct child of the root, so the root is its containing block — and
-    // `fixed` then centres it against the viewport regardless of what else is mounted.
-    expect(style.position).toBe('fixed')
+    // The panel lives inside the accessory host — the right-hand column beside
+    // the menu items — not as a fixed overlay pinned to the root.
+    const panel = panelElement()
+    expect(panel).toBeDefined()
+    const host = accessoryHost()
+    expect(host).toBeDefined()
+    expect(panel?.parentElement).toBe(host)
+    expect(panel?.parentElement).not.toBe(root)
+    // In-flow within the column, not fixed-positioned against the viewport.
+    expect(panel?.style.position).not.toBe('fixed')
+  })
+
+  it('does not centre the panel with fixed positioning and auto margins', () => {
+    const renderer = new MainMenuRenderer()
+    renderer.setUpdatesPanelVisible(true)
 
     const panel = panelElement()
     expect(panel).toBeDefined()
-    expect(panel?.parentElement).toBe(root)
-  })
-
-  it('centres the panel with auto margins rather than a transform', () => {
-    const style = mountedPanelComputedStyle()
-    expect(style.position).toBe('fixed')
-    expect(style.left).toBe('0px')
-    expect(style.right).toBe('0px')
-    expect(style.marginLeft).toBe('auto')
-    expect(style.marginRight).toBe('auto')
-    // NOT a transform: a panel whose parent changes between `left:50%` and the
-    // root ends up somewhere different on each navigation, which is what moved.
-    expect(style.transform).toBe('')
+    expect(panel.style.position).not.toBe('fixed')
+    expect(panel.style.left).not.toBe('0px')
+    expect(panel.style.marginLeft).not.toBe('auto')
+    expect(panel.style.marginRight).not.toBe('auto')
   })
 })
 
-/** The panel itself, found among the root's children. */
+/** The panel itself, found inside the right-hand accessory host. */
 function panelElement(): HTMLElement | undefined {
-  const root = document.getElementById('cs-main-menu')
-  return [...(root?.children ?? [])].find((child) => {
+  const host = accessoryHost()
+  return [...(host?.children ?? [])].find((child) => {
     const style = (child as HTMLElement).style
-    return style.position === 'fixed' && style.display === 'grid'
+    return style.display === 'grid'
   }) as HTMLElement | undefined
 }
 
-/** The panel's own inline style, read back out of the document. */
-function mountedPanelComputedStyle(): CSSStyleDeclaration {
-  const renderer = new MainMenuRenderer()
-  renderer.setUpdatesPanelVisible(true)
-  const panel = panelElement()
-  expect(panel, 'the updates panel is a direct child of the root').toBeDefined()
-  return panel.style
+/** The right-hand accessory column host element (nested inside the content row). */
+function accessoryHost(): HTMLElement | undefined {
+  const root = document.getElementById('cs-main-menu')
+  const contentRow = root?.firstElementChild
+  return [...(contentRow?.children ?? [])].find((child) => {
+    const style = (child as HTMLElement).style
+    return style.minWidth === '480px'
+  }) as HTMLElement | undefined
 }

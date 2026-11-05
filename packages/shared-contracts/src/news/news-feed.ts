@@ -180,8 +180,18 @@ export function parseNewsFeed(raw: unknown): NewsFeedParseResult {
 export const DEFAULT_NEWS_FEED: NewsFeed = {
   title: 'Latest Updates',
   build: 'v0.3.2',
-  updatedAt: '2026-10-16',
+  updatedAt: '2026-11-05',
   entries: [
+    {
+      version: 'v0.3.2',
+      date: '2026-11-05',
+      title: 'Main menu — accounts and news sidebar',
+      tag: 'features',
+      items: [
+        'Account sign-in on the main menu — PLAY ONLINE opens the login screen with Google, Discord and Guest providers.',
+        'Latest Updates panel on the right-hand side of the menu, showing live server news with a bundled feed when offline.',
+      ],
+    },
     {
       version: 'v0.3.1',
       date: '2026-10-16',

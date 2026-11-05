@@ -149,6 +149,11 @@ export class FuzzPowerGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.fuzzy) { ctx.scene?.remove(this.fuzzy); this.fuzzy = null; }
     for (const o of this.obstacles) ctx.scene?.remove(o);

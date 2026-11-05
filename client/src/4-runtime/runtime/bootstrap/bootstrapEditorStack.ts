@@ -236,7 +236,7 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
   // prefabPlacementSystem left the whole left-click authoring path dead on a
   // partially bootstrapped stack (missing camera/selection ⇒ no placement
   // system ⇒ no whitebox tool ⇒ clicks silently did nothing).
-  const triggerVolumeTool = entityManager && entityRenderer
+  const triggerVolumeTool = entityManager && entityRenderer && prefabPlacementSystem
     ? new TriggerVolumeTool({
       scene,
       toolCoordinator: editorToolCoordinator,

@@ -19,7 +19,7 @@ interface AudioListenerData {
   enabled?: boolean;
 }
 
-interface AudioBackend {
+export interface AudioBackend {
   playAt(
     soundKey: string,
     position: { x: number; y: number; z: number },

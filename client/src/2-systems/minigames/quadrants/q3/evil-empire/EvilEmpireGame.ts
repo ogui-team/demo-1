@@ -172,6 +172,11 @@ export class EvilEmpireGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.base) { ctx.scene?.remove(this.base); this.base = null; }
     for (const s of this.shots) ctx.scene?.remove(s);

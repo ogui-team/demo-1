@@ -18,6 +18,7 @@ import { minigameId, type Minigame, type MinigameContext } from '../../../types'
 import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../gameplay/systems/assets/GltfModelCache';
 import { HealthBar, spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { FrontierBossControllerSystem } from '@engine/2-systems/gameplay/systems/frontier/FrontierBossControllerSystem';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Affixes (mirrors FrontierBossControllerSystem's affix set).
@@ -99,6 +100,7 @@ function resolveBossPhase(hpFraction: number): number {
 
 export class BossGame implements Minigame {
   readonly id = minigameId('q4_boss');
+  private _bossController: FrontierBossControllerSystem | null = null;
 
   private scene: THREE.Group | null = null;
   private player: THREE.Object3D | null = null;
@@ -486,6 +488,11 @@ export class BossGame implements Minigame {
     this.healthBar?.setHealth(this.bossHealth);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
     if (this.boss) { ctx.scene?.remove(this.boss); this.boss = null; }

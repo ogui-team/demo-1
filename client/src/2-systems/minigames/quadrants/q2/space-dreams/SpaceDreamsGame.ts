@@ -198,6 +198,11 @@ export class SpaceDreamsGame implements Minigame {
     updateBursts(this.scene, this.burstEntries, dt);
   }
 
+  
+  /** Score earned in the current session. */
+  getScore(): number {
+    return this.score;
+  }
   teardown(ctx: MinigameContext): void {
     if (this.ship) {
       ctx.scene.remove(this.ship);
