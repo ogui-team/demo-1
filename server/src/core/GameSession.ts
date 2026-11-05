@@ -129,6 +129,12 @@ import {
   statusMovementModifiersEqual,
 } from '../gameplay/StatusRuntime';
 import { executeGameplayCommand, mapLegacyGameplayAction, type GameplayCommand } from '../gameplay/GameplayCommands';
+import { createBankState, deposit, withdraw, getSlots, type BankState } from '@shared/contracts';
+import { createTradeState, createTrade, acceptTrade, declineTrade, cancelTrade, getPending, type TradeState, type TradePorts, type TradeOfferedItem } from '@shared/contracts';
+import { createGatheringState, gather, getProgress, type GatheringSkillState } from '@shared/contracts';
+import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, type BestiaryState } from '@shared/contracts';
+import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
+import { resolveSocialMechanic, isValidSocialMechanicId, type SocialMechanicId } from '@shared/contracts';
 import { applyAbilityMovementStatuses } from '../gameplay/StatusEffects';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../rules/WeaponRuntime';
@@ -696,6 +702,22 @@ export class GameSession {
    */
   private readonly waypointLedger: WaypointDiscoveryLedger;
 
+  /** W8: server-side bank state (one bank per player, shared storage). */
+  private bankState: BankState = createBankState({
+    capacity: 100,
+    knownItemIds: new Set(CATALOG_MAP.keys()),
+  });
+  /** W8: server-side player trading ledger. */
+  private tradeState: TradeState = createTradeState();
+  /** W8: server-side gathering skill state. */
+  private gatheringState: GatheringSkillState = createGatheringState([]);
+  /** W8: per-player bestiary unlock state. */
+  private bestiaryStates: Map<string, BestiaryState> = new Map();
+  /** W8: per-player social (friend/ignore) lists. */
+  private socialListState: SocialListState = createSocialListState();
+  /** W8: social mechanic cooldowns (playerId -> mechanicId -> untilMs). */
+  private socialMechanicCooldowns: Map<string, Map<string, number>> = new Map();
+
   /**
    * F5: chat persistence + channel gating. One per session.
    */
@@ -1102,7 +1124,25 @@ export class GameSession {
       dismissMount: (playerId) => this._handleMountDismiss(playerId),
       equipMountGear: (playerId, slot, gearId) => this._handleMountGearEquip(playerId, slot, gearId),
       unequipMountGear: (playerId, slot) => this._handleMountGearUnequip(playerId, slot),
-      getMountState: (playerId) => this._handleGetMountState(playerId),
+       getMountState: (playerId) => this._handleGetMountState(playerId),
+       // W8
+       bankDeposit: (playerId, itemId, count) => this._handleBankDeposit(playerId, itemId, count),
+       bankWithdraw: (playerId, itemId, count) => this._handleBankWithdraw(playerId, itemId, count),
+       bankState: (playerId) => this._handleBankState(playerId),
+       tradeOffer: (fromPlayerId, toPlayerId, offeredItems, requestedItems) => this._handleTradeOffer(fromPlayerId, toPlayerId, offeredItems as any, requestedItems as any),
+       tradeAccept: (playerId, tradeId) => this._handleTradeAccept(playerId, tradeId),
+       tradeDecline: (playerId, tradeId) => this._handleTradeDecline(playerId, tradeId),
+       tradeCancel: (playerId, tradeId) => this._handleTradeCancel(playerId, tradeId),
+       gatherNode: (playerId, nodeId) => this._handleGather(playerId, nodeId),
+       bestiarySight: (playerId, variantId) => this._handleBestiarySight(playerId, variantId),
+       bestiaryKill: (playerId, variantId) => this._handleBestiaryKill(playerId, variantId),
+       bestiaryState: (playerId) => this._handleBestiaryState(playerId),
+       socialAddFriend: (playerId, friendId, note) => this._handleSocialAddFriend(playerId, friendId, note),
+       socialAddIgnore: (playerId, targetId) => this._handleSocialAddIgnore(playerId, targetId),
+       socialRemoveFriend: (playerId, friendId) => this._handleSocialRemoveFriend(playerId, friendId),
+       socialRemoveIgnore: (playerId, targetId) => this._handleSocialRemoveIgnore(playerId, targetId),
+       socialState: (playerId) => this._handleSocialState(playerId),
+       socialMechanicActivate: (playerId, mechanicId, x, z) => this._handleSocialMechanicActivate(playerId, mechanicId, x, z),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -1236,6 +1276,71 @@ export class GameSession {
     // top-level handler could only echo what the client claimed.
     if (action === 'inventory_toolbar_pins' || action === 'INVENTORY_TOOLBAR_PINS') {
       this._handleToolbarPins(actor, data);
+      return;
+    }
+
+    // W8: bank/trade/gather/social intents via ACTION channel
+    const upper = action.toUpperCase();
+    if (upper === 'BANK_DEPOSIT') {
+      const itemId = String(data.itemId ?? data.item ?? '').trim();
+      const count = Number(data.quantity ?? data.count ?? 1);
+      this._handleBankDeposit(actor.id, itemId, Math.floor(count));
+      return;
+    }
+    if (upper === 'BANK_WITHDRAW') {
+      const itemId = String(data.itemId ?? data.item ?? '').trim();
+      const count = Number(data.quantity ?? data.count ?? 1);
+      this._handleBankWithdraw(actor.id, itemId, Math.floor(count));
+      return;
+    }
+    if (upper === 'BANK_STATE') {
+      this._handleBankState(actor.id);
+      return;
+    }
+    if (upper === 'TRADE_OFFER') {
+      const toPlayerId = String(data.targetId ?? data.toPlayerId ?? '').trim();
+      const offeredItems = Array.isArray(data.offeredItems) ? data.offeredItems : [];
+      const requestedItems = Array.isArray(data.requestedItems) ? data.requestedItems : [];
+      this._handleTradeOffer(actor.id, toPlayerId, offeredItems as any, requestedItems as any);
+      return;
+    }
+    if (upper === 'TRADE_ACCEPT') {
+      this._handleTradeAccept(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'TRADE_DECLINE') {
+      this._handleTradeDecline(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'TRADE_CANCEL') {
+      this._handleTradeCancel(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'GATHER') {
+      this._handleGather(actor.id, String(data.nodeId ?? '').trim());
+      return;
+    }
+    if (upper === 'BESTIARY_STATE') {
+      this._handleBestiaryState(actor.id);
+      return;
+    }
+    if (upper === 'SOCIAL_STATE') {
+      this._handleSocialState(actor.id);
+      return;
+    }
+    if (upper === 'SOCIAL_MECHANIC_ACTIVATE' || upper === 'SOCIAL_MECHANIC') {
+      const mechanicId = String(data.mechanicId ?? '').trim();
+      const x = Number(data.x ?? 0);
+      const z = Number(data.z ?? 0);
+      this._handleSocialMechanicActivate(actor.id, mechanicId, x, z);
+      return;
+    }
+    if (upper === 'BESTIARY_SIGHT') {
+      this._handleBestiarySight(actor.id, String(data.variantId ?? '').trim());
+      return;
+    }
+    if (upper === 'BESTIARY_KILL') {
+      this._handleBestiaryKill(actor.id, String(data.variantId ?? '').trim());
       return;
     }
 
@@ -2009,6 +2114,7 @@ export class GameSession {
     if (!this.players.has(death.killedByPlayerId)) return;
 
     this.questRuntime.recordKill(death.killedByPlayerId, death.archetypeId, 1);
+    this._handleBestiaryKill(death.killedByPlayerId, death.archetypeId);
 
     // MOB XP. Awarded to the killer's SESSION character (last-played, not most-recent —
     // see `findSessionCharacter`), mirrored onto the session player state, and broadcast on
@@ -3252,6 +3358,253 @@ export class GameSession {
     this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
   }
 
+  // ── W8: Bank ─────────────────────────────────────────────────────────────
+  private _handleBankDeposit(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
+    const player = this.players.get(playerId);
+    const invId = this.inventoryIdFor(playerId);
+    // Validate bank side first.
+    const bankResult = deposit(this.bankState, playerId, itemId, count);
+    if (!bankResult.result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
+      return { ok: false, reason: bankResult.result.reason };
+    }
+    // Move items out of inventory.
+    const removal = inventoryManager.removeItem(invId, itemId, count);
+    if (!removal.ok) {
+      // Revert bank.
+      const revert = withdraw(this.bankState, playerId, itemId, count);
+      this.bankState = revert.nextState;
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'insufficient' });
+      return { ok: false, reason: 'insufficient' };
+    }
+    this.bankState = bankResult.nextState;
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true };
+  }
+
+  private _handleBankWithdraw(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
+    const player = this.players.get(playerId);
+    const invId = this.inventoryIdFor(playerId);
+    const bankResult = withdraw(this.bankState, playerId, itemId, count);
+    if (!bankResult.result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
+      return { ok: false, reason: bankResult.result.reason };
+    }
+    const grant = inventoryManager.giveItem(invId, itemId, count);
+    if (!grant.ok) {
+      // Revert bank.
+      const revert = deposit(this.bankState, playerId, itemId, count);
+      this.bankState = revert.nextState;
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'capacity-full' });
+      return { ok: false, reason: 'capacity-full' };
+    }
+    this.bankState = bankResult.nextState;
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true };
+  }
+
+  private _handleBankState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+  }
+
+  // ── W8: Player trading ───────────────────────────────────────────────────
+  private _handleTradeOffer(fromPlayerId: string, toPlayerId: string, offeredItems: readonly TradeOfferedItem[], requestedItems: readonly TradeOfferedItem[]): { ok: boolean; reason?: string; tradeId?: string } {
+    const tradeId = `trade_${fromPlayerId}_${toPlayerId}_${Date.now()}`;
+    const { result, nextState } = createTrade(this.tradeState, tradeId, fromPlayerId, toPlayerId, offeredItems, requestedItems);
+    if (!result.ok) {
+      const player = this.players.get(fromPlayerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'TRADE_RESULT', ok: false, reason: result.reason });
+      return { ok: false, reason: result.reason };
+    }
+    this.tradeState = nextState;
+    const toPlayer = this.players.get(toPlayerId);
+    if (toPlayer?.ws) this._sendTo(toPlayer.ws, { type: 'TRADE_OFFER', trade: result.trade });
+    const fromPlayer = this.players.get(fromPlayerId);
+    if (fromPlayer?.ws) this._sendTo(fromPlayer.ws, { type: 'TRADE_OFFER', trade: result.trade });
+    return { ok: true, tradeId };
+  }
+
+  private _handleTradeAccept(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = acceptTrade(this.tradeState, tradeId, this.tradePorts);
+    if (!result.ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'TRADE_RESULT', ok: false, reason: result.reason, trade: result.trade });
+      return { ok: false, reason: result.reason };
+    }
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) {
+        this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+        this._sendTo(p.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(pid)) });
+      }
+    }
+    return { ok: true };
+  }
+
+  private _handleTradeDecline(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = declineTrade(this.tradeState, tradeId);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+    }
+    return { ok: true };
+  }
+
+  private _handleTradeCancel(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = cancelTrade(this.tradeState, tradeId);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+    }
+    return { ok: true };
+  }
+
+  // ── W8: Gathering ────────────────────────────────────────────────────────
+  private _handleGather(playerId: string, nodeId: string): { ok: boolean; reason?: string; yields?: readonly { itemId: string; count: number }[] } {
+    const player = this.players.get(playerId);
+    const { result, nextState } = gather(this.gatheringState, playerId, nodeId, Date.now());
+    if (!result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: false, reason: result.reason });
+      return { ok: false, reason: result.reason };
+    }
+    this.gatheringState = nextState;
+    const invId = this.inventoryIdFor(playerId);
+    for (const y of result.yields) {
+      inventoryManager.giveItem(invId, y.itemId, y.count);
+    }
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: true, yields: result.yields, xpGained: result.xpGained, level: result.level });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true, yields: result.yields };
+  }
+
+  // ── W8: Bestiary ─────────────────────────────────────────────────────────
+  private _getBestiaryState(playerId: string): BestiaryState {
+    let s = this.bestiaryStates.get(playerId);
+    if (!s) {
+      s = createBestiaryState();
+      this.bestiaryStates.set(playerId, s);
+    }
+    return s;
+  }
+
+  private _handleBestiarySight(playerId: string, variantId: string): void {
+    const state = this._getBestiaryState(playerId);
+    const next = onFirstSight(state, variantId as any);
+    this.bestiaryStates.set(playerId, next);
+    if (next !== state) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'BESTIARY_UNLOCK', variantId });
+    }
+  }
+
+  private _handleBestiaryKill(playerId: string, variantId: string): void {
+    const state = this._getBestiaryState(playerId);
+    const next = onFirstKill(state, variantId as any);
+    this.bestiaryStates.set(playerId, next);
+    if (next !== state) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'BESTIARY_UNLOCK', variantId });
+    }
+  }
+
+  private _handleBestiaryState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    const state = this._getBestiaryState(playerId);
+    this._sendTo(player.ws, { type: 'BESTIARY_STATE', unlocked: [...state.unlocked] });
+  }
+
+  // ── W8: Social lists ─────────────────────────────────────────────────────
+  private _handleSocialAddFriend(playerId: string, friendId: string, note?: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState, entry } = addFriend(this.socialListState, playerId, friendId, Date.now(), note) as any;
+    if (!ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
+      return { ok: false, reason };
+    }
+    this.socialListState = nextState;
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    return { ok: true };
+  }
+
+  private _handleSocialAddIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState, entry } = addIgnore(this.socialListState, playerId, targetId, Date.now()) as any;
+    if (!ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
+      return { ok: false, reason };
+    }
+    this.socialListState = nextState;
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    return { ok: true };
+  }
+
+  private _handleSocialRemoveFriend(playerId: string, friendId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState } = removeFriend(this.socialListState, playerId, friendId) as any;
+    if (!ok) return { ok: false, reason };
+    this.socialListState = nextState;
+    return { ok: true };
+  }
+
+  private _handleSocialRemoveIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState } = removeIgnore(this.socialListState, playerId, targetId) as any;
+    if (!ok) return { ok: false, reason };
+    this.socialListState = nextState;
+    return { ok: true };
+  }
+
+  private _handleSocialState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'SOCIAL_STATE', entries: listEntries(this.socialListState, playerId) });
+  }
+
+  // ── W8: Social mechanics activation ──────────────────────────────────────
+  private _handleSocialMechanicActivate(playerId: string, mechanicId: string, x: number, z: number): { ok: boolean; reason?: string } {
+    if (!isValidSocialMechanicId(mechanicId)) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: false, reason: 'Unknown mechanic' });
+      return { ok: false, reason: 'Unknown mechanic' };
+    }
+    const mech = resolveSocialMechanic(mechanicId as SocialMechanicId)!;
+    const now = Date.now();
+    let cdMap = this.socialMechanicCooldowns.get(playerId);
+    if (!cdMap) { cdMap = new Map(); this.socialMechanicCooldowns.set(playerId, cdMap); }
+    const until = cdMap.get(mechanicId) ?? 0;
+    if (now < until) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: false, reason: 'On cooldown' });
+      return { ok: false, reason: 'On cooldown' };
+    }
+    cdMap.set(mechanicId, now + mech.cooldownSeconds * 1000);
+    this._broadcastAll({ type: 'SOCIAL_MECHANIC_ACTIVATED', mechanicId, playerId, x, z, range: mech.range, durationSeconds: mech.durationSeconds, visualEffect: mech.visualEffect, audioSting: mech.audioSting });
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: true, cooldownUntil: cdMap.get(mechanicId) });
+    return { ok: true };
+  }
+
   private _handleItemPickupIntent(actor: PlayerState, data: Record<string, unknown>): void {
     const dropId = typeof data.id === 'string' ? data.id.trim() : '';
     if (!dropId) return;
@@ -3377,6 +3730,31 @@ export class GameSession {
     getInventory: (playerId) => inventoryManager.get(this.inventoryIdFor(playerId)),
     removeItem: (playerId, itemId, quantity) =>
       inventoryManager.removeItem(this.inventoryIdFor(playerId), itemId, quantity).ok,
+  };
+
+  private readonly tradePorts: TradePorts = {
+    hasItems: (playerId, items) => {
+      const inv = inventoryManager.get(this.inventoryIdFor(playerId));
+      if (!inv) return false;
+      return items.every((item) => {
+        const total = inv.items.filter((i) => i.itemId === item.itemId).reduce((s, i) => s + (i.quantity || 0), 0);
+        return total >= item.count;
+      });
+    },
+    applyDelta: (playerId, delta) => {
+      const inventoryId = this.inventoryIdFor(playerId);
+      for (const d of delta) {
+        if (d.count > 0) {
+          const res = inventoryManager.giveItem(inventoryId, d.itemId, d.count);
+          if (!res.ok) return false;
+        } else if (d.count < 0) {
+          const res = inventoryManager.removeItem(inventoryId, d.itemId, -d.count);
+          if (!res.ok) return false;
+        }
+      }
+      this._sendTo(this.players.get(playerId)?.ws as WebSocket, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(inventoryId) });
+      return true;
+    },
   };
 
   /**

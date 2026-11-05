@@ -73,7 +73,30 @@ export type GameplayCommand =
    * generic command file stays map-agnostic. Fail-closed: a wrong map means no
    * chat, not chat in the wrong game.
    */
-  | 'chat_send';
+  | 'chat_send'
+  // W8: bank
+  | 'bank_deposit'
+  | 'bank_withdraw'
+  | 'bank_state'
+  // W8: trading
+  | 'trade_offer'
+  | 'trade_accept'
+  | 'trade_decline'
+  | 'trade_cancel'
+  // W8: gathering
+  | 'gather'
+  // W8: bestiary
+  | 'bestiary_sight'
+  | 'bestiary_kill'
+  | 'bestiary_state'
+  // W8: social lists
+  | 'social_add_friend'
+  | 'social_add_ignore'
+  | 'social_remove_friend'
+  | 'social_remove_ignore'
+  | 'social_state'
+  // W8: social mechanics
+  | 'social_mechanic_activate';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -203,6 +226,28 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * Optional — only wired in frontier sessions.
    */
   getMountState?: (playerId: string) => { instanceId: string; variantId: string; position: { x: number; y: number; z: number }; rotation: number; stamina: number; isGalloping: boolean; gear: Record<string, string>; ownerId: string; summonCooldownMs: number } | null;
+  // W8 bank
+  bankDeposit?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
+  bankWithdraw?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
+  bankState?: (playerId: string) => void;
+  // W8 trading
+  tradeOffer?: (fromPlayerId: string, toPlayerId: string, offeredItems: readonly { itemId: string; count: number }[], requestedItems: readonly { itemId: string; count: number }[]) => { ok: boolean; reason?: string; tradeId?: string };
+  tradeAccept?: (playerId: string, tradeId: string) => { ok: boolean; reason?: string };
+  tradeDecline?: (playerId: string, tradeId: string) => { ok: boolean; reason?: string };
+  tradeCancel?: (playerId: string, tradeId: string) => { ok: boolean; reason?: string };
+  // W8 gathering
+  gatherNode?: (playerId: string, nodeId: string) => { ok: boolean; reason?: string };
+  // W8 bestiary
+  bestiarySight?: (playerId: string, variantId: string) => void;
+  bestiaryKill?: (playerId: string, variantId: string) => void;
+  bestiaryState?: (playerId: string) => void;
+  // W8 social
+  socialAddFriend?: (playerId: string, friendId: string, note?: string) => { ok: boolean; reason?: string };
+  socialAddIgnore?: (playerId: string, targetId: string) => { ok: boolean; reason?: string };
+  socialRemoveFriend?: (playerId: string, friendId: string) => { ok: boolean; reason?: string };
+  socialRemoveIgnore?: (playerId: string, targetId: string) => { ok: boolean; reason?: string };
+  socialState?: (playerId: string) => void;
+  socialMechanicActivate?: (playerId: string, mechanicId: string, x: number, z: number) => { ok: boolean; reason?: string };
 }
 
 export function executeGameplayCommand<TActor extends GameplayCommandActor>(options: GameplayCommandExecutionOptions<TActor>): void {
@@ -577,6 +622,115 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const slot = typeof data.slot === 'string' ? data.slot.trim() : '';
       if (!slot) break;
       options.unequipMountGear?.(actor.id, slot);
+      break;
+    }
+    // ── W8 bank ───────────────────────────────────────────────────────────
+    case 'bank_deposit': {
+      const itemId = typeof data.itemId === 'string' ? data.itemId.trim() : '';
+      const count = options.readFiniteNumber(data.quantity ?? data.count);
+      if (!itemId || count === undefined) break;
+      options.bankDeposit?.(actor.id, itemId, Math.floor(count));
+      break;
+    }
+    case 'bank_withdraw': {
+      const itemId = typeof data.itemId === 'string' ? data.itemId.trim() : '';
+      const count = options.readFiniteNumber(data.quantity ?? data.count);
+      if (!itemId || count === undefined) break;
+      options.bankWithdraw?.(actor.id, itemId, Math.floor(count));
+      break;
+    }
+    case 'bank_state': {
+      options.bankState?.(actor.id);
+      break;
+    }
+    // ── W8 trading ────────────────────────────────────────────────────────
+    case 'trade_offer': {
+      const toPlayerId = typeof data.targetId === 'string' ? data.targetId.trim() : (typeof data.toPlayerId === 'string' ? data.toPlayerId.trim() : '');
+      const offeredItems = Array.isArray(data.offeredItems) ? data.offeredItems as any : [];
+      const requestedItems = Array.isArray(data.requestedItems) ? data.requestedItems as any : [];
+      if (!toPlayerId) break;
+      options.tradeOffer?.(actor.id, toPlayerId, offeredItems, requestedItems);
+      break;
+    }
+    case 'trade_accept': {
+      const tradeId = typeof data.tradeId === 'string' ? data.tradeId.trim() : (typeof data.offerId === 'string' ? data.offerId.trim() : '');
+      if (!tradeId) break;
+      options.tradeAccept?.(actor.id, tradeId);
+      break;
+    }
+    case 'trade_decline': {
+      const tradeId = typeof data.tradeId === 'string' ? data.tradeId.trim() : (typeof data.offerId === 'string' ? data.offerId.trim() : '');
+      if (!tradeId) break;
+      options.tradeDecline?.(actor.id, tradeId);
+      break;
+    }
+    case 'trade_cancel': {
+      const tradeId = typeof data.tradeId === 'string' ? data.tradeId.trim() : (typeof data.offerId === 'string' ? data.offerId.trim() : '');
+      if (!tradeId) break;
+      options.tradeCancel?.(actor.id, tradeId);
+      break;
+    }
+    // ── W8 gathering ──────────────────────────────────────────────────────
+    case 'gather': {
+      const nodeId = typeof data.nodeId === 'string' ? data.nodeId.trim() : '';
+      if (!nodeId) break;
+      options.gatherNode?.(actor.id, nodeId);
+      break;
+    }
+    // ── W8 bestiary ───────────────────────────────────────────────────────
+    case 'bestiary_sight': {
+      const variantId = typeof data.variantId === 'string' ? data.variantId.trim() : '';
+      if (!variantId) break;
+      options.bestiarySight?.(actor.id, variantId);
+      break;
+    }
+    case 'bestiary_kill': {
+      const variantId = typeof data.variantId === 'string' ? data.variantId.trim() : '';
+      if (!variantId) break;
+      options.bestiaryKill?.(actor.id, variantId);
+      break;
+    }
+    case 'bestiary_state': {
+      options.bestiaryState?.(actor.id);
+      break;
+    }
+    // ── W8 social lists ───────────────────────────────────────────────────
+    case 'social_add_friend': {
+      const friendId = typeof data.playerId === 'string' ? data.playerId.trim() : (typeof data.friendId === 'string' ? data.friendId.trim() : '');
+      const note = typeof data.note === 'string' ? data.note : undefined;
+      if (!friendId) break;
+      options.socialAddFriend?.(actor.id, friendId, note);
+      break;
+    }
+    case 'social_add_ignore': {
+      const targetId = typeof data.playerId === 'string' ? data.playerId.trim() : (typeof data.targetId === 'string' ? data.targetId.trim() : '');
+      if (!targetId) break;
+      options.socialAddIgnore?.(actor.id, targetId);
+      break;
+    }
+    case 'social_remove_friend': {
+      const friendId = typeof data.playerId === 'string' ? data.playerId.trim() : (typeof data.friendId === 'string' ? data.friendId.trim() : '');
+      if (!friendId) break;
+      options.socialRemoveFriend?.(actor.id, friendId);
+      break;
+    }
+    case 'social_remove_ignore': {
+      const targetId = typeof data.playerId === 'string' ? data.playerId.trim() : (typeof data.targetId === 'string' ? data.targetId.trim() : '');
+      if (!targetId) break;
+      options.socialRemoveIgnore?.(actor.id, targetId);
+      break;
+    }
+    case 'social_state': {
+      options.socialState?.(actor.id);
+      break;
+    }
+    // ── W8 social mechanics ───────────────────────────────────────────────
+    case 'social_mechanic_activate': {
+      const mechanicId = typeof data.mechanicId === 'string' ? data.mechanicId.trim() : '';
+      const x = options.readFiniteNumber(data.x) ?? 0;
+      const z = options.readFiniteNumber(data.z) ?? 0;
+      if (!mechanicId) break;
+      options.socialMechanicActivate?.(actor.id, mechanicId, x, z);
       break;
     }
     default:
