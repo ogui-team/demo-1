@@ -1444,17 +1444,14 @@ export class AdminPanelUI {
     // ── Look ──
     const look = this.createSection(host, 'COMPOSITE LOOK');
     const lookRow = this.createRow(look, 'Look');
+    this.graphicsLookButtons = new Map<string, HTMLButtonElement>();
     for (const value of ['raw', 'ps1', 'crunchy', 'modern', 'ps2'] as const) {
       const button = this.createSmallButton(value.toUpperCase(), () => {
         this.controller.setGraphicsLook(value);
         this.refreshGraphicsLookButtons();
       });
+      this.graphicsLookButtons.set(value, button);
       lookRow.appendChild(button);
-    }
-    this.graphicsLookButtons = new Map<string, HTMLButtonElement>();
-    for (const value of ['raw', 'ps1', 'crunchy', 'modern', 'ps2'] as const) {
-      const btn = lookRow.querySelector(`button:nth-child(${['raw', 'ps1', 'crunchy', 'modern', 'ps2'].indexOf(value) + 1})`);
-      if (btn) this.graphicsLookButtons.set(value, btn);
     }
     this.refreshGraphicsLookButtons();
 
@@ -1515,6 +1512,67 @@ export class AdminPanelUI {
       (v) => this.controller.setSSAOSamples(v));
     this.createSlider(ssao, 'ssaoBlurPasses', 'Blur passes', 0, 6, 1, this.controller.graphics.ssaoBlurPasses,
       (v) => this.controller.setSSAOBlurPasses(v));
+
+    // ── Depth of Field ──
+    const dof = this.createSection(host, 'DEPTH OF FIELD');
+    this.createToggle(dof, 'dofEnabled', 'DEPTH OF FIELD', this.controller.graphics.depthOfField,
+      (v) => this.controller.toggleDepthOfField(v));
+    this.createSlider(dof, 'dofFocusDistance', 'Focus distance', 1, 200, 1, this.controller.graphics.dofFocusDistance,
+      (v) => this.controller.setDOFFocusDistance(v));
+    this.createSlider(dof, 'dofAperture', 'Aperture', 0.5, 22, 0.1, this.controller.graphics.dofAperture,
+      (v) => this.controller.setDOFAperture(v));
+    this.createSlider(dof, 'dofFocalLength', 'Focal length (mm)', 18, 200, 1, this.controller.graphics.dofFocalLength,
+      (v) => this.controller.setDOFFocalLength(v));
+    this.createSlider(dof, 'dofMaxBlurRadius', 'Max blur radius', 1, 32, 1, this.controller.graphics.dofMaxBlurRadius,
+      (v) => this.controller.setDOFMaxBlurRadius(v));
+    this.createSlider(dof, 'dofBlurPasses', 'Blur passes', 1, 6, 1, this.controller.graphics.dofBlurPasses,
+      (v) => this.controller.setDOFBlurPasses(v));
+
+    // ── Post-processing / Bloom / Tone mapping ──
+    const pp = this.createSection(host, 'POST-PROCESSING / BLOOM / TONE MAPPING');
+    this.createToggle(pp, 'postProcessEnabled', 'POST-PROCESSING', this.controller.graphics.postProcess,
+      (v) => this.controller.togglePostProcess(v));
+    this.createToggle(pp, 'bloomEnabled', 'BLOOM', this.controller.graphics.bloom,
+      (v) => this.controller.toggleBloom(v));
+    this.createSlider(pp, 'bloomThreshold', 'Bloom threshold', 0, 2, 0.05, this.controller.graphics.bloomThreshold,
+      (v) => this.controller.setBloomThreshold(v));
+    this.createSlider(pp, 'bloomIntensity', 'Bloom intensity', 0, 4, 0.05, this.controller.graphics.bloomIntensity,
+      (v) => this.controller.setBloomIntensity(v));
+    this.createSlider(pp, 'exposure', 'Exposure', 0.1, 4, 0.05, this.controller.graphics.exposure,
+      (v) => this.controller.setExposure(v));
+    this.createSlider(pp, 'saturation', 'Saturation', 0, 2, 0.05, this.controller.graphics.saturation,
+      (v) => this.controller.setSaturation(v));
+    this.createSlider(pp, 'contrast', 'Contrast', 0, 2, 0.05, this.controller.graphics.contrast,
+      (v) => this.controller.setContrast(v));
+    this.createSlider(pp, 'postProcessVignette', 'Vignette', 0, 1, 0.05, this.controller.graphics.postProcessVignette,
+      (v) => this.controller.setPostProcessVignette(v));
+
+    // ── Volumetric Fog ──
+    const vf = this.createSection(host, 'VOLUMETRIC FOG');
+    this.createToggle(vf, 'volumetricFogEnabled', 'VOLUMETRIC FOG', this.controller.graphics.volumetricFog,
+      (v) => this.controller.toggleVolumetricFog(v));
+    this.createSlider(vf, 'volumetricFogDensity', 'Density', 0, 1, 0.005, this.controller.graphics.volumetricFogDensity,
+      (v) => this.controller.setVolumetricFogDensity(v));
+    this.createSlider(vf, 'volumetricFogHeightScale', 'Height scale', 1, 200, 1, this.controller.graphics.volumetricFogHeightScale,
+      (v) => this.controller.setVolumetricFogHeightScale(v));
+    this.createSlider(vf, 'volumetricFogDistanceScale', 'Distance scale', 1, 500, 1, this.controller.graphics.volumetricFogDistanceScale,
+      (v) => this.controller.setVolumetricFogDistanceScale(v));
+
+    // ── Cascaded Shadows ──
+    const cs = this.createSection(host, 'CASCADED SHADOWS');
+    this.createToggle(cs, 'cascadedShadowsEnabled', 'CASCADED SHADOWS', this.controller.graphics.cascadedShadows,
+      (v) => this.controller.toggleCascadedShadows(v));
+
+    // ── Screen Space Weather ──
+    const weather = this.createSection(host, 'SCREEN-SPACE WEATHER');
+    this.createToggle(weather, 'screenSpaceWeatherEnabled', 'SCREEN-SPACE WEATHER', this.controller.graphics.screenSpaceWeather,
+      (v) => this.controller.toggleScreenSpaceWeather(v));
+    const weatherRow = this.createRow(weather, 'Weather type');
+    for (const type of ['rain', 'snow', 'ash', 'clear'] as const) {
+      this.createSmallButton(type.toUpperCase(), () => this.controller.setWeatherType(type));
+    }
+    this.createSlider(weather, 'weatherIntensity', 'Intensity', 0, 2, 0.05, this.controller.graphics.weatherIntensity,
+      (v) => this.controller.setWeatherIntensity(v));
   }
 
   private refreshGraphicsLookButtons(): void {
@@ -1666,6 +1724,7 @@ export class AdminPanelUI {
     this.refreshStressStatus();
     this.refreshVendorList();
     this.refreshAlchemyStatus();
+    this.refreshGraphicsLookButtons();
     this.refreshStatusLine();
   }
 

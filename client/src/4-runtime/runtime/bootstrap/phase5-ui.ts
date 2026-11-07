@@ -21,6 +21,12 @@ import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/We
 import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import * as Engine from '../../../4-runtime/runtime/foundation/Engine';
 import {
+  setActiveAdaptiveQualityEnabled,
+  getActiveAdaptiveQualityState,
+  setActiveManualResolutionScale,
+  getActiveRenderLook,
+} from '@engine/2-systems/render/PS1RenderingPipeline';
+import {
   AdminPanelController,
   type EngineSceneLike,
 } from '../../../2-systems/editor/admin/AdminPanelController';
@@ -298,6 +304,143 @@ export function Phase5_UIRuntime(
           setWorldEnvironment?: (darkness: number, visibilityMeters: number) => void;
         }>('worldRuntime')?.setWorldEnvironment?.(darkness, visibilityMeters);
       },
+      // ── Graphics effects (GRAPHICS tab) ────────────────────────────────
+      setGraphicsLook: (look) => Engine.setGraphicsLook(look),
+      getGraphicsLook: () => getActiveRenderLook(),
+      setPostProcessingEnabled: (enabled) => Engine.setEnginePostProcessingEnabled(enabled),
+      getPostProcessingEnabled: () => null,
+      setFogEnabled: (enabled) => Engine.setEngineFogEnabled(enabled),
+      getFogEnabled: () => null,
+      setLightingEnabled: (enabled) => Engine.setEngineLightingEnabled(enabled),
+      getLightingEnabled: () => null,
+      setCameraEffectsEnabled: (enabled) => Engine.setEngineCameraEffectsEnabled(enabled),
+      getCameraEffectsEnabled: () => null,
+      setPipelineEnabled: (enabled) => Engine.setEnginePipelineEnabled(enabled),
+      getPipelineEnabled: () => Engine.isEnginePipelineEnabled?.(),
+      setFilmGrainIntensity: (intensity) => Engine.setEnginePipelineFilmGrain(intensity),
+      getFilmGrainIntensity: () => null,
+      setVignetteIntensity: (intensity) => Engine.setEnginePipelineVignette(intensity),
+      getVignetteIntensity: () => null,
+      setPipelineFogIntensity: (intensity) => Engine.setEnginePipelineFog(intensity),
+      getPipelineFogIntensity: () => null,
+      setPipelineDithering: (intensity) => Engine.setEnginePipelineDithering(intensity),
+      getPipelineDithering: () => null,
+      setPipelineColorBits: (bits) => Engine.setEnginePipelineColorBits(bits),
+      getPipelineColorBits: () => null,
+      setCrunchySettings: (settings) => Engine.setEngineCrunchySettings(settings),
+      getCrunchySettings: () => null,
+      setAdaptiveQualityEnabled: (enabled) => setActiveAdaptiveQualityEnabled(enabled),
+      getAdaptiveQualityEnabled: () => {
+        const state = getActiveAdaptiveQualityState();
+        return state?.enabled ?? null;
+      },
+      setManualResolutionScale: (scale) => setActiveManualResolutionScale(scale),
+      getManualResolutionScale: () => {
+        const state = getActiveAdaptiveQualityState();
+        return state?.scale ?? null;
+      },
+      setSSAOEnabled: (enabled) => {
+        const env = registry.getSystem<{ setSSAO?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setSSAO?.(enabled);
+      },
+      getSSAOEnabled: () => null,
+      setSSAORadius: (radius) => null,
+      getSSAORadius: () => null,
+      setSSAOStrength: (strength) => null,
+      getSSAOStrength: () => null,
+      setSSAOBias: (bias) => null,
+      getSSAOBias: () => null,
+      setSSAOSamples: (samples) => null,
+      getSSAOSamples: () => null,
+      setSSAOBlurPasses: (passes) => null,
+      getSSAOBlurPasses: () => null,
+      // ── Depth of Field ──
+      setDepthOfFieldEnabled: (enabled) => {
+        const env = registry.getSystem<{ setDepthOfField?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setDepthOfField?.(enabled);
+      },
+      getDepthOfFieldEnabled: () => null,
+      setDOFFocusDistance: (distance) => {
+        const env = registry.getSystem<{ setDOFFocusDistance?: (distance: number) => void }>('environmentInitializer');
+        env?.setDOFFocusDistance?.(distance);
+      },
+      getDOFFocusDistance: () => null,
+      setDOFAperture: (aperture) => {
+        const env = registry.getSystem<{ setDOFAperture?: (aperture: number) => void }>('environmentInitializer');
+        env?.setDOFAperture?.(aperture);
+      },
+      getDOFAperture: () => null,
+      setDOFFocalLength: (focalLength) => {
+        const env = registry.getSystem<{ setDOFFocalLength?: (focalLength: number) => void }>('environmentInitializer');
+        env?.setDOFFocalLength?.(focalLength);
+      },
+      getDOFFocalLength: () => null,
+      setDOFMaxBlurRadius: (radius) => {
+        const env = registry.getSystem<{ setDOFMaxBlurRadius?: (radius: number) => void }>('environmentInitializer');
+        env?.setDOFMaxBlurRadius?.(radius);
+      },
+      getDOFMaxBlurRadius: () => null,
+      setDOFBlurPasses: (passes) => {
+        const env = registry.getSystem<{ setDOFBlurPasses?: (passes: number) => void }>('environmentInitializer');
+        env?.setDOFBlurPasses?.(passes);
+      },
+      getDOFBlurPasses: () => null,
+      // ── Post-processing / Bloom / Tone mapping ──
+      setPostProcessEnabled: (enabled) => {
+        const env = registry.getSystem<{ setPostProcessing?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setPostProcessing?.(enabled);
+      },
+      getPostProcessEnabled: () => null,
+      setBloomEnabled: (enabled) => null,
+      getBloomEnabled: () => null,
+      setBloomThreshold: (threshold) => null,
+      getBloomThreshold: () => null,
+      setBloomIntensity: (intensity) => null,
+      getBloomIntensity: () => null,
+      setExposure: (exposure) => null,
+      getExposure: () => null,
+      setSaturation: (saturation) => null,
+      getSaturation: () => null,
+      setContrast: (contrast) => null,
+      getContrast: () => null,
+      setPostProcessVignette: (vignette) => null,
+      getPostProcessVignette: () => null,
+      // ── Volumetric Fog ──
+      setVolumetricFogEnabled: (enabled) => {
+        const env = registry.getSystem<{ setVolumetricFog?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setVolumetricFog?.(enabled);
+      },
+      getVolumetricFogEnabled: () => null,
+      setVolumetricFogDensity: (density) => null,
+      getVolumetricFogDensity: () => null,
+      setVolumetricFogHeightScale: (scale) => null,
+      getVolumetricFogHeightScale: () => null,
+      setVolumetricFogDistanceScale: (scale) => null,
+      getVolumetricFogDistanceScale: () => null,
+      setVolumetricFogColor: (color) => null,
+      getVolumetricFogColor: () => null,
+      // ── Cascaded Shadows ──
+      setCascadedShadowsEnabled: (enabled) => {
+        const env = registry.getSystem<{ setCascadedShadows?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setCascadedShadows?.(enabled);
+      },
+      getCascadedShadowsEnabled: () => null,
+      // ── Screen Space Weather ──
+      setScreenSpaceWeatherEnabled: (enabled) => {
+        const env = registry.getSystem<{ setScreenSpaceWeather?: (enabled: boolean) => void }>('environmentInitializer');
+        env?.setScreenSpaceWeather?.(enabled);
+      },
+      getScreenSpaceWeatherEnabled: () => null,
+      setWeatherType: (type) => {
+        const env = registry.getSystem<{ setWeather?: (type: 'rain' | 'snow' | 'ash' | 'clear', intensity: number) => void }>('environmentInitializer');
+        env?.setWeather?.(type, 1);
+      },
+      getWeatherType: () => null,
+      setWeatherIntensity: (intensity) => {
+        const env = registry.getSystem<{ setWeatherIntensity?: (intensity: number) => void }>('environmentInitializer');
+        env?.setWeatherIntensity?.(intensity);
+      },
+      getWeatherIntensity: () => null,
       teleport: (position) => {
         const player = findLocalPlayer();
         if (player) {

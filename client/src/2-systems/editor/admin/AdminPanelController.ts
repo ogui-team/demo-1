@@ -339,6 +339,34 @@ export interface GraphicsState {
   ssaoSamples: number;
   /** SSAO bilateral blur passes. */
   ssaoBlurPasses: number;
+  // ── Depth of Field ─────────────────────────────────────────────────────
+  depthOfField: boolean;
+  dofFocusDistance: number;
+  dofAperture: number;
+  dofFocalLength: number;
+  dofMaxBlurRadius: number;
+  dofBlurPasses: number;
+  // ── Post-processing / Bloom / Tone mapping ─────────────────────────────
+  postProcess: boolean;
+  bloom: boolean;
+  bloomThreshold: number;
+  bloomIntensity: number;
+  exposure: number;
+  saturation: number;
+  contrast: number;
+  postProcessVignette: number;
+  // ── Volumetric Fog ─────────────────────────────────────────────────────
+  volumetricFog: boolean;
+  volumetricFogDensity: number;
+  volumetricFogHeightScale: number;
+  volumetricFogDistanceScale: number;
+  volumetricFogColor: number;
+  // ── Cascaded Shadows ───────────────────────────────────────────────────
+  cascadedShadows: boolean;
+  // ── Screen Space Weather ───────────────────────────────────────────────
+  screenSpaceWeather: boolean;
+  weatherType: 'rain' | 'snow' | 'ash' | 'clear';
+  weatherIntensity: number;
 }
 
 /**
@@ -538,6 +566,57 @@ export interface AdminPanelDependencies {
   /** SSAO blur passes. */
   setSSAOBlurPasses?: (passes: number) => void;
   getSSAOBlurPasses?: () => number | null;
+  // ── Depth of Field ─────────────────────────────────────────────────────
+  setDepthOfFieldEnabled?: (enabled: boolean) => void;
+  getDepthOfFieldEnabled?: () => boolean | null;
+  setDOFFocusDistance?: (distance: number) => void;
+  getDOFFocusDistance?: () => number | null;
+  setDOFAperture?: (aperture: number) => void;
+  getDOFAperture?: () => number | null;
+  setDOFFocalLength?: (focalLength: number) => void;
+  getDOFFocalLength?: () => number | null;
+  setDOFMaxBlurRadius?: (radius: number) => void;
+  getDOFMaxBlurRadius?: () => number | null;
+  setDOFBlurPasses?: (passes: number) => void;
+  getDOFBlurPasses?: () => number | null;
+  // ── Post-processing / Bloom / Tone mapping ─────────────────────────────
+  setPostProcessEnabled?: (enabled: boolean) => void;
+  getPostProcessEnabled?: () => boolean | null;
+  setBloomEnabled?: (enabled: boolean) => void;
+  getBloomEnabled?: () => boolean | null;
+  setBloomThreshold?: (threshold: number) => void;
+  getBloomThreshold?: () => number | null;
+  setBloomIntensity?: (intensity: number) => void;
+  getBloomIntensity?: () => number | null;
+  setExposure?: (exposure: number) => void;
+  getExposure?: () => number | null;
+  setSaturation?: (saturation: number) => void;
+  getSaturation?: () => number | null;
+  setContrast?: (contrast: number) => void;
+  getContrast?: () => number | null;
+  setPostProcessVignette?: (vignette: number) => void;
+  getPostProcessVignette?: () => number | null;
+  // ── Volumetric Fog ─────────────────────────────────────────────────────
+  setVolumetricFogEnabled?: (enabled: boolean) => void;
+  getVolumetricFogEnabled?: () => boolean | null;
+  setVolumetricFogDensity?: (density: number) => void;
+  getVolumetricFogDensity?: () => number | null;
+  setVolumetricFogHeightScale?: (scale: number) => void;
+  getVolumetricFogHeightScale?: () => number | null;
+  setVolumetricFogDistanceScale?: (scale: number) => void;
+  getVolumetricFogDistanceScale?: () => number | null;
+  setVolumetricFogColor?: (color: number) => void;
+  getVolumetricFogColor?: () => number | null;
+  // ── Cascaded Shadows ───────────────────────────────────────────────────
+  setCascadedShadowsEnabled?: (enabled: boolean) => void;
+  getCascadedShadowsEnabled?: () => boolean | null;
+  // ── Screen Space Weather ───────────────────────────────────────────────
+  setScreenSpaceWeatherEnabled?: (enabled: boolean) => void;
+  getScreenSpaceWeatherEnabled?: () => boolean | null;
+  setWeatherType?: (type: 'rain' | 'snow' | 'ash' | 'clear') => void;
+  getWeatherType?: () => 'rain' | 'snow' | 'ash' | 'clear' | null;
+  setWeatherIntensity?: (intensity: number) => void;
+  getWeatherIntensity?: () => number | null;
   teleport: (position: Vector3) => void;
   notify: (message: string) => void;
 }
@@ -673,6 +752,34 @@ export class AdminPanelController {
     ssaoBias: 0.025,
     ssaoSamples: 16,
     ssaoBlurPasses: 2,
+    // Depth of Field
+    depthOfField: false,
+    dofFocusDistance: 10,
+    dofAperture: 2.8,
+    dofFocalLength: 50,
+    dofMaxBlurRadius: 8,
+    dofBlurPasses: 2,
+    // Post-processing / Bloom / Tone mapping
+    postProcess: false,
+    bloom: false,
+    bloomThreshold: 0.8,
+    bloomIntensity: 1.2,
+    exposure: 1,
+    saturation: 1,
+    contrast: 1,
+    postProcessVignette: 0.4,
+    // Volumetric Fog
+    volumetricFog: false,
+    volumetricFogDensity: 0.05,
+    volumetricFogHeightScale: 20,
+    volumetricFogDistanceScale: 100,
+    volumetricFogColor: 0x8899aa,
+    // Cascaded Shadows
+    cascadedShadows: false,
+    // Screen Space Weather
+    screenSpaceWeather: false,
+    weatherType: 'clear',
+    weatherIntensity: 1,
   };
 
   spawn: SpawnState = {
@@ -2344,6 +2451,193 @@ export class AdminPanelController {
     this.graphics.ssaoBlurPasses = next;
     this.deps.setSSAOBlurPasses?.(next);
     this.appendLog(`SSAO blur passes → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ── Depth of Field ──
+  toggleDepthOfField(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.depthOfField;
+    this.graphics.depthOfField = next;
+    this.deps.setDepthOfFieldEnabled?.(next);
+    this.appendLog(`Depth of field ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setDOFFocusDistance(distance: number): void {
+    const next = clamp(distance, 1, 200);
+    this.graphics.dofFocusDistance = next;
+    this.deps.setDOFFocusDistance?.(next);
+    this.appendLog(`DoF focus distance → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setDOFAperture(aperture: number): void {
+    const next = clamp(aperture, 0.5, 22);
+    this.graphics.dofAperture = next;
+    this.deps.setDOFAperture?.(next);
+    this.appendLog(`DoF aperture → f/${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setDOFFocalLength(focalLength: number): void {
+    const next = clamp(focalLength, 18, 200);
+    this.graphics.dofFocalLength = next;
+    this.deps.setDOFFocalLength?.(next);
+    this.appendLog(`DoF focal length → ${next}mm`, 'info');
+    this.emitStateChanged();
+  }
+
+  setDOFMaxBlurRadius(radius: number): void {
+    const next = clamp(radius, 1, 32);
+    this.graphics.dofMaxBlurRadius = next;
+    this.deps.setDOFMaxBlurRadius?.(next);
+    this.appendLog(`DoF max blur radius → ${next}px`, 'info');
+    this.emitStateChanged();
+  }
+
+  setDOFBlurPasses(passes: number): void {
+    const next = clamp(Math.round(passes), 1, 6);
+    this.graphics.dofBlurPasses = next;
+    this.deps.setDOFBlurPasses?.(next);
+    this.appendLog(`DoF blur passes → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ── Post-processing / Bloom / Tone mapping ──
+  togglePostProcess(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.postProcess;
+    this.graphics.postProcess = next;
+    this.deps.setPostProcessEnabled?.(next);
+    this.appendLog(`Post-processing ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleBloom(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.bloom;
+    this.graphics.bloom = next;
+    this.deps.setBloomEnabled?.(next);
+    this.appendLog(`Bloom ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setBloomThreshold(threshold: number): void {
+    const next = clamp(threshold, 0, 2);
+    this.graphics.bloomThreshold = next;
+    this.deps.setBloomThreshold?.(next);
+    this.appendLog(`Bloom threshold → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setBloomIntensity(intensity: number): void {
+    const next = clamp(intensity, 0, 4);
+    this.graphics.bloomIntensity = next;
+    this.deps.setBloomIntensity?.(next);
+    this.appendLog(`Bloom intensity → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setExposure(exposure: number): void {
+    const next = clamp(exposure, 0.1, 4);
+    this.graphics.exposure = next;
+    this.deps.setExposure?.(next);
+    this.appendLog(`Exposure → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSaturation(saturation: number): void {
+    const next = clamp(saturation, 0, 2);
+    this.graphics.saturation = next;
+    this.deps.setSaturation?.(next);
+    this.appendLog(`Saturation → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setContrast(contrast: number): void {
+    const next = clamp(contrast, 0, 2);
+    this.graphics.contrast = next;
+    this.deps.setContrast?.(next);
+    this.appendLog(`Contrast → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setPostProcessVignette(vignette: number): void {
+    const next = clamp(vignette, 0, 1);
+    this.graphics.postProcessVignette = next;
+    this.deps.setPostProcessVignette?.(next);
+    this.appendLog(`Post-process vignette → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ── Volumetric Fog ──
+  toggleVolumetricFog(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.volumetricFog;
+    this.graphics.volumetricFog = next;
+    this.deps.setVolumetricFogEnabled?.(next);
+    this.appendLog(`Volumetric fog ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setVolumetricFogDensity(density: number): void {
+    const next = clamp(density, 0, 1);
+    this.graphics.volumetricFogDensity = next;
+    this.deps.setVolumetricFogDensity?.(next);
+    this.appendLog(`Volumetric fog density → ${next.toFixed(3)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setVolumetricFogHeightScale(scale: number): void {
+    const next = clamp(scale, 1, 200);
+    this.graphics.volumetricFogHeightScale = next;
+    this.deps.setVolumetricFogHeightScale?.(next);
+    this.appendLog(`Volumetric fog height scale → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setVolumetricFogDistanceScale(scale: number): void {
+    const next = clamp(scale, 1, 500);
+    this.graphics.volumetricFogDistanceScale = next;
+    this.deps.setVolumetricFogDistanceScale?.(next);
+    this.appendLog(`Volumetric fog distance scale → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setVolumetricFogColor(color: number): void {
+    this.graphics.volumetricFogColor = color;
+    this.deps.setVolumetricFogColor?.(color);
+    this.appendLog(`Volumetric fog color → 0x${color.toString(16).padStart(6, '0')}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ── Cascaded Shadows ──
+  toggleCascadedShadows(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.cascadedShadows;
+    this.graphics.cascadedShadows = next;
+    this.deps.setCascadedShadowsEnabled?.(next);
+    this.appendLog(`Cascaded shadows ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ── Screen Space Weather ──
+  toggleScreenSpaceWeather(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.screenSpaceWeather;
+    this.graphics.screenSpaceWeather = next;
+    this.deps.setScreenSpaceWeatherEnabled?.(next);
+    this.appendLog(`Screen-space weather ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setWeatherType(type: 'rain' | 'snow' | 'ash' | 'clear'): void {
+    this.graphics.weatherType = type;
+    this.deps.setWeatherType?.(type);
+    this.appendLog(`Weather → ${type}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setWeatherIntensity(intensity: number): void {
+    const next = clamp(intensity, 0, 2);
+    this.graphics.weatherIntensity = next;
+    this.deps.setWeatherIntensity?.(next);
+    this.appendLog(`Weather intensity → ${next.toFixed(2)}`, 'info');
     this.emitStateChanged();
   }
 
