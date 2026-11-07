@@ -2271,6 +2271,103 @@ export class AdminPanelController {
       const v = this.deps.getSSAOBlurPasses();
       if (v !== null) g.ssaoBlurPasses = v;
     }
+    // ── Depth of Field ───────────────────────────────────────────────────
+    if (this.deps.getDepthOfFieldEnabled) {
+      const v = this.deps.getDepthOfFieldEnabled();
+      if (v !== null) g.depthOfField = v;
+    }
+    if (this.deps.getDOFFocusDistance) {
+      const v = this.deps.getDOFFocusDistance();
+      if (v !== null) g.dofFocusDistance = v;
+    }
+    if (this.deps.getDOFAperture) {
+      const v = this.deps.getDOFAperture();
+      if (v !== null) g.dofAperture = v;
+    }
+    if (this.deps.getDOFFocalLength) {
+      const v = this.deps.getDOFFocalLength();
+      if (v !== null) g.dofFocalLength = v;
+    }
+    if (this.deps.getDOFMaxBlurRadius) {
+      const v = this.deps.getDOFMaxBlurRadius();
+      if (v !== null) g.dofMaxBlurRadius = v;
+    }
+    if (this.deps.getDOFBlurPasses) {
+      const v = this.deps.getDOFBlurPasses();
+      if (v !== null) g.dofBlurPasses = v;
+    }
+    // ── Post-processing / Bloom / Tone mapping ───────────────────────────
+    if (this.deps.getPostProcessEnabled) {
+      const v = this.deps.getPostProcessEnabled();
+      if (v !== null) g.postProcess = v;
+    }
+    if (this.deps.getBloomEnabled) {
+      const v = this.deps.getBloomEnabled();
+      if (v !== null) g.bloom = v;
+    }
+    if (this.deps.getBloomThreshold) {
+      const v = this.deps.getBloomThreshold();
+      if (v !== null) g.bloomThreshold = v;
+    }
+    if (this.deps.getBloomIntensity) {
+      const v = this.deps.getBloomIntensity();
+      if (v !== null) g.bloomIntensity = v;
+    }
+    if (this.deps.getExposure) {
+      const v = this.deps.getExposure();
+      if (v !== null) g.exposure = v;
+    }
+    if (this.deps.getSaturation) {
+      const v = this.deps.getSaturation();
+      if (v !== null) g.saturation = v;
+    }
+    if (this.deps.getContrast) {
+      const v = this.deps.getContrast();
+      if (v !== null) g.contrast = v;
+    }
+    if (this.deps.getPostProcessVignette) {
+      const v = this.deps.getPostProcessVignette();
+      if (v !== null) g.postProcessVignette = v;
+    }
+    // ── Volumetric Fog ───────────────────────────────────────────────────
+    if (this.deps.getVolumetricFogEnabled) {
+      const v = this.deps.getVolumetricFogEnabled();
+      if (v !== null) g.volumetricFog = v;
+    }
+    if (this.deps.getVolumetricFogDensity) {
+      const v = this.deps.getVolumetricFogDensity();
+      if (v !== null) g.volumetricFogDensity = v;
+    }
+    if (this.deps.getVolumetricFogHeightScale) {
+      const v = this.deps.getVolumetricFogHeightScale();
+      if (v !== null) g.volumetricFogHeightScale = v;
+    }
+    if (this.deps.getVolumetricFogDistanceScale) {
+      const v = this.deps.getVolumetricFogDistanceScale();
+      if (v !== null) g.volumetricFogDistanceScale = v;
+    }
+    if (this.deps.getVolumetricFogColor) {
+      const v = this.deps.getVolumetricFogColor();
+      if (v !== null) g.volumetricFogColor = v;
+    }
+    // ── Cascaded Shadows ─────────────────────────────────────────────────
+    if (this.deps.getCascadedShadowsEnabled) {
+      const v = this.deps.getCascadedShadowsEnabled();
+      if (v !== null) g.cascadedShadows = v;
+    }
+    // ── Screen Space Weather ─────────────────────────────────────────────
+    if (this.deps.getScreenSpaceWeatherEnabled) {
+      const v = this.deps.getScreenSpaceWeatherEnabled();
+      if (v !== null) g.screenSpaceWeather = v;
+    }
+    if (this.deps.getWeatherType) {
+      const v = this.deps.getWeatherType();
+      if (v !== null) g.weatherType = v;
+    }
+    if (this.deps.getWeatherIntensity) {
+      const v = this.deps.getWeatherIntensity();
+      if (v !== null) g.weatherIntensity = v;
+    }
     this.emitStateChanged();
   }
 
