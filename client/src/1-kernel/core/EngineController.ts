@@ -137,6 +137,7 @@ export class EngineController {
   private _systemContext: SystemContext | null = null;
   private _cachedAuxEntries: Array<[string, IUpdatable]> = [];
   private _cameraAuthorityStack: CameraAuthority[] = [];
+  private _transitionLock = false;
 
   /** Called when the engine enters in_game — use for map load / entity clear. */
   private _onMatchStart: (() => void) | null = null;
@@ -330,9 +331,15 @@ export class EngineController {
    * Request a state transition.
    *
    * Returns `true` if the transition was applied; `false` if it was blocked
-   * because it is not in the allowed-transitions table for the current state.
+   * because it is not in the allowed-transitions table for the current state,
+   * or because another transition is already in progress (reentrancy guard
+   * against double-triggered Editor↔Play toggles).
    */
   transition(next: AppState): boolean {
+    if (this._transitionLock) {
+      console.warn(`[EngineController] Transition locked: ${this._state} → ${next}`);
+      return false;
+    }
     if (next === this._state) {
       return false;
     }
@@ -343,20 +350,25 @@ export class EngineController {
       return false;
     }
 
-    const prev = this._state;
-    this._onExit(prev);
-    this._state = next;
-    this.writeStateValue('engine.appState', next);
-    this._onEnter(next);
-    this.syncGameMode(`app-state:${next}`);
-    gameBus.emit('stateMutation', {
-      source: 'engineController',
-      path: 'engine.appState',
-      changedCount: 1,
-    });
-    console.log(`[AppState] transition: ${prev} -> ${next}`);
-    logEvent('engine', `App state ${prev} → ${next}`);
-    return true;
+    this._transitionLock = true;
+    try {
+      const prev = this._state;
+      this._onExit(prev);
+      this._state = next;
+      this.writeStateValue('engine.appState', next);
+      this._onEnter(next);
+      this.syncGameMode(`app-state:${next}`);
+      gameBus.emit('stateMutation', {
+        source: 'engineController',
+        path: 'engine.appState',
+        changedCount: 1,
+      });
+      console.log(`[AppState] transition: ${prev} -> ${next}`);
+      logEvent('engine', `App state ${prev} → ${next}`);
+      return true;
+    } finally {
+      this._transitionLock = false;
+    }
   }
 
   setAppState(next: AppState): boolean {

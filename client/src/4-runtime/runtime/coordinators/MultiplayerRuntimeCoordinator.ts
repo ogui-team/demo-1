@@ -680,8 +680,8 @@ export class MultiplayerRuntimeCoordinator {
     httpUrl?: string;
     backendFingerprint?: string;
     playerName: string;
-  }): void {
-    void this.runAfterAuthLock('playOnline', async () => {
+  }): Promise<void> {
+    return this.runAfterAuthLock('playOnline', async () => {
       const wsUrl = config.wsUrl ?? this.resolveRuntimeWsUrl();
       const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
       await this.stageOwnedCosmetic(httpUrl);
@@ -700,23 +700,44 @@ export class MultiplayerRuntimeCoordinator {
         // Late-join allowed: the shared room is persistent and usually already
         // running, which is the whole point of a shared world.
         this.mpClient.joinRoom(wsUrl, config.playerName, shared.id, true);
-        return;
+      } else {
+        // Nobody has opened the world yet — this player hosts the one everyone
+        // else will join. The browser is constructed by the caller (the same
+        // "constructing is not showing" rule `onHostCharacter` follows), so
+        // JOIN_ACK has a UI consumer without the room list ever flashing.
+        this.pendingAutoReady = true;
+        this.mpClient.hostRoom(wsUrl, config.playerName, {
+          name: SHARED_FRONTIER_NAME,
+          map: SHARED_FRONTIER_MAP,
+          mode: SHARED_FRONTIER_MODE,
+          killLimit: 0,
+          roundDurationSec: 0,
+          maxPlayers: SHARED_FRONTIER_MAX_PLAYERS,
+          botCount: 0,
+          persistent: true,
+        });
       }
 
-      // Nobody has opened the world yet — this player hosts the one everyone
-      // else will join. The browser is constructed by the caller (the same
-      // "constructing is not showing" rule `onHostCharacter` follows), so
-      // JOIN_ACK has a UI consumer without the room list ever flashing.
-      this.pendingAutoReady = true;
-      this.mpClient.hostRoom(wsUrl, config.playerName, {
-        name: SHARED_FRONTIER_NAME,
-        map: SHARED_FRONTIER_MAP,
-        mode: SHARED_FRONTIER_MODE,
-        killLimit: 0,
-        roundDurationSec: 0,
-        maxPlayers: SHARED_FRONTIER_MAX_PLAYERS,
-        botCount: 0,
-        persistent: true,
+      // Wait for JOIN_ACK to land before returning. The player id is only set
+      // when the server acknowledges the join, and the launch coordinator needs
+      // it to spawn the player under the right identity instead of falling back
+      // to local_freeplay_player.
+      return new Promise<void>((resolve) => {
+        const onConnected = () => {
+          this.mpClient.off('connected', onConnected);
+          resolve();
+        };
+        // Already connected? Resolve immediately.
+        if (this.mpClient.connected) {
+          resolve();
+          return;
+        }
+        this.mpClient.on('connected', onConnected);
+        // Safety timeout so a dead connection can't block the launch forever.
+        setTimeout(() => {
+          this.mpClient.off('connected', onConnected);
+          resolve();
+        }, 10000);
       });
     });
   }

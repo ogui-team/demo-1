@@ -1,1 +1,2 @@
-﻿export * from './Verlet'
+﻿export * from './Verlet';
+export { SeededRNG } from './SeededRNG';

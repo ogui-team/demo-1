@@ -55,12 +55,19 @@ interface ReadyMsg {
   type: 'ready';
 }
 
-type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg;
+interface LatticeProgressMsg {
+  type: 'latticeProgress';
+  fraction: number;
+  done: boolean;
+}
+
+type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg | LatticeProgressMsg;
 
 export class TerrainWorkerClient {
   private worker: Worker | null = null;
   private workerReady = false;
   private readonly pendingChunks = new Map<string, { resolve: (chunk: ChunkData) => void; reject: (reason?: any) => void }>();
+  private pendingLatticeBatch: { resolve: (result: { fraction: number; done: boolean }) => void; reject: (reason?: any) => void } | null = null;
 
   constructor() {
     // `new URL(..., import.meta.url)` lets webpack emit the worker as its own
@@ -86,6 +93,12 @@ export class TerrainWorkerClient {
             indices: event.data.indices,
           });
           this.pendingChunks.delete(key);
+        }
+      } else if (type === 'latticeProgress') {
+        const pending = this.pendingLatticeBatch;
+        if (pending) {
+          this.pendingLatticeBatch = null;
+          pending.resolve({ fraction: event.data.fraction, done: event.data.done });
         }
       } else if (type === 'error') {
         console.error('[TerrainWorkerClient] Worker reported error:', event.data.message);
@@ -168,6 +181,36 @@ export class TerrainWorkerClient {
     // Sort by chunkZ then chunkX for deterministic order.
     results.sort((a, b) => a.chunkZ !== b.chunkZ ? a.chunkZ - b.chunkZ : a.chunkX - b.chunkX);
     return results;
+  }
+
+  /**
+   * Build the terrain lattice row by row, yielding between batches so the
+   * browser can paint the loading overlay. Reports progress through `onProgress`
+   * (fraction 0..1) after each batch.
+   *
+   * Must be called after `init()` and before `buildAllChunks()`.
+   */
+  async buildLatticeIncremental(onProgress: (fraction: number) => void, batchRows = 16): Promise<void> {
+    if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
+    if (!this.workerReady) throw new Error('[TerrainWorkerClient] Worker not initialized');
+
+    let done = false;
+    while (!done) {
+      const result = await this.requestLatticeBatch(batchRows);
+      done = result.done;
+      onProgress(result.fraction);
+      // Yield to the browser so the loading overlay can paint between batches.
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+
+  private requestLatticeBatch(batchRows: number): Promise<{ fraction: number; done: boolean }> {
+    if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
+
+    return new Promise((resolve, reject) => {
+      this.pendingLatticeBatch = { resolve, reject };
+      this.worker!.postMessage({ type: 'buildLatticeBatch', batchRows });
+    });
   }
 
   dispose(): void {

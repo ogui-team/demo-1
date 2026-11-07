@@ -423,7 +423,7 @@ export interface GameEvents {
 
   /** Persistence lifecycle event emitted by save/load/export/import operations. */
   persistenceLifecycle: {
-    action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete';
+    action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete' | 'download';
     name?: string;
     success?: boolean;
     entitiesCreated?: number;

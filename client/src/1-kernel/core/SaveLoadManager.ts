@@ -586,6 +586,36 @@ export class SaveLoadManager {
   }
 
   /**
+   * Export current world as a browser file download (JSON blob).
+   */
+  downloadWorld(name?: string, fileName?: string): boolean {
+    const json = this.exportMap(name);
+    if (!json) {
+      gameBus.emit('persistenceLifecycle', { action: 'download', name, success: false });
+      return false;
+    }
+
+    try {
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName ?? (name ?? 'world-export') + '.json';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+
+      gameBus.emit('persistenceLifecycle', { action: 'download', name, success: true });
+      return true;
+    } catch (error) {
+      console.error('[SaveLoadManager] Failed to download world:', error);
+      gameBus.emit('persistenceLifecycle', { action: 'download', name, success: false });
+      return false;
+    }
+  }
+
+  /**
    * Import world from JSON string
    * Optionally save to localStorage with a name
    */

@@ -65,3 +65,13 @@ export function isTorchToggleKey(event: KeyboardEvent): boolean {
 export function isSkillTreeKey(event: KeyboardEvent): boolean {
   return isActionBindingActive(event, 'skill_tree');
 }
+
+/**
+ * True for the character-sheet key: the player's `character` binding, no
+ * modifier. Same delegation as `isSkillTreeKey` — the store owns the mapping
+ * (default plain C) and this predicate only reads it, so a rebind moves the
+ * handler with the settings row.
+ */
+export function isCharacterSheetKey(event: KeyboardEvent): boolean {
+  return isActionBindingActive(event, 'character');
+}

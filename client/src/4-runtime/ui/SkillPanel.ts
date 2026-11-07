@@ -37,6 +37,7 @@ import { isSkillTreeKey } from '../runtime/foundation/DebugKeyPredicates';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
   loadSelectedCharacterId,
+  mapServerCharacterEntry as mapEntry,
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { installSkillDebug, getProgression, listSkills } from '../../2-systems/gameplay/systems/progression';
@@ -875,48 +876,6 @@ export class SkillPanel {
       // Silent — techniques are decorative, not required to play.
     }
   }
-}
-
-/** Map one raw snapshot/record into an entry, or null when it names nothing real. */
-function mapEntry(raw: unknown): ServerCharacterEntry | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.characterId !== 'string' || rec.characterId.length === 0) return null;
-  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
-  const allocation = (rec.allocation ?? {}) as Record<string, unknown>;
-  const skills: Record<string, number> = {};
-  const rawSkills = rec.skills;
-  if (typeof rawSkills === 'object' && rawSkills !== null && !Array.isArray(rawSkills)) {
-    for (const [nodeId, ranks] of Object.entries(rawSkills as Record<string, unknown>)) {
-      if (typeof ranks === 'number' && Number.isFinite(ranks) && ranks > 0) {
-        skills[nodeId] = Math.floor(ranks);
-      }
-    }
-  }
-  return {
-    characterId: rec.characterId,
-    profile: {
-      version: 2 as const,
-      name: typeof rec.name === 'string' ? rec.name : 'Wayfarer',
-      archetypeId: rec.archetypeId as ServerCharacterEntry['profile']['archetypeId'],
-      allocation: {
-        strength: num(allocation['strength']),
-        dexterity: num(allocation['dexterity']),
-        vitality: num(allocation['vitality']),
-        energy: num(allocation['energy']),
-      },
-      hardcore: rec.hardcore === true,
-      jobId: (typeof rec.jobId === 'string' ? rec.jobId : 'neutral') as ServerCharacterEntry['profile']['jobId'],
-      gender: (typeof rec.gender === 'string' ? rec.gender : 'neutral') as ServerCharacterEntry['profile']['gender'],
-      createdAtMs: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
-      sessionId: 'skill_panel_fetch',
-    },
-    locked: typeof rec.playedAt === 'number',
-    level: num(rec.level) >= 1 ? num(rec.level) : 1,
-    exp: num(rec.exp),
-    skillCredits: num(rec.skillCredits),
-    skills,
-  };
 }
 
 /**

@@ -31,13 +31,72 @@ let barFill: HTMLDivElement | null = null;
 let labelElement: HTMLDivElement | null = null;
 let percentElement: HTMLDivElement | null = null;
 let assetElement: HTMLDivElement | null = null;
+let phraseElement: HTMLDivElement | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
 let reportUnsubscribers: Array<() => void> | null = null;
+let phraseTimer: ReturnType<typeof setInterval> | null = null;
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Phrases shown on the loading screen, cycled at random.
+ *
+ * The frontier takes a while to generate on first launch, so the player gets
+ * something to read instead of staring at a bar. One phrase is shown at a time
+ * and replaced with a DIFFERENT one every few seconds — never the same twice
+ * in a row, so the screen never looks frozen.
+ */
+const LOADING_PHRASES: readonly string[] = [
+  'The world is built around you — not the other way around.',
+  'Every hill, road and river is computed fresh when you enter.',
+  'Crownspire Citadel sits at the centre of everything.',
+  'The Verdant Deep holds more than trees.',
+  'Sunwell keeps its secrets behind the walls.',
+  'Generations of travellers passed these stones first.',
+  'The ocean does not forgive the unwary.',
+  'Walk far enough and the edge rises to meet you.',
+  'Noise is just terrain waiting to be walked.',
+  'The flat zones were made for standing still.',
+];
+
+let lastPhraseIndex = -1;
+
+/** Pick a phrase that is not the one currently showing. */
+function nextPhrase(): string {
+  const count = LOADING_PHRASES.length;
+  if (count === 0) return '';
+  let index = Math.floor(Math.random() * count);
+  if (count > 1 && index === lastPhraseIndex) {
+    index = (index + 1) % count;
+  }
+  lastPhraseIndex = index;
+  return LOADING_PHRASES[index];
+}
+
+const PHRASE_INTERVAL_MS = 5000;
+
+function startPhraseCycle(): void {
+  stopPhraseCycle();
+  if (!phraseElement) return;
+  phraseElement.textContent = nextPhrase();
+  phraseTimer = setInterval(() => {
+    if (!phraseElement) {
+      stopPhraseCycle();
+      return;
+    }
+    phraseElement.textContent = nextPhrase();
+  }, PHRASE_INTERVAL_MS);
+}
+
+function stopPhraseCycle(): void {
+  if (phraseTimer) {
+    clearInterval(phraseTimer);
+    phraseTimer = null;
+  }
 }
 
 /**
@@ -131,8 +190,11 @@ function ensureOverlay(): HTMLDivElement | null {
   barFill = document.createElement('div');
   barFill.style.cssText = [
     'position:absolute', 'left:0', 'top:0', 'height:100%', 'width:0%',
-    'background:linear-gradient(90deg,#8a6a32,#f2d06b)',
+    'background:linear-gradient(90deg,#8a6a32,#f2d06b,#8a6a32)',
     'transition:width 180ms ease',
+    // A subtle moving highlight so the bar reads as alive while progress ticks.
+    'background-size:200% 100%',
+    'animation:loadingShimmer 2s linear infinite',
   ].join(';');
   track.appendChild(barFill);
   panel.appendChild(track);
@@ -163,6 +225,14 @@ function ensureOverlay(): HTMLDivElement | null {
   tip.textContent = 'The frontier is generated locally — no download required.';
   panel.appendChild(tip);
 
+  // A phrase pulled from LOADING_PHRASES, swapped for a different one every few
+  // seconds while the overlay is visible. Placed below the tip so it feels like
+  // part of the same "what is happening" column without touching the stage bar.
+  phraseElement = document.createElement('div');
+  phraseElement.style.cssText = 'font-size:12px;color:#f2d06b;letter-spacing:0.4px;margin-top:6px;';
+  phraseElement.textContent = '';
+  panel.appendChild(phraseElement);
+
   // The asset line. A SEPARATE element from the stage label, because the two
   // answer different questions: the label is the current world-build stage
   // ("Carving the coastline"), this is a running byte count of what has been
@@ -186,6 +256,20 @@ function ensureOverlay(): HTMLDivElement | null {
   overlay.appendChild(panel);
   document.body.appendChild(overlay);
   ensureAssetReportSubscription();
+
+  // The shimmer keyframe is injected once, the first time the overlay is built.
+  if (!document.getElementById('loading-screen-shimmer-style')) {
+    const style = document.createElement('style');
+    style.id = 'loading-screen-shimmer-style';
+    style.textContent = `
+      @keyframes loadingShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   return overlay;
 }
 
@@ -204,6 +288,7 @@ export function showLoadingScreen(): void {
   setLoadingProgress({ label: 'Preparing…', progress: 0 });
   element.style.display = 'flex';
   gameBus.emit('AUDIO_LOADING_STATE', { loading: true });
+  startPhraseCycle();
 }
 
 /** Updates the bar and caption from a real completed-stage value. */
@@ -218,6 +303,7 @@ export function setLoadingProgress(stage: LoadingStage): void {
 
 /** Hides the overlay immediately. */
 export function hideLoadingScreen(): void {
+  stopPhraseCycle();
   if (hideTimer) {
     clearTimeout(hideTimer);
     hideTimer = null;

@@ -20,8 +20,8 @@ import { type FrontierArchetypeId } from '@shared/contracts';
 /** How long the crawl runs, seconds. Short enough to respect the player's time. */
 const DURATION_SECONDS = 6;
 
-/** Root overlay z-index: above the game canvas, below nothing that must cover it. */
-const Z_INDEX = 11900;
+/** Root overlay z-index: above the game canvas, above the loading overlay (12000). */
+const Z_INDEX = 12100;
 
 /** Camera altitude above the meadow at the start of the drift, metres. */
 const START_ALTITUDE_METRES = 45;
@@ -69,7 +69,7 @@ function buildOverlay(lore: string): HTMLElement {
 
   const line = document.createElement('div');
   line.style.position = 'absolute';
-  line.style.bottom = '-120vh';
+  line.style.top = '100%';
   line.style.whiteSpace = 'pre-wrap';
   line.style.lineHeight = '1.6';
   line.style.fontSize = '1.25rem';
@@ -110,16 +110,16 @@ function tick(): void {
   camera.lookAt(SPAWN_X, 1.5, SPAWN_Z);
   camera.updateMatrixWorld();
 
-  // Scroll the lore line up through the marquee.
+  // Scroll the lore line up through the marquee from bottom to top.
   const marquee = text.parentElement;
   if (marquee) {
     const marqueeHeight = marquee.clientHeight;
     const lineHeight = text.clientHeight;
-    const total = marqueeHeight + lineHeight + 240;
+    const total = marqueeHeight + lineHeight;
     const progress = t;
-    const y = (1 - progress) * total - lineHeight - 120;
+    const y = -progress * total;
     text.style.transform = `translateY(${y}px)`;
-    text.style.opacity = String(Math.max(0, Math.min(1, 1 - Math.abs(progress - 0.5) * 1.6)));
+    text.style.opacity = String(Math.max(0, Math.min(1, 1 - Math.abs(progress - 0.5) * 2)));
   }
 
   if (t < 1) {

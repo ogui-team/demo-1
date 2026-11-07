@@ -57,7 +57,7 @@ export const FIXED_TIMESTEP_SECONDS = 1 / DEFAULT_TICK_RATE_HZ;
  * throwing the excess away — the simulation runs slow for one frame instead of
  * falling permanently behind. The dropped steps are COUNTED, never hidden.
  */
-export const MAX_FIXED_STEPS_PER_FRAME = 5;
+export const MAX_FIXED_STEPS_PER_FRAME = 3;
 
 /**
  * What one `advance()` did.

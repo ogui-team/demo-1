@@ -23,6 +23,8 @@ import {
 import { formatTimeOfDay, getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
 import { ENEMY_MODELS as TROPICAL_ENEMY_MODELS } from '@engine/assets/models/tropical_dark_fantasy_bundle';
+import type { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
+import type { AdaptiveQualityState } from '@engine/2-systems/render/PS1RenderingPipeline';
 
 /** Every enemy model key the engine can render — variants plus every procedural
  * model in the tropical bundle. New models added to the bundle show up here
@@ -241,10 +243,10 @@ export interface CameraLike {
 
 // ─── Panel state ────────────────────────────────────────────────────────────
 
-export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'console' | 'abilities';
+export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'graphics' | 'console' | 'abilities';
 
 export const ADMIN_TAB_IDS: readonly AdminTabId[] = [
-  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'console', 'abilities',
+  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'graphics', 'console', 'abilities',
 ] as const;
 
 export type AdminLogSeverity = 'info' | 'warn' | 'error';
@@ -285,6 +287,58 @@ export interface RenderDebugState {
   spatialGridDebug: boolean;
   lightGizmos: boolean;
   cameraFrustum: boolean;
+}
+
+/**
+ * The GRAPHICS tab's state — every field is read back from the owning system
+ * (the pipeline, the atmosphere manager, the SSAO service) so the panel never
+ * drifts from what the renderer is actually doing.
+ */
+export interface GraphicsState {
+  /** The live composite look. */
+  look: RenderLook;
+  /** Post-processing master switch. */
+  postProcessing: boolean;
+  /** Fog master switch. */
+  fog: boolean;
+  /** Lighting master switch. */
+  lighting: boolean;
+  /** Camera effects master switch. */
+  cameraEffects: boolean;
+  /** PS1 render pipeline master switch. */
+  pipeline: boolean;
+  /** Film grain intensity (0..1). */
+  filmGrain: number;
+  /** Vignette intensity (0..1). */
+  vignette: number;
+  /** Pipeline fog intensity (0..1). */
+  pipelineFog: number;
+  /** Pipeline dithering intensity (0..1). */
+  pipelineDithering: number;
+  /** Pipeline colour bits (1..8). */
+  pipelineColorBits: number;
+  /** Crunchy look pixel size (texels per screen pixel). */
+  crunchyPixelSize: number;
+  /** Crunchy look colour bits (1..8). */
+  crunchyColorBits: number;
+  /** Crunchy look dither strength (0..~0.5). */
+  crunchyDitherStrength: number;
+  /** Adaptive quality loop on/off. */
+  adaptiveQuality: boolean;
+  /** Manual internal resolution scale, or null when on auto. */
+  manualResolutionScale: number | null;
+  /** SSAO master switch. */
+  ssao: boolean;
+  /** SSAO radius in world units. */
+  ssaoRadius: number;
+  /** SSAO strength multiplier. */
+  ssaoStrength: number;
+  /** SSAO self-occlusion bias. */
+  ssaoBias: number;
+  /** SSAO hemisphere sample count. */
+  ssaoSamples: number;
+  /** SSAO bilateral blur passes. */
+  ssaoBlurPasses: number;
 }
 
 /**
@@ -423,6 +477,67 @@ export interface AdminPanelDependencies {
    * that owns the instance); it must be the instance the sky reads.
    */
   atmosphere?: AtmosphereControlLike;
+  // ── Graphics effects (the new GRAPHICS tab) ────────────────────────────
+  /** The live composite look: 'raw' | 'ps1' | 'crunchy' | 'modern' | 'ps2'. */
+  setGraphicsLook?: (look: RenderLook) => void;
+  getGraphicsLook?: () => RenderLook | null;
+  /** Post-processing master switch (bloom + tone mapping). */
+  setPostProcessingEnabled?: (enabled: boolean) => void;
+  getPostProcessingEnabled?: () => boolean | null;
+  /** Fog master switch. */
+  setFogEnabled?: (enabled: boolean) => void;
+  getFogEnabled?: () => boolean | null;
+  /** Lighting master switch. */
+  setLightingEnabled?: (enabled: boolean) => void;
+  getLightingEnabled?: () => boolean | null;
+  /** Camera effects master switch (film grain + vignette). */
+  setCameraEffectsEnabled?: (enabled: boolean) => void;
+  getCameraEffectsEnabled?: () => boolean | null;
+  /** The PS1 render pipeline master switch. */
+  setPipelineEnabled?: (enabled: boolean) => void;
+  getPipelineEnabled?: () => boolean | null;
+  /** Film grain intensity (0..1). */
+  setFilmGrainIntensity?: (intensity: number) => void;
+  getFilmGrainIntensity?: () => number | null;
+  /** Vignette intensity (0..1). */
+  setVignetteIntensity?: (intensity: number) => void;
+  getVignetteIntensity?: () => number | null;
+  /** Pipeline fog intensity (0..1). */
+  setPipelineFogIntensity?: (intensity: number) => void;
+  getPipelineFogIntensity?: () => number | null;
+  /** Pipeline dithering intensity (0..1). */
+  setPipelineDithering?: (intensity: number) => void;
+  getPipelineDithering?: () => number | null;
+  /** Pipeline colour bits (1..8). */
+  setPipelineColorBits?: (bits: number) => void;
+  getPipelineColorBits?: () => number | null;
+  /** Crunchy look settings: pixel size, colour bits, dither strength. */
+  setCrunchySettings?: (settings: { pixelSize?: number; colorBits?: number; ditherStrength?: number }) => void;
+  getCrunchySettings?: () => { pixelSize: number; colorBits: number; ditherStrength: number } | null;
+  /** Adaptive quality master switch. */
+  setAdaptiveQualityEnabled?: (enabled: boolean) => void;
+  getAdaptiveQualityEnabled?: () => boolean | null;
+  /** Manual internal resolution scale (0.1..1), or null to release to auto. */
+  setManualResolutionScale?: (scale: number | null) => void;
+  getManualResolutionScale?: () => number | null;
+  /** SSAO master switch. */
+  setSSAOEnabled?: (enabled: boolean) => void;
+  getSSAOEnabled?: () => boolean | null;
+  /** SSAO radius (world units). */
+  setSSAORadius?: (radius: number) => void;
+  getSSAORadius?: () => number | null;
+  /** SSAO strength (0..2). */
+  setSSAOStrength?: (strength: number) => void;
+  getSSAOStrength?: () => number | null;
+  /** SSAO bias (0..0.1). */
+  setSSAOBias?: (bias: number) => void;
+  getSSAOBias?: () => number | null;
+  /** SSAO samples. */
+  setSSAOSamples?: (samples: number) => void;
+  getSSAOSamples?: () => number | null;
+  /** SSAO blur passes. */
+  setSSAOBlurPasses?: (passes: number) => void;
+  getSSAOBlurPasses?: () => number | null;
   teleport: (position: Vector3) => void;
   notify: (message: string) => void;
 }
@@ -533,6 +648,31 @@ export class AdminPanelController {
     spatialGridDebug: false,
     lightGizmos: false,
     cameraFrustum: false,
+  };
+
+  graphics: GraphicsState = {
+    look: 'ps1',
+    postProcessing: false,
+    fog: true,
+    lighting: true,
+    cameraEffects: true,
+    pipeline: true,
+    filmGrain: 0,
+    vignette: 0,
+    pipelineFog: 0,
+    pipelineDithering: 0,
+    pipelineColorBits: 4,
+    crunchyPixelSize: 3,
+    crunchyColorBits: 5,
+    crunchyDitherStrength: 0.1,
+    adaptiveQuality: true,
+    manualResolutionScale: null,
+    ssao: false,
+    ssaoRadius: 0.5,
+    ssaoStrength: 1,
+    ssaoBias: 0.025,
+    ssaoSamples: 16,
+    ssaoBlurPasses: 2,
   };
 
   spawn: SpawnState = {
@@ -1932,6 +2072,278 @@ export class AdminPanelController {
     if (!this.visualizer) return;
     this.visualizer.setEnabled('cameraFrustum', next);
     this.appendLog(`Camera frustum helper ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── Tab F: graphics effects ──────────────────────────────────────────────
+
+  /** Read the live graphics state back from the owning systems. */
+  refreshGraphicsState(): void {
+    const g = this.graphics;
+    if (this.deps.getGraphicsLook) {
+      const look = this.deps.getGraphicsLook();
+      if (look !== null) g.look = look;
+    }
+    if (this.deps.getPostProcessingEnabled) {
+      const v = this.deps.getPostProcessingEnabled();
+      if (v !== null) g.postProcessing = v;
+    }
+    if (this.deps.getFogEnabled) {
+      const v = this.deps.getFogEnabled();
+      if (v !== null) g.fog = v;
+    }
+    if (this.deps.getLightingEnabled) {
+      const v = this.deps.getLightingEnabled();
+      if (v !== null) g.lighting = v;
+    }
+    if (this.deps.getCameraEffectsEnabled) {
+      const v = this.deps.getCameraEffectsEnabled();
+      if (v !== null) g.cameraEffects = v;
+    }
+    if (this.deps.getPipelineEnabled) {
+      const v = this.deps.getPipelineEnabled();
+      if (v !== null) g.pipeline = v;
+    }
+    if (this.deps.getFilmGrainIntensity) {
+      const v = this.deps.getFilmGrainIntensity();
+      if (v !== null) g.filmGrain = v;
+    }
+    if (this.deps.getVignetteIntensity) {
+      const v = this.deps.getVignetteIntensity();
+      if (v !== null) g.vignette = v;
+    }
+    if (this.deps.getPipelineFogIntensity) {
+      const v = this.deps.getPipelineFogIntensity();
+      if (v !== null) g.pipelineFog = v;
+    }
+    if (this.deps.getPipelineDithering) {
+      const v = this.deps.getPipelineDithering();
+      if (v !== null) g.pipelineDithering = v;
+    }
+    if (this.deps.getPipelineColorBits) {
+      const v = this.deps.getPipelineColorBits();
+      if (v !== null) g.pipelineColorBits = v;
+    }
+    if (this.deps.getCrunchySettings) {
+      const s = this.deps.getCrunchySettings();
+      if (s) {
+        g.crunchyPixelSize = s.pixelSize;
+        g.crunchyColorBits = s.colorBits;
+        g.crunchyDitherStrength = s.ditherStrength;
+      }
+    }
+    if (this.deps.getAdaptiveQualityEnabled) {
+      const v = this.deps.getAdaptiveQualityEnabled();
+      if (v !== null) g.adaptiveQuality = v;
+    }
+    if (this.deps.getManualResolutionScale) {
+      const v = this.deps.getManualResolutionScale();
+      if (v !== null) g.manualResolutionScale = v;
+    }
+    if (this.deps.getSSAOEnabled) {
+      const v = this.deps.getSSAOEnabled();
+      if (v !== null) g.ssao = v;
+    }
+    if (this.deps.getSSAORadius) {
+      const v = this.deps.getSSAORadius();
+      if (v !== null) g.ssaoRadius = v;
+    }
+    if (this.deps.getSSAOStrength) {
+      const v = this.deps.getSSAOStrength();
+      if (v !== null) g.ssaoStrength = v;
+    }
+    if (this.deps.getSSAOBias) {
+      const v = this.deps.getSSAOBias();
+      if (v !== null) g.ssaoBias = v;
+    }
+    if (this.deps.getSSAOSamples) {
+      const v = this.deps.getSSAOSamples();
+      if (v !== null) g.ssaoSamples = v;
+    }
+    if (this.deps.getSSAOBlurPasses) {
+      const v = this.deps.getSSAOBlurPasses();
+      if (v !== null) g.ssaoBlurPasses = v;
+    }
+    this.emitStateChanged();
+  }
+
+  setGraphicsLook(look: RenderLook): void {
+    this.graphics.look = look;
+    this.deps.setGraphicsLook?.(look);
+    this.appendLog(`Graphics look → ${look}`, 'info');
+    this.emitStateChanged();
+  }
+
+  togglePostProcessing(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.postProcessing;
+    this.graphics.postProcessing = next;
+    this.deps.setPostProcessingEnabled?.(next);
+    this.appendLog(`Post-processing ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleFog(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.fog;
+    this.graphics.fog = next;
+    this.deps.setFogEnabled?.(next);
+    this.appendLog(`Fog ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleLighting(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.lighting;
+    this.graphics.lighting = next;
+    this.deps.setLightingEnabled?.(next);
+    this.appendLog(`Lighting ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleCameraEffects(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.cameraEffects;
+    this.graphics.cameraEffects = next;
+    this.deps.setCameraEffectsEnabled?.(next);
+    this.appendLog(`Camera effects ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  togglePipeline(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.pipeline;
+    this.graphics.pipeline = next;
+    this.deps.setPipelineEnabled?.(next);
+    this.appendLog(`Render pipeline ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setFilmGrainIntensity(intensity: number): void {
+    const next = clamp(intensity, 0, 1);
+    this.graphics.filmGrain = next;
+    this.deps.setFilmGrainIntensity?.(next);
+    this.appendLog(`Film grain → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setVignetteIntensity(intensity: number): void {
+    const next = clamp(intensity, 0, 1);
+    this.graphics.vignette = next;
+    this.deps.setVignetteIntensity?.(next);
+    this.appendLog(`Vignette → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setPipelineFogIntensity(intensity: number): void {
+    const next = clamp(intensity, 0, 1);
+    this.graphics.pipelineFog = next;
+    this.deps.setPipelineFogIntensity?.(next);
+    this.appendLog(`Pipeline fog → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setPipelineDithering(intensity: number): void {
+    const next = clamp(intensity, 0, 1);
+    this.graphics.pipelineDithering = next;
+    this.deps.setPipelineDithering?.(next);
+    this.appendLog(`Pipeline dithering → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setPipelineColorBits(bits: number): void {
+    const next = clamp(Math.round(bits), 1, 8);
+    this.graphics.pipelineColorBits = next;
+    this.deps.setPipelineColorBits?.(next);
+    this.appendLog(`Pipeline colour bits → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setCrunchyPixelSize(size: number): void {
+    const next = clamp(size, 1, 10);
+    this.graphics.crunchyPixelSize = next;
+    this.deps.setCrunchySettings?.({ pixelSize: next });
+    this.appendLog(`Crunchy pixel size → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setCrunchyColorBits(bits: number): void {
+    const next = clamp(Math.round(bits), 1, 8);
+    this.graphics.crunchyColorBits = next;
+    this.deps.setCrunchySettings?.({ colorBits: next });
+    this.appendLog(`Crunchy colour bits → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setCrunchyDitherStrength(strength: number): void {
+    const next = clamp(strength, 0, 0.5);
+    this.graphics.crunchyDitherStrength = next;
+    this.deps.setCrunchySettings?.({ ditherStrength: next });
+    this.appendLog(`Crunchy dither strength → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleAdaptiveQuality(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.adaptiveQuality;
+    this.graphics.adaptiveQuality = next;
+    this.deps.setAdaptiveQualityEnabled?.(next);
+    this.appendLog(`Adaptive quality ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setManualResolutionScale(scale: number | null): void {
+    const next = scale === null ? null : clamp(scale, 0.1, 1);
+    this.graphics.manualResolutionScale = next;
+    this.deps.setManualResolutionScale?.(next);
+    this.appendLog(
+      next === null
+        ? 'Manual resolution scale released to auto'
+        : `Manual resolution scale → ${next.toFixed(2)}`,
+      'info',
+    );
+    this.emitStateChanged();
+  }
+
+  toggleSSAO(enabled?: boolean): void {
+    const next = enabled ?? !this.graphics.ssao;
+    this.graphics.ssao = next;
+    this.deps.setSSAOEnabled?.(next);
+    this.appendLog(`SSAO ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSSAORadius(radius: number): void {
+    const next = clamp(radius, 0.1, 2);
+    this.graphics.ssaoRadius = next;
+    this.deps.setSSAORadius?.(next);
+    this.appendLog(`SSAO radius → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSSAOStrength(strength: number): void {
+    const next = clamp(strength, 0, 2);
+    this.graphics.ssaoStrength = next;
+    this.deps.setSSAOStrength?.(next);
+    this.appendLog(`SSAO strength → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSSAOBias(bias: number): void {
+    const next = clamp(bias, 0, 0.1);
+    this.graphics.ssaoBias = next;
+    this.deps.setSSAOBias?.(next);
+    this.appendLog(`SSAO bias → ${next.toFixed(3)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSSAOSamples(samples: number): void {
+    const next = clamp(Math.round(samples), 4, 64);
+    this.graphics.ssaoSamples = next;
+    this.deps.setSSAOSamples?.(next);
+    this.appendLog(`SSAO samples → ${next}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSSAOBlurPasses(passes: number): void {
+    const next = clamp(Math.round(passes), 0, 6);
+    this.graphics.ssaoBlurPasses = next;
+    this.deps.setSSAOBlurPasses?.(next);
+    this.appendLog(`SSAO blur passes → ${next}`, 'info');
     this.emitStateChanged();
   }
 

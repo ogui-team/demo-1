@@ -1204,6 +1204,13 @@ export {
   FRONTIER_ARCHETYPE_FOR_TROPICAL,
   TROPICAL_ARCHETYPE_FOR_FRONTIER,
   deriveFrontierStats,
+  // The level-scaled attribute budget and its balance. ONE module owns the
+  // formula (shared-contracts); every reader — the server spend route, this
+  // sheet's re-exports, the stats screen — imports it from here, and no client
+  // code re-derives "how many points do I have" a second way.
+  attributeBudgetForLevel,
+  attributePointsUnspent,
+  FRONTIER_ATTRIBUTE_POINTS_PER_LEVEL,
   frontierArchetypeForTropical,
   getRemainingAttributePoints,
   sanitizeFrontierAllocation,
@@ -1413,6 +1420,59 @@ export interface ServerCharacterEntry {
   readonly exp: number;
   readonly skillCredits: number;
   readonly skills: Record<string, number>;
+}
+
+/**
+ * Map one raw server character record into an entry, or null when it names
+ * nothing real.
+ *
+ * Why this lives HERE instead of staying a private helper of whichever panel
+ * needed it: it is the answer to "how do I read the roster bytes", a mapping
+ * that more than one UI now consumes (`SkillPanel` and the character stats
+ * screen). A second copy of an untrusted-input parser in a second file is the
+ * two-builders-of-one-mapping shape — the panels would drift on exactly the
+ * fields the server later adds, and the newer panel would be the one reading
+ * nulls. Result of a duplicated mapping ownership, seen before.
+ */
+export function mapServerCharacterEntry(raw: unknown): ServerCharacterEntry | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.characterId !== 'string' || rec.characterId.length === 0) return null;
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+  const allocation = (rec.allocation ?? {}) as Record<string, unknown>;
+  const skills: Record<string, number> = {};
+  const rawSkills = rec.skills;
+  if (typeof rawSkills === 'object' && rawSkills !== null && !Array.isArray(rawSkills)) {
+    for (const [nodeId, ranks] of Object.entries(rawSkills as Record<string, unknown>)) {
+      if (typeof ranks === 'number' && Number.isFinite(ranks) && ranks > 0) {
+        skills[nodeId] = Math.floor(ranks);
+      }
+    }
+  }
+  return {
+    characterId: rec.characterId,
+    profile: {
+      version: 2 as const,
+      name: typeof rec.name === 'string' ? rec.name : 'Wayfarer',
+      archetypeId: rec.archetypeId as ServerCharacterEntry['profile']['archetypeId'],
+      allocation: {
+        strength: num(allocation['strength']),
+        dexterity: num(allocation['dexterity']),
+        vitality: num(allocation['vitality']),
+        energy: num(allocation['energy']),
+      },
+      hardcore: rec.hardcore === true,
+      jobId: (typeof rec.jobId === 'string' ? rec.jobId : 'neutral') as ServerCharacterEntry['profile']['jobId'],
+      gender: (typeof rec.gender === 'string' ? rec.gender : 'neutral') as ServerCharacterEntry['profile']['gender'],
+      createdAtMs: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+      sessionId: 'character_entry_fetch',
+    },
+    locked: typeof rec.playedAt === 'number',
+    level: num(rec.level) >= 1 ? num(rec.level) : 1,
+    exp: num(rec.exp),
+    skillCredits: num(rec.skillCredits),
+    skills,
+  };
 }
 
 /** Which server character the screen selected, or null for "new / local-only". */

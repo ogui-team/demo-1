@@ -126,6 +126,19 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       sessionId: string,
       reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
     ) => options.worldRuntime.buildPersistentHub(sessionId, reportBuildProgress),
+    connectToPersistentHub: async ({ playerName }) => {
+      // The hub connects to the shared frontier as a persistent room. Resolve
+      // the WebSocket/HTTP URLs from the multiplayer runtime rather than
+      // passing empty strings — otherwise playOnline() would try to connect
+      // to nothing and the player stays on the offline `local_freeplay_player`
+      // id instead of a real multiplayer identity.
+      await options.multiplayerRuntime.playOnline({
+        playerName: playerName ?? options.mpClient.playerId ?? 'player',
+        wsUrl: options.multiplayerRuntime.getServerWsUrl(),
+        httpUrl: options.multiplayerRuntime.getServerHttpUrl(),
+        backendFingerprint: `${options.multiplayerRuntime.getServerHttpUrl()}|${options.multiplayerRuntime.getServerWsUrl()}`,
+      });
+    },
     openCharacterSelect: async (settings) => {
       // A fresh instance per open: the gate is a one-shot promise, so reusing a
       // settled instance would resolve immediately with no screen shown.

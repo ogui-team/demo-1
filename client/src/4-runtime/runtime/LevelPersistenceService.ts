@@ -387,7 +387,7 @@ export class LevelPersistenceService {
    * what happened when this parameter was plain `string`.
    */
   private emitLifecycle(
-    action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete',
+    action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete' | 'download',
     slot: string,
     success: boolean,
     entitiesCreated: number,

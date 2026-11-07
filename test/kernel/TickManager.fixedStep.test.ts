@@ -141,8 +141,8 @@ describe('TickManager — the fixed-step clock', () => {
 
   it('resets the clock and the accumulator together', () => {
     const clock = new TickManager(DEFAULT_TICK_RATE_HZ);
-    clock.advance(FIXED_DT * 5, () => { /* noop */ });
-    expect(clock.getSimulationTick()).toBe(5);
+    clock.advance(FIXED_DT * 3, () => { /* noop */ });
+    expect(clock.getSimulationTick()).toBe(3);
 
     clock.reset();
 

@@ -18,7 +18,7 @@ import { AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
 // Phase 3: lets the multiplayer launch recognise the frontier by MAP rather than
 // by string-matching the map id inline, and keeps that recognition in one place
 // shared with the server.
-import { hostGameModeForMap, isAureliaFrontierMap } from '@shared/contracts';
+import { isAureliaFrontierMap } from '@shared/contracts';
 // Phase 3: the frontier's own MODE id. It differs from the map id only in name,
 // but the mode is what switches the frontier HUDs and death rules on, and
 // activating `'round'` for a frontier map left the world right and the rules
@@ -154,6 +154,19 @@ export interface GameLaunchCoordinatorConfig {
     sessionId: string,
     reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
   ) => Promise<Group | null>;
+  /**
+   * Connects the built hub world to the multiplayer server as a persistent room.
+   *
+   * `startAureliaHub` builds the client-side world first, then calls this so the
+   * player joins (or hosts) the shared frontier room instead of playing solo.
+   * The callback receives the player name and the WebSocket/HTTP URLs resolved
+   * by the network resolver, plus the backend fingerprint the server uses to
+   * agree on the deployment. Returns a promise that resolves once the socket is
+   * up and the JOIN_ACK has landed, so the launch can gate spawn sync on it.
+   */
+  connectToPersistentHub?: (payload: {
+    playerName: string;
+  }) => Promise<void>;
   /**
    * Runs the Diablo-style character gate before the world is generated. When
    * absent the launch proceeds directly, so the gate is an optional gate rather
@@ -1081,12 +1094,14 @@ export class GameLaunchCoordinator {
     // camera just flew over, rather than into a frame the fanfare still owns.
     // Skipped for the editor-resume path (camera is already placed) and degrades
     // to a plain spawn if the fly-through cannot start.
+    // Hide the loading screen before the fanfare so the drift overlay is
+    // visible. The player is synced right after the fanfare, so there is no
+    // {0,1,0} flash — the fanfare owns the full screen during the drift.
+    hideLoadingScreen();
     await showSpawnFanfare(archetypeId ?? null);
     this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
     this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     this.config.onSceneLoadComplete?.('aurelia_frontier');
-    // Delayed so the first rendered frame is not hidden behind a black flash.
-    hideLoadingScreenAfterDelay();
   }
 
   /**
@@ -1352,10 +1367,24 @@ export class GameLaunchCoordinator {
       this.config.ensurePlayerRuntimeState(playerId);
       this.config.setLocalPlayerDead(false);
       this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+      // Connect to the shared frontier as a persistent room so every player in
+      // the hub shares one world. `playOnline` hosts when nobody has opened it
+      // yet and joins (late-allowed) when the room is already running — the
+      // whole point of a persistent hub is that it outlives its population.
+      if (this.config.connectToPersistentHub) {
+        await this.config.connectToPersistentHub({
+          playerName: playerId,
+        });
+      }
       this.config.showGameplayUi();
       this.activateLocalGameplayInput('aurelia_hub');
       this.config.requestGameplayPointerCapture?.();
-      this.config.activateGameMode(hostGameModeForMap('aurelia_frontier'));
+      // The hub is a social/lobby space, not a combat frontier. Activating the
+      // frontier combat mode would make the pack director spawn horde mobs and
+      // turn on combat systems that have no business in a lobby. Use the default
+      // non-combat mode instead: the director stays inactive, no packs spawn,
+      // and the player keeps their regular loadout.
+      this.config.activateGameMode('ffa');
       await this.initializeInventoryForLaunch(playerId, 'aurelia_hub');
       this.config.setHudMode('play');
       this.config.disablePhysGun();
@@ -1370,10 +1399,14 @@ export class GameLaunchCoordinator {
         false,
       );
       this.syncOrPossessLocalPlayer(spawnPosition);
+      // Hide the loading screen before the fanfare so the drift overlay is
+      // visible — the player is already synced to the spawn position above,
+      // so there is no {0,1,0} flash. The fanfare owns the full screen for its
+      // duration; the loading screen is no longer needed once the world is built.
+      hideLoadingScreen();
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
       await showSpawnFanfare(character?.archetypeId ?? null);
-      hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
     } catch (error) {
       hideLoadingScreen();
@@ -2198,10 +2231,11 @@ export class GameLaunchCoordinator {
 
     if (isFrontier) {
       // Spawn fanfare: drift the camera over Sunwell Meadow while lore scrolls,
-      // then restore the camera and let the player arrive. Keeps the loading
-      // overlay up so the player never sees the world snap in at {0,1,0}.
+      // then restore the camera and let the player arrive. The player is already
+      // synced above, so the loading screen is not needed during the drift —
+      // hide it first so the fanfare overlay is visible.
+      hideLoadingScreen();
       await showSpawnFanfare(character?.archetypeId ?? null);
-      hideLoadingScreenAfterDelay();
       this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     }
 

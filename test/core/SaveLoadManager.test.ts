@@ -77,4 +77,62 @@ describe('SaveLoadManager', () => {
     expect(result.success).toBe(false)
     expect(result.entitiesCreated).toBe(0)
   })
+
+  it('downloads the exported world as a JSON blob', () => {
+    const manager = new SaveLoadManager(makeEntityManager(), makeStateManager(), null, {
+      enableLogging: false,
+    })
+    const downloaded: string[] = []
+    const originalCreateObjectURL = URL.createObjectURL.bind(URL)
+    const originalRevokeObjectURL = URL.revokeObjectURL.bind(URL)
+    const originalCreateElement = document.createElement.bind(document)
+
+    try {
+      URL.createObjectURL = ((blob: BlobPart) => {
+        downloaded.push(blob as Blob)
+        return 'blob:mock-download'
+      }) as typeof URL.createObjectURL
+      URL.revokeObjectURL = (() => undefined) as typeof URL.revokeObjectURL
+
+      const clicks: HTMLAnchorElement[] = []
+      document.createElement = ((tag: string) => {
+        if (tag === 'a') {
+          const anchor = originalCreateElement(tag) as HTMLAnchorElement
+          anchor.click = () => clicks.push(anchor)
+          return anchor
+        }
+        return originalCreateElement(tag)
+      }) as typeof document.createElement
+
+      expect(manager.downloadWorld('my-world', 'custom.json')).toBe(true)
+
+      expect(downloaded.length).toBe(1)
+      expect(downloaded[0] instanceof Blob).toBe(true)
+      expect(downloaded[0].type).toBe('application/json')
+      expect(clicks).toHaveLength(1)
+      expect(clicks[0].download).toBe('custom.json')
+      expect(clicks[0].href).toBe('blob:mock-download')
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL
+      URL.revokeObjectURL = originalRevokeObjectURL
+      document.createElement = originalCreateElement
+    }
+  })
+
+  it('returns false when download fails', () => {
+    const manager = new SaveLoadManager(makeEntityManager(), makeStateManager(), null, {
+      enableLogging: false,
+    })
+
+    const originalCreateObjectURL = URL.createObjectURL.bind(URL)
+    try {
+      URL.createObjectURL = (() => {
+        throw new Error('no blobs')
+      }) as typeof URL.createObjectURL
+
+      expect(manager.downloadWorld('my-world')).toBe(false)
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL
+    }
+  })
 })

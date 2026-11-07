@@ -496,6 +496,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     terrainChunks: TERRAIN_CHUNKS,
     seaLevel: AURELIA_SEA_LEVEL,
   });
+  // Build the lattice row by row so the loading bar actually moves instead of
+  // sitting frozen at 20% for the whole 263 k-vertex lattice. Phases:
+  //   0.20 → 0.90 : lattice build (heights + colours, row by row)
+  //   0.90 → 0.95 : chunk data extraction from the built lattice (fast)
+  await terrainWorker.buildLatticeIncremental((fraction) => {
+    report('Computing terrain lattice', 0.20 + fraction * 0.70);
+  });
+  report('Computing terrain chunks (worker)', 0.90);
   const chunkData = await terrainWorker.buildAllChunks();
   terrainWorker.dispose();
 

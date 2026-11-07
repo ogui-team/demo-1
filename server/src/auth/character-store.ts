@@ -47,6 +47,7 @@ import {
   FRONTIER_ARCHETYPES,
   PROGRESSION_MAX_LEVEL,
   SKILL_NODES_BY_ID,
+  attributePointsUnspent,
   canSpendSkillPoint,
   levelForXp,
   creditsForLevelUps,
@@ -804,7 +805,68 @@ export class InMemoryCharacterStore {
     this.put(updated);
     return { character: updated };
   }
+
+  /**
+   * Spend one EARNED attribute point on a primary (Diablo-2 style: STR/DEX/VIT/ENE).
+   *
+   * Same family as `spendSkillPoint` and for the same reason: spending is not
+   * respec and is not gated on the played lock — the lock freezes the CREATE
+   * sheet against a stale browser re-post, while this is progression. The
+   * budget is STATELESS: `attributePointsUnspent(archetypeId, allocation, level)`
+   * reads exactly the two stored fields, so there is no balance to drift, and
+   * `awardXp` granting levels implicitly grows it.
+   *
+   * The stat is checked against an exact set, not `stat in allocation` — a
+   * prototype key like `toString` would pass `in` and produce
+   * `allocation.toString += 1`, a no-op read as success. Membership is also the
+   * allocation's own row type, unknown names refused with a reason like any
+   * other failure.
+   *
+   * Returns the updated record, or a reason string when refused (same
+   * 200-with-reason contract as the skill route).
+   */
+  spendAttributePoint(
+    ownerUserId: string,
+    characterId: string,
+    stat: string,
+    now: number = Date.now(),
+  ): { character: CharacterRecord } | { refused: string } {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return { refused: 'Unknown character.' };
+    const existing = this.findById(characterId);
+    if (!existing || existing.ownerUserId !== ownerUserId) return { refused: 'Unknown character.' };
+    if (typeof stat !== 'string' || !ATTRIBUTE_SPEND_STATS.has(stat)) return { refused: 'Unknown attribute.' };
+    const unspent = attributePointsUnspent(existing.archetypeId, existing.allocation, existing.level);
+    if (unspent <= 0) return { refused: 'No attribute points to spend.' };
+    const key = stat as keyof FrontierAttributeAllocation;
+    const allocation: FrontierAttributeAllocation = {
+      ...existing.allocation,
+      [key]: existing.allocation[key] + 1,
+    };
+    // Re-validate against the level-scaled budget — the same formula the
+    // balance above came from, so this cannot disagree with it; it is
+    // defense-in-depth against a future record corruption, not a rule.
+    const resolved = resolveAuthoritativeCharacter({
+      archetypeId: existing.archetypeId,
+      allocation,
+      level: existing.level,
+    });
+    if (!resolved) return { refused: 'Attribute budget exhausted.' };
+    const updated: CharacterRecord = {
+      ...existing,
+      allocation: resolved.allocation,
+      updatedAt: now,
+    };
+    this.put(updated);
+    return { character: updated };
+  }
 }
+
+const ATTRIBUTE_SPEND_STATS: ReadonlySet<string> = new Set([
+  'strength',
+  'dexterity',
+  'vitality',
+  'energy',
+]);
 
 /**
  * A record plus its derived stats.
@@ -939,6 +1001,20 @@ export class FileCharacterStore extends InMemoryCharacterStore {
   } | { refused: string } {
     this.ensureHydrated();
     const result = super.spendSkillPoint(ownerUserId, characterId, nodeId, now);
+    if ('character' in result) {
+      this.persist();
+    }
+    return result;
+  }
+
+  override spendAttributePoint(
+    ownerUserId: string,
+    characterId: string,
+    stat: string,
+    now?: number,
+  ): { character: CharacterRecord } | { refused: string } {
+    this.ensureHydrated();
+    const result = super.spendAttributePoint(ownerUserId, characterId, stat, now);
     if ('character' in result) {
       this.persist();
     }

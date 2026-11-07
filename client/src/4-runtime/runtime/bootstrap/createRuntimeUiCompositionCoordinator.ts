@@ -2266,7 +2266,7 @@ metadata: {
       // when nobody has yet, so the first click creates the world and every
       // later click walks into the same one.
       onPlayOnline: ({ playerName, wsUrl, httpUrl, backendFingerprint }) => {
-        options.multiplayerRuntime.playOnline({
+        void options.multiplayerRuntime.playOnline({
           playerName,
           wsUrl,
           httpUrl,

@@ -240,7 +240,17 @@ export type AttributeKey =
   | 'Strength'           // melee damage, carry capacity
   | 'Dexterity'          // ranged damage, crit chance, move speed
   | 'Vitality'           // MaxHealth
-  | 'Energy';            // MaxMana, mana regen
+  | 'Energy'             // MaxMana, mana regen
+  // ── Per-element resistances (character stats screen, DISPLAY-ONLY) ────────
+  // Diablo-2 style per-element rows on the sheet. NOTHING in the damage
+  // pipeline consults them yet — the docblock on the sheet is the contract that
+  // says so, and a combat system adopting them adds its read here rather than
+  // re-deriving them. Default 0 in DEFAULT_ATTRIBUTES so every pre-existing
+  // entity resolves byte-identically.
+  | 'FireResistance'     // 0..1 reduction of Fire damage
+  | 'LightningResistance'// 0..1 reduction of Lightning damage
+  | 'IceResistance'      // 0..1 reduction of Ice damage
+  | 'PoisonResistance';  // 0..1 reduction of Poison damage
 
 /** How an AttributeModifier is combined with the existing value. */
 export type ModifierOp =
@@ -1283,6 +1293,11 @@ export interface AttributeSnapshot {
   Dexterity:          number;
   Vitality:           number;
   Energy:             number;
+  // Per-element resistances (display-only; see the AttributeKey docblock).
+  FireResistance:       number;
+  LightningResistance:  number;
+  IceResistance:        number;
+  PoisonResistance:     number;
 }
 
 /** Base attribute values before any modifiers. */
@@ -1311,7 +1326,14 @@ export const DEFAULT_ATTRIBUTES: AttributeSnapshot = {
   Strength:             0,
   Dexterity:            0,
   Vitality:             0,
-  Energy:               0,};
+  Energy:               0,
+  // Zero is the display-only neutral: no combat system reads these yet, and a
+  // pre-existing entity must resolve exactly as it did before the union grew.
+  FireResistance:       0,
+  LightningResistance:  0,
+  IceResistance:        0,
+  PoisonResistance:     0,
+};
 
 // ── Network action payloads ───────────────────────────────────────────────────
 

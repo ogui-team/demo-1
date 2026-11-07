@@ -7,6 +7,7 @@ import {
   CharacterValidationError,
   toCharacterSnapshot,
 } from './character-store';
+import { attributePointsUnspent } from '@shared/contracts';
 import { userIdentityStore } from './user-identity-store';
 import { sessionStore } from './session-store';
 import { attachAuthContext, clearSessionCookie, setSessionCookie } from './session-middleware';
@@ -681,6 +682,54 @@ router.post('/characters/:id/spend', (req: Request, res: Response) => {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[auth/characters/spend]', message);
     res.status(500).json({ ok: false, error: 'Could not spend the skill point.' });
+  }
+});
+
+/**
+ * Spend one EARNED attribute point on a primary (STR/DEX/VIT/ENE).
+ *
+ * Mirrors `POST /characters/:id/spend` exactly — route shape, auth guard,
+ * 200-with-reason contract and error mapping — so the two progression spends
+ * cannot drift into different error cultures. The stat name is that method's
+ * unit, and the reason the refusals carry is what the stats screen shows in
+ * its sheet line.
+ */
+router.post('/characters/:id/attributes', (req: Request, res: Response) => {
+  const snapshot = req.authContext?.identitySnapshot;
+  if (!snapshot) {
+    res.status(401).json({ ok: false, error: 'No identity.' });
+    return;
+  }
+
+  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  const stat = (req.body as Record<string, unknown> | null)?.stat;
+  if (typeof stat !== 'string' || stat.length === 0) {
+    res.status(400).json({ ok: false, error: 'An attribute name is required.', field: 'stat' });
+    return;
+  }
+
+  try {
+    const result = characterStore.spendAttributePoint(snapshot.userId, id, stat);
+    if ('refused' in result) {
+      res.json({ ok: false, refused: result.refused });
+      return;
+    }
+    res.json({
+      ok: true,
+      character: toCharacterSnapshot(result.character),
+      // The server-truth balance alongside the sheet: the screen re-renders
+      // its spend buttons from THIS number, not from its own arithmetic on a
+      // level it may have cached.
+      pointsRemaining: attributePointsUnspent(
+        result.character.archetypeId,
+        result.character.allocation,
+        result.character.level,
+      ),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    console.error('[auth/characters/attributes]', message);
+    res.status(500).json({ ok: false, error: 'Could not spend the attribute point.' });
   }
 });
 

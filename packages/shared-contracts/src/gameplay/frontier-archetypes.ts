@@ -618,6 +618,46 @@ export function getRemainingAttributePoints(allocation: FrontierAttributeAllocat
   return Math.max(0, FRONTIER_ATTRIBUTE_POINTS - spent);
 }
 
+/**
+ * Extra attribute points a character EARNED through levels on top of the
+ * creation sheet.
+ *
+ * Diablo-2 economy: five per level after level 1. Stateless on purpose —
+ * "unspent" is a pure function of (allocation, level), both already stored,
+ * so there is no separate balance to serialize, migrate or drift.
+ */
+export const FRONTIER_ATTRIBUTE_POINTS_PER_LEVEL = 5;
+
+/**
+ * The TOTAL allocation a character of this archetype may legally reach at a
+ * given level: the class's own base sheet, plus the fifteen creation points,
+ * plus the level-earned extras.
+ *
+ * THE ONE FORMULA for the in-game spend route; the server validates spends
+ * against it and the stats screen displays the remaining balance from it.
+ * Callers who do not hand this a level never see it — every default call site
+ * resolves exactly as it did before this function existed.
+ */
+export function attributeBudgetForLevel(archetypeId: FrontierArchetypeId, level: number): number {
+  const base = sumAllocation(FRONTIER_ARCHETYPES[archetypeId].baseAllocation);
+  const levelled = Math.max(1, Math.floor(level));
+  return base + FRONTIER_ATTRIBUTE_POINTS + FRONTIER_ATTRIBUTE_POINTS_PER_LEVEL * (levelled - 1);
+}
+
+/**
+ * Points a character still has unspent, from state the server already stores.
+ * Never persisted; recomputed from (allocation, level) on every read so the
+ * two ends cannot disagree.
+ */
+export function attributePointsUnspent(
+  archetypeId: FrontierArchetypeId,
+  allocation: FrontierAttributeAllocation,
+  level: number,
+): number {
+  const spent = sumAllocation(allocation);
+  return Math.max(0, attributeBudgetForLevel(archetypeId, level) - spent);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. SERVER-SIDE VALIDATION
 // ─────────────────────────────────────────────────────────────────────────────
@@ -653,7 +693,7 @@ export function sanitizeFrontierArchetypeId(value: unknown): FrontierArchetypeId
  * a player at `NaN` health is not dead and not alive. Hence `Number.isFinite` on
  * every field rather than a `>= 0` test.
  */
-export function sanitizeFrontierAllocation(value: unknown): FrontierAttributeAllocation | null {
+export function sanitizeFrontierAllocation(value: unknown, budget?: number): FrontierAttributeAllocation | null {
   if (typeof value !== 'object' || value === null) return null;
   const raw = value as Record<string, unknown>;
   const read = (key: keyof FrontierAttributeAllocation): number | null => {
@@ -688,7 +728,13 @@ export function sanitizeFrontierAllocation(value: unknown): FrontierAttributeAll
   // it belongs to. That makes it deliberately slightly permissive — it rejects
   // every forgery rather than enforcing the per-class budget exactly, which
   // `resolveAuthoritativeCharacter` can do since it has both halves.
-  if (strength + dexterity + vitality + energy > maxAllocationBudget()) return null;
+  // The `budget` override composes with this deliberately permissive cap: the
+  // in-game spend path passes the LEVEL-SCALED budget
+  // (`attributeBudgetForLevel`), which is tighter at level 1 than the loose
+  // cross-class sheet cap and so cannot widen anything. An undefined budget is
+  // exactly the old behaviour.
+  const cap = typeof budget === 'number' && Number.isFinite(budget) ? Math.max(0, budget) : maxAllocationBudget();
+  if (strength + dexterity + vitality + energy > cap) return null;
 
   return { strength, dexterity, vitality, energy };
 }
@@ -718,6 +764,15 @@ function maxAllocationBudget(): number {
 export function resolveAuthoritativeCharacter(input: {
   archetypeId: unknown;
   allocation: unknown;
+  /**
+   * The character's recorded level, when the caller is validating a character
+   * that EXISTS on this server rather than a fresh creation sheet. Supplying it
+   * validates the allocation against `attributeBudgetForLevel(archetype, level)`
+   * — the level-scaled budget that in-game spends grow — instead of the loose
+   * cross-class creation cap. Absent means "creation sheet", and the behaviour
+   * is exactly what it was before this field existed.
+   */
+  level?: number;
 }): {
   archetypeId: FrontierArchetypeId;
   allocation: FrontierAttributeAllocation;
@@ -726,7 +781,11 @@ export function resolveAuthoritativeCharacter(input: {
 } | null {
   const archetypeId = sanitizeFrontierArchetypeId(input.archetypeId);
   if (!archetypeId) return null;
-  const allocation = sanitizeFrontierAllocation(input.allocation);
+  const budget =
+    input.level !== undefined && Number.isFinite(input.level)
+      ? attributeBudgetForLevel(archetypeId, input.level)
+      : undefined;
+  const allocation = sanitizeFrontierAllocation(input.allocation, budget);
   if (!allocation) return null;
   const archetype = FRONTIER_ARCHETYPES[archetypeId];
   return { archetypeId, allocation, stats: deriveFrontierStats(archetype, allocation), vitals: archetype.vitals };

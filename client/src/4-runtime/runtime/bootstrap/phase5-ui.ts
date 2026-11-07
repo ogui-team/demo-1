@@ -27,6 +27,9 @@ import {
 import { AdminVisualizer } from '../../../2-systems/editor/admin/AdminVisualizer';
 import { AdminPanelUI } from '../../ui/admin/AdminPanelUI';
 import { SkillPanel } from '../../ui/SkillPanel';
+import { CharacterStatsPanel } from '../../ui/CharacterStatsPanel';
+import { StaminaRuntime } from '../../../2-systems/gameplay/systems/progression/CharacterStats';
+import { loadFrontierCharacterProfile } from '../../ui/AureliaAttributeAllocator';
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { onUpdate, onRender } from '../../../4-runtime/runtime/foundation/GameLoop';
@@ -345,6 +348,33 @@ export function Phase5_UIRuntime(
 
   console.log(`[Phase 5] ✓ UI runtime created (${Object.keys(systems).length} systems)`);
 
+  // ── Character stats sheet (C key) + the stamina it bars ──────────────────
+  // One StaminaRuntime answers BOTH questions — the sheet's Stamina bar and the
+  // sprint gate the movement intent consults. A second instance would render a
+  // pool that is not the pool that drains. Installed on the play controller so
+  // prediction, the server command and the movement techniques all inherit the
+  // same decision through the one intent object (see CharacterStats.ts).
+  // Vitality is read from the PERSISTED sheet: modes where no character sheet
+  // exists fall back to the base pool (20 + 0), which is honest — a body with
+  // no sheet is exactly what the arithmetic says.
+  let staminaGate: StaminaRuntime | null = new StaminaRuntime(loadFrontierCharacterProfile()?.allocation.vitality ?? 0);
+  Engine.getPlayController()?.setSprintGate(staminaGate);
+  systems['staminaGate'] = staminaGate;
+
+  // One HTTP-base getter for every roster-consuming panel: the skill tree and
+  // the character sheet spend or read against the SAME server, and a single
+  // closure keeps them agreeing on which server that is mid-reconnect.
+  const getServerHttpUrl = (): string | null => {
+    const mpClient = registry?.getSystem<{
+      getServerHttpBaseUrl?: () => string | null;
+    }>('multiplayerClient');
+    try {
+      return mpClient?.getServerHttpBaseUrl?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   // ── Skill tree panel (T key) ─────────────────────────────────────────────
   // Resolved lazily through the Engine facade and the system registry: the panel must not
   // hold a multiplayer client that does not exist yet (singleplayer, editor), so every
@@ -354,16 +384,7 @@ export function Phase5_UIRuntime(
   let skillPanel: SkillPanel | null = null;
   if (registry) {
     skillPanel = new SkillPanel({
-      getHttpUrl: () => {
-        const mpClient = registry.getSystem<{
-          getServerHttpBaseUrl?: () => string | null;
-        }>('multiplayerClient');
-        try {
-          return mpClient?.getServerHttpBaseUrl?.() ?? null;
-        } catch {
-          return null;
-        }
-      },
+      getHttpUrl: getServerHttpUrl,
       getLocalPlayerId: () => Engine.getRuntimePlayerId(),
       getAttributeStore: () => Engine.getGasAttributeStore(),
       onLevelUp: (callback) => {
@@ -402,6 +423,36 @@ export function Phase5_UIRuntime(
 
   }
 
+  // ── Character stats sheet (C key) ────────────────────────────────────────
+  // Same lazy-getter discipline as the skill panel: nothing captured at
+  // bootstrap (player id, attribute store, the HELD weapon all change), and
+  // every provider is called at open/refresh time. The toolBar can switch the
+  // held weapon any frame, so the weapon key is read per RENDER, never
+  // remembered.
+  let characterStatsPanel: CharacterStatsPanel | null = null;
+  if (registry) {
+    characterStatsPanel = new CharacterStatsPanel({
+      getHttpUrl: getServerHttpUrl,
+      getAttributeStore: () => Engine.getGasAttributeStore(),
+      getLocalPlayerId: () => Engine.getRuntimePlayerId(),
+      getStaminaGate: () => staminaGate,
+      getEquippedWeaponKey: (() => {
+        // Bound once, read every render: `getEquipped` is the same def-key
+        // resolver the HUD and the aux assembly consume.
+        return (): string | null => {
+          const localId = Engine.getRuntimePlayerId();
+          if (!localId) return null;
+          try {
+            return weaponSystem.getEquipped(localId) ?? null;
+          } catch {
+            return null;
+          }
+        };
+      })(),
+    });
+    systems['characterStatsPanel'] = characterStatsPanel;
+  }
+
   return {
     systems,
     dispose: () => {
@@ -417,6 +468,13 @@ export function Phase5_UIRuntime(
       // Skill panel: key handler, level-up subscription, DOM root.
       skillPanel?.destroy();
       skillPanel = null;
+      // Character sheet: key handler, click-outside, DOM root — and the sprint
+      // gate comes OFF the controller with it, so a mode where the runtime was
+      // torn down cannot keep draining a pool nothing re-ticks.
+      characterStatsPanel?.destroy();
+      characterStatsPanel = null;
+      Engine.getPlayController()?.setSprintGate(null);
+      staminaGate = null;
       engineUnsubscribe.forEach(unsubscribe => unsubscribe());
       engineUnsubscribe.length = 0;
       // 3. Remove all DOM nodes

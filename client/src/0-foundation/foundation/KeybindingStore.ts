@@ -296,6 +296,14 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     hold: false,
   },
   {
+    id: 'character',
+    label: 'Character sheet',
+    group: 'interface',
+    description: 'Open and close your character stats screen (attack rating, stamina, resistances).',
+    defaults: [{ code: 'KeyC' }],
+    hold: false,
+  },
+  {
     id: 'editor_toggle',
     label: 'Toggle editor / play',
     group: 'interface',

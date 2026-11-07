@@ -150,6 +150,8 @@ export { InputContextManager } from './InputContextManager';
 
 // ─── Engine Controller ───────────────────────────────────────────────────────
 export { EngineController } from './EngineController';
+export { PlayEditStateMachine } from './PlayEditStateMachine';
+export type { PlayEditStateMachineConfig, PlayEditSnapshot } from './PlayEditStateMachine';
 export type { AppState, ControllerSystems } from './EngineController';
 
 // ─── Engine Diagnostics ─────────────────────────────────────────────────────
@@ -262,8 +264,137 @@ export {
   subscribeToAttributes,
 } from './EntityAttributes';
 
+// ─── Entity Architecture (Phase 2 / P1) ─────────────────────────────────────
+export { EntityRangeManager } from '../entity/EntityRangeManager';
+export type {
+  EntityRangeId,
+  StaticEntityId,
+  DynamicEntityId,
+  EntityRangeLayout,
+} from '../entity/EntityRangeManager';
+export { defaultEntityRangeManager } from '../entity/EntityRangeManager';
+
+export { SocketAttachmentSystem } from '../entity/SocketAttachmentSystem';
+export type {
+  SocketName,
+  AttachmentId,
+  SocketTransform,
+  SocketDef,
+  SkeletonDef,
+  Attachment,
+} from '../entity/SocketAttachmentSystem';
+export {
+  resolveSocketWorldMatrices,
+  socketAttachmentSystem,
+} from '../entity/SocketAttachmentSystem';
+
+export { SubMeshSwapRegistry } from '../entity/SubMeshSwapRegistry';
+export type {
+  SubMeshSlotId,
+  SubMeshIndex,
+  SubMeshSlotDef,
+  RaceTierKey,
+  SubMeshMap,
+  EntitySwapState,
+} from '../entity/SubMeshSwapRegistry';
+export { NO_SUB_MESH, subMeshSwapRegistry } from '../entity/SubMeshSwapRegistry';
+
+// ─── Terrain Editing Tools Core (Phase 2 / P1) ──────────────────────────────
+export { raycastHeightfield } from '../terrain/HeightfieldRaycaster';
+export type {
+  HeightSampler,
+  RaycastHit,
+  HeightfieldRaycastOptions,
+} from '../terrain/HeightfieldRaycaster';
+
+export { poissonDiskScatter, scatterPoissonDisk } from '../terrain/PoissonDiskScatter';
+export type { PoissonPoint, PoissonDiskScatterOptions } from '../terrain/PoissonDiskScatter';
+
+export {
+  unit,
+  smoothstep,
+  smootherstep,
+  linearFalloff,
+  cosineFalloff,
+  gaussianFalloff,
+  radialFalloff,
+  blendHeight,
+  softTransitionHeight,
+  gaussianBump,
+} from '../terrain/TerrainStampMath';
+export type { SoftTransitionParams } from '../terrain/TerrainStampMath';
+
+// ─── Spatial Partitioning & Culling Core (Phase 3) ──────────────────────────
+export { SpatialHashGrid3D } from '../spatial/SpatialHashGrid3D';
+export type { EntityId as SpatialEntityId } from '../spatial/SpatialHashGrid3D';
+export { defaultSpatialHashGrid } from '../spatial/SpatialHashGrid3D';
+
+export { DynamicBVH } from '../spatial/DynamicBVH';
+export type { EntityId as BvhEntityId } from '../spatial/DynamicBVH';
+export { defaultDynamicBVH } from '../spatial/DynamicBVH';
+
+export {
+  extractFrustumPlanes,
+  createFrustumPlanes,
+  testAABB,
+  testSphere,
+  testSphereCenterRadius,
+  cullAABBs,
+  cullSpheres,
+} from '../spatial/FrustumCullingMath';
+export type { FrustumClassification } from '../spatial/FrustumCullingMath';
+export { FRUSTUM_PLANE } from '../spatial/FrustumCullingMath';
+
+// ─── Physics & Collision Core (Phase 3) ─────────────────────────────────────
+export { sweptAABB, raySphere, rayAABB, capsuleAABB } from '../physics/AABBColliderCore';
+export type {
+  SweptHit,
+  RaySphereHit,
+  RayAABBHit,
+  CapsuleAABBHit,
+} from '../physics/AABBColliderCore';
+export { aabb } from '../physics/AABBColliderCore';
+
+export {
+  slideVector,
+  detectGround,
+  slopeSlide,
+  stepUp,
+  snapToGround,
+  clampVertical,
+} from '../physics/CharacterControllerMath';
+export type { GroundResult, SlideResult } from '../physics/CharacterControllerMath';
+
+export { CollisionMatrix, defaultCollisionMatrix, type CollisionLayer } from '../physics/CollisionMatrix';
+export { COLLISION_LAYER } from '../physics/CollisionMatrix';
+
 // ─── Performance Budgets ────────────────────────────────────────────────────
 export { NETWORK_PERFORMANCE_BUDGETS, RENDER_PERFORMANCE_BUDGETS, BUILD_PERFORMANCE_BUDGETS } from './PerformanceBudgets';
+
+// ─── Editor State & History (Phase 2 / P1) ──────────────────────────────────
+export { UndoRedoDiffBuffer } from '../editor/UndoRedoDiffBuffer';
+export type {
+  DiffKind,
+  TransformDiff,
+  SpawnDiff,
+  DeleteDiff,
+  DiffEntry,
+  UndoRedoDiffBufferSnapshot,
+  DiffBufferHandlers,
+} from '../editor/UndoRedoDiffBuffer';
+export { defaultUndoRedoDiffBuffer } from '../editor/UndoRedoDiffBuffer';
+
+export { EditorWorldBusSeparator } from '../editor/EditorWorldBusSeparator';
+export type { EditorEvents, WorldEvents } from '../editor/EditorWorldBusSeparator';
+export {
+  editorWorldBusSeparator,
+  editorBus,
+  worldBus,
+} from '../editor/EditorWorldBusSeparator';
+
+export { CameraContextStash } from '../editor/CameraContextStash';
+export type { CameraMode, CameraContext, CameraContextStashOptions } from '../editor/CameraContextStash';
+export { cameraContextStash } from '../editor/CameraContextStash';
 
 // ─── Project Config ────────────────────────────────────────────────────────
 export type { ProjectConfig } from './ProjectConfig';
@@ -298,3 +429,170 @@ export { HUDSyncSystem } from './kernel/HUDSyncSystem';
 export { HandleAllocator, EntityLifetimeRegistry, RuntimeHandleValidator } from './runtime';
 export { FrameMemoryArena, RuntimeAllocator, ScratchBufferPool } from './runtime';
 export { Vec2, Vec3, Vec4, Quaternion, Matrix4, AABB, Plane, Frustum, BoundingSphere, SIMDGeometryLibrary } from './runtime';
+
+// ─── Save/Load & World Serialization Core (Phase 4) ───────────────────────
+export { BinaryWorldWriter, BinaryWorldReader } from '../storage/BinaryWorldSerializer';
+export {
+  serializeWorldSnapshot,
+  deserializeWorldSnapshot,
+} from '../storage/BinaryWorldSerializer';
+export type {
+  TerrainChunkDelta,
+  EntityStateSnapshot,
+  CharacterDataSnapshot,
+} from '../storage/BinaryWorldSerializer';
+export { WORLD_SERIALIZATION_MAGIC, WORLD_SERIALIZATION_VERSION } from '../storage/BinaryWorldSerializer';
+export type { SectionTag } from '../storage/BinaryWorldSerializer';
+
+export { encodeRLE, decodeRLE } from '../storage/DeltaStateCompressor';
+export {
+  encodeDeltaInt32,
+  decodeDeltaInt32,
+  encodeDeltaFloat32,
+  decodeDeltaFloat32,
+  encodeDeltaThenRLE,
+  decodeDeltaThenRLE,
+  compressionRatio,
+} from '../storage/DeltaStateCompressor';
+
+export { SaveSchemaValidator, defaultSaveValidator, migrateV1ToV2 } from '../storage/SaveSchemaValidator';
+export type {
+  SchemaField,
+  SchemaVersion,
+  ValidationResult as SaveValidationResult,
+  ValidationError as SaveValidationError,
+} from '../storage/SaveSchemaValidator';
+export { SAVE_MAGIC, CURRENT_SAVE_VERSION } from '../storage/SaveSchemaValidator';
+
+// ─── Deterministic Time & Task Scheduler Core (Phase 4) ─────────────────────
+export {
+  DeterministicTimeLoop,
+  defaultTimeLoop,
+} from '../time/DeterministicTimeLoop';
+export type { TimeLoopAdvance, TimeLoopOptions } from '../time/DeterministicTimeLoop';
+export {
+  DEFAULT_TICK_RATE_HZ,
+  FIXED_DELTA_TIME_SECONDS,
+  MAX_FRAME_SKIP,
+} from '../time/DeterministicTimeLoop';
+
+export { TimeDilationManager, defaultTimeDilationManager } from '../time/TimeDilationManager';
+export type { TimeDilationOptions } from '../time/TimeDilationManager';
+
+export { LockFreeRingBuffer, defaultLockFreeRingBuffer } from '../task/LockFreeRingBuffer';
+export type { LockFreeRingBufferStats } from '../task/LockFreeRingBuffer';
+
+// ─── Netcode Core (Phase 4) ─────────────────────────────────────────────────
+export {
+  BinaryPacketWriter,
+  BinaryPacketReader,
+  encodePlayerInput,
+  encodeMoveCmd,
+  encodeSnapshotDiff,
+  encodePingPong,
+  decodePacket,
+} from '../netcode/BinaryPacketProtocol';
+export type {
+  PacketTag,
+  PlayerInputPacket,
+  MoveCmdPacket,
+  SnapshotDiffPacket,
+  PingPongPacket,
+} from '../netcode/BinaryPacketProtocol';
+export { PACKET_MAGIC, PACKET_PROTOCOL_VERSION, COORD_QUANT_RANGE } from '../netcode/BinaryPacketProtocol';
+export {
+  quantizeCoord,
+  dequantizeCoord,
+  quantizeAngle,
+  dequantizeAngle,
+} from '../netcode/BinaryPacketProtocol';
+
+export {
+  PredictionHistoryRingbuffer,
+  checkReconciliation,
+  applyReconciliation,
+  RttTracker,
+} from '../netcode/ClientPredictionMath';
+export type { PredictionEntry, ReconciliationResult } from '../netcode/ClientPredictionMath';
+
+export { EntityReplicationBuffer } from '../netcode/EntityReplicationBuffer';
+export type { ReplicationFrame } from '../netcode/EntityReplicationBuffer';
+
+// ─── ECS Component Pool Manager & Archetype Core (Phase 3) ──────────────────
+export { ComponentPoolManager, componentPoolManager } from '../ecs/ComponentPoolManager';
+export type { ComponentTypeId, EntityId, ComponentField } from '../ecs/ComponentPoolManager';
+export { ComponentPool } from '../ecs/ComponentPoolManager';
+
+export { ArchetypeBitmaskIndexer, archetypeBitmaskIndexer } from '../ecs/ArchetypeBitmaskIndexer';
+
+export { EntityLifecycleManager, entityLifecycleManager } from '../ecs/EntityLifecycleManager';
+export type { EntityId as EcsEntityId } from '../ecs/EntityLifecycleManager';
+
+// ─── Worker Thread Pool, Bump Allocator & Kernel Metrics Profiler (Phase 4) ─
+export {
+  WorkerThreadPoolDispatcher,
+} from '../worker/WorkerThreadPoolDispatcher';
+export type {
+  WorkerId,
+  TaskId,
+  Task,
+  TaskResult,
+  WorkerStats,
+  WorkerConstructor,
+  WorkerLike,
+} from '../worker/WorkerThreadPoolDispatcher';
+
+export { BumpArrayAllocator, bumpArrayAllocator } from '../memory/BumpArrayAllocator';
+export type { BumpElementType, BumpArrayAllocatorOptions } from '../memory/BumpArrayAllocator';
+
+export { KernelMetricsProfiler, kernelMetricsProfiler } from '../metrics/KernelMetricsProfiler';
+export type {
+  TimeSource,
+  MetricSnapshot,
+  FrameStats,
+} from '../metrics/KernelMetricsProfiler';
+
+// ─── Spatial Audio Event Engine (Phase 3) ──────────────────────────────────
+export {
+  distanceAttenuation,
+  dopplerRatio,
+  occlusionMuffling,
+  SpatialAudioEngineCore,
+  spatialAudioEngineCore,
+} from '../audio/SpatialAudioEngineCore';
+export type {
+  AudioListener,
+  PlayingVoice,
+  VoiceSlot,
+  AudioEvent,
+  DispatchResult,
+  SpatialAudioEngineCoreOptions,
+} from '../audio/SpatialAudioEngineCore';
+export type { AttenuationModel } from '../audio/SpatialAudioEngineCore';
+
+// ─── Behavior Tree & Utility AI Core (Phase 3 & 4) ─────────────────────────
+export {
+  BehaviorTree,
+  behaviorTree,
+  SelectorNode,
+  SequenceNode,
+  ParallelNode,
+  InverterNode,
+  CooldownNode,
+  RepeaterNode,
+  Blackboard,
+  ThreatTable,
+  evaluatePathTargets,
+  BlackboardEqualsNode,
+  BlackboardSetNode,
+  InRangeNode,
+  SelectThreatTargetNode,
+} from '../ai/BehaviorTreeCoreEngine';
+export type {
+  BTStatus,
+  BTNode,
+  BTActionNode,
+  UtilityScore,
+  ThreatEntry,
+  PathTargetCandidate,
+} from '../ai/BehaviorTreeCoreEngine';

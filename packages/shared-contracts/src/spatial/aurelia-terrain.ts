@@ -962,7 +962,7 @@ export function getDeterministicSurfaceHeight(
     const weight = 1 - smoothstep(6, 22, roadOffset);
     const smoothed =
       naturalHeight(config, x * 0.16, z * 0.16) * 0.5
-      + naturalHeight(config, x, z) * 0.5;
+      + height * 0.5;
     height = lerp(height, smoothed, weight * 0.72);
   }
 

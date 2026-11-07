@@ -25,6 +25,7 @@ const TAB_LABELS: Record<AdminTabId, string> = {
   alchemy: 'SMITH',
   simulation: 'SIM',
   render: 'RENDER',
+  graphics: 'GRAPHICS',
   console: 'CONSOLE',
   abilities: 'SPELLS',
 };
@@ -112,6 +113,7 @@ export class AdminPanelUI {
   private sliderReadouts = new Map<string, HTMLSpanElement>();
   private toggleButtons = new Map<string, HTMLButtonElement>();
   private timeScaleButtons = new Map<number, HTMLButtonElement>();
+  private graphicsLookButtons = new Map<string, HTMLButtonElement>();
   private refreshVariantStats!: () => void;
   private coordInputs = new Map<'x' | 'y' | 'z', HTMLInputElement>();
   private quickActionInputs: HTMLInputElement[] = [];
@@ -392,6 +394,7 @@ export class AdminPanelUI {
     this.buildVendorTab();
     this.buildAlchemyTab();
     this.buildRenderTab();
+    this.buildGraphicsTab();
     this.buildConsoleTab();
     this.buildAbilitiesTab();
 
@@ -1430,6 +1433,97 @@ export class AdminPanelUI {
     this.createToggle(rowC, 'cameraFrustum', 'CAMERA FRUSTUM', false, (v) => this.controller.toggleCameraFrustum(v));
     const navRow = this.createRow(draw, 'NavMesh');
     this.createActionButton(navRow, 'REBUILD NAVMESH', () => this.controller.rebuildNavMesh(), 'good');
+  }
+
+  // ─── Tab F: graphics effects ──────────────────────────────────────────────
+
+  private buildGraphicsTab(): void {
+    const host = this.tabBodies.get('graphics');
+    if (!host) return;
+
+    // ── Look ──
+    const look = this.createSection(host, 'COMPOSITE LOOK');
+    const lookRow = this.createRow(look, 'Look');
+    for (const value of ['raw', 'ps1', 'crunchy', 'modern', 'ps2'] as const) {
+      const button = this.createSmallButton(value.toUpperCase(), () => {
+        this.controller.setGraphicsLook(value);
+        this.refreshGraphicsLookButtons();
+      });
+      lookRow.appendChild(button);
+    }
+    this.graphicsLookButtons = new Map<string, HTMLButtonElement>();
+    for (const value of ['raw', 'ps1', 'crunchy', 'modern', 'ps2'] as const) {
+      const btn = lookRow.querySelector(`button:nth-child(${['raw', 'ps1', 'crunchy', 'modern', 'ps2'].indexOf(value) + 1})`);
+      if (btn) this.graphicsLookButtons.set(value, btn);
+    }
+    this.refreshGraphicsLookButtons();
+
+    // ── Master switches ──
+    const switches = this.createSection(host, 'MASTER SWITCHES');
+    const swRowA = this.createRow(switches, '');
+    this.createToggle(swRowA, 'postProcessing', 'POST-PROCESSING', this.controller.graphics.postProcessing, (v) => this.controller.togglePostProcessing(v));
+    this.createToggle(swRowA, 'fog', 'FOG', this.controller.graphics.fog, (v) => this.controller.toggleFog(v));
+    this.createToggle(swRowA, 'lighting', 'LIGHTING', this.controller.graphics.lighting, (v) => this.controller.toggleLighting(v));
+    const swRowB = this.createRow(switches, '');
+    this.createToggle(swRowB, 'cameraEffects', 'CAMERA EFFECTS', this.controller.graphics.cameraEffects, (v) => this.controller.toggleCameraEffects(v));
+    this.createToggle(swRowB, 'pipeline', 'RENDER PIPELINE', this.controller.graphics.pipeline, (v) => this.controller.togglePipeline(v));
+    this.createToggle(swRowB, 'ssao', 'SSAO', this.controller.graphics.ssao, (v) => this.controller.toggleSSAO(v));
+
+    // ── PS1 pipeline effects ──
+    const fx = this.createSection(host, 'PIPELINE EFFECTS');
+    this.createSlider(fx, 'filmGrain', 'Film grain', 0, 1, 0.05, this.controller.graphics.filmGrain,
+      (v) => this.controller.setFilmGrainIntensity(v));
+    this.createSlider(fx, 'vignette', 'Vignette', 0, 1, 0.05, this.controller.graphics.vignette,
+      (v) => this.controller.setVignetteIntensity(v));
+    this.createSlider(fx, 'pipelineFog', 'Pipeline fog', 0, 1, 0.05, this.controller.graphics.pipelineFog,
+      (v) => this.controller.setPipelineFogIntensity(v));
+    this.createSlider(fx, 'pipelineDithering', 'Dithering', 0, 1, 0.05, this.controller.graphics.pipelineDithering,
+      (v) => this.controller.setPipelineDithering(v));
+    this.createSlider(fx, 'pipelineColorBits', 'Colour bits', 1, 8, 1, this.controller.graphics.pipelineColorBits,
+      (v) => this.controller.setPipelineColorBits(v));
+
+    // ── Crunchy look ──
+    const crunchy = this.createSection(host, 'CRUNCHY LOOK');
+    this.createSlider(crunchy, 'crunchyPixelSize', 'Pixel size', 1, 10, 1, this.controller.graphics.crunchyPixelSize,
+      (v) => this.controller.setCrunchyPixelSize(v));
+    this.createSlider(crunchy, 'crunchyColorBits', 'Colour bits', 1, 8, 1, this.controller.graphics.crunchyColorBits,
+      (v) => this.controller.setCrunchyColorBits(v));
+    this.createSlider(crunchy, 'crunchyDitherStrength', 'Dither strength', 0, 0.5, 0.05, this.controller.graphics.crunchyDitherStrength,
+      (v) => this.controller.setCrunchyDitherStrength(v));
+
+    // ── Adaptive quality ──
+    const adaptive = this.createSection(host, 'ADAPTIVE QUALITY');
+    const adRow = this.createRow(adaptive, '');
+    this.createToggle(adRow, 'adaptiveQuality', 'ADAPTIVE QUALITY', this.controller.graphics.adaptiveQuality,
+      (v) => this.controller.toggleAdaptiveQuality(v));
+    this.createSlider(adaptive, 'manualResolutionScale', 'Manual scale', 0.1, 1, 0.05,
+      this.controller.graphics.manualResolutionScale ?? 1,
+      (v) => this.controller.setManualResolutionScale(v));
+
+    // ── SSAO ──
+    const ssao = this.createSection(host, 'SSAO (SCREEN-SPACE AMBIENT OCCLUSION)');
+    const ssaoRow = this.createRow(ssao, '');
+    this.createToggle(ssaoRow, 'ssaoEnabled', 'SSAO', this.controller.graphics.ssao,
+      (v) => this.controller.toggleSSAO(v));
+    this.createSlider(ssao, 'ssaoRadius', 'Radius', 0.1, 2, 0.1, this.controller.graphics.ssaoRadius,
+      (v) => this.controller.setSSAORadius(v));
+    this.createSlider(ssao, 'ssaoStrength', 'Strength', 0, 2, 0.1, this.controller.graphics.ssaoStrength,
+      (v) => this.controller.setSSAOStrength(v));
+    this.createSlider(ssao, 'ssaoBias', 'Bias', 0, 0.1, 0.005, this.controller.graphics.ssaoBias,
+      (v) => this.controller.setSSAOBias(v));
+    this.createSlider(ssao, 'ssaoSamples', 'Samples', 4, 64, 4, this.controller.graphics.ssaoSamples,
+      (v) => this.controller.setSSAOSamples(v));
+    this.createSlider(ssao, 'ssaoBlurPasses', 'Blur passes', 0, 6, 1, this.controller.graphics.ssaoBlurPasses,
+      (v) => this.controller.setSSAOBlurPasses(v));
+  }
+
+  private refreshGraphicsLookButtons(): void {
+    const current = this.controller.graphics.look;
+    for (const [value, button] of this.graphicsLookButtons) {
+      const active = value === current;
+      button.style.background = active ? 'rgba(180,180,180,0.14)' : 'rgba(0,0,0,0.4)';
+      button.style.color = active ? OGUI.textWhite : OGUI.textSec;
+    }
   }
 
   // ─── Tab E ────────────────────────────────────────────────────────────────

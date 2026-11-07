@@ -30,6 +30,7 @@ import {
   type MovementTechnique,
 } from '@engine/2-systems/gameplay/systems/movement';
 import { SkillCastInputTrigger, getSkillProgression } from '@engine/2-systems/gameplay/systems/progression';
+import type { SprintStaminaGate } from '@engine/2-systems/gameplay/systems/progression/CharacterStats';
 import { resolveSkillDefinition, resolveEvolutionGraph } from '@shared/contracts';
 import {
   getBinding,
@@ -121,6 +122,17 @@ export class PlayController {
   /** While true, `getMovementInput()` returns zeros — used to stand the player
    *  still during a skill cast (e.g. a 3 s fireball channel). */
   private movementInputLocked = false;
+  /**
+   * The stamina pool the sprint intent is gated by, when a world installed one
+   * (Aurelia hub / frontier). Null means "no gate" and every existing mode
+   * behaves exactly as before — editor, tests, minecraft slice.
+   *
+   * WHY A GATE ON THE INPUT AND NOT A CHECK IN THE PHYSICS: this controller
+   * builds the ONE intent object both client prediction and the authoritative
+   * server command read. A physics-side gate would make prediction slower than
+   * authority and invite the reconciliation sawtooth. See CharacterStats.ts.
+   */
+  private sprintGate: SprintStaminaGate | null = null;
   /** Cast bar shown during a timed skill channel. */
   private castBarEl: HTMLDivElement | null = null;
   private isPlayActive: boolean = true;
@@ -1054,6 +1066,27 @@ export class PlayController {
     // BRIDGE: Emit movement input to gameBus so NetworkSyncSystem (in network domain) can receive it
     // This fixes the "Movement Silo" by making input available across domains via the global event bus
     const movementInput = this.getMovementInput();
+
+    // ─ STAMINA GATE: tick once per movement build, then gate the PUBLISHED intent ─
+    // The gate sees the RAW intent — whether the sprint key is held right now —
+    // so standing still with the key down regenerates rather than drains, and
+    // the drain follows what the player actually does, not what the gate allows.
+    // The gate is mutably disabled here instead of inside `getMovementInput()`,
+    // which callers (tests, replays, UI probes) invoke out of phase from the
+    // frame loop: per-frame state would then advance per-call, and a pool would
+    // drain faster the more often something read the input.
+    if (this.sprintGate) {
+      const moving =
+        movementInput.forward
+        || movementInput.backward
+        || movementInput.left
+        || movementInput.right
+        || (movementInput.moveMagnitude > 0);
+      this.sprintGate.update(deltaTime, { sprint: movementInput.sprint, moving });
+      if (this.sprintGate.isSprintBlocked()) {
+        movementInput.sprint = false;
+      }
+    }
     
     // DEBUG: Log movement input every 10 frames
     if (this._updateLogCount % 10 === 0) {
@@ -1574,6 +1607,20 @@ export class PlayController {
     return clampTrauma(this.trauma);
   }
 
+  /**
+   * Install (or clear) the stamina gate the sprint intent passes through.
+   *
+   * The gate decides nothing about WHY it blocks — it only answers the two
+   * questions this controller has per frame: "tick this intent" and "may the
+   * published intent say sprint?". The world coordinator installs the gate on
+   * Aurelia-style launches and clears it on anything where stamina does not
+   * exist, so a mode leaving the frontier cannot leave a drained pool blocking
+   * a sprint that has no pool.
+   */
+  setSprintGate(gate: SprintStaminaGate | null): void {
+    this.sprintGate = gate;
+  }
+
   getMovementInput(): {
     forward: boolean;
     backward: boolean;
@@ -1581,8 +1628,7 @@ export class PlayController {
     right: boolean;
     jump: boolean;
     sprint: boolean;
-    crouch: boolean;
-    /**
+    crouch: boolean;    /**
      * Analog speed scale, 0..1. Keyboard input is always 1 (a key has no
      * magnitude); the touch stick contributes its deadzone-remapped radial
      * magnitude. Consumed by the movement solvers on BOTH sides — client
