@@ -575,6 +575,8 @@ type EventMap = {
   entity_destroyed: { entityId: string | null; timestamp: number };
   waypoint_discovered: { playerId: string; waypointId: string };
   waypoint_teleport: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } };
+  /** Explicit MMO portal/instance transition result from the server. */
+  dungeon_portal_result: { ok: boolean; portalId: string; dungeonId?: string; instanceId?: string; roomId?: string; map?: string; seed?: number; reason?: string; message?: string; topology?: string };
   /**
    * WebRTC signaling from another player in the room, relayed verbatim by the
    * server (voice chat, WO-1). `from` is the server-stamped sender session id.
@@ -1304,6 +1306,16 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void {
     this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_teleport', data: { targetWaypointId, x, z } });
+  }
+
+  /**
+   * Request entry into an instanced dungeon via an authored portal.
+   * Server validates authoritative position/proximity and provisions a separate
+   * dungeon instance session, then replies with `dungeon_portal_result` and a
+   * `GAME_START` for the dungeon map when accepted.
+   */
+  sendEnterDungeonPortal(portalId: string): void {
+    this._send({ type: 'ENTER_DUNGEON_PORTAL', portalId });
   }
 
   // ─── Phase 6: Mount system ─────────────────────────────────────────────────

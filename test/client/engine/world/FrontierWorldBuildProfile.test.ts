@@ -46,6 +46,20 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
 });
 
+// The TerrainWorkerClient spawns a real Web Worker, which vitest's happy-dom
+// does not provide. Mock it so the builder can run under vitest: `init`
+// resolves immediately and `buildChunksInRange` returns no near chunks, so the
+// builder proceeds straight to the world-dressing phases this test profiles.
+vi.mock('../../../../client/src/workers/TerrainWorkerClient', async () => {
+  class TerrainWorkerClientMock {
+    init = vi.fn().mockResolvedValue(undefined);
+    buildChunksInRange = vi.fn().mockResolvedValue([]);
+    streamRemainingChunks = vi.fn().mockResolvedValue(undefined);
+    dispose = vi.fn();
+  }
+  return { TerrainWorkerClient: TerrainWorkerClientMock };
+});
+
 interface Phase {
   label: string;
   progress: number;

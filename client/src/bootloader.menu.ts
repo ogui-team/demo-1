@@ -584,6 +584,11 @@ export async function bootloader() {
       if (isAurelia) {
         (window as any).__pendingAureliaLaunch = true;
       }
+      // This menu (the phase-1 front end) is handing off into the runtime boot.
+      // The runtime's deferred boot auto-show must not force its own MainMenu
+      // open on top of whatever this handoff launches — see the consumption
+      // site in RuntimeOverlayCoordinator.startRuntimeUi. Consumed there.
+      (window as any).__phase1MenuHandoff = true;
       updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();
@@ -644,6 +649,12 @@ export async function bootloader() {
     // bootstrap it lazily here rather than at menu boot — then hand off to the
     // runtime overlay coordinator's editor entry point.
     const openEditor = async (): Promise<void> => {
+      // Phase-1 handoff: same flag the launch path sets. Without it the
+      // runtime's deferred boot auto-show popped the runtime's own MainMenu
+      // over the editor seconds after `openEditor()` had finished — the menu
+      // trapped the editor (show() flips the input context to 'ui') and the
+      // player read the whole thing as "glitched". Consumed at the show site.
+      (window as any).__phase1MenuHandoff = true;
       updateBootloaderMessage('Opening editor...', 'Phase 2/2: Game');
       const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
       await bootstrapExtendedRuntime();

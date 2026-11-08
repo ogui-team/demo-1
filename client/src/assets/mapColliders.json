@@ -810,6 +810,17 @@
           }
         }
       ]
+    },
+    "sunwell_catacombs": {
+      "bounds": { "halfWidth": 10, "halfDepth": 10 },
+      "boxes": [
+        { "id": "ground_floor", "position": { "x": 0, "y": -0.5, "z": 0 }, "size": { "x": 20, "y": 1, "z": 20 } },
+        { "id": "north_wall", "position": { "x": 0, "y": 1.75, "z": 10 }, "size": { "x": 20, "y": 3.5, "z": 1 } },
+        { "id": "south_wall", "position": { "x": 0, "y": 1.75, "z": -10 }, "size": { "x": 20, "y": 3.5, "z": 1 } },
+        { "id": "east_wall", "position": { "x": 10, "y": 1.75, "z": 0 }, "size": { "x": 1, "y": 3.5, "z": 20 } },
+        { "id": "west_wall", "position": { "x": -10, "y": 1.75, "z": 0 }, "size": { "x": 1, "y": 3.5, "z": 20 } },
+        { "id": "altar", "position": { "x": 0, "y": 0.6, "z": -4 }, "size": { "x": 2.4, "y": 1.2, "z": 1.6 } }
+      ]
     }
   }
 }

@@ -57,6 +57,20 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
 });
 
+// The TerrainWorkerClient spawns a real Web Worker, which vitest's happy-dom
+// does not provide. Mock it so the builder can run under vitest: `init`
+// resolves immediately and `buildChunksInRange` returns no near chunks — the
+// prop batches this test asserts against are built regardless of terrain.
+vi.mock('../../../../client/src/workers/TerrainWorkerClient', async () => {
+  class TerrainWorkerClientMock {
+    init = vi.fn().mockResolvedValue(undefined);
+    buildChunksInRange = vi.fn().mockResolvedValue([]);
+    streamRemainingChunks = vi.fn().mockResolvedValue(undefined);
+    dispose = vi.fn();
+  }
+  return { TerrainWorkerClient: TerrainWorkerClientMock };
+});
+
 const ROOT = resolve(__dirname, '../../../../');
 const INSTANCED_PROPS = resolve(ROOT, 'client/src/4-runtime/runtime/coordinators/AureliaInstancedProps.ts');
 

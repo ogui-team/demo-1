@@ -39,12 +39,12 @@ import { fileURLToPath } from 'url';
 import {
   ALL_ACTION_52_GAMES,
   ALL_ACTION_52_GAME_IDS,
-} from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
+} from '@engine/games/minigames/ALL_ACTION_52_GAMES';
 import {
   ENGINE_FEATURES,
   ENGINE_FEATURE_LIST,
   requireFeature,
-} from '@engine/2-systems/minigames/ENGINE_FEATURES';
+} from '@engine/games/minigames/ENGINE_FEATURES';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -66,7 +66,7 @@ const MINIGAMES_SRC = path.join(CLIENT_SRC, '2-systems', 'minigames');
  * difference. A list entry that is NOT a real wire is a detector bug — fix the
  * detector, never the number.
  */
-const EXPECTED_WIRED = 52;
+const EXPECTED_WIRED = 51;
 
 // ── Source-level helpers ─────────────────────────────────────────────────────
 

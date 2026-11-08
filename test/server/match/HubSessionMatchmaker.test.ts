@@ -1,10 +1,10 @@
 // File: test/server/match/HubSessionMatchmaker.test.ts
 // Unit tests for HubSessionMatchmaker
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HubSessionMatchmaker } from '../../../server/src/match/HubSessionMatchmaker';
 
-// Mock dependencies
+// Mock dependencies (explicit; matchmaker is an allocation layer, not live netcode)
 const mockNetcode = {
   broadcastBinary: vi.fn(),
 };

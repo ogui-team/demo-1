@@ -90,6 +90,8 @@ import {
 // because the write is what owns the dirty flag, the version bump, the disk save
 // and the change event.
 import { planPlusTierStepGrant } from '../gameplay/PlusTierSteps';
+// Explicit MMO portal/instance contracts (persistent overworld -> instanced dungeon).
+import { findDungeonPortalById } from '@shared/contracts';
 // The server-side gold balance. Gold is an inventory item on both sides, not a
 // `PlayerState` field, so this reads the grid — see `GOLD_ITEM_IDS` for why five
 // denominations are one balance.
@@ -397,6 +399,15 @@ export class GameSession {
     room: LobbyRoom,
     tickRate = 60,
     hasCosmeticEntitlement: (playerId: string, productId: string) => boolean = () => false,
+    private readonly requestDungeonTransfer?: (request: {
+      ws: WebSocket;
+      playerId: string;
+      portalId: string;
+      dungeonId: string;
+      map: string;
+      seed: number;
+      maxPlayers: number;
+    }) => void | Promise<void>,
   ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
     this.room = room;
@@ -1057,6 +1068,42 @@ export class GameSession {
     return this.wsToId.get(ws) ?? null;
   }
 
+  /** Authoritative position for a connected socket's player, or null. */
+  getPlayerPositionByWs(ws: WebSocket): { x: number; y: number; z: number } | null {
+    const player = this.getPlayerByWs(ws);
+    if (!player) return null;
+    return { x: player.position.x, y: player.position.y, z: player.position.z };
+  }
+
+  /** Session/lobby metadata needed to transfer this player to another instance. */
+  getTransferPlayerDataByWs(ws: WebSocket): {
+    sessionPlayerId: string;
+    name: string;
+    appearance: Record<string, unknown> | null;
+    archetypeId: TropicalHorrorArchetypeId;
+    frontierArchetypeId: FrontierArchetypeId | string | null;
+    allocation: unknown;
+    inventoryId: string;
+    characterId: string | null;
+  } | null {
+    const sessionPlayerId = this.wsToId.get(ws);
+    if (!sessionPlayerId) return null;
+    const player = this.players.get(sessionPlayerId);
+    if (!player) return null;
+    const inventoryId = this.inventoryIdFor(sessionPlayerId);
+    const character = this.characterForPlayer(sessionPlayerId);
+    return {
+      sessionPlayerId,
+      name: player.name,
+      appearance: (player.appearance ?? null) as Record<string, unknown> | null,
+      archetypeId: player.archetypeId,
+      frontierArchetypeId: player.frontierArchetypeId ?? null,
+      allocation: player.allocation ?? null,
+      inventoryId,
+      characterId: character?.characterId ?? this.inventoryIdByPlayer.get(sessionPlayerId) ?? null,
+    };
+  }
+
   processInput(ws: WebSocket, seq: number, _clientTs: number, input: Record<string, unknown>): void {
     const actor = this.getPlayerByWs(ws);
     processPlayerInput({
@@ -1134,6 +1181,7 @@ export class GameSession {
       walkWorldConnection: (playerId, connectionId) => this._handleWorldMapWalkConnection(playerId, connectionId),
       completeWorldAct: (playerId, actId) => this._handleWorldMapCompleteAct(playerId, actId),
       unlockWorldGate: (playerId, gateId) => this._handleWorldMapUnlockGate(playerId, gateId),
+      enterDungeonPortal: (playerId, portalId) => this._handleEnterDungeonPortal(ws, playerId, portalId),
       // Mount handlers. Same fail-closed gating: only wired in frontier sessions.
       summonMount: (playerId, variantId, position) => this._handleMountSummon(playerId, variantId, position),
       dismissMount: (playerId) => this._handleMountDismiss(playerId),
@@ -2416,6 +2464,85 @@ export class GameSession {
 
     this._syncPlayerEntity(playerId);
     return { ok: true };
+  }
+
+  /**
+   * Enter an instanced dungeon through an authored portal.
+   *
+   * Explicit MMO topology: persistent/shared overworld session -> separate
+   * instanced dungeon room/session. Validates the portal and the player's
+   * authoritative position; the server runtime provisions/transfers.
+   */
+  private async _handleEnterDungeonPortal(ws: WebSocket, playerId: string, portalId: string): Promise<void> {
+    const portal = findDungeonPortalById(portalId);
+    if (!portal) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'portal_not_found',
+        message: 'Unknown dungeon portal.',
+      });
+      return;
+    }
+
+    const player = this.players.get(playerId);
+    if (!player || player.dead) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'player_busy',
+        message: 'Cannot enter a dungeon right now.',
+      });
+      return;
+    }
+
+    const dx = player.position.x - portal.x;
+    const dz = player.position.z - portal.z;
+    if (dx * dx + dz * dz > portal.interactRadius * portal.interactRadius) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'portal_not_found',
+        message: 'You are not close enough to that portal.',
+      });
+      return;
+    }
+
+    if (!this.requestDungeonTransfer) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'not_implemented',
+        message: 'Dungeon instance transfer is not available on this server.',
+      });
+      return;
+    }
+
+    const seed = (Date.now() ^ hashSessionId(`${this.sessionId}:${playerId}:${portal.id}`)) >>> 0;
+    try {
+      await this.requestDungeonTransfer({
+        ws,
+        playerId,
+        portalId: portal.id,
+        dungeonId: portal.dungeonId,
+        map: portal.dungeonId,
+        seed,
+        maxPlayers: portal.maxPlayers,
+      });
+    } catch (error) {
+      console.error('[GameSession] Dungeon transfer failed', { playerId, portalId, error });
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'server_capacity',
+        message: 'Could not open the dungeon instance.',
+      });
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════════════

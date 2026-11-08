@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { Q4_GAMES } from '@engine/2-systems/minigames/quadrants/q4/manifest';
+import { Q4_GAMES } from '@engine/games/minigames/quadrants/q4/manifest';
 
 function makeCtx(scene: THREE.Group) {
   const registered: Array<{ dispose: () => void }> = [];

@@ -12,7 +12,7 @@
  */
 
 import * as THREE from 'three';
-import { PALETTE, mat } from '../../../2-systems/minigames/visuals';
+import { PALETTE, mat } from '../../../games/minigames/visuals';
 
 interface TrailParticle {
   mesh: THREE.Mesh;

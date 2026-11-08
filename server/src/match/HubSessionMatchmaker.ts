@@ -53,14 +53,14 @@ export interface PlayerSession {
 }
 
 export interface MatchmakerOptions {
-  /** Maximum players per hub instance. Default 50. */
+  /** Maximum players per hub instance. Default 50 (legacy). MMO starter profile may use 16. */
   maxPlayersPerHub?: number;
   /** World seed template for dungeon instances. */
   defaultWorldSeed?: number;
-  /** Netcode relay for broadcasting. */
-  netcode?: ServerNetcodeRelay;
-  /** Database for persistence. */
-  db?: SQLiteAccountDatabase;
+  /** Optional: netcode relay for broadcasting (not wired in live server; explicit). */
+  netcode?: ServerNetcodeRelay | null;
+  /** Optional: database for persistence (not wired in live server; explicit). */
+  db?: SQLiteAccountDatabase | null;
 }
 
 export interface MatchResult {
@@ -74,8 +74,8 @@ export interface MatchResult {
 
 export class HubSessionMatchmaker {
   private readonly options: MatchmakerOptions;
-  private readonly netcode: ServerNetcodeRelay | undefined;
-  private readonly db: SQLiteAccountDatabase | undefined;
+  private readonly netcode: ServerNetcodeRelay | null | undefined;
+  private readonly db: SQLiteAccountDatabase | null | undefined;
 
   private readonly rooms = new Map<RoomId, Room>();
   private readonly playerRooms = new Map<PlayerId, RoomId>();
@@ -233,14 +233,14 @@ export class HubSessionMatchmaker {
     return roomId;
   }
 
-  /** Create a new dungeon instance. */
-  createDungeonInstance(worldSeed?: number): RoomId {
+  /** Create a new dungeon instance (separate instanced room; entered via portal/teleport). */
+  createDungeonInstance(worldSeed?: number, maxPlayers = 5): RoomId {
     const roomId = `dungeon_${++this.nextRoomId}`;
     const room: Room = {
       id: roomId,
       type: 'dungeon',
       config: {
-        maxPlayers: 5, // Small party size for dungeons
+        maxPlayers,
         isDungeonInstance: true,
         worldSeed: worldSeed ?? this.options.defaultWorldSeed,
       },
@@ -250,6 +250,32 @@ export class HubSessionMatchmaker {
     };
     this.rooms.set(roomId, room);
     return roomId;
+  }
+
+  /**
+   * Explicit MMO allocation: create/reserve a dungeon instance for a portal request.
+   * This is the policy/routing layer; the live server still provisions the actual
+   * LobbyManager/GameSession and performs the client room transition.
+   */
+  allocateDungeonInstance(params: {
+    portalId: string;
+    dungeonId: string;
+    maxPlayers?: number;
+    worldSeed?: number;
+  }): { ok: true; portalId: string; dungeonId: string; instanceId: string; roomId: string; seed: number; maxPlayers: number; topology: 'separate_instance_via_portal' } {
+    const maxPlayers = params.maxPlayers ?? 5;
+    const seed = params.worldSeed ?? this.options.defaultWorldSeed ?? 0x9e3779b9;
+    const roomId = this.createDungeonInstance(seed, maxPlayers);
+    return {
+      ok: true,
+      portalId: params.portalId,
+      dungeonId: params.dungeonId,
+      instanceId: roomId,
+      roomId,
+      seed,
+      maxPlayers,
+      topology: 'separate_instance_via_portal',
+    };
   }
 
   /** Find or create a hub with available space. */
@@ -328,7 +354,7 @@ export class HubSessionMatchmaker {
   }
 }
 
-export const hubSessionMatchmaker = new HubSessionMatchmaker({
-  netcode: undefined as unknown as ServerNetcodeRelay,
-  db: undefined as unknown as SQLiteAccountDatabase,
-});
+/** Process-local singleton. Live server multiplayer uses LobbyManager/GameSession;
+ *  this matchmaker is an explicit allocation/routing layer (hub sharding, dungeon
+ *  instance policy) until fully wired into that runtime. */
+export const hubSessionMatchmaker = new HubSessionMatchmaker();

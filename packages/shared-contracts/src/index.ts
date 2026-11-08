@@ -40,6 +40,9 @@ export * from './world/aurelia-landmarks';
 // forbids; the alternative was a second copy in `server/src` waiting to drift.
 // The client's terrain module re-exports these, so no call site changed.
 export * from './world/aurelia-anchors';
+// Dungeon portals / instance entry points. Explicit shared MMO contracts: overworld
+// hub is persistent; dungeons are separate instances entered via teleporter/portal.
+export * from './world/dungeon-portals';
 // The walkable-floor guarantee, shared by the client's and the server's
 // `MapCollisionData` so the two sides cannot disagree about where the ground is.
 // Both already load the same `mapColliders.json`, so this is the last piece of
@@ -59,7 +62,7 @@ export * from './snapshot/index';
 export * from './news/news-feed';
 export * from './commands/Command';
 
-// Wave 1: shared-contracts foundation — world integration tables.
+// Wave 1: shared-contracts foundation ï¿½ world integration tables.
 // world-regions: acts, regions, connections (authored, placeholder).
 export * from './world/world-regions';
 // world-map-state: discovered regions, completed acts, walked connections,

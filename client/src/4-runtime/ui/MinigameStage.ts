@@ -76,6 +76,16 @@
 import * as THREE from 'three';
 import { getCameraStateAdapter } from '@engine/2-systems/camera/CameraStateAdapter';
 import { AtmosphericSkyCoordinator } from '@engine/2-systems/render/sky/AtmosphericSkyCoordinator';
+import { PostProcessingPipeline } from '@engine/engine/postprocess/PostProcessingPipeline';
+import { SSAOPassService } from '@engine/engine/postprocess/SSAOPassService';
+import { DepthOfFieldService } from '@engine/engine/postprocess/DepthOfFieldService';
+import { ScreenSpaceWeatherService } from '@engine/engine/vfx/ScreenSpaceWeatherService';
+import { FloatingCombatTextService } from '@engine/engine/vfx/FloatingCombatTextService';
+import { SafeAudioContext } from '@engine/engine/audio/SafeAudioContext';
+import { AudioBusManager } from '@engine/engine/audio/AudioBusManager';
+import { ProceduralSoundSynth } from '@engine/engine/audio/ProceduralSoundSynth';
+import { getRenderer } from '@engine/2-systems/render/Renderer';
+import { onRender, onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 
 /**
  * The camera layer a minigame renders on, and the ONLY layer it renders on.
@@ -158,6 +168,76 @@ const FILL_INTENSITY = 0.5;
  * of a NaN camera and a division by zero.
  */
 const EMPTY_GAME_EXTENT = 10;
+
+/** One graphics preset: post-processing, weather, and material look. */
+export interface GraphicsPresetConfig {
+  ssao: boolean;
+  ssaoRadius: number;
+  ssaoSamples: number;
+  ssaoStrength: number;
+  dof: boolean;
+  dofFocusDistance: number;
+  dofAperture: number;
+  dofMaxBlurRadius: number;
+  bloom: boolean;
+  bloomThreshold: number;
+  bloomIntensity: number;
+  toneMapping: boolean;
+  vignette: number;
+  weatherType: 'rain' | 'snow' | 'ash' | 'clear';
+  weatherIntensity: number;
+  dither: boolean;
+  posterize: boolean;
+}
+
+/** Modern: full post-processing, clear weather. */
+const PRESET_MODERN: GraphicsPresetConfig = {
+  ssao: true, ssaoRadius: 0.5, ssaoSamples: 16, ssaoStrength: 1.0,
+  dof: true, dofFocusDistance: 10, dofAperture: 2.8, dofMaxBlurRadius: 8,
+  bloom: true, bloomThreshold: 0.8, bloomIntensity: 1.2,
+  toneMapping: true, vignette: 0.4,
+  weatherType: 'clear', weatherIntensity: 0,
+  dither: false, posterize: false,
+};
+
+/** PS1: no post-processing, dithered, no weather. */
+const PRESET_PS1: GraphicsPresetConfig = {
+  ssao: false, ssaoRadius: 0.0, ssaoSamples: 0, ssaoStrength: 0.0,
+  dof: false, dofFocusDistance: 10, dofAperture: 2.8, dofMaxBlurRadius: 0,
+  bloom: false, bloomThreshold: 0.8, bloomIntensity: 0.0,
+  toneMapping: false, vignette: 0.0,
+  weatherType: 'clear', weatherIntensity: 0,
+  dither: true, posterize: false,
+};
+
+/** PS2: light SSAO, light bloom, mist weather. */
+const PRESET_PS2: GraphicsPresetConfig = {
+  ssao: true, ssaoRadius: 0.3, ssaoSamples: 8, ssaoStrength: 0.6,
+  dof: false, dofFocusDistance: 10, dofAperture: 2.8, dofMaxBlurRadius: 0,
+  bloom: true, bloomThreshold: 1.2, bloomIntensity: 0.6,
+  toneMapping: true, vignette: 0.2,
+  weatherType: 'ash', weatherIntensity: 0.3,
+  dither: false, posterize: false,
+};
+
+/** Crunchy Dithered: dithered + posterized, heavy weather. */
+const PRESET_CRUNCHY: GraphicsPresetConfig = {
+  ssao: false, ssaoRadius: 0.0, ssaoSamples: 0, ssaoStrength: 0.0,
+  dof: false, dofFocusDistance: 10, dofAperture: 2.8, dofMaxBlurRadius: 0,
+  bloom: false, bloomThreshold: 0.8, bloomIntensity: 0.0,
+  toneMapping: false, vignette: 0.0,
+  weatherType: 'rain', weatherIntensity: 0.8,
+  dither: true, posterize: true,
+};
+
+export type GraphicsPresetId = 'modern' | 'ps1' | 'ps2' | 'crunchy';
+
+const PRESETS: Record<GraphicsPresetId, GraphicsPresetConfig> = {
+  modern: PRESET_MODERN,
+  ps1: PRESET_PS1,
+  ps2: PRESET_PS2,
+  crunchy: PRESET_CRUNCHY,
+};
 
 const _BOUNDS_ALL = new THREE.Box3();
 const _BOUNDS_PROPS = new THREE.Box3();
@@ -282,6 +362,28 @@ export class MinigameStage {
 
   private framedDistance = 0;
   private apronSpan = 0;
+
+  // ── graphics pipeline ─────────────────────────────────────────────────
+  private postProcessing: PostProcessingPipeline | null = null;
+  private ssaoService: SSAOPassService | null = null;
+  private dofService: DepthOfFieldService | null = null;
+  private weatherService: ScreenSpaceWeatherService | null = null;
+  private combatTextService: FloatingCombatTextService | null = null;
+  private graphicsPreset: GraphicsPresetId = 'modern';
+
+  // ── audio ─────────────────────────────────────────────────────────────
+  private audioContext: SafeAudioContext | null = null;
+  private audioBus: AudioBusManager | null = null;
+  private synth: ProceduralSoundSynth | null = null;
+
+  // ── debug overlay ─────────────────────────────────────────────────────
+  private debugOverlay = false;
+  private fpsSamples: number[] = [];
+  private lastFpsTime = 0;
+  private fps = 0;
+  private frameTimeMs = 0;
+
+  private updateUnsub: (() => void) | null = null;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.scene = scene;
@@ -416,6 +518,33 @@ export class MinigameStage {
     });
     this.atmosphericSky.setLayer(MINIGAME_STAGE_LAYER);
     this.atmosphericSky.update(0);
+
+    // ── weather overlays ────────────────────────────────────────────────
+    this.weatherService = new ScreenSpaceWeatherService();
+
+    // ── floating combat text ────────────────────────────────────────────
+    this.combatTextService = new FloatingCombatTextService(
+      { atlasSize: 512, glyphSize: 64, maxConcurrent: 32, lifetime: 1.6 },
+    );
+
+    // ── procedural audio ────────────────────────────────────────────────
+    this.audioContext = SafeAudioContext.getInstance();
+    this.audioBus = new AudioBusManager(this.audioContext.getContext());
+    this.synth = new ProceduralSoundSynth(this.audioContext, this.audioBus);
+
+    // ── render / update channel subscriptions ───────────────────────────
+    if (typeof window !== 'undefined') {
+      this.updateUnsub = onUpdate((deltaSeconds: number) => {
+        this.combatTextService?.update(deltaSeconds);
+        this.weatherService?.update(deltaSeconds);
+        this.tickFps(deltaSeconds);
+      });
+    }
+
+    // Post-processing is opt-in: created lazily when a preset requires it.
+    // Default render path is the standard renderer so games are never a
+    // blackscreen due to pipeline/camera conflicts with the engine loop.
+    this.setGraphicsPreset('ps1');
   }
 
   /**
@@ -443,6 +572,7 @@ export class MinigameStage {
   syncLayer(deltaTime = 0): void {
     this.group?.traverse(this.stampLayer);
     this.advanceSky?.(deltaTime);
+    this.weatherService?.update(deltaTime);
   }
 
   /**
@@ -453,6 +583,31 @@ export class MinigameStage {
   unmount(): void {
     if (!this.mounted) return;
     this.mounted = false;
+
+    // Unsubscribe render / update channels.
+    if (this.updateUnsub) { this.updateUnsub(); this.updateUnsub = null; }
+
+    // Dispose post-processing pipeline and its passes.
+    this.postProcessing?.dispose();
+    this.postProcessing = null;
+    this.ssaoService?.dispose();
+    this.ssaoService = null;
+    this.dofService?.dispose();
+    this.dofService = null;
+
+    // Dispose weather.
+    this.weatherService?.dispose();
+    this.weatherService = null;
+
+    // Dispose combat text.
+    this.combatTextService?.dispose();
+    this.combatTextService = null;
+
+    // Suspend audio context (it is a shared singleton; only suspend, don't close).
+    void this.audioContext?.suspend();
+    this.audioContext = null;
+    this.audioBus = null;
+    this.synth = null;
 
     this.atmosphericSky?.dispose();
     this.atmosphericSky = null;
@@ -502,6 +657,14 @@ export class MinigameStage {
     ownedObjects: number;
     stageLayerObjects: number;
     suspendedFloors: number;
+    graphicsPreset: GraphicsPresetId;
+    postProcessing: boolean;
+    ssao: boolean;
+    dof: boolean;
+    weather: { type: string; intensity: number };
+    debugOverlay: boolean;
+    fps: number;
+    frameTimeMs: number;
   } {
     let stageLayerObjects = 0;
     this.group?.traverse((object) => {
@@ -519,10 +682,151 @@ export class MinigameStage {
       ownedObjects: this.owned.length,
       stageLayerObjects,
       suspendedFloors: this.suspendedFloors.size,
+      graphicsPreset: this.graphicsPreset,
+      postProcessing: this.postProcessing?.isActive ?? false,
+      ssao: this.ssaoService?.isActive ?? false,
+      dof: this.dofService?.isActive ?? false,
+      weather: this.weatherService ? this.weatherService.getWeatherState() : { type: 'clear' as const, intensity: 0 },
+      debugOverlay: this.debugOverlay,
+      fps: this.fps,
+      frameTimeMs: this.frameTimeMs,
     };
   }
 
-  // ---- internals ----
+  // ════════════════════════════════════════════════════════════════════════════
+  // RENDER — post-processing pipeline or standard renderer
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Render one frame through the post-processing pipeline when active, else straight to screen. */
+  render(): void {
+    if (this.postProcessing) {
+      this.postProcessing.render(this.scene, this.camera);
+    } else {
+      const renderer = getRenderer();
+      if (renderer) renderer.render(this.scene, this.camera);
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // GRAPHICS PRESETS
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Switch graphics preset live. Reconfigures SSAO, DoF, bloom, weather. */
+  setGraphicsPreset(preset: GraphicsPresetId): void {
+    this.graphicsPreset = preset;
+    const config = PRESETS[preset];
+
+    // Lazily create the post-processing pipeline when a preset requires it.
+    // Creating it up front would make every game a blackscreen because the
+    // engine loop also renders the same scene/camera — the pipeline's final
+    // tone-map pass and the engine's plain render fight over the canvas.
+    if (config.ssao || config.dof || config.bloom || config.toneMapping) {
+      this.ensurePostProcessing();
+    }
+
+    this.ssaoService?.setEnabled(config.ssao);
+    this.dofService?.setEnabled(config.dof);
+    this.dofService?.setFocusDistance(config.dofFocusDistance);
+    this.dofService?.setAperture(config.dofAperture);
+    this.dofService?.setMaxBlurRadius(config.dofMaxBlurRadius);
+    this.postProcessing?.setBloom(config.bloom);
+    this.postProcessing?.setToneMapping(config.toneMapping);
+    this.postProcessing?.setBloomThreshold(config.bloomThreshold);
+    this.postProcessing?.setBloomIntensity(config.bloomIntensity);
+    this.postProcessing?.setVignette(config.vignette);
+    this.weatherService?.setWeather(config.weatherType, config.weatherIntensity);
+  }
+
+  /** Create the post-processing pipeline and its passes on first use. */
+  private ensurePostProcessing(): void {
+    if (this.postProcessing) return;
+    this.ssaoService = new SSAOPassService({ radius: 0.5, samples: 16, bias: 0.025, strength: 1.0 });
+    this.dofService = new DepthOfFieldService({
+      focusDistance: 10, aperture: 2.8, focalLength: 50, maxBlurRadius: 8, blurPasses: 2,
+    });
+    this.postProcessing = new PostProcessingPipeline(
+      { enableBloom: true, bloomThreshold: 0.8, bloomIntensity: 1.2, enableToneMapping: true, vignette: 0.4 },
+      null,
+      this.ssaoService,
+      this.dofService,
+    );
+    this.dofService.setFocusTarget({ x: _CENTRE.x, y: _CENTRE.y, z: _CENTRE.z });
+  }
+
+  /** Read the current preset id. */
+  getGraphicsPreset(): GraphicsPresetId {
+    return this.graphicsPreset;
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // AUDIO — zero-asset procedural feedback
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Loot / score chime — call on point gains and puzzle piece placements. */
+  playLootChime(): void {
+    this.synth?.playLootChime();
+  }
+
+  /** Melee hit — call on action clicks or target activations. */
+  playMeleeHit(): void {
+    this.synth?.playMeleeHit();
+  }
+
+  /** Laser shot — call on ranged actions. */
+  playLaserShot(): void {
+    this.synth?.playLaserShot();
+  }
+
+  /** Footstep / UI click — call on surface interactions. */
+  playFootstep(surface: 'grass' | 'stone' | 'wood' = 'stone'): void {
+    this.synth?.playFootstep(surface);
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // FLOATING COMBAT TEXT — score popups above diorama nodes
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Spawn a floating score number at a world position (e.g. above a node). */
+  spawnScoreText(position: { x: number; y: number; z: number }, score: number, crit = false): void {
+    this.combatTextService?.spawn(`+${score}`, position, { crit, color: 0xffd166 });
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // DEBUG OVERLAY — F3 toggles wireframe hitboxes + FPS profiler
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Toggle the debug overlay: wireframe on stage objects + FPS profiler. */
+  toggleDebug(): void {
+    this.debugOverlay = !this.debugOverlay;
+    this.group?.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.material.wireframe = this.debugOverlay;
+      }
+    });
+  }
+
+  /** Read debug overlay state. */
+  isDebugOverlay(): boolean {
+    return this.debugOverlay;
+  }
+
+  /** Accumulate FPS samples for the debug overlay. */
+  private tickFps(deltaSeconds: number): void {
+    const now = performance.now();
+    this.frameTimeMs = deltaSeconds * 1000;
+    this.fpsSamples.push(1 / deltaSeconds);
+    if (now - this.lastFpsTime >= 500) {
+      this.fps = this.fpsSamples.length > 0
+        ? this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length
+        : 0;
+      this.fpsSamples.length = 0;
+      this.lastFpsTime = now;
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // INTERNALS
+  // ════════════════════════════════════════════════════════════════════════════
 
   private saveBorrowedState(): void {
     this.savedFog = this.scene.fog;

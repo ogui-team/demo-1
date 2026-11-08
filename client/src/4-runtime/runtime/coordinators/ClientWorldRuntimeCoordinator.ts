@@ -113,6 +113,7 @@ import {
   buildForestArena as buildForestArenaHelper,
   buildDefaultArena as buildDefaultArenaHelper,
   buildDriftBombClassicMapHelper,
+  buildSunwellCatacombs as buildSunwellCatacombsHelper,
   createEditorGroundGroup,
   type LevelBuilderContext,
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
@@ -2113,6 +2114,7 @@ export class ClientWorldRuntimeCoordinator {
       buildFlatTestMap: (id) => this.buildFlatTestMap(id),
       buildRTSTestMap: (id) => this.buildRTSTestMap(id),
       buildDriftBombClassicMap: (id) => this.buildDriftBombClassicMap(id),
+      buildSunwellCatacombs: (id) => this.buildSunwellCatacombs(id),
     }, sessionId, map);
     return this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
   }
@@ -2269,8 +2271,21 @@ export class ClientWorldRuntimeCoordinator {
    * level stays mounted between sessions instead of being torn down on every
    * mode switch. Weather, sky and chat keep running while players join and
    * leave. Returns the mounted level group.
+   *
+   * When the hub is already mounted (`persistentHubActive`), returns the
+   * existing group without rebuilding — the persistent hub's whole point is
+   * that it outlives its population, so re-entering must not regenerate the
+   * 10 km world.
    */
   async buildPersistentHub(sessionId: string, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+    if (this.persistentHubActive && this.activeLevelGroup) {
+      this.markLaunchStep('hub:build:reused');
+      await reportBuildProgress?.('Hub ready', 1);
+      console.log('[WorldBuild] (hub) reused existing persistent hub');
+      return this.activeLevelGroup;
+    }
+
+    const buildStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const endHeightMemo = beginHeightMemo();
     let level: THREE.Group;
     this.markLaunchStep('hub:build:start');
@@ -2284,6 +2299,10 @@ export class ClientWorldRuntimeCoordinator {
     } finally {
       endHeightMemo();
     }
+    enableRuntimeForestDensityCache();
+    enableRuntimeTerrainHeightCache();
+    const buildElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - buildStart;
+    console.log(`[WorldBuild] (hub) generation took ${buildElapsed.toFixed(1)} ms`);
     this.markLaunchStep('hub:build:generated');
     this.registerAureliaSpawnPoints();
     this.markLaunchStep('hub:build:spawnPointsRegistered');
@@ -2293,9 +2312,6 @@ export class ClientWorldRuntimeCoordinator {
     console.log(`[WorldBuild] (hub) nav mesh rebuild ${navElapsed.toFixed(1)} ms`);
     this.markLaunchStep('hub:build:navMeshRebuilt');
     this.environmentController.reapply();
-    setTimeout(() => {
-      try { this.installWeatherSystem(); } catch { /* best-effort */ }
-    }, 0);
     const mountStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const mounted = this.ensureLevelMountedToEngineScene(level, 'build_aurelia_hub');
     this.zoneEditor.sync(mounted);
@@ -2303,6 +2319,9 @@ export class ClientWorldRuntimeCoordinator {
     const mountElapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - mountStart;
     console.log(`[WorldBuild] (hub) mount+overlays ${mountElapsed.toFixed(1)} ms`);
     this.markLaunchStep('hub:build:editorOverlaysApplied');
+    // Install weather once, deferred so the first frame paints before emitters are built.
+    // (The frontier async path does the same; the duplicate install that lived here before
+    // doubled emitter setup cost and could flicker precipitation.)
     setTimeout(() => {
       try { this.installWeatherSystem(); } catch { /* best-effort */ }
     }, 0);
@@ -2352,6 +2371,11 @@ export class ClientWorldRuntimeCoordinator {
   buildDriftBombClassicMap(sessionId: string): THREE.Group {
     const level = buildDriftBombClassicMapHelper(this.getLevelBuilderContext(), sessionId);
     return this.ensureLevelMountedToEngineScene(level, 'build_drift_bomb_classic');
+  }
+
+  buildSunwellCatacombs(sessionId: string): THREE.Group {
+    const level = buildSunwellCatacombsHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_sunwell_catacombs');
   }
 
   buildHordeArena(sessionId: string): THREE.Group {

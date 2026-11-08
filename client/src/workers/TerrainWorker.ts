@@ -87,17 +87,9 @@ let terrainLatticeWidth = 0;
 let terrainLatticeStep = 0;
 let terrainChunkSegments = 0;
 let terrainChunkVerts = 0;
-let terrainHeights: Float32Array | null = null;
-let terrainColors: Float32Array | null = null;
-
-/** Incremental lattice build state.
- *
- *  Phase 0 samples heights row by row; phase 1 computes colours row by row
- *  (reading the now-complete height array for slope); phase 2 is done.
- *  Each `buildLatticeBatch` call processes a slice of rows and reports
- *  progress, so the browser can paint between batches instead of freezing
- *  for the whole 263 k-vertex lattice.
- */
+/** Per-chunk cache: built chunks are stored by "chunkX,chunkZ" so a reload
+ *  never re-samples the heightfield for the same chunk. */
+const chunkCache = new Map<string, ChunkReadyMsg>();
 let latticePhase: 0 | 1 | 2 = 0;
 let latticeRow = 0;
 
@@ -282,8 +274,9 @@ function buildLatticeBatch(batchRows: number): { fraction: number; done: boolean
 }
 
 function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
-  const heights = terrainHeights!;
-  const colorData = terrainColors!;
+  const cached = chunkCache.get(`${chunkX},${chunkZ}`);
+  if (cached) return cached;
+
   const vertexCount = terrainChunkVerts * terrainChunkVerts;
   const positions = new Float32Array(vertexCount * 3);
   const uvs = new Float32Array(vertexCount * 2);
@@ -295,23 +288,59 @@ function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
   const centreX = -worldHalf + (chunkX + 0.5) * (worldSize / terrainChunks);
   const centreZ = -worldHalf + (chunkZ + 0.5) * (worldSize / terrainChunks);
 
+  // ── Sample heights and colors for this chunk's vertices ──────────────────
   for (let iz = 0; iz < terrainChunkVerts; iz += 1) {
     for (let ix = 0; ix < terrainChunkVerts; ix += 1) {
       const vertex = iz * terrainChunkVerts + ix;
-      const latticeIndex = (baseIz + iz) * terrainLatticeWidth + (baseIx + ix);
       const x = -worldHalf + (baseIx + ix) * terrainLatticeStep;
       const z = -worldHalf + (baseIz + iz) * terrainLatticeStep;
 
+      const height = groundAt(x, z);
+
+      // Slope from neighbouring lattice heights (central difference).
+      const hEast = ix < terrainChunkVerts - 1 ? groundAt(x + terrainLatticeStep, z) : height;
+      const hWest = ix > 0 ? groundAt(x - terrainLatticeStep, z) : height;
+      const hNorth = iz < terrainChunkVerts - 1 ? groundAt(x, z + terrainLatticeStep) : height;
+      const hSouth = iz > 0 ? groundAt(x, z - terrainLatticeStep) : height;
+      const slope = Math.hypot(hEast - hWest, hNorth - hSouth) / (2 * terrainLatticeStep);
+
+      const nx = x / worldHalf;
+      const nz = z / worldHalf;
+      const forest = forestDensity(x, z);
+      const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
+
+      let [r, g, b] = colorCopy(PROP_COLOR.grassLow);
+      [r, g, b] = colorLerp(r, g, b, PROP_COLOR.grassHigh, Math.max(0, Math.min(1, 0.5 + height * 0.09)));
+      if (forest > 0.05) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
+      if (height < 12 && forest < 0.2) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.meadow, 0.28);
+      if (nx < -0.72) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
+      if (height >= seaLevel && height < seaLevel + 3) {
+        [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(0.65, (seaLevel + 3 - height) / 3));
+      }
+      if (height < seaLevel) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.seabed, Math.min(1, (seaLevel - height) * 0.8));
+      if (height > 18) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
+      if (slope > 0.22) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.cliff, Math.min(0.75, (slope - 0.22) * 1.6));
+      if (height > 34) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
+      if (nz > 0.6) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
+      const roadDist = roadDistance(x, z);
+      if (roadDist < 14) {
+        [r, g, b] = colorLerp(r, g, b, PROP_COLOR.pathDirt, Math.min(0.42, (14 - roadDist) / 14 * 0.42));
+      }
+      const nShift = noise * 0.05;
+      r = Math.min(1, Math.max(0, r + nShift));
+      g = Math.min(1, Math.max(0, g + nShift * 0.8));
+      b = Math.min(1, Math.max(0, b + nShift * 1.2));
+
       positions[vertex * 3] = x - centreX;
       positions[vertex * 3 + 1] = -(z - centreZ);
-      positions[vertex * 3 + 2] = heights[latticeIndex];
+      positions[vertex * 3 + 2] = height;
 
       uvs[vertex * 2] = (x + worldHalf) / worldSize;
       uvs[vertex * 2 + 1] = (worldHalf - z) / worldSize;
 
-      colors[vertex * 3] = colorData[latticeIndex * 3];
-      colors[vertex * 3 + 1] = colorData[latticeIndex * 3 + 1];
-      colors[vertex * 3 + 2] = colorData[latticeIndex * 3 + 2];
+      colors[vertex * 3] = r;
+      colors[vertex * 3 + 1] = g;
+      colors[vertex * 3 + 2] = b;
     }
   }
 
@@ -332,7 +361,9 @@ function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
     }
   }
 
-  return { type: 'chunkReady', chunkX, chunkZ, positions, colors, uvs, indices };
+  const msg: ChunkReadyMsg = { type: 'chunkReady', chunkX, chunkZ, positions, colors, uvs, indices };
+  chunkCache.set(`${chunkX},${chunkZ}`, msg);
+  return msg;
 }
 
 self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
@@ -349,12 +380,9 @@ self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
       terrainLatticeStep = ws / ts;
       terrainChunkSegments = ts / tc;
       terrainChunkVerts = terrainChunkSegments + 1;
-      // Allocate the lattice arrays here; the actual build happens row by row
-      // via `buildLatticeBatch` so the browser can paint between batches.
-      terrainHeights = new Float32Array(terrainLatticeWidth * terrainLatticeWidth);
-      terrainColors = new Float32Array(terrainLatticeWidth * terrainLatticeWidth * 3);
-      latticePhase = 0;
-      latticeRow = 0;
+      // No full lattice allocation needed — each chunk samples its own
+      // vertices independently via `buildChunk`, so near-player chunks can
+      // be built first without waiting for the whole 263 k-vertex lattice.
       console.log('[TerrainWorker] Worker ready, width=', terrainLatticeWidth, 'lattice pending');
       self.postMessage({ type: 'ready' });
     } catch (error) {
@@ -376,16 +404,23 @@ self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
   }
 
   if (type === 'buildChunk') {
-    const { chunkX, chunkZ } = event.data;
-    const msg = buildChunk(chunkX, chunkZ);
-    // Transfer the typed arrays so they are not copied.
-    self.postMessage(msg, [msg.positions.buffer, msg.colors.buffer, msg.uvs.buffer, msg.indices.buffer]);
+    const { chunkX, chunkZ } = event.data as { chunkX: number; chunkZ: number };
+    try {
+      const msg = buildChunk(chunkX, chunkZ);
+      // Transfer the typed arrays so they are not copied.
+      self.postMessage(msg, [msg.positions.buffer, msg.colors.buffer, msg.uvs.buffer, msg.indices.buffer]);
+    } catch (error) {
+      console.error('[TerrainWorker] buildChunk failed:', chunkX, chunkZ, error);
+      self.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    }
     return;
   }
 
   if (type === 'dispose') {
-    terrainHeights = null;
-    terrainColors = null;
+    chunkCache.clear();
+    heightCache.clear();
+    densityCache.clear();
+    roadCache.clear();
     self.close();
     return;
   }

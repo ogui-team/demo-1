@@ -59,6 +59,7 @@ import { loadWorld, saveWorld, type LoadOutcome } from './world/FrontierWorldPer
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   FRONTIER_ARCHETYPES,
+  findDungeonPortalById,
   isEquipmentSlot,
   resolveTropicalHorrorArchetypeId,
   sanitizeFrontierArchetypeId,
@@ -1632,6 +1633,130 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (session) {
           session.handleGameplayCommand(ws, msg.command as string, messageData);
         }
+        break;
+      }
+
+      case 'ENTER_DUNGEON_PORTAL': {
+        const currentSession = sessions.get(sessionId);
+        if (!currentSession) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId: msg.portalId, reason: 'player_busy', message: 'No active session.' }));
+          break;
+        }
+        const portalId = typeof msg.portalId === 'string' ? msg.portalId.trim() : '';
+        const portal = findDungeonPortalById(portalId);
+        if (!portal) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'portal_not_found', message: 'Unknown dungeon portal.' }));
+          break;
+        }
+        const pos = currentSession.getPlayerPositionByWs(ws);
+        const transferData = currentSession.getTransferPlayerDataByWs(ws);
+        if (!pos || !transferData) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'player_busy', message: 'Player state unavailable.' }));
+          break;
+        }
+        const dx = pos.x - portal.x;
+        const dz = pos.z - portal.z;
+        if (dx * dx + dz * dz > portal.interactRadius * portal.interactRadius) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'portal_not_found', message: 'You are not close enough to that portal.' }));
+          break;
+        }
+        if (!canHostAnotherSession(sessions.size)) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot open another instance right now.' }));
+          break;
+        }
+
+        // Provision a separate instanced dungeon room/session (explicit topology).
+        const dungeonRoom = lobbyManager.createRoom({
+          name: portal.label,
+          map: portal.dungeonId,
+          mode: 'ffa',
+          maxPlayers: portal.maxPlayers,
+          killLimit: 100,
+          roundDurationSec: 1800,
+          persistent: false,
+          botCount: 0,
+        });
+        dungeonRoom.status = 'in_game';
+
+        const sourceSession = currentSession;
+        const sourceSessionId = sessionId;
+        const departingSessionPlayerId = sourceSession.getSessionPlayerIdForSocket(ws) ?? transferData.sessionPlayerId;
+        // Remove from source lobby membership and source session.
+        lobbyManager.leaveRoom(ws);
+        sourceSession.removePlayer(ws);
+        sourceSession.notifyOthersPlayerLeft(departingSessionPlayerId);
+        if (sourceSession.getPlayerCount() === 0 && !sourceSession.isPersistentWorld()) {
+          sourceSession.stop();
+          sessions.delete(sourceSessionId);
+          serverMetrics.unregisterSession(sourceSessionId);
+        }
+
+        const dungeonAccountId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
+        const dungeonSessionPlayerId = mintSessionPlayerId(dungeonAccountId, connectionId, false);
+        const roomProtocol = createRoomProtocol(dungeonRoom.id, dungeonRoom.selectedMap);
+        if (!lobbyManager.joinRoom(ws, dungeonRoom.id, dungeonSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, dungeonAccountId, transferData.characterId)) {
+          ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'Could not join the dungeon instance.' }));
+          break;
+        }
+
+        const dungeonSession = new GameSession(
+          dungeonRoom,
+          capacityConfig.tickRateHz,
+          (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+        );
+        serverMetrics.registerSession(dungeonRoom.id);
+        const tickInstrumentation = instrumentSessionTick(dungeonSession, dungeonRoom.id, serverMetrics);
+        serverMetrics.setTickInstrumentation(dungeonRoom.id, tickInstrumentation.installed, tickInstrumentation.reason);
+        restoreFrontierWorld(dungeonRoom.id, dungeonSession);
+
+        dungeonSession.addPlayer(
+          ws,
+          dungeonSessionPlayerId,
+          transferData.name,
+          transferData.appearance,
+          transferData.archetypeId,
+          transferData.frontierArchetypeId,
+          transferData.allocation,
+          transferData.inventoryId,
+        );
+        sessions.set(dungeonRoom.id, dungeonSession);
+        dungeonSession.start();
+
+        sessionId = dungeonRoom.id;
+        inLobby = false;
+        inventorySessionGuard.bind(ws, dungeonAccountId, transferData.inventoryId);
+        ws.send(JSON.stringify({
+          type: 'DUNGEON_PORTAL_RESULT',
+          ok: true,
+          portalId,
+          dungeonId: portal.dungeonId,
+          instanceId: dungeonRoom.id,
+          roomId: dungeonRoom.id,
+          map: portal.dungeonId,
+          topology: portal.topology,
+        }));
+        ws.send(JSON.stringify({
+          type: 'GAME_START',
+          map: dungeonRoom.selectedMap,
+          mode: dungeonRoom.selectedMode,
+          sessionId: dungeonRoom.id,
+          sessionPlayerId: dungeonSessionPlayerId,
+          identitySnapshot: authResult.context.identitySnapshot,
+          protocol: roomProtocol,
+          dungeon: { portalId, dungeonId: portal.dungeonId, instanceId: dungeonRoom.id, returnToMap: sourceSessionId },
+        }));
+        ws.send(JSON.stringify({
+          type: 'INVENTORY_SYNC',
+          inventory: inventoryManager.getOrCreate(transferData.inventoryId),
+        }));
+        logServerEvent('info', 'dungeon.instance_entered', {
+          sessionId: dungeonRoom.id,
+          sourceSessionId,
+          playerId: dungeonAccountId,
+          sessionPlayerId: dungeonSessionPlayerId,
+          portalId,
+          dungeonId: portal.dungeonId,
+        });
         break;
       }
 

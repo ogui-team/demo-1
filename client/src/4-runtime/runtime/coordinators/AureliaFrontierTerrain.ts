@@ -99,6 +99,7 @@ export {
 // re-exports above are already split around.
 import { AURELIA_ANCHORS, type AureliaAnchor } from '@shared/contracts';
 import {
+  AURELIA_ROADS,
   AURELIA_SEA_LEVEL,
   AURELIA_FOREST_EDGE,
   AURELIA_WORLD_HALF,
@@ -284,6 +285,52 @@ export function getAureliaForestDensity(x: number, z: number): number {
     return computed;
   }
   return getDeterministicForestDensityAtAurelia(x, z);
+}
+
+/**
+ * Distance from (x, z) to the nearest authored road centre line, minus half the
+ * road width. Same 18-segment loop as the builder's old `getRoadDistance`, but
+ * memoised on the build scope under an `r` key so every placement candidate that
+ * lands in the same 0.5 m cell reuses one computation instead of re-walking all
+ * 18 road segments.
+ *
+ * SHARED MEMO, SEPARATE KEY PREFIX — `r` keeps road distance from colliding
+ * with the un-prefixed height keys and the `d` density keys.
+ */
+function pointSegmentDistance(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const denominator = abx * abx + abz * abz;
+  if (denominator === 0) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / denominator));
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+}
+
+export function getAureliaRoadDistance(x: number, z: number): number {
+  const memo = heightMemo;
+  if (memo !== null) {
+    const key = `r${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+  }
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const road of AURELIA_ROADS) {
+    nearest = Math.min(
+      nearest,
+      pointSegmentDistance(x, z, road.a.x, road.a.z, road.b.x, road.b.z) - road.width * 0.5,
+    );
+  }
+  if (memo !== null) {
+    memo.set(`r${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`, nearest);
+  }
+  return nearest;
 }
 
 /**

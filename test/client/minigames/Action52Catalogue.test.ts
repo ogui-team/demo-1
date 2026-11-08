@@ -11,8 +11,8 @@ import {
   ALL_ACTION_52_GAME_IDS,
   MINIGAME_QUADRANTS,
   createAction52Registry,
-} from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
-import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
+} from '@engine/games/minigames/ALL_ACTION_52_GAMES';
+import { MinigameHarness } from '@engine/games/minigames/MinigameHarness';
 
 describe('the 52-game catalogue', () => {
   it('holds 52 games with 52 unique ids', () => {

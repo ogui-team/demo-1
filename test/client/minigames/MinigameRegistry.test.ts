@@ -6,11 +6,11 @@
 
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { MinigameRegistry } from '@engine/2-systems/minigames/MinigameRegistry';
-import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
-import { BouncingPrismDemo } from '@engine/2-systems/minigames/demos/BouncingPrismDemo';
-import { VoidDodgerDemo } from '@engine/2-systems/minigames/demos/VoidDodgerDemo';
-import { minigameId, type MinigameId } from '@engine/2-systems/minigames/types';
+import { MinigameRegistry } from '@engine/games/minigames/MinigameRegistry';
+import { MinigameHarness } from '@engine/games/minigames/MinigameHarness';
+import { BouncingPrismDemo } from '@engine/games/minigames/demos/BouncingPrismDemo';
+import { VoidDodgerDemo } from '@engine/games/minigames/demos/VoidDodgerDemo';
+import { minigameId, type MinigameId } from '@engine/games/minigames/types';
 
 const PRISM_ID: MinigameId = minigameId('bouncing_prism');
 const DODGER_ID: MinigameId = minigameId('void_dodger');

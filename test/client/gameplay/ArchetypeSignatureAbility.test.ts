@@ -56,18 +56,21 @@ describe('CLASS-001 — the signature ability', () => {
     ({ abilities: system } = makeAbilitySystem());
   });
 
-  it('grants the arcanist their Frost Nova on the primary slot', () => {
+  it('grants the arcanist their Frost Nova without hijacking LMB/primary fire', () => {
     const abilityId = FRONTIER_ARCHETYPES.arcanist.signatureAbilityId;
     expect(abilityId, 'the archetype names a signature ability').toBe('ability_frost_nova');
 
     expect(system.grantClassAbility('player-1', abilityId)).toBe(true);
-    // The press path is what "in the actionbar" MEANS: the ability answers the
-    // primary press. `resolveInput` is the same function the toolbar's cooldown
-    // provider and PlayController both ask, so an ability that is not in this
-    // answer is not in the actionbar.
-    const resolution = system.resolveInput('player-1', 'primary');
-    expect(resolution.kind, 'Frost Nova never answered the primary press').toBe('ability');
-    expect((resolution as { abilityId?: string }).abilityId).toBe(abilityId);
+    // Class signatures are armed on `secondary`, NOT `primary`: arming on primary
+    // at primaryAbility priority beat weapons and auto-cast the signature on every
+    // LMB click (only falling back to weapon fire while on cooldown). Primary is
+    // reserved for weapon fire.
+    const primary = system.resolveInput('player-1', 'primary');
+    expect(primary.kind, 'signature must not consume primary/LMB').not.toBe('ability');
+    expect(system.resolveInput('player-1', 'secondary')).toMatchObject({
+      kind: 'ability',
+      abilityId,
+    });
   });
 
   it('survives an item-grant rebuild, which is how picking something up used to lose it', () => {
@@ -79,10 +82,11 @@ describe('CLASS-001 — the signature ability', () => {
 
     system.syncItemGrants('player-1');
 
-    expect(system.resolveInput('player-1', 'primary')).toMatchObject({
+    expect(system.resolveInput('player-1', 'secondary')).toMatchObject({
       kind: 'ability',
       abilityId,
     });
+    expect(system.resolveInput('player-1', 'primary').kind).not.toBe('ability');
   });
 
   it('every archetype signature is a real ability in the registry', () => {
@@ -116,7 +120,10 @@ describe('CLASS-001 — the signature ability', () => {
 
     system.syncItemGrants('player-arcanist');
 
-    expect(system.resolveInput('player-arcanist', 'primary').kind).toBe('ability');
-    expect(system.resolveInput('player-warcaller', 'primary').kind).toBe('ability');
+    expect(system.resolveInput('player-arcanist', 'secondary').kind).toBe('ability');
+    expect(system.resolveInput('player-warcaller', 'secondary').kind).toBe('ability');
+    // Neither hijacks LMB/primary.
+    expect(system.resolveInput('player-arcanist', 'primary').kind).not.toBe('ability');
+    expect(system.resolveInput('player-warcaller', 'primary').kind).not.toBe('ability');
   });
 });

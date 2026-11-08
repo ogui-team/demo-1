@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { Q3_GAMES } from '@engine/2-systems/minigames/quadrants/q3/manifest';
+import { Q3_GAMES } from '@engine/games/minigames/quadrants/q3/manifest';
 
 function makeCtx(scene: THREE.Group) {
   const registered: Array<{ dispose: () => void }> = [];

@@ -42,6 +42,18 @@ interface BatchDefinition {
  */
 const materialCache = new Map<string, THREE.MeshLambertMaterial>();
 
+/**
+ * L1 cache keyed by the INPUT MATERIAL OBJECT REFERENCE. The builder passes the
+ * same `MeshLambertMaterial` reference for thousands of placements (the setup
+ * helper creates ~18 unique materials once), so an L1 hit returns the already
+ * converted shared material without re-deriving the options key or running
+ * `JSON.stringify` again.
+ *
+ * Cleared in `dispose()` and `releaseSources()` so a disposed shared material is
+ * never handed out again after a world teardown.
+ */
+const l1MaterialCache = new Map<THREE.Material, THREE.MeshLambertMaterial>();
+
 function materialKey(options: {
   color: number;
   emissive?: number;
@@ -64,22 +76,28 @@ function materialKey(options: {
   });
 }
 
-export function sharedMaterial(options: {
-  color: number;
-  emissive?: number;
-  flatShading: boolean;
-  vertexColors: boolean;
-  transparent?: boolean;
-  opacity?: number;
-  side?: number;
-  map?: THREE.Texture;
-}): THREE.MeshLambertMaterial {
+export function sharedMaterial(material: THREE.Material): THREE.MeshLambertMaterial {
+  // L1: object-identity hit returns the converted shared material without
+  // re-deriving the options key or running JSON.stringify.
+  const shared = l1MaterialCache.get(material);
+  if (shared !== undefined) return shared;
+
+  const options = {
+    color: (material as THREE.MeshLambertMaterial).color.getHex(),
+    emissive: (material as THREE.MeshLambertMaterial).emissive.getHex(),
+    flatShading: (material as THREE.MeshLambertMaterial).flatShading,
+    vertexColors: (material as THREE.MeshLambertMaterial).vertexColors,
+    transparent: (material as THREE.MeshLambertMaterial).transparent,
+    opacity: (material as THREE.MeshLambertMaterial).opacity,
+    side: (material as THREE.MeshLambertMaterial).side as number,
+    map: (material as THREE.MeshLambertMaterial).map ?? undefined,
+  };
   const key = materialKey(options);
-  let material = materialCache.get(key);
-  if (!material) {
+  let cached = materialCache.get(key);
+  if (!cached) {
     const params: THREE.MeshLambertMaterialParameters = {
       color: options.color,
-      emissive: options.emissive ?? 0x000000,
+      emissive: options.emissive,
       flatShading: options.flatShading,
       vertexColors: options.vertexColors,
     };
@@ -95,10 +113,11 @@ export function sharedMaterial(options: {
     if (options.map !== undefined) {
       params.map = options.map;
     }
-    material = new THREE.MeshLambertMaterial(params);
-    materialCache.set(key, material);
+    cached = new THREE.MeshLambertMaterial(params);
+    materialCache.set(key, cached);
   }
-  return material;
+  l1MaterialCache.set(material, cached);
+  return cached;
 }
 
 /**
@@ -403,11 +422,12 @@ export class AureliaInstancedProps {
       // meaningful; the PROP NAME rule below is what removes the remaining
       // ground cover, whose shadow a bigger sphere would never buy.
       //
-      // Trees keep theirs: a canopy shadow on the ground is one of the few things
-      // that makes an open field read as a place. So does every structural batch,
-      // because a building with no shadow reads as a decal.
+      // Shadow casters are a dominant cost on this 10km world (render budgets: 895 > 400)
+      // and shadow-map work hurts FPS. Instanced prop batches (trees/rocks/foliage) no
+      // longer cast shadows; regular meshes (buildings/terrain) keep their settings.
+      // Re-enable selectively by quality tier or near-camera distance if needed.
       const propName = key.split(':')[1] ?? '';
-      mesh.castShadow = !(propName.endsWith('-card') || propName === 'bush-blob');
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.frustumCulled = true;
       mesh.instanceMatrix.needsUpdate = true;
@@ -493,6 +513,11 @@ export class AureliaInstancedProps {
     }
     this.meshes.length = 0;
     this.batches.clear();
+    // `mesh.dispose()` disposes the shared materials handed out by
+    // `sharedMaterial()`, so drop both caches: a later `sharedMaterial()`
+    // call must generate a fresh shared material, never the disposed one.
+    l1MaterialCache.clear();
+    materialCache.clear();
     this.built = false;
   }
 
@@ -504,6 +529,9 @@ export class AureliaInstancedProps {
    */
   releaseSources(): void {
     this.batches.clear();
+    // Materials are not disposed here (the built meshes still reference them),
+    // but the L1 object-identity cache is dropped so the next build starts clean.
+    l1MaterialCache.clear();
   }
 
   private add(
@@ -516,16 +544,7 @@ export class AureliaInstancedProps {
     // definitions collapse into one InstancedMesh per chunk instead of one
     // per placement. Without this, 487 distinct material objects meant 487
     // separate draw calls even when many were identical.
-    const shared = sharedMaterial({
-      color: (material as THREE.MeshLambertMaterial).color.getHex(),
-      emissive: (material as THREE.MeshLambertMaterial).emissive.getHex(),
-      flatShading: (material as THREE.MeshLambertMaterial).flatShading,
-      vertexColors: (material as THREE.MeshLambertMaterial).vertexColors,
-      transparent: (material as THREE.MeshLambertMaterial).transparent,
-      opacity: (material as THREE.MeshLambertMaterial).opacity,
-      side: (material as THREE.MeshLambertMaterial).side as number,
-      map: (material as THREE.MeshLambertMaterial).map ?? undefined,
-    });
+    const shared = sharedMaterial(material);
     // The chunk is derived from the instance's own position, NOT handed in by
     // the caller. A caller-supplied region is a second opinion about where a
     // prop is, and the sector-sized region is exactly what made the batches

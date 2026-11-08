@@ -32,6 +32,8 @@ import {
   FRONTIER_WAYPOINTS,
   nearestWaypoint,
   type FrontierWaypoint,
+  AURELIA_DUNGEON_PORTALS,
+  type DungeonPortalDefinition,
 } from '@shared/contracts';
 // Zone audio — ambient profile per region, crossfaded on region change only.
 import {
@@ -751,6 +753,13 @@ export class AureliaFrontierRuntimeDirector {
    */
   private currentWaypoint: FrontierWaypoint | null = null;
 
+  /** Dismissal latch for the nearest dungeon portal prompt. */
+  private dismissedDungeonPortalId: string | null = null;
+  /** Nearest dungeon portal in interaction range, or null. */
+  private currentDungeonPortal: DungeonPortalDefinition | null = null;
+  private dungeonPortalOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+  private dungeonPortalResultHandler: ((payload: any) => void) | null = null;
+
   /** Current zone the player is in, for zone audio crossfade (region change only). */
   private currentZoneId: WorldRegionId | null = null;
   /** Accumulator for day/night lighting — updated once per second, not per frame. */
@@ -940,6 +949,9 @@ export class AureliaFrontierRuntimeDirector {
     inGame: boolean;
     sendWaypointDiscover(waypointId: string, x: number, z: number): void;
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
+    sendEnterDungeonPortal?(portalId: string): void;
+    on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
+    off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
   } | null;
   /**
    * Audio port for zone audio crossfade on region change.
@@ -2134,8 +2146,16 @@ export class AureliaFrontierRuntimeDirector {
     // it would lag a shotgun blast by up to 100 ms, which is exactly long enough
     // for the player to think they missed. It is a pooled sprite walk with no
     // allocation, so per-frame is affordable.
-    if (this.active) {
+    //
+    // `presentServerPack()` must run whenever the engine is in play mode, not
+    // only while `this.active` is true. `this.active` is set from the
+    // `gameModeStarted` bus event, which in multiplayer frontier sessions may
+    // not fire before pack snapshots arrive. Without this, `FrontierPackPresenter.present()`
+    // is never called, mob meshes are never created, and bots are invisible.
+    if (this.active || Engine.isEngineInPlayMode()) {
       this.presentServerPack();
+    }
+    if (this.active) {
       this.supportPulses.update(FRAME_DELTA);
     }
 
@@ -2174,6 +2194,8 @@ export class AureliaFrontierRuntimeDirector {
     this.updateSoulstoneStationProximity();
     // Waypoint proximity — same dismissal-latch pattern as soulstone stations.
     this.updateWaypointProximity();
+    // Dungeon portal proximity — explicit overworld -> instanced dungeon transition.
+    this.updateDungeonPortalProximity();
     // Beside the vendor check deliberately: both are per-frame proximity tests,
     // and both need the player's live position. Putting this inside
     // `updateFrontierSystems()` would drop it behind that function's 10 Hz
@@ -3648,6 +3670,49 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
   }
 
   /**
+   * Nearest authored dungeon portal in interaction range.
+   * Explicit MMO topology: portals transition from the persistent overworld to a
+   * separate instanced dungeon session.
+   */
+  private findNearestDungeonPortal(x: number, z: number): DungeonPortalDefinition | null {
+    let nearest: DungeonPortalDefinition | null = null;
+    let bestDistSq = Infinity;
+    for (const portal of AURELIA_DUNGEON_PORTALS) {
+            const dx = x - portal.x;
+      const dz = z - portal.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= portal.interactRadius * portal.interactRadius && distSq < bestDistSq) {
+        bestDistSq = distSq;
+        nearest = portal;
+      }
+    }
+    return nearest;
+  }
+
+  /** Tracks the nearest dungeon portal the player is in range of. */
+  private updateDungeonPortalProximity(): void {
+    if (!this.active) return;
+    const player = getLocalPlayerXZ();
+    if (!player) return;
+    const next = this.findNearestDungeonPortal(player.x, player.z);
+    if (!next) {
+      this.currentDungeonPortal = null;
+      this.dismissedDungeonPortalId = null;
+      return;
+    }
+    if (this.currentDungeonPortal?.id !== next.id) {
+      this.currentDungeonPortal = next;
+      this.dismissedDungeonPortalId = null;
+      this.notifyPlayer(`Press E to enter ${next.label}`, 2);
+    }
+  }
+
+  dismissDungeonPortal(portalId: string): void {
+    this.dismissedDungeonPortalId = portalId;
+    this.currentDungeonPortal = null;
+  }
+
+  /**
    * The player closed a soulstone station panel, so stop re-opening it
    * until they leave the ring.
    */
@@ -3829,6 +3894,33 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         });
       };
       window.addEventListener('keydown', this.waypointOpenKeyHandler, true);
+      // Dungeon portal entry: explicit instanced-dungeon transition via portal.
+      this.dungeonPortalOpenKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!isActionBindingActive(event, 'interact')) return;
+        if (!this.currentDungeonPortal || this.dismissedDungeonPortalId === this.currentDungeonPortal.id) return;
+        const mpClient = this.config.multiplayerClient;
+        if (!mpClient?.connected || !mpClient?.inGame || typeof mpClient.sendEnterDungeonPortal !== 'function') {
+          this.notifyPlayer('Dungeon portals require an online session.', 2);
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.notifyPlayer(`Opening ${this.currentDungeonPortal.label}...`, 2);
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia dungeon portal requested (interact key)', {
+          portalId: this.currentDungeonPortal.id,
+          dungeonId: this.currentDungeonPortal.dungeonId,
+        });
+        mpClient.sendEnterDungeonPortal(this.currentDungeonPortal.id);
+      };
+      window.addEventListener('keydown', this.dungeonPortalOpenKeyHandler, true);
+      if (this.dungeonPortalResultHandler) this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+      this.dungeonPortalResultHandler = (payload: any) => {
+        if (!payload || payload.ok === true) return;
+        this.notifyPlayer(payload.message || 'Could not enter that dungeon.', 3);
+        if (typeof payload.portalId === 'string' && payload.portalId) this.dismissedDungeonPortalId = payload.portalId;
+      };
+      this.config.multiplayerClient?.on?.('dungeon_portal_result', this.dungeonPortalResultHandler);
     } else {
       if (this.vendorOpenKeyHandler) {
         window.removeEventListener('keydown', this.vendorOpenKeyHandler, true);
@@ -3841,6 +3933,14 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       if (this.waypointOpenKeyHandler) {
         window.removeEventListener('keydown', this.waypointOpenKeyHandler, true);
         this.waypointOpenKeyHandler = null;
+      }
+      if (this.dungeonPortalOpenKeyHandler) {
+        window.removeEventListener('keydown', this.dungeonPortalOpenKeyHandler, true);
+        this.dungeonPortalOpenKeyHandler = null;
+      }
+      if (this.dungeonPortalResultHandler) {
+        this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+        this.dungeonPortalResultHandler = null;
       }
     }
     // The quest tracker, same scope and same reason: it is mounted at boot so its
@@ -3875,6 +3975,12 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // Released with the mode: a dismissal must not survive into the next
       // session, or every shop would be suppressed on re-entry.
       this.dismissedVendorId = null;
+      this.dismissedDungeonPortalId = null;
+      this.currentDungeonPortal = null;
+      if (this.dungeonPortalResultHandler) {
+        this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+        this.dungeonPortalResultHandler = null;
+      }
       this.vendorHud.onCloseRequested = undefined;
       // Reset immersion state on mode exit.
       this.currentZoneId = null;

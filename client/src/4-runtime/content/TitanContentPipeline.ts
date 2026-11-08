@@ -422,13 +422,13 @@ export class TitanContentPipeline {
         definition,
       };
 
-      // Idempotency: if this asset key is already registered with the identical
-      // type, the registration is a clean no-op — do not re-register and do
-      // not warn. Genuine type/path/schema mismatches fall through to
-      // registerAsset, which throws and is handled below.
+      // Idempotency: if this asset key is already registered (under any type),
+      // the registration is a clean no-op — do not re-register and do not warn.
+      // The asset is already available under its original type.
       const existing = getAssetRecord(prefabName);
       if (existing) {
         this.registeredAssets.add(prefabName);
+        skippedAlreadyRegistered += 1;
         continue;
       }
 
@@ -455,8 +455,10 @@ export class TitanContentPipeline {
         // A prefab whose name collides with an already-registered asset (e.g. a
         // model prop prefab named after its asset key) must not abort the whole
         // world save. The asset is already available under its original type.
+        // Skip silently — re-registering an already-registered asset is not an
+        // error worth flooding the console about.
         this.registeredAssets.add(prefabName);
-        throttledWarn('[TitanContentPipeline] Skipping runtime asset registration for ' + prefabName, error);
+        skippedAlreadyRegistered += 1;
       }
     }
     if (skippedAlreadyRegistered > 0) {

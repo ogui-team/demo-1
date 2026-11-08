@@ -33,15 +33,15 @@ import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type Sett
 import { CommerceShopPanel } from './CommerceShopPanel';
 import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnectionResolver';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
-import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
+import { MinigameHarness } from '@engine/games/minigames/MinigameHarness';
 import { MinigameStage } from './MinigameStage';
-import { MinigameHighScoreStore } from '@engine/2-systems/minigames/MinigameHighScoreStore';
+import { MinigameHighScoreStore } from '@engine/games/minigames/MinigameHighScoreStore';
 import {
   MINIGAME_QUADRANTS,
   createAction52Registry,
-} from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
-import { requireFeature } from '@engine/2-systems/minigames/ENGINE_FEATURES';
-import type { MinigameCatalogueEntry } from '@engine/2-systems/minigames/types';
+} from '@engine/games/minigames/ALL_ACTION_52_GAMES';
+import { requireFeature } from '@engine/games/minigames/ENGINE_FEATURES';
+import type { MinigameCatalogueEntry } from '@engine/games/minigames/types';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
 const _STATIC_LOOKAT = new THREE.Vector3();
@@ -1786,6 +1786,8 @@ export class MainMenu {
       grid.appendChild(card);
     }
 
+    container.appendChild(grid);
+
     // ── High-score toplist ──
     if (this._minigameHighScores) {
       const toplist = this._minigameHighScores.getToplist();
@@ -1842,7 +1844,6 @@ export class MainMenu {
       }
     }
 
-    container.appendChild(grid);
     document.body.appendChild(container);
   }
 
@@ -1924,6 +1925,21 @@ export class MainMenu {
       }
     });
 
+    // Wire game-emitted events to stage feedback: floating score text, audio,
+    // particle bursts on win. These flow through the harness event surface —
+    // no UI module imported into the harness layer.
+    harness.on('score_gained', ({ amount, position }) => {
+      stage.spawnScoreText(position, amount);
+      stage.playLootChime();
+    });
+    harness.on('node_activated', ({ position }) => {
+      stage.playMeleeHit();
+    });
+    harness.on('game_won', ({ position }) => {
+      stage.spawnScoreText(position, 100, true);
+      stage.playLaserShot();
+    });
+
     // The stage owns the room: 3/4 camera, light, floor, sky, and the layer
     // mask that keeps the engine's world out of the frame. It borrows the
     // camera and `scene.fog`, so it is the thing that must give them back.
@@ -1966,11 +1982,23 @@ export class MainMenu {
       // builds is the frame that is drawn.
       this._minigameStage?.syncLayer(dt);
       this._minigameHarness?.tick(dt);
+      // Render through the stage's post-processing pipeline when active —
+      // SSAO, DoF, bloom, tone mapping all run here instead of the plain
+      // renderer pass. The engine loop also renders (the minigame borrows its
+      // scene/camera), but the stage's render overwrites screen output last.
+      this._minigameStage?.render();
       this._minigameRafId = requestAnimationFrame(tick);
     };
     this._minigameRafId = requestAnimationFrame(tick);
 
     this._minigameKeyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'F3') {
+        // Toggle debug overlay: wireframe hitboxes + FPS profiler.
+        e.preventDefault();
+        e.stopPropagation();
+        this._minigameStage?.toggleDebug();
+        return;
+      }
       if (e.key !== 'Escape') return;
       // Swallowed in the capture phase: the menu's own key handler is still bound,
       // and Escape must close the minigame, not the menu behind it.
@@ -1979,7 +2007,7 @@ export class MainMenu {
       this.exitMinigame();
     };
     window.addEventListener('keydown', this._minigameKeyHandler, true);
-    this.renderer.setFooter(`MINIGAME — ${entry.label}    [ ESC ] back to menu`);
+    this.renderer.setFooter(`MINIGAME — ${entry.label}    [ F3 ] debug    [ ESC ] back to menu`);
     this._minigameHintEl = this._buildMinigameHint(entry);
   }
 
@@ -2018,6 +2046,29 @@ export class MainMenu {
       fontWeight: '700',
     });
     hint.appendChild(scoreLine);
+
+    // Graphics preset selector — cycles Modern / PS1 / PS2 / Crunchy Dithered.
+    const presetLine = document.createElement('div');
+    presetLine.id = 'minigame-preset';
+    presetLine.textContent = `GRAPHICS: Modern  [ 1 ] Modern   [ 2 ] PS1   [ 3 ] PS2   [ 4 ] Crunchy`;
+    Object.assign(presetLine.style, {
+      marginTop: '8px',
+      color: '#ffd166',
+      fontSize: '11px',
+      fontWeight: '700',
+    });
+    hint.appendChild(presetLine);
+
+    // Number key handlers for preset switching — separate listener so the
+    // Escape/F3 key handler (added at launch) is not overwritten.
+    const presetHandler = (e: KeyboardEvent): void => {
+      const key = e.key;
+      if (key === '1') { this._minigameStage?.setGraphicsPreset('modern'); presetLine.textContent = 'GRAPHICS: Modern'; }
+      else if (key === '2') { this._minigameStage?.setGraphicsPreset('ps1'); presetLine.textContent = 'GRAPHICS: PS1'; }
+      else if (key === '3') { this._minigameStage?.setGraphicsPreset('ps2'); presetLine.textContent = 'GRAPHICS: PS2'; }
+      else if (key === '4') { this._minigameStage?.setGraphicsPreset('crunchy'); presetLine.textContent = 'GRAPHICS: Crunchy'; }
+    };
+    window.addEventListener('keydown', presetHandler, true);
     Object.assign(hint.style, {
       position: 'fixed',
       top: '16px',

@@ -18,14 +18,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { StarEvilGame } from '@engine/2-systems/minigames/quadrants/q1/star-evil/StarEvilGame';
-import { FireBreathersGame } from '@engine/2-systems/minigames/quadrants/q1/fire-breathers/FireBreathersGame';
-import { IlluminatorGame } from '@engine/2-systems/minigames/quadrants/q1/illuminator/IlluminatorGame';
-import { ThrustersGame } from '@engine/2-systems/minigames/quadrants/q1/thrusters/ThrustersGame';
+import { StarEvilGame } from '@engine/games/minigames/quadrants/q1/star-evil/StarEvilGame';
+import { FireBreathersGame } from '@engine/games/minigames/quadrants/q1/fire-breathers/FireBreathersGame';
+import { IlluminatorGame } from '@engine/games/minigames/quadrants/q1/illuminator/IlluminatorGame';
+import { ThrustersGame } from '@engine/games/minigames/quadrants/q1/thrusters/ThrustersGame';
 import { VFXMaker } from '@engine/2-systems/gameplay/systems/rendering/VFXMaker';
 import { ACCENT_LIGHT_CAP } from '@engine/2-systems/render/AccentLightPool';
 import { TraumaShake } from '@engine/2-systems/gameplay/systems/feel/TraumaShake';
-import { minigameId, type MinigameContext } from '@engine/2-systems/minigames/types';
+import { minigameId, type MinigameContext } from '@engine/games/minigames/types';
 
 interface TestContext extends MinigameContext {
   readonly _teardowns: unknown[];

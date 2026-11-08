@@ -18,3 +18,7 @@
 export { EngineBeats, type BeatPosition as EngineBeatPosition } from './engine-beats';
 export { AureliaBeats, type BeatPosition as AureliaBeatPosition } from './aurelia-beats';
 export { CombatSounds, type CombatPosition, type CombatSoundKey, SOUND_KEYS as COMBAT_SOUND_KEYS, VARIANTS as COMBAT_SOUND_VARIANTS } from './combat-sounds';
+export { CheetahmenSounds, type CheetahmenPosition, type CheetahmenSoundKey, SOUND_KEYS as CHEETAHMEN_SOUND_KEYS } from './cheetahmen-sounds';
+export { CheetahmenBeats, type BeatPosition as CheetahmenBeatPosition } from './cheetahmen-beats';
+export { CheetahmenChiptune, type BeatPosition as CheetahmenChiptunePosition } from './cheetahmen-chiptune';
+export { CheetahmenStageMusic, type StageMusicTrackId, getStageTrackLabel } from './cheetahmen-stage-music';

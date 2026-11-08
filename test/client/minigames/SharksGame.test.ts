@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { SharksGame } from '../../../client/src/2-systems/minigames/quadrants/q2/sharks/SharksGame';
-import { minigameId, type MinigameContext } from '../../../client/src/2-systems/minigames/types';
+import { SharksGame } from '../../../client/src/games/minigames/quadrants/q2/sharks/SharksGame';
+import { minigameId, type MinigameContext } from '../../../client/src/games/minigames/types';
 
 function makeContext(scene: THREE.Group): MinigameContext {
   return {

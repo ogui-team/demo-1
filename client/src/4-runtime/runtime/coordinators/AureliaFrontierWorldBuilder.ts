@@ -15,10 +15,12 @@ import {
   AURELIA_NPCS,
   SUNWELL_BOARD_NPC_ID,
   SUNWELL_SMITH_NPC_ID,
+  AURELIA_DUNGEON_PORTALS,
   LANDMARK_SITES,
   buildLandmarkBoxes,
   FRONTIER_SOULSTONE_STATIONS,
   FRONTIER_WAYPOINTS,
+  AURELIA_STARTING_SPAWN,
 } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
@@ -48,13 +50,13 @@ import {
   AURELIA_REGIONS,
   AURELIA_OCEAN_EDGE,
   AURELIA_PLAYABLE_HALF,
-  AURELIA_ROADS,
   AURELIA_SEA_LEVEL,
   AURELIA_ISLANDS,
   AURELIA_WORLD_HALF,
   AURELIA_WORLD_SIZE,
   CITADEL_TERRACE,
   getAureliaForestDensity,
+  getAureliaRoadDistance,
   getAureliaTerrainHeight,
   isAureliaOcean,
   isAureliaDeepForest,
@@ -171,22 +173,9 @@ function distanceSquared(a: WorldPoint, b: WorldPoint): number {
   return dx * dx + dz * dz;
 }
 
-function pointSegmentDistance(point: WorldPoint, a: WorldPoint, b: WorldPoint): number {
-  const abx = b.x - a.x;
-  const abz = b.z - a.z;
-  const denominator = abx * abx + abz * abz;
-  if (denominator === 0) return Math.sqrt(distanceSquared(point, a));
-  const t = Math.max(0, Math.min(1, ((point.x - a.x) * abx + (point.z - a.z) * abz) / denominator));
-  return Math.hypot(point.x - (a.x + abx * t), point.z - (a.z + abz * t));
-}
-
-/** Distance to the nearest authored road centre line. */
+/** Distance to the nearest authored road centre line. Memoised per build cell. */
 export function getRoadDistance(x: number, z: number): number {
-  let nearest = Number.POSITIVE_INFINITY;
-  for (const road of AURELIA_ROADS) {
-    nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
-  }
-  return nearest;
+  return getAureliaRoadDistance(x, z);
 }
 
 function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
@@ -273,11 +262,23 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Progress reporting also yields a frame, which is what lets the loading
   // overlay paint. A single synchronous build would freeze the main thread and
   // the overlay would never appear at all.
+  //
+  // Callers that provide `reportBuildProgress` are responsible for yielding in a
+  // way that reliably paints their overlay (the hub/frontier launch path uses
+  // `yieldToFrame()`, which waits 2 RAFs with a hidden-tab fallback). Yielding
+  // again here would double every stage's frame cost for no benefit. Only the
+  // no-callback path (e.g. buildMatchLevel fire-and-forget) needs the fallback.
+  let lastReportAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const report = async (label: string, progress: number): Promise<void> => {
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const deltaMs = now - lastReportAt;
+    lastReportAt = now;
+    console.log(`[AureliaBuild] ${(progress * 100).toFixed(0).padStart(3)}% ${label} (+${deltaMs.toFixed(0)} ms since previous stage)`);
     const notify = context.reportBuildProgress;
-    if (notify) await notify(label, progress);
-    // Yield to the event loop so the render thread can paint and process
-    // input even when no progress callback is wired (e.g. buildMatchLevel).
+    if (notify) {
+      await notify(label, progress);
+      return;
+    }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   await report('Carving the coastline', 0.05);
@@ -292,6 +293,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // groundAt() call below resolves through the same function the collision
   // authority will use.
   TerrainHeightProvider.setBaseProvider(getAureliaTerrainHeight);
+  console.log('[AureliaBuild] setup: terrain provider registered');
   // NOTE: the build-scoped height/density memo is opened by the CALLER, in a
   // try/finally — not here. Opening it here and closing it before the return
   // would leak it whenever anything below throws, and a memo left installed
@@ -318,6 +320,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const leafDarkMaterial = material(0x1d4026);
   const verdantLeafMaterial = material(0x3f7a3a);
   const verdantBarkMaterial = material(0x6a5a34);
+  console.log('[AureliaBuild] setup: base materials ready');
    const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
    waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
    waterTex.repeat.set(12, 12);
@@ -330,6 +333,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
      map: waterTex,
      emissive: 0x0a2a3a,
    });
+  console.log('[AureliaBuild] setup: water texture ready');
 
   // ── Terrain surface texture ─────────────────────────────────────────────
   // A generated ground texture tiled across the frontier adds fine surface
@@ -337,6 +341,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // a flat vertex-coloured swatch.
   const terrainTex = getTiledSurfaceTexture({ family: 'ground', variant: 'terrain' }, 96, 96);
   terrainTex.wrapS = terrainTex.wrapT = THREE.RepeatWrapping;
+  console.log('[AureliaBuild] setup: terrain texture ready');
 
   // ── Throne Room materials ────────────────────────────────────────────────
   const throneGoldMaterial = material(0xd4af37);
@@ -486,56 +491,105 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // main thread in TerrainWorker. This keeps the menu responsive while the
   // world bakes. The main thread only builds the Three.js meshes from the
   // transferable typed arrays the worker returns.
+  //
+  // NON-BLOCKING INIT: a placeholder ground is mounted immediately so the
+  // viewport has something to stand on while the worker initialises in the
+  // background. When the worker signals ready, the real chunks replace it.
+  // `init()` has a 30s resilient timeout — if the worker never responds, the
+  // placeholder stays and the player can still move.
   await report('Computing terrain chunks (worker)', 0.20);
   const terrainWorker = new TerrainWorkerClient();
-  await terrainWorker.init({
+
+  // Placeholder ground: a single flat plane at sea level so the player has
+  // physics and a floor to stand on while the worker bakes the real heightfield.
+  const placeholderGround = new THREE.Mesh(
+    new THREE.PlaneGeometry(AURELIA_WORLD_SIZE, AURELIA_WORLD_SIZE, 1, 1),
+    terrainMaterial,
+  );
+  placeholderGround.name = 'aurelia_terrain_placeholder';
+  placeholderGround.userData.isStaticLevelGround = true;
+  placeholderGround.userData.aureliaTerrain = true;
+  placeholderGround.userData.staticLevelCategory = 'Terrain';
+  placeholderGround.userData.isPlaceholderTerrain = true;
+  placeholderGround.rotation.x = -Math.PI / 2;
+  placeholderGround.position.y = AURELIA_SEA_LEVEL;
+  placeholderGround.receiveShadow = true;
+  setRaycastLayers(placeholderGround, ['world', 'noninteractive']);
+  root.add(placeholderGround);
+
+  // Worker init runs in parallel with world dressing. `init()` enforces its own
+  // timeout (30s by default) and rejects if the worker never signals ready, but
+  // the worker may still become ready after that (heavy lattice/bootstrap work).
+  // Do not let an early timeout discard the worker: wait for actual readiness,
+  // then swap in near-spawn chunks so the player never spawns on the ocean-only
+  // placeholder while visual terrain exists analytically.
+  const initPromise = terrainWorker.init({
     seed: 0xa17e11a,
     worldHalf: AURELIA_WORLD_HALF,
     worldSize: AURELIA_WORLD_SIZE,
     terrainSegments: TERRAIN_SEGMENTS,
     terrainChunks: TERRAIN_CHUNKS,
     seaLevel: AURELIA_SEA_LEVEL,
+  }, 90_000).catch((error) => {
+    console.warn('[AureliaFrontierWorldBuilder] Terrain worker init timed out/failed; waiting for worker ready signal anyway...', error);
+    return terrainWorker.ready;
   });
-  // Build the lattice row by row so the loading bar actually moves instead of
-  // sitting frozen at 20% for the whole 263 k-vertex lattice. Phases:
-  //   0.20 → 0.90 : lattice build (heights + colours, row by row)
-  //   0.90 → 0.95 : chunk data extraction from the built lattice (fast)
-  await terrainWorker.buildLatticeIncremental((fraction) => {
-    report('Computing terrain lattice', 0.20 + fraction * 0.70);
+
+  const terrainReady = initPromise.then(async () => {
+    // Build only the chunks near the player's starting spawn FIRST, so the
+    // ground underfoot appears immediately while the rest of the world build
+    // continues. Distant chunks stream in the background via
+    // `streamRemainingChunks()` below.
+    const spawnX = AURELIA_STARTING_SPAWN.x;
+    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    // Radius 2 (up to 25 chunks) gets playable ground underfoot much faster than
+    // radius 3 (49 chunks) on the per-chunk sampling path; remaining chunks stream in.
+    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 2);
+
+    // Remove the placeholder and add the near chunks.
+    root.remove(placeholderGround);
+    for (const chunk of nearChunkData) {
+      const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
+      const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
+      const worldHalf = AURELIA_WORLD_HALF;
+      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
+      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+
+      const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
+      chunkMesh.name = `aurelia_terrain__`;
+      chunkMesh.userData.isStaticLevelGround = true;
+      chunkMesh.userData.aureliaTerrain = true;
+      chunkMesh.userData.staticLevelCategory = 'Terrain';
+      chunkMesh.rotation.x = -Math.PI / 2;
+      chunkMesh.position.set(centreX, 0, centreZ);
+      chunkMesh.receiveShadow = true;
+      setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
+      root.add(chunkMesh);
+    }
+    console.log(`[AureliaBuild] Swapped in ${nearChunkData.length} near-spawn terrain chunks`);
+
+    // Stream the remaining chunks in the background so they don't block the
+    // rest of the world build. Resolves when all 256 chunks are built.
+    const streamRemaining = terrainWorker.streamRemainingChunks();
+    void streamRemaining.then(() => {
+      terrainWorker.dispose();
+    }).catch((error) => {
+      console.warn('[AureliaFrontierWorldBuilder] Terrain chunk streaming failed:', error);
+    });
+  }).catch((error) => {
+    console.error('[AureliaFrontierWorldBuilder] Terrain worker failed:', error);
+    // Leave the placeholder in place - the player still has ground to stand on.
   });
-  report('Computing terrain chunks (worker)', 0.90);
-  const chunkData = await terrainWorker.buildAllChunks();
-  terrainWorker.dispose();
-
-  for (const chunk of chunkData) {
-    const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
-    const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
-    const terrainChunkVerts = terrainChunkSegments + 1;
-    const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
-    const worldHalf = AURELIA_WORLD_HALF;
-    const vertexCount = terrainChunkVerts * terrainChunkVerts;
-    const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
-    const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
-
-    const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
-    chunkMesh.name = `aurelia_terrain_${chunkX}_${chunkZ}`;
-    chunkMesh.userData.isStaticLevelGround = true;
-    chunkMesh.userData.aureliaTerrain = true;
-    chunkMesh.userData.staticLevelCategory = 'Terrain';
-    chunkMesh.rotation.x = -Math.PI / 2;
-    chunkMesh.position.set(centreX, 0, centreZ);
-    chunkMesh.receiveShadow = true;
-    setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
-    root.add(chunkMesh);
-  }
+  // Exposed so callers (and tests) can await terrain completion.
+  (context as { terrainReady?: Promise<void> }).terrainReady = terrainReady;
 
   // ── Ocean ─────────────────────────────────────────────────────────────────
   // The terrain function guarantees only the ocean basin sits below this plane,
@@ -571,139 +625,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // on top like a sticker. Steep spots get small rock prefabs from the
   // prefab catalogue.
   await report('Laying the stone paths', 0.34);
-  {
-    const pathMaterial = new THREE.MeshLambertMaterial({
-      map: getTiledSurfaceTexture({ family: 'stone_path', variant: 'cobble' }, 4, 4),
-      color: 0xffffff,
-      // Vertex colours are the cross-section's own grade (crown, shoulders,
-      // verge) written by `buildRoadStripGeometry`. They multiply the tiled
-      // cobble map, so the rails dim the texture's edge instead of tinting it.
-      vertexColors: true,
-      flatShading: true,
-    });
+  console.log('[AureliaBuild] 3D road meshes skipped (terrain road corridors still carved)');
+  // 3D road meshes/stepping stones/edge rocks skipped for faster hub/frontier loading.
+  // Terrain road corridors remain carved by the shared heightfield config.
 
-    // The roads used to be a two-vertex ribbon: one quad strip per straight
-    // segment, edges dipping into the ground, no shoulders and no crown — a
-    // painted line rather than a road. They are now built by the SAME
-    // five-rail cross-section that a placed `road_section_*` tile draws, so a
-    // road hand-laid in the editor and a road painted into this map have one
-    // shape, one width rule and one place to change either.
-    //
-    // The surface is Roman-style cobble (`ROAD_STYLES.cobble`), textured with
-    // the `stone_path`/`cobble` generated surface. Only the rail WIDTHS are
-    // overridden here (`halfWidth` from the authored road width, a wider
-    // shoulder) — the colours come from the cobble style itself so the drawn
-    // path reads as weathered street stone rather than a flat grey swatch.
-    //
-    // The terrain heightfield is carved under the road corridor
-    // (`roadDepthAt` in shared-contracts/aurelia-terrain.ts), so `groundAt`
-    // returns the channel bottom and the path sits IN the ground, not on top
-    // of it. The cross-section's `vergeDrop` then lets the shoulders dip
-    // slightly below the crown, which reads as a worn carriageway.
-    const ribbonParts: THREE.BufferGeometry[] = [];
-    const stones: Array<{ x: number; y: number; z: number; radius: number; height: number }> = [];
-
-    for (const road of AURELIA_ROADS) {
-      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const dx = (road.b.x - road.a.x) / length;
-      const dz = (road.b.z - road.a.z) / length;
-      const halfWidth = (road.width * 0.5) * 1.35; // wider than the old road
-      const heading = Math.atan2(dx, dz);
-      const steps = Math.max(8, Math.ceil(length / 2));
-
-      const style = {
-        ...ROAD_STYLES.cobble,
-        halfWidth,
-        shoulder: 0.55,
-      };
-      const samples = [];
-      for (let step = 0; step <= steps; step += 1) {
-        const t = step / steps;
-        const x = road.a.x + (road.b.x - road.a.x) * t;
-        const z = road.a.z + (road.b.z - road.a.z) * t;
-        samples.push({ x, z, y: groundAt(x, z), heading });
-      }
-      ribbonParts.push(buildRoadStripGeometry(samples, style, { groundAt }));
-
-      // Stepping stones that poke up from the path surface. Collected here and
-      // built below so the profile work and the decoration stay separate.
-      const stoneCount = Math.max(2, Math.floor(length / 12));
-      for (let s = 0; s < stoneCount; s += 1) {
-        const st = (s + 0.5) / stoneCount;
-        const sx = road.a.x + (road.b.x - road.a.x) * st;
-        const sz = road.a.z + (road.b.z - road.a.z) * st;
-        stones.push({
-          x: sx,
-          y: groundAt(sx, sz) - 0.05,
-          z: sz,
-          radius: 0.5 + Math.random() * 0.4,
-          height: 0.25 + Math.random() * 0.35,
-        });
-      }
-    }
-
-    for (const stone of stones) {
-      const stepping = new THREE.Mesh(
-        new THREE.CylinderGeometry(stone.radius, stone.radius * 0.9, stone.height, 6),
-        stoneMaterial,
-      );
-      stepping.position.set(stone.x, stone.y + stone.height / 2, stone.z);
-      stepping.rotation.x = (Math.random() - 0.5) * 0.2;
-      stepping.rotation.z = (Math.random() - 0.5) * 0.2;
-      stepping.castShadow = false;
-      stepping.receiveShadow = true;
-      setRaycastLayers(stepping, ['world', 'noninteractive']);
-      root.add(stepping);
-    }
-
-    const paths = new THREE.Mesh(mergeRoadStripGeometries(ribbonParts), pathMaterial);
-    paths.name = 'stone_paths';
-    tagStaticLevelCategory(paths, 'Roads');
-    paths.receiveShadow = true;
-    paths.userData.isStonePath = true;
-    setRaycastLayers(paths, ['world', 'noninteractive']);
-    root.add(paths);
-
-    // Rock prefabs at steep spots along the path — small boulders from the
-    // catalogue, scaled down and placed beside the path where
-    // the ground falls away.
-    for (const road of AURELIA_ROADS) {
-      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const steps = Math.max(8, Math.ceil(length / 10));
-      const dx = (road.b.x - road.a.x) / length;
-      const dz = (road.b.z - road.a.z) / length;
-      const px = -dz;
-      const pz = dx;
-      for (let step = 0; step <= steps; step += 1) {
-        const t = step / steps;
-        const cx = road.a.x + (road.b.x - road.a.x) * t;
-        const cz = road.a.z + (road.b.z - road.a.z) * t;
-        const halfWidth = (road.width * 0.5) * 1.35 + 2.2;
-        for (const side of [-1, 1]) {
-          const rx = cx + px * halfWidth * side;
-          const rz = cz + pz * halfWidth * side;
-          const ry = groundAt(rx, rz);
-          // Only place where the ground slopes away from the path.
-          const slope = Math.abs(groundAt(rx + px * 1, rz + pz * 1) - ry) +
-            Math.abs(groundAt(rx - px * 1, rz - pz * 1) - ry);
-          if (slope > 0.5 && Math.random() < 0.4) {
-            const rock = new THREE.Mesh(
-              new THREE.BoxGeometry(0.7, 0.5, 0.9),
-              stoneMaterial,
-            );
-            rock.position.set(rx, ry + 0.25, rz);
-            rock.rotation.y = Math.random() * Math.PI;
-            rock.castShadow = false;
-            rock.receiveShadow = true;
-            setRaycastLayers(rock, ['world', 'noninteractive']);
-            root.add(rock);
-          }
-        }
-      }
-    }
-  }
-
-  // ── Fields ────────────────────────────────────────────────────────────────
   await report('Sowing the lowland fields', 0.38);
   const fields = [
     { x: -128, z: 178, w: 74, d: 44, rotation: 0.1 },
@@ -1944,6 +1869,47 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     tagStaticLevelCategory(stand, 'Waypoints');
   }
 
+  // ── Dungeon portals (explicit overworld -> instanced dungeon transitions) ─
+  // Authored in shared contracts; visuals/labels here, proximity/transfer in
+  // runtime director + server. Separate instances, not embedded in overworld.
+  await report('Raising the dungeon portals', 0.697);
+  for (const portal of AURELIA_DUNGEON_PORTALS) {
+        const base = groundAt(portal.x, portal.z);
+    const stand = new THREE.Group();
+    stand.name = portal.id;
+    stand.position.set(portal.x, base, portal.z);
+    stand.userData.dungeonPortalId = portal.id;
+    stand.userData.dungeonId = portal.dungeonId;
+    root.add(stand);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.12, 12, 28),
+      new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.9, transparent: true, opacity: 0.95 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, 1.35, 0);
+    ring.castShadow = false;
+    setRaycastLayers(ring, ['world', 'noninteractive']);
+    stand.add(ring);
+
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.24, 2.4, 8),
+      material(0x142033),
+    );
+    pillar.position.set(0, 1.2, 0);
+    pillar.castShadow = true;
+    pillar.receiveShadow = true;
+    setRaycastLayers(pillar, ['world', 'noninteractive']);
+    stand.add(pillar);
+
+    const label = createLabelSprite(portal.label.toUpperCase(), '#7dd3fc', 10);
+    label.position.set(0, 3.1, 0);
+    stand.add(label);
+
+    addBlocker(portal.x, base + 1.2, portal.z, 0.8, 2.4, 0.8);
+    tagStaticLevelCategory(stand, 'Dungeon Portals');
+  }
+
   // ── Quest NPCs ───────────────────────────────────────────────────────────
   //
   // The bounty board and the smith. `AURELIA_NPCS` is the AUTHORITATIVE position
@@ -2114,6 +2080,53 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     }
     // Tagged after construction so the whole stand becomes one hierarchy row.
     tagStaticLevelCategory(stand, 'Quest NPCs');
+  }
+
+  // ── Dungeon portals (explicit: separate instanced dungeons via teleporter) ─
+  await report('Opening dungeon portals', 0.705);
+  const portalStoneMaterial = material(0x2b2438);
+  const portalGlowMaterial = new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.75 });
+  for (const portal of AURELIA_DUNGEON_PORTALS) {
+    const baseY = groundAt(portal.x, portal.z);
+    const rootPortal = new THREE.Group();
+    rootPortal.name = portal.id;
+    rootPortal.position.set(portal.x, baseY, portal.z);
+    rootPortal.userData.isDungeonPortal = true;
+    rootPortal.userData.portalId = portal.id;
+    rootPortal.userData.dungeonId = portal.dungeonId;
+    rootPortal.userData.instanceKind = portal.instanceKind;
+    rootPortal.userData.maxPlayers = portal.maxPlayers;
+    rootPortal.userData.topology = portal.topology;
+    rootPortal.userData.interactRadius = portal.interactRadius;
+    rootPortal.userData.interactionType = 'dungeon_portal';
+
+    const left = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStoneMaterial);
+    left.position.set(-1.0, 1.6, 0);
+    left.castShadow = true;
+    rootPortal.add(left);
+    const right = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStoneMaterial);
+    right.position.set(1.0, 1.6, 0);
+    right.castShadow = true;
+    rootPortal.add(right);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.45, 0.55), portalStoneMaterial);
+    lintel.position.set(0, 3.2, 0);
+    lintel.castShadow = true;
+    rootPortal.add(lintel);
+    const gate = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.7), portalGlowMaterial);
+    gate.name = `${portal.id}_gate`;
+    gate.position.set(0, 1.55, 0);
+    rootPortal.add(gate);
+    addCollider(portal.x - 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45);
+    addCollider(portal.x + 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45);
+    addCollider(portal.x, baseY + 3.2, portal.z, 2.45, 0.45, 0.55);
+
+    const label = createLabelSprite(portal.label.toUpperCase(), '#6fd3ff', 11);
+    label.position.set(0, 3.9, 0);
+    rootPortal.add(label);
+
+    setRaycastLayers(rootPortal, ['world']);
+    tagStaticLevelCategory(rootPortal, 'Dungeon Portals');
+    root.add(rootPortal);
   }
 
   // ── River and bridges ─────────────────────────────────────────────────────
@@ -2762,7 +2775,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Same biome split as before — ferns under canopy, grass in the open, reeds
   // in the damp.
   await report('Dressing the lowlands', 0.93);
-  const GRASS_CARD_COUNT = 80000;
+  // Reduced from 80k for load-time performance; still dense enough when combined
+  // with trees/props. Increase if visuals need more ground cover.
+  const GRASS_CARD_COUNT = 18000;
   const unitCardGeometry = createUnitCrossQuadGeometry();
   const grassCardMaterial = createFoliageCardMaterial('grass', 0.5);
   const fernCardMaterial = createFoliageCardMaterial('fern', 0.35);
@@ -2797,7 +2812,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       random() * Math.PI,
     );
     if ((index + 1) % 2000 === 0) {
-      await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
+      // Report/yield periodically, not per card: 80k awaited reports froze loading.
+      if (index % 4000 === 0) {
+        await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
+      }
     }
   }
 
@@ -3290,6 +3308,28 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);
+
+  // Wait for near-spawn terrain chunks before declaring the world ready.
+  // The terrain worker is initialized fire-and-forget earlier so it can compute
+  // in parallel with world dressing, but spawning the player onto the
+  // sea-level placeholder (with the full-world ocean plane above it) reads as
+  // "no ground, only ocean". Await the near-chunk swap with a timeout so a
+  // stuck/failed worker degrades to the placeholder instead of hanging forever.
+  await report('Finalizing terrain near spawn', 0.98);
+  const terrainSettledInTime = await Promise.race([
+    terrainReady.then(() => true, () => false),
+    new Promise<boolean>((resolve) => setTimeout(() => {
+      console.warn('[AureliaBuild] Terrain worker near-chunk swap timed out; continuing with placeholder terrain');
+      resolve(false);
+    }, 120_000)),
+  ]);
+  const placeholderStillThere = root.getObjectByName('aurelia_terrain_placeholder');
+  if (!terrainSettledInTime || placeholderStillThere) {
+    console.error('[AureliaBuild] Near-spawn terrain is not ready (placeholder still present or worker failed). Land will be missing until terrain chunks load; check for "[TerrainWorkerClient]" / "[AureliaFrontierWorldBuilder] Terrain worker" errors above.');
+  } else {
+    console.log('[AureliaBuild] Near-spawn terrain chunks ready');
+  }
+
   await report('Ready', 1);
 
   // ── Spawn the caravan wagon at Castle Gate ────────────────────────────────

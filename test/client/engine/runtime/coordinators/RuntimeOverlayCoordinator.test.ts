@@ -136,6 +136,44 @@ describe('RuntimeOverlayCoordinator', () => {
     })
   })
 
+  describe('phase-1 menu handoff: the runtime boot auto-show', () => {
+    // The lazy boot auto-shows the runtime's own MainMenu so a direct game boot
+    // still lands on the front end. But the phase-1 bootloader menu hands off
+    // into this boot already hidden — for the editor entry, `openEditor()` has
+    // finished seconds before this deferred show() fires, and forcing the
+    // menu open then sat it OVER the editor with the whole screen in 'ui'
+    // context (the player read it as "stuck behind a menu I cannot close").
+    // The setter lives in bootloader.menu.ts (`__phase1MenuHandoff`), the
+    // consumption site is `startRuntimeUi` below.
+    const handoffKey = '__phase1MenuHandoff'
+
+    const runStart = async () => {
+      const coordinator = makeCoordinator()
+      const ui = { startRuntimeUi: vi.fn(), show: vi.fn() }
+      ;(coordinator as any).ensureScoreboard = vi.fn(async () => ({ hide: vi.fn() }))
+      ;(coordinator as any).ensureUiCompositionCoordinator = vi.fn(async () => ui)
+      await coordinator.startRuntimeUi()
+      await Promise.resolve()
+      await Promise.resolve()
+      return { ui }
+    }
+
+    it('auto-shows the menu on a plain (non-handoff) boot', async () => {
+      delete (window as any)[handoffKey]
+      const { ui } = await runStart()
+      expect(ui.show).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not show the menu over a phase-1 handoff and consumes the flag', async () => {
+      (window as any)[handoffKey] = true
+      const { ui } = await runStart()
+      expect(ui.show).not.toHaveBeenCalled()
+      // Consumed, not left set: a stale flag must not suppress a later,
+      // legitimate auto-show for the rest of the session.
+      expect((window as any)[handoffKey]).toBeUndefined()
+    })
+  })
+
   describe('round phase banner', () => {
     // Fires the REAL handler that production registers on the game mode
     // manager, so these cases exercise `installRoundPhaseBanner` end to end

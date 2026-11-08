@@ -78,6 +78,14 @@ export type GameplayCommand =
    */
   | 'worldmap_unlock_gate'
   /**
+   * MMO instance transition: enter an instanced dungeon through a portal.
+   *
+   * An INTENT validated against the player's authoritative server position and
+   * the shared portal definition. The session/provisioning layer owns the
+   * actual room/session transfer; this command only requests it.
+   */
+  | 'enter_dungeon_portal'
+  /**
    * Mount: equip gear in a slot (saddle, barding, saddlebags).
    */
   | 'mount_gear_equip'
@@ -257,6 +265,12 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * Optional — only wired in frontier sessions.
    */
   getMountState?: (playerId: string) => { instanceId: string; variantId: string; position: { x: number; y: number; z: number }; rotation: number; stamina: number; isGalloping: boolean; gear: Record<string, string>; ownerId: string; summonCooldownMs: number } | null;
+  /**
+   * Request a portal-to-instance transition. The implementation validates portal
+   * id/proximity/eligibility using authoritative player state and asks the
+   * server runtime to provision/transfer.
+   */
+  enterDungeonPortal?: (playerId: string, portalId: string) => void | Promise<void>;
   // W8 bank
   bankDeposit?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
   bankWithdraw?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
@@ -629,6 +643,13 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const gateId = typeof data.gateId === 'string' ? data.gateId.trim() : '';
       if (!gateId) break;
       options.unlockWorldGate?.(actor.id, gateId);
+      break;
+    }
+    case 'enter_dungeon_portal': {
+      if (actor.dead) break;
+      const portalId = typeof data.portalId === 'string' ? data.portalId.trim() : '';
+      if (!portalId) break;
+      void options.enterDungeonPortal?.(actor.id, portalId);
       break;
     }
     case 'mount_summon': {

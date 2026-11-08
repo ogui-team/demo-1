@@ -81,6 +81,7 @@ export interface BuildMatchLevelContext {
   buildFlatTestMap: (sessionId: string) => THREE.Group;
   buildRTSTestMap: (sessionId: string) => THREE.Group;
   buildDriftBombClassicMap: (sessionId: string) => THREE.Group;
+  buildSunwellCatacombs: (sessionId: string) => THREE.Group;
 }
 
 export function buildMatchLevelHelper(
@@ -111,6 +112,11 @@ export function buildMatchLevelHelper(
   if (map === 'rts_test_arena') {
     context.setActiveMapCollisionLayout(map, sessionId);
     return context.buildRTSTestMap(sessionId);
+  }
+
+  if (map === 'sunwell_catacombs') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildSunwellCatacombs(sessionId);
   }
 
   const scriptedLevel = context.scriptedLevelSystem?.getLevel(map);

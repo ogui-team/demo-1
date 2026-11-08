@@ -1170,3 +1170,74 @@ export function buildDriftBombClassicMapHelper(context: LevelBuilderContext, ses
   context.registerStaticLevelGeometryForCulling(group);
   return group;
 }
+
+/**
+ * Minimal instanced dungeon test room for `sunwell_catacombs`.
+ *
+ * Explicit topology: this is a SEPARATE INSTANCE entered via portal/teleporter
+ * from the persistent overworld. Server loads the same map id with its own
+ * spawn points/colliders; this builder provides deterministic visuals and
+ * static collision registration for the client.
+ */
+export function buildSunwellCatacombs(context: LevelBuilderContext, sessionId: string): THREE.Group {
+  const scene = Engine.getEngineScene();
+  if (!scene) throw new Error('Scene not available');
+
+  const group = new THREE.Group();
+  group.name = `sunwell_catacombs_${sessionId}`;
+  const material = (color: number) => new THREE.MeshLambertMaterial({ color, flatShading: true });
+
+  const collisionBoxes: CollisionBox[] = [];
+  let boxIndex = 0;
+  const addBox = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, label: string, collides = true) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material(color));
+    mesh.name = label;
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    setRaycastLayers(mesh, ['world']);
+    group.add(mesh);
+    if (collides) {
+      collisionBoxes.push({
+        id: `sunwell_catacombs_${boxIndex++}`,
+        position: { x, y, z },
+        halfExtents: { x: w / 2, y: h / 2, z: d / 2 },
+      });
+    }
+  };
+
+  // Floor and walls match `client/src/assets/mapColliders.json` / server spawn area.
+  addBox(0, -0.5, 0, 20, 1, 20, 0x2f3440, 'floor', true);
+  addBox(0, 1.75, 10, 20, 3.5, 1, 0x3a2f4a, 'north_wall', true);
+  addBox(0, 1.75, -10, 20, 3.5, 1, 0x3a2f4a, 'south_wall', true);
+  addBox(10, 1.75, 0, 1, 3.5, 20, 0x3a2f4a, 'east_wall', true);
+  addBox(-10, 1.75, 0, 1, 3.5, 20, 0x3a2f4a, 'west_wall', true);
+  addBox(0, 0.6, -4, 2.4, 1.2, 1.6, 0x6fd3ff, 'altar', true);
+
+  const portalGlow = new THREE.Mesh(
+    new THREE.RingGeometry(0.8, 1.35, 24),
+    new THREE.MeshBasicMaterial({ color: 0x8be9ff, transparent: true, opacity: 0.7, side: THREE.DoubleSide }),
+  );
+  portalGlow.name = 'sunwell_catacombs_return_hint';
+  portalGlow.rotation.x = -Math.PI / 2;
+  portalGlow.position.set(0, 0.03, 6);
+  group.add(portalGlow);
+
+  if (context.collisionAuthority && collisionBoxes.length > 0) {
+    context.collisionAuthority.batchRegisterStaticColliders(collisionBoxes);
+    console.log(`[Sunwell Catacombs] Registered ${collisionBoxes.length} static collider(s) for session "${sessionId}"`);
+  }
+  context.collisionAuthority?.setTerrainHeightSampler({ sample: (_x: number, _z: number) => 0 });
+
+  const ambient = new THREE.AmbientLight(0x607090, 0.65);
+  group.add(ambient);
+  const light = new THREE.PointLight(0x7fdcff, 1.2, 24, 2);
+  light.position.set(0, 4, 0);
+  group.add(light);
+
+  scene.background = new THREE.Color(0x0f1320);
+  (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0x0f1320, 8, 28);
+  scene.add(group);
+  context.registerStaticLevelGeometryForCulling(group);
+  return group;
+}

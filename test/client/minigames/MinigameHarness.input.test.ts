@@ -16,10 +16,10 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness';
-import { MinigameRegistry } from '@engine/2-systems/minigames/MinigameRegistry';
-import { createAction52Registry } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
-import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '@engine/2-systems/minigames/types';
+import { MinigameHarness } from '@engine/games/minigames/MinigameHarness';
+import { MinigameRegistry } from '@engine/games/minigames/MinigameRegistry';
+import { createAction52Registry } from '@engine/games/minigames/ALL_ACTION_52_GAMES';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '@engine/games/minigames/types';
 
 const FIRST = minigameId('test_first');
 const SECOND = minigameId('test_second');

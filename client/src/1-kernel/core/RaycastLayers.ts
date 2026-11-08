@@ -70,6 +70,8 @@ export function getContextRaycastLayers(context: InputContext): RaycastLayer[] {
       return ['player', 'world'];
     case 'ui':
     case 'loading':
+      // Intentional: UI/loading contexts have no world raycast targets.
+      return [];
     default:
       console.warn(`getContextRaycastLayers: unknown InputContext "${context}", returning no layers`);
       return [];

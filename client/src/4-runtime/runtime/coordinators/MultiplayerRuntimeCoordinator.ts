@@ -57,10 +57,13 @@ import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
  * be hosted under another map's mode (see `CHARACTER_HOST_MODE` in
  * `UICompositionCoordinator` for what that cost).
  */
+import { MMO_HETZNER_STARTER_PROFILE } from '@shared/contracts';
 const SHARED_FRONTIER_MAP = AURELIA_FRONTIER_MAP_ID;
 const SHARED_FRONTIER_NAME = 'Aurelia Frontier';
 const SHARED_FRONTIER_MODE = hostGameModeForMap(SHARED_FRONTIER_MAP);
-const SHARED_FRONTIER_MAX_PLAYERS = 32;
+/** Explicit Hetzner starter target: 16 concurrent overworld players. Tune via server
+ *  capacity env (MAX_PLAYERS_PER_PERSISTENT_ROOM) after measuring the rented box. */
+const SHARED_FRONTIER_MAX_PLAYERS = MMO_HETZNER_STARTER_PROFILE.targetConcurrentOverworldPlayers;
 
 /**
  * `readyState` as a word. The numeric constants (0/1/2/3) are meaningless in a
@@ -698,7 +701,10 @@ export class MultiplayerRuntimeCoordinator {
       );
       if (shared) {
         // Late-join allowed: the shared room is persistent and usually already
-        // running, which is the whole point of a shared world.
+        // running, which is the whole point of a shared world. Auto-ready on
+        // JOIN_ACK so the player isn't stranded in a hidden lobby/browser flow
+        // (same intent as the host branch below).
+        this.pendingAutoReady = true;
         this.mpClient.joinRoom(wsUrl, config.playerName, shared.id, true);
       } else {
         // Nobody has opened the world yet — this player hosts the one everyone

@@ -54,10 +54,10 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
 import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme'
 import * as EngineRuntimeApi from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi'
-import { ALL_ACTION_52_GAMES } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES'
-import { requireFeature } from '@engine/2-systems/minigames/ENGINE_FEATURES'
+import { ALL_ACTION_52_GAMES } from '@engine/games/minigames/ALL_ACTION_52_GAMES'
+import { requireFeature } from '@engine/games/minigames/ENGINE_FEATURES'
 import { MINIGAME_STAGE_LAYER } from '../../../../client/src/4-runtime/ui/MinigameStage'
-import type { MinigameHarness } from '@engine/2-systems/minigames/MinigameHarness'
+import type { MinigameHarness } from '@engine/games/minigames/MinigameHarness'
 
 function browserOverlays(): NodeListOf<HTMLElement> {
   return document.querySelectorAll<HTMLElement>('#minibrowser-close')

@@ -241,7 +241,7 @@ export class InteractionManager {
   update(dt: number): void {
     if (!this.systemContext && !this.warnedBeforeInit) {
       this.warnedBeforeInit = true;
-      console.warn('[InteractionManager] update() called before SystemContext init');
+      console.debug('[InteractionManager] update() called before SystemContext init (will activate when context is ready)');
     }
 
     const previousActive = this._active;

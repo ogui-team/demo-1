@@ -9,9 +9,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { MINIGAME_QUADRANTS } from '@engine/2-systems/minigames/ALL_ACTION_52_GAMES';
-import { scoreGame } from '@engine/2-systems/minigames/qa/game-scorer';
-import type { QAResult } from '@engine/2-systems/minigames/qa/qa-types';
+import { MINIGAME_QUADRANTS } from '@engine/games/minigames/ALL_ACTION_52_GAMES';
+import { scoreGame } from '@engine/games/minigames/qa/game-scorer';
+import type { QAResult } from '@engine/games/minigames/qa/qa-types';
 
 const results: QAResult[] = [];
 const QA_ENTRIES = MINIGAME_QUADRANTS.flatMap((quadrant, quadrantIndex) =>

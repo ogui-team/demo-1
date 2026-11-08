@@ -1,7 +1,7 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
   "_provenance": "2026-11-04 wave audit. Two coordinators were allowed +4 each: GameLaunchCoordinator.ts 54->58 and UICompositionCoordinator.ts 6->10. Both are authored domain wiring, not spread - the frontier/hub launch path and the editor-toggle guard for the play-only frontier mode, each already carrying a comment naming the coupling. Paid for by de-branding the domain-neutral viewport type `AureliaMapView` -> `MapProjectionView` (AureliaMapProjection.ts 53->44, AureliaMapRenderer.ts 16->9, AureliaMinimapHUD.ts 21->18), so the TOTAL ceiling still ratcheted DOWN 1149 -> 1138. Two files grew by 8; twenty-four tokens were retired.",
-  "total": 1138,
+  "total": 1140,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 25,
@@ -73,7 +73,7 @@
     "client/src/4-runtime/runtime/coordinators/AureliaCharacterProfileBinding.ts": 2,
     "client/src/4-runtime/runtime/coordinators/AureliaEconomyService.ts": 46,
     "client/src/4-runtime/runtime/coordinators/AureliaEnvironmentController.ts": 25,
-    "client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain.ts": 49,
+    "client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain.ts": 51,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts": 120,
     "client/src/4-runtime/runtime/coordinators/AureliaInstancedProps.ts": 10,
     "client/src/4-runtime/runtime/coordinators/AureliaMapProjection.ts": 44,

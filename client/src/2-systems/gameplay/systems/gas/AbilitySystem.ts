@@ -1028,13 +1028,21 @@ export class AbilitySystem {
       // No slot means passive, armour or material: not in the input path at all.
       // An unarmed passive would otherwise be scanned on every click forever,
       // which is different from being in it and losing.
+      //
+      // A weapon with an `activeAbilityId` and no explicit `inputSlot` defaults to
+      // `primary` — primary fire is a weapon's identity. Non-weapon actives
+      // (spellbooks, tomes, sigils, class-granted-style items) with no explicit
+      // `inputSlot` default to `secondary` instead of `primary`: defaulting them to
+      // `primary` at `INPUT_PRIORITY.primaryAbility` (100) beats weapons (10), so
+      // any equipped spell would hijack LMB and auto-cast on every click (firing on
+      // cooldown, falling back to weapon fire while cooling down — "every couple of
+      // seconds on mouse click"). Items that intentionally bind to LMB/primary
+      // declare `inputSlot: 'primary'` explicitly and keep it.
       const slot = template.inputSlot
-        // An item with no declared slot but a real active ability is a WEAPON, and
-        // weapons answer to the slot their equip slot implies. Defaulting these
-        // to 'primary' is the difference between "every weapon is armable" and
-        // "every weapon is invisible to the input path".
         ?? (template.activeAbilityId !== null && template.activeAbilityId !== undefined
-          ? (template.equipSlot === 'Secondary' ? 'secondary' : 'primary')
+          ? (template.equipSlot === 'Secondary'
+            ? 'secondary'
+            : (template.category === 'Weapon' ? 'primary' : 'secondary'))
           : undefined);
       if (slot === undefined) continue;
       const priority = template.inputPriority
@@ -1062,13 +1070,14 @@ export class AbilitySystem {
     // losing Frost Nova because the host picked up a sword. A class is a fact
     // about the character, not about whose bag moved.
     //
-    // Priority is `primaryAbility`, so a signature ability wins the primary
-    // press over a weapon, and the weapon stays the fallback whenever it is on
-    // cooldown or unaffordable — which is exactly what `resolveInput` already
-    // does for an armed ability it cannot cast.
+    // Armed on `secondary` (not `primary`) so a class signature never hijacks
+    // LMB/primary weapon fire. Primary is reserved for weapon fire; a signature
+    // armed on `primary` at `primaryAbility` priority (100) beats weapons (10) and
+    // auto-casts on every mouse click (only falling back to the weapon while on
+    // cooldown), which made abilities fire periodically on repeated LMB clicks.
     for (const abilityIds of this.classGrants.values()) {
       for (const abilityId of abilityIds) {
-        this.armAbility(abilityId, 'primary', INPUT_PRIORITY.primaryAbility, null);
+        this.armAbility(abilityId, 'secondary', INPUT_PRIORITY.primaryAbility, null);
       }
     }
   }
@@ -1089,6 +1098,10 @@ export class AbilitySystem {
    * find one. It is not revocable by dropping something, because you cannot
    * drop your class.
    *
+   * Armed on `secondary` (not `primary`) so the signature never hijacks LMB/primary
+   * weapon fire. Primary is reserved for weapons; a signature on `primary` beat
+   * weapons by priority and auto-cast on every mouse click.
+   *
    * @returns false for an unknown ability id, logged rather than silent.
    */
   grantClassAbility(casterId: string, abilityId: string): boolean {
@@ -1101,7 +1114,7 @@ export class AbilitySystem {
       granted.push(abilityId);
       this.classGrants.set(casterId, granted);
     }
-    this.armAbility(abilityId, 'primary', INPUT_PRIORITY.primaryAbility, null);
+    this.armAbility(abilityId, 'secondary', INPUT_PRIORITY.primaryAbility, null);
     return true;
   }
 

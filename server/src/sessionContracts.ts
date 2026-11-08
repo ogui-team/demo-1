@@ -144,6 +144,15 @@ const HORDE_ARENA_SPAWN_POINTS: Vec3[] = [
   { x: 6, y: 1, z: -6 },
 ];
 
+/** Instanced dungeon test room (separate from overworld; entered via portal). */
+const SUNWELL_CATACOMBS_SPAWN_POINTS: Vec3[] = [
+  { x: 0, y: 1, z: 5 },
+  { x: 3, y: 1, z: 5 },
+  { x: -3, y: 1, z: 5 },
+  { x: 0, y: 1, z: 7 },
+  { x: 4, y: 1, z: 3 },
+];
+
 /**
  * Phase 3: where two players enter the frontier.
  *
@@ -217,6 +226,8 @@ export function getDefaultSpawnPointsForMap(mapId: string): Vec3[] {
       return FOREST_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
     case 'horde_arena':
       return HORDE_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
+    case 'sunwell_catacombs':
+      return SUNWELL_CATACOMBS_SPAWN_POINTS.map((point) => ({ ...point }));
     case 'map_default':
       return DEFAULT_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
     case 'freeplay_test':

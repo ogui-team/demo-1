@@ -666,7 +666,13 @@ export function applyInput(params: ApplyInputParams): void {
     });
   }
 
-  if (runtime.isAirborne || collisionResolver) {
+  // Gravity only applies while airborne. When supported on the ground the
+  // collision resolver already seats the player on the surface; applying
+  // gravity every frame pulls the player down into the ground and the
+  // resolver has to push them back up, which is exactly the "gentle slide
+  // into the floor" symptom when the visual terrain (placeholder) and the
+  // collision heightfield (analytic) disagree during async terrain load.
+  if (runtime.isAirborne) {
     runtime.velocity.y -= tuning.gravityScale * PHYSICS_CONSTANTS.PLAYER_GRAVITY * safeDt;
   }
 

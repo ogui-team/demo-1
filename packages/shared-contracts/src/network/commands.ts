@@ -187,6 +187,18 @@ export interface VoiceSignalCommand {
   payload: string;
 }
 
+/**
+ * Request entry into an instanced dungeon through an authored overworld portal.
+ *
+ * Explicit MMO topology: persistent/shared overworld -> separate instanced
+ * dungeon room/session. The server validates the player's authoritative
+ * position/proximity and provisions/transfers to a dungeon instance.
+ */
+export interface EnterDungeonPortalCommand {
+  type: 'ENTER_DUNGEON_PORTAL';
+  portalId: string;
+}
+
 export type ClientToServerMessage =
   | HostGameCommand
   | PlayerJoinCommand
@@ -203,6 +215,7 @@ export type ClientToServerMessage =
   | PlayerFireCommand
   | PlayerReloadCommand
   | WeaponSwitchCommand
-  | VoiceSignalCommand;
+  | VoiceSignalCommand
+  | EnterDungeonPortalCommand;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

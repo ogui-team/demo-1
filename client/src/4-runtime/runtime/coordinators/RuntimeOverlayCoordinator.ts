@@ -382,7 +382,24 @@ export class RuntimeOverlayCoordinator {
       }
       // Auto-show the menu so the player sees NEXUS ENGINE immediately after the
       // TITAN bootloader fades out — no ESC press required on first load.
-      coordinator.show();
+      //
+      // EXCEPT when the phase-1 menu handed off into this boot (`__phase1MenuHandoff`,
+      // set by bootloader.menu.ts for both the game launch and the editor entry).
+      // That menu hid itself BEFORE the handoff, and this deferred `show()` lands
+      // seconds later — after `openEditor()` has already bound the viewport and
+      // set the input context to 'editor'. Popping the front-end menu here sat it
+      // over the editor with the whole screen in 'ui' context, which reads as
+      // "the editor is stuck behind a menu I cannot close" and the launches hid
+      // the menu again on entering play — the editor enters play later, so this
+      // is the only flow where the race was visible. The flag is CONSUMED here,
+      // not cleared by the setter: this callback fires once per runtime boot and
+      // can land at any point after the setter runs, so clearing at the setter
+      // would reopen the race window.
+      if ((window as any).__phase1MenuHandoff) {
+        delete (window as any).__phase1MenuHandoff;
+      } else {
+        coordinator.show();
+      }
     }, 'startRuntimeUi');
   }
 

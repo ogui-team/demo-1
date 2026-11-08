@@ -400,7 +400,9 @@ const TEMPLATES: readonly PackTemplate[] = Object.freeze<PackTemplate[]>([
   {
     id: 'husk_swarm_standard',
     displayName: 'Husk Swarm',
-    defaultCount: 50,
+    // Halved from 50 for launch/runtime perf: the initial frontier pack was
+    // spawning 50 mobs directly at session start. Raise if combat density feels thin.
+    defaultCount: 25,
     // Big enough that the player is comfortably INSIDE the leash circle. A mob
     // cannot chase past its own leash, so a leash that does not contain the
     // player produces a pack that walks to the boundary and then mills just out

@@ -72,6 +72,100 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
 });
 
+// The TerrainWorkerClient spawns a real Web Worker, which happy-dom does not
+// provide. Mock it so the builder can run under vitest: it resolves `init`,
+// reports lattice progress, and returns synthetic chunk data for every chunk.
+// The chunk data mirrors the real worker's layout: positions relative to the
+// chunk centre, global UVs, and analytic heights from `getAureliaTerrainHeight`.
+vi.mock('../../../../client/src/workers/TerrainWorkerClient', async () => {
+  const TERRAIN_SEGMENTS = 512;
+  const TERRAIN_CHUNKS = 16;
+  const { getAureliaTerrainHeight } = await import(
+    '@engine/4-runtime/runtime/coordinators/AureliaFrontierTerrain'
+  );
+  const { AURELIA_WORLD_HALF, AURELIA_WORLD_SIZE } = await import('@shared/contracts');
+
+  const terrainLatticeWidth = TERRAIN_SEGMENTS + 1;
+  const terrainLatticeStep = AURELIA_WORLD_SIZE / TERRAIN_SEGMENTS;
+  const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
+  const terrainChunkVerts = terrainChunkSegments + 1;
+
+  // Sample the full lattice once, exactly as the real worker does.
+  const heights = new Float32Array(terrainLatticeWidth * terrainLatticeWidth);
+  for (let row = 0; row < terrainLatticeWidth; row += 1) {
+    for (let ix = 0; ix < terrainLatticeWidth; ix += 1) {
+      const x = -AURELIA_WORLD_HALF + ix * terrainLatticeStep;
+      const z = -AURELIA_WORLD_HALF + row * terrainLatticeStep;
+      heights[row * terrainLatticeWidth + ix] = getAureliaTerrainHeight(x, z);
+    }
+  }
+
+  class TerrainWorkerClientMock {
+    init = vi.fn().mockResolvedValue(undefined);
+    buildLatticeIncremental = vi.fn().mockResolvedValue(undefined);
+    buildAllChunks = vi.fn().mockResolvedValue([]);
+    buildChunksNearPlayer = vi.fn().mockResolvedValue([]);
+    buildChunksInRange = vi.fn().mockResolvedValue(
+      Array.from({ length: TERRAIN_CHUNKS * TERRAIN_CHUNKS }, (_, i) => {
+        const chunkX = i % TERRAIN_CHUNKS;
+        const chunkZ = Math.floor(i / TERRAIN_CHUNKS);
+        const baseIx = chunkX * terrainChunkSegments;
+        const baseIz = chunkZ * terrainChunkSegments;
+        const centreX = -AURELIA_WORLD_HALF + (chunkX + 0.5) * (AURELIA_WORLD_SIZE / TERRAIN_CHUNKS);
+        const centreZ = -AURELIA_WORLD_HALF + (chunkZ + 0.5) * (AURELIA_WORLD_SIZE / TERRAIN_CHUNKS);
+
+        const vertexCount = terrainChunkVerts * terrainChunkVerts;
+        const positions = new Float32Array(vertexCount * 3);
+        const colors = new Float32Array(vertexCount * 3);
+        const uvs = new Float32Array(vertexCount * 2);
+        const indices = new Uint32Array(terrainChunkSegments * terrainChunkSegments * 6);
+
+        for (let iz = 0; iz < terrainChunkVerts; iz += 1) {
+          for (let ix = 0; ix < terrainChunkVerts; ix += 1) {
+            const vertex = iz * terrainChunkVerts + ix;
+            const latticeIndex = (baseIz + iz) * terrainLatticeWidth + (baseIx + ix);
+            const x = -AURELIA_WORLD_HALF + (baseIx + ix) * terrainLatticeStep;
+            const z = -AURELIA_WORLD_HALF + (baseIz + iz) * terrainLatticeStep;
+
+            positions[vertex * 3] = x - centreX;
+            positions[vertex * 3 + 1] = -(z - centreZ);
+            positions[vertex * 3 + 2] = heights[latticeIndex];
+
+            uvs[vertex * 2] = (x + AURELIA_WORLD_HALF) / AURELIA_WORLD_SIZE;
+            uvs[vertex * 2 + 1] = (AURELIA_WORLD_HALF - z) / AURELIA_WORLD_SIZE;
+
+            colors[vertex * 3] = 0.5;
+            colors[vertex * 3 + 1] = 0.5;
+            colors[vertex * 3 + 2] = 0.5;
+          }
+        }
+
+        let cursor = 0;
+        for (let iz = 0; iz < terrainChunkSegments; iz += 1) {
+          for (let ix = 0; ix < terrainChunkSegments; ix += 1) {
+            const a = iz * terrainChunkVerts + ix;
+            const b = a + 1;
+            const c = a + terrainChunkVerts;
+            const d = c + 1;
+            indices[cursor] = a;
+            indices[cursor + 1] = b;
+            indices[cursor + 2] = c;
+            indices[cursor + 3] = c;
+            indices[cursor + 4] = b;
+            indices[cursor + 5] = d;
+            cursor += 6;
+          }
+        }
+
+        return { chunkX, chunkZ, positions, colors, uvs, indices };
+      }),
+    );
+    streamRemainingChunks = vi.fn().mockResolvedValue(undefined);
+    dispose = vi.fn();
+  }
+  return { TerrainWorkerClient: TerrainWorkerClientMock };
+});
+
 /** The two constants the builder uses. Duplicated deliberately: a rename there must fail here. */
 const TERRAIN_SEGMENTS = 512;
 const TERRAIN_CHUNKS = 16;
@@ -88,26 +182,30 @@ async function buildFrontierLevel(): Promise<THREE.Group> {
     const { buildAureliaFrontierWorld } = await import(
       '@engine/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder'
     );
-    return buildAureliaFrontierWorld(
-      {
-        collisionAuthority: {
-          batchRegisterStaticColliders: () => 0,
-          setDeclaredStructureColliders: () => undefined,
-          getLocalColliderChecksum: () => '',
-          getRemoteColliderChecksum: () => null,
-          getRemoteColliderMapId: () => 'aurelia_frontier',
-          verifyRemoteColliderChecksum: () => 'unavailable',
-          getBroadphaseDebugState: () => ({ boxes: 0, cells: 0, cellSizeMeters: 0 }),
-          upsertDynamicCollider: () => undefined,
-          removeDynamicCollider: () => undefined,
-        },
-        registerStaticLevelGeometryForCulling: () => undefined,
-        registerTerrainHeightSampler: () => undefined,
-        tagGeneratedBoundsEntity: () => undefined,
-        reportBuildProgress: () => undefined,
-      } as never,
-      'terrain-chunking-guard',
-    );
+    const context = {
+      collisionAuthority: {
+        batchRegisterStaticColliders: () => 0,
+        setDeclaredStructureColliders: () => undefined,
+        getLocalColliderChecksum: () => '',
+        getRemoteColliderChecksum: () => null,
+        getRemoteColliderMapId: () => 'aurelia_frontier',
+        verifyRemoteColliderChecksum: () => 'unavailable',
+        getBroadphaseDebugState: () => ({ boxes: 0, cells: 0, cellSizeMeters: 0 }),
+        upsertDynamicCollider: () => undefined,
+        removeDynamicCollider: () => undefined,
+      },
+      registerStaticLevelGeometryForCulling: () => undefined,
+      registerTerrainHeightSampler: () => undefined,
+      tagGeneratedBoundsEntity: () => undefined,
+      reportBuildProgress: () => undefined,
+    } as never;
+    const root = await buildAureliaFrontierWorld(context, 'terrain-chunking-guard');
+    // The builder mounts placeholder ground immediately and builds terrain
+    // fire-and-forget. Await terrainReady so the near chunks are present, then
+    // streamRemainingChunks so all 256 chunks exist before assertions run.
+    await (context as { terrainReady?: Promise<void> }).terrainReady;
+    await (context as { streamRemainingChunks?: Promise<void> }).streamRemainingChunks;
+    return root;
   })();
   return cachedBuild;
 }

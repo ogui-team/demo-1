@@ -19,7 +19,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_882d9938d4274f079f2b168ca22217e5",
@@ -41,7 +42,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_79fe956551044f9a9fe3717ca3b94080",
@@ -63,7 +65,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_82bb86d1eb014dc0965d6fabd9a5a9f9",
@@ -85,7 +88,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_3f508a1d95ea479a9663d25e7ad149d6",
@@ -107,7 +111,8 @@
     "exp": 380,
     "level": 3,
     "skillCredits": 2,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_423f28b457ef49f490541b4999feb441",
@@ -129,7 +134,8 @@
     "exp": 120,
     "level": 2,
     "skillCredits": 1,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_b766cdbf75154020a2afbb5f1057c8f4",
@@ -151,7 +157,8 @@
     "exp": 10,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_424fff32b6ac4cac9d919e1826346a2a",
@@ -173,7 +180,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_d085f0c6e9264f12920e42f6b47f28d1",
@@ -195,7 +203,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_4c1b7a2f021f4cdcb539612aec334572",
@@ -217,7 +226,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_8b31eced5d9e41ddb88fc980be35b13a",
@@ -239,7 +249,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_9e8cd9884b4f40b393da1674bc7777b5",
@@ -261,7 +272,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_dc3a3184874943bba8aaf054677103d3",
@@ -283,7 +295,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_1d2540713996428c9085196ca560f123",
@@ -305,7 +318,8 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
   },
   {
     "characterId": "chr_077a09cc5aaf4e45abb5c85a21bb9e3a",
@@ -327,6 +341,30 @@
     "exp": 0,
     "level": 1,
     "skillCredits": 0,
-    "skills": {}
+    "skills": {},
+    "questProgress": []
+  },
+  {
+    "characterId": "chr_0c5dcdd283784ec19c3bd05301a73f8f",
+    "ownerUserId": "guest_2JrvS7TZu4nEcrD0Eb38Ow",
+    "name": "Ranger",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 6,
+      "dexterity": 12,
+      "vitality": 10,
+      "energy": 24
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1794138416425,
+    "createdAt": 1794138415982,
+    "updatedAt": 1794138415982,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {},
+    "questProgress": []
   }
 ]
