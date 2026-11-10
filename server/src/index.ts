@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import * as fs from 'fs';
 import { GameSession, sanitizePlayerAppearancePayload } from './core/GameSession';
 import { LobbyManager } from './system/LobbyManager';
+import { hubSessionMatchmaker } from './match/HubSessionMatchmaker';
 import { optimizeSocket } from './socket/SocketOptimizer';
 import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
@@ -385,7 +386,7 @@ const lobbyManager = new LobbyManager(BACKEND_FINGERPRINT);
  * instead of assuming 60. `withSimulationProfile` is the ONLY way an envelope
  * acquires the block, so both handshakes build it the same way.
  */
-function createRoomProtocol(roomId: string, mapId: string): {
+function createRoomProtocol(roomId: string, mapId: string, worldSeed?: number): {
   collisionAuthority: { version: number; checksum: string; colliderChecksum: string };
   snapshotSchemaVersion: number;
 } & { simulation: SimulationProfile } {
@@ -393,6 +394,7 @@ function createRoomProtocol(roomId: string, mapId: string): {
   return withSimulationProfile({
     collisionAuthority: collisionAuthority.getHandshake(),
     snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    worldSeed,
   });
 }
 
@@ -1049,6 +1051,98 @@ lobbyManager.onGameStart((room) => {
     capacityConfig.tickRateHz,
     (sessionPlayerId, productId) => openCommerceLedgerStore()
       .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+    (request) => {
+      // Provision a separate instanced dungeon room/session for the portal transfer.
+      const dungeonRoom = lobbyManager.createRoom({
+        name: request.dungeonId,
+        map: request.map,
+        mode: 'ffa',
+        maxPlayers: request.maxPlayers,
+        killLimit: 100,
+        roundDurationSec: 1800,
+        persistent: false,
+        botCount: 0,
+        worldSeed: request.seed,
+      });
+      dungeonRoom.status = 'in_game';
+
+      const dungeonConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const dungeonSessionPlayerId = mintSessionPlayerId(
+        accountIdOfSessionPlayerId(request.playerId),
+        dungeonConnectionId,
+        false,
+      );
+      const roomProtocol = createRoomProtocol(
+        dungeonRoom.id,
+        dungeonRoom.selectedMap,
+        dungeonRoom.worldSeed,
+      );
+      if (!lobbyManager.joinRoom(
+        request.ws,
+        dungeonRoom.id,
+        dungeonSessionPlayerId,
+        request.playerId,
+        null, // appearance
+        null, // archetypeId
+        null, // frontierArchetypeId
+        null, // allocation
+        accountIdOfSessionPlayerId(request.playerId),
+        null, // characterId
+      )) {
+        request.ws.send(JSON.stringify({
+          type: 'DUNGEON_PORTAL_RESULT',
+          ok: false,
+          portalId: request.portalId,
+          reason: 'instance_full',
+          message: 'Could not join the dungeon instance.',
+        }));
+        return;
+      }
+
+      const dungeonSession = new GameSession(
+        dungeonRoom,
+        capacityConfig.tickRateHz,
+        (sessionPlayerId, productId) => openCommerceLedgerStore()
+          .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+      );
+      serverMetrics.registerSession(dungeonRoom.id);
+      const tickInstrumentation = instrumentSessionTick(
+        dungeonSession,
+        dungeonRoom.id,
+        serverMetrics,
+      );
+      serverMetrics.setTickInstrumentation(
+        dungeonRoom.id,
+        tickInstrumentation.installed,
+        tickInstrumentation.reason,
+      );
+      restoreFrontierWorld(dungeonRoom.id, dungeonSession);
+
+      dungeonSession.addPlayer(
+        request.ws,
+        dungeonSessionPlayerId,
+        '', // name
+        null, // appearance
+        null, // archetypeId
+        null, // frontierArchetypeId
+        null, // allocation
+        accountIdOfSessionPlayerId(request.playerId), // inventoryId
+      );
+      sessions.set(dungeonRoom.id, dungeonSession);
+      dungeonSession.start();
+
+      request.ws.send(JSON.stringify({
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: true,
+        portalId: request.portalId,
+        dungeonId: request.dungeonId,
+        instanceId: dungeonRoom.id,
+        roomId: dungeonRoom.id,
+        map: request.map,
+        seed: request.seed,
+        message: 'Dungeon instance ready.',
+      }));
+    },
   );
   // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
   //
@@ -1352,7 +1446,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         );
         const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
 
-        const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
+        const roomProtocol = createRoomProtocol(room.id, room.selectedMap, room.worldSeed);
         if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
           break;
         }
@@ -1569,7 +1663,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         );
         const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
 
-        const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
+        const roomProtocol = createRoomProtocol(room.id, room.selectedMap, room.worldSeed);
         if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
           break;
         }
@@ -1693,7 +1787,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
         const dungeonAccountId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
         const dungeonSessionPlayerId = mintSessionPlayerId(dungeonAccountId, connectionId, false);
-        const roomProtocol = createRoomProtocol(dungeonRoom.id, dungeonRoom.selectedMap);
+        const roomProtocol = createRoomProtocol(dungeonRoom.id, dungeonRoom.selectedMap, dungeonRoom.worldSeed);
         if (!lobbyManager.joinRoom(ws, dungeonRoom.id, dungeonSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, dungeonAccountId, transferData.characterId)) {
           ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'Could not join the dungeon instance.' }));
           break;
@@ -1703,6 +1797,97 @@ wss.on('connection', (ws: WebSocket, req) => {
           dungeonRoom,
           capacityConfig.tickRateHz,
           (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+          (request) => {
+            // Nested dungeon transfer — provision another instanced room.
+            const nestedDungeonRoom = lobbyManager.createRoom({
+              name: request.dungeonId,
+              map: request.map,
+              mode: 'ffa',
+              maxPlayers: request.maxPlayers,
+              killLimit: 100,
+              roundDurationSec: 1800,
+              persistent: false,
+              botCount: 0,
+              worldSeed: request.seed,
+            });
+            nestedDungeonRoom.status = 'in_game';
+
+            const nestedConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const nestedSessionPlayerId = mintSessionPlayerId(
+              accountIdOfSessionPlayerId(request.playerId),
+              nestedConnectionId,
+              false,
+            );
+            const roomProtocol = createRoomProtocol(
+              nestedDungeonRoom.id,
+              nestedDungeonRoom.selectedMap,
+              nestedDungeonRoom.worldSeed,
+            );
+            if (!lobbyManager.joinRoom(
+              request.ws,
+              nestedDungeonRoom.id,
+              nestedSessionPlayerId,
+              request.playerId,
+              null, // appearance
+              null, // archetypeId
+              null, // frontierArchetypeId
+              null, // allocation
+              accountIdOfSessionPlayerId(request.playerId),
+              null, // characterId
+            )) {
+              request.ws.send(JSON.stringify({
+                type: 'DUNGEON_PORTAL_RESULT',
+                ok: false,
+                portalId: request.portalId,
+                reason: 'instance_full',
+                message: 'Could not join the dungeon instance.',
+              }));
+              return;
+            }
+
+            const nestedSession = new GameSession(
+              nestedDungeonRoom,
+              capacityConfig.tickRateHz,
+              (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
+            );
+            serverMetrics.registerSession(nestedDungeonRoom.id);
+            const nestedInstrumentation = instrumentSessionTick(
+              nestedSession,
+              nestedDungeonRoom.id,
+              serverMetrics,
+            );
+            serverMetrics.setTickInstrumentation(
+              nestedDungeonRoom.id,
+              nestedInstrumentation.installed,
+              nestedInstrumentation.reason,
+            );
+            restoreFrontierWorld(nestedDungeonRoom.id, nestedSession);
+
+            nestedSession.addPlayer(
+              request.ws,
+              nestedSessionPlayerId,
+              request.playerId,
+              null, // appearance
+              null, // archetypeId
+              null, // frontierArchetypeId
+              null, // allocation
+              accountIdOfSessionPlayerId(request.playerId), // inventoryId
+            );
+            sessions.set(nestedDungeonRoom.id, nestedSession);
+            nestedSession.start();
+
+            request.ws.send(JSON.stringify({
+              type: 'DUNGEON_PORTAL_RESULT',
+              ok: true,
+              portalId: request.portalId,
+              dungeonId: request.dungeonId,
+              instanceId: nestedDungeonRoom.id,
+              roomId: nestedDungeonRoom.id,
+              map: request.map,
+              seed: request.seed,
+              message: 'Dungeon instance ready.',
+            }));
+          },
         );
         serverMetrics.registerSession(dungeonRoom.id);
         const tickInstrumentation = instrumentSessionTick(dungeonSession, dungeonRoom.id, serverMetrics);

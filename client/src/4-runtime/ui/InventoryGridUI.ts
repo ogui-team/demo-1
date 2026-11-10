@@ -1893,21 +1893,41 @@ export class InventoryGridUI {
     const isSoulbound = frontierMeta?.soulbound ?? rawMeta.soulbound === true;
     const affixIds = frontierMeta?.affixes?.ids ?? (Array.isArray((rawMeta.affixes as { ids?: unknown })?.ids) ? (rawMeta.affixes as { ids: string[] }).ids : []);
     const affixLabels = affixIds.map((id) => FRONTIER_LOOT_AFFIXES[id as keyof typeof FRONTIER_LOOT_AFFIXES]?.label ?? id).join(', ');
+    const rarity = frontierMeta?.rarity ?? (typeof rawMeta.rarity === 'string' ? rawMeta.rarity : null);
+    const gasAffixes = Array.isArray(frontierMeta?.gasAffixes) ? frontierMeta!.gasAffixes : (Array.isArray(rawMeta.gasAffixes) ? rawMeta.gasAffixes as Array<{ templateId?: string; tier?: number | string; rollMultiplier?: number }> : []);
     const rolledEffects = Array.isArray(rawMeta.rolledEffects) ? rawMeta.rolledEffects : (Array.isArray(rawMeta.effects) ? rawMeta.effects : []);
     const setBonus = rawMeta.setBonus ?? rawMeta.setName ?? rawMeta.set ?? null;
     const className = (rawMeta.className ?? rawMeta.baseClass ?? rawMeta.itemClass ?? info.type) as string;
     const specialName = (rawMeta.specialName ?? rawMeta.uniqueName ?? info.label) as string;
 
-    const displayName = specialName;
+    const rarityColors: Record<string, string> = {
+      Common: '#c8c8c8', Magic: '#6ea8fe', Rare: '#ffd54a', Unique: '#c78b3b', Legendary: '#ff8a3d',
+    };
+    if (name && rarity && rarityColors[rarity]) name.style.color = rarityColors[rarity];
 
-    if (name) name.textContent = `${displayName}${item.quantity > 1 ? ' ×' + item.quantity : ''}${enhancementLevel > 0 ? '  +' + enhancementLevel : ''}${isCorrupted ? '  (Corrupted)' : ''}`;
+    const gasAffixLabels = gasAffixes.map((a) => {
+      const id = String(a?.templateId ?? '');
+      const base = id.replace(/^affix_/, '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+      const tier = a?.tier !== undefined && a?.tier !== null ? ` [${a.tier}]` : '';
+      const mult = typeof a?.rollMultiplier === 'number' ? ` ×${a.rollMultiplier.toFixed(2)}` : '';
+      return base ? `${base}${tier}${mult}` : null;
+    }).filter((v): v is string => !!v);
+
+    const plusPrefix = enhancementLevel > 0 ? `+${enhancementLevel} ` : '';
+    const d2Suffix = affixIds.length > 0 ? ` ${affixLabels}` : '';
+    const displayName = `${plusPrefix}${specialName}${d2Suffix}${isCorrupted ? ' (Corrupted)' : ''}`;
+
+    if (name) name.textContent = `${displayName}${item.quantity > 1 ? ' ×' + item.quantity : ''}`;
 
     const descParts: string[] = [];
+    if (rarity) descParts.push(`${rarity} Item`);
     if (className && className !== info.label) descParts.push(String(className));
     if (info.description) descParts.push(info.description);
-    if (affixLabels) descParts.push(`Rolled: ${affixLabels}`);
+    if (affixLabels) descParts.push(`D2: ${affixLabels}`);
+    if (gasAffixLabels.length > 0) descParts.push(`Affixes: ${gasAffixLabels.join(', ')}`);
     if (setBonus) descParts.push(`Set: ${setBonus}`);
     if (isSoulbound) descParts.push('Soulbound');
+    if (frontierMeta?.instanceId) descParts.push('Unique');
     if (desc) desc.textContent = descParts.join('  ·  ');
 
     if (stats) {
@@ -1922,10 +1942,18 @@ export class InventoryGridUI {
         parts.push(`DAMAGE ×${Math.pow(1.06, enhancementLevel).toFixed(2)}`);
       }
       if (isCorrupted) parts.push('CORRUPTED');
-      // Rolled affix stat lines
+      // Rolled D2 affix stat lines
       for (const id of affixIds) {
         const def = FRONTIER_LOOT_AFFIXES[id as keyof typeof FRONTIER_LOOT_AFFIXES];
         if (def) parts.push(`${def.attribute.toUpperCase()} ${def.op === 'Add' ? '+' : '×'}${def.value}`);
+      }
+      // Rolled GAS affixes (marketable uniqueness metadata)
+      for (const label of gasAffixLabels) {
+        parts.push(`GAS ${label}`);
+      }
+      if (typeof rawMeta.colorSeed === 'number' || typeof frontierMeta?.colorSeed === 'number') {
+        const cs = (frontierMeta?.colorSeed ?? (rawMeta.colorSeed as number)) >>> 0;
+        parts.push(`COLOR SEED ${cs}`);
       }
       for (const effect of rolledEffects) {
         if (typeof effect === 'string') parts.push(effect);

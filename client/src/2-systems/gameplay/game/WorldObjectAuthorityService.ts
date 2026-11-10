@@ -151,6 +151,24 @@ function readCompositePart(value: unknown): RenderCompositePart | null {
     position: positionVector,
   };
   if (animation === 'wiggle' || animation === 'float') part.animation = animation;
+  // Optional visual hints (textures/material). Validated and bounded: remote
+  // data must not drive unbounded work, and unknown surface names degrade safely
+  // in the texture library/renderer.
+  if (typeof raw.surfaceTexture === 'string' && raw.surfaceTexture.length > 0 && raw.surfaceTexture.length <= 64) {
+    part.surfaceTexture = raw.surfaceTexture;
+  }
+  if (typeof raw.roughness === 'number' && Number.isFinite(raw.roughness)) {
+    part.roughness = Math.min(1, Math.max(0, raw.roughness));
+  }
+  if (typeof raw.metalness === 'number' && Number.isFinite(raw.metalness)) {
+    part.metalness = Math.min(1, Math.max(0, raw.metalness));
+  }
+  if (typeof raw.emissive === 'string' && raw.emissive.length > 0 && raw.emissive.length <= 32) {
+    part.emissive = raw.emissive;
+  }
+  if (typeof raw.emissiveIntensity === 'number' && Number.isFinite(raw.emissiveIntensity)) {
+    part.emissiveIntensity = Math.min(4, Math.max(0, raw.emissiveIntensity));
+  }
   return part;
 }
 
@@ -277,6 +295,17 @@ interface WorldObjectData {
      * place the decision is made.
      */
     availableAt?: number;
+    /** v1/v2 rolled/marketable item metadata (server-derived). */
+    version?: number;
+    instanceId?: string;
+    seed?: number;
+    rarity?: string;
+    baseItemId?: string;
+    gasAffixes?: Array<{ templateId: string; tier: number | string; rollMultiplier: number }>;
+    enhancementLevel?: number;
+    isCorrupted?: boolean;
+    affixes?: string[];
+    sourceTableId?: string;
   };
   /**
    * Who the server says is carrying this, or null when it is at rest.
@@ -910,6 +939,37 @@ export class WorldObjectAuthorityService {
         );
       }
 
+      // Preserve server-rolled frontier metadata (v1/v2) so prompts/UI and
+      // post-pickup registration can reflect the actual instance without
+      // re-rolling or inventing state. Credit remains server-authoritative.
+      const md = obj.metadata;
+      const rolledMeta: Record<string, unknown> = {};
+      if (typeof md.version === 'number') rolledMeta.version = md.version;
+      if (typeof md.instanceId === 'string' && md.instanceId) rolledMeta.instanceId = md.instanceId;
+      if (typeof md.seed === 'number' && Number.isFinite(md.seed)) rolledMeta.seed = md.seed;
+      if (typeof md.rarity === 'string' && md.rarity) rolledMeta.rarity = md.rarity;
+      if (typeof md.baseItemId === 'string' && md.baseItemId) rolledMeta.baseItemId = md.baseItemId;
+      if (Array.isArray(md.gasAffixes) && md.gasAffixes.length > 0) rolledMeta.gasAffixes = md.gasAffixes;
+      if (typeof md.enhancementLevel === 'number' && Number.isFinite(md.enhancementLevel)) rolledMeta.enhancementLevel = md.enhancementLevel;
+      if (typeof md.isCorrupted === 'boolean') rolledMeta.isCorrupted = md.isCorrupted;
+      if (Array.isArray(md.affixes)) rolledMeta.affixes = md.affixes.filter((a): a is string => typeof a === 'string');
+      if (typeof md.sourceTableId === 'string' && md.sourceTableId) rolledMeta.sourceTableId = md.sourceTableId;
+      const hasRolledMeta = Object.keys(rolledMeta).length > 0;
+
+      // Unique display label for rolled gear so a drop doesn't look like a plain base item.
+      let prompt: string | undefined;
+      if (hasRolledMeta) {
+        const plus = typeof rolledMeta.enhancementLevel === 'number' && rolledMeta.enhancementLevel > 0
+          ? `+${Math.max(0, Math.min(12, Math.floor(rolledMeta.enhancementLevel)))} `
+          : '';
+        const corrupted = rolledMeta.isCorrupted === true ? 'Corrupted ' : '';
+        const rarity = typeof rolledMeta.rarity === 'string' && rolledMeta.rarity && rolledMeta.rarity !== 'Common'
+          ? `${rolledMeta.rarity} `
+          : '';
+        const base = itemId.replace(/^weapon_/, '').replace(/^base_/, '').replace(/_/g, ' ');
+        prompt = `${corrupted}${rarity}${plus}${base}`.trim();
+      }
+
       entity.addComponent({
         name: 'interactable',
         data: {
@@ -925,6 +985,8 @@ export class WorldObjectAuthorityService {
           // that check's inverse — an object key that exists, means nothing, and
           // reads exactly like "the server told us something".
           ...(hasCooldown ? { availableAt: rawAvailableAt } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(hasRolledMeta ? { metadata: rolledMeta } : {}),
         },
       });
     }

@@ -36,9 +36,10 @@ import type {
 } from './InventoryGridManager';
 import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
-import { GOLD_ITEM_ID } from '@shared/contracts';
+import { GOLD_ITEM_ID, GOLD_BAG_ITEM_ID } from '@shared/contracts';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 import { goldBagChargeFraction } from '../frontier/FrontierGroundDropSystem';
+import { readFrontierItemMetadata } from '../frontier/FrontierLootContract';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -94,8 +95,9 @@ const TOOLBAR_BOTTOM = '26px';
  * The item is NOT the money. `GOLD_ITEM_ID` (the five coin denominations) is
  * excluded from the toolbar by id in `isEligibleToolbarItem`, and this is a
  * different id entirely: one item in a cell that spends gold from the counter.
+ *
+ * Id comes from shared contracts to keep toolbar/runtime parity.
  */
-const GOLD_BAG_ITEM_ID = 'gold_bag';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -205,6 +207,24 @@ export class ToolbarSystem implements RoutedInputHandler {
   private readonly _cooldownPercents: number[] = new Array<number>(SLOT_COUNT).fill(-1);
   /** Last opacity written to each bar, for the same reason. */
   private readonly _cooldownOpacities: string[] = new Array<string>(SLOT_COUNT).fill('');
+
+  /**
+   * Satchel bar: one fill bar above the toolbar showing backpack fill level.
+   *
+   * Mirror of the HUD's satchel bar but placed directly above the hotbar so the
+   * player sees fill level at a glance without opening the inventory panel.
+   * Injected as a provider thunk, same discipline as the cooldown provider —
+   * 2-systems stays below the GAS layer that owns satchel data.
+   */
+  private _satchelProvider: (() => { fill: number; count: number; capacity: number } | null) | null = null;
+  private _satchelBarEl: HTMLDivElement | null = null;
+  private _satchelFillEl: HTMLDivElement | null = null;
+  private _satchelLabelEl: HTMLDivElement | null = null;
+  private _satchelTextEl: HTMLDivElement | null = null;
+  /** Last percentage written to the satchel fill, for change detection. */
+  private _satchelLastPercent = -1;
+  /** Last opacity written to the satchel bar, for change detection. */
+  private _satchelLastOpacity = '';
   /**
    * Whether the bar is ON SCREEN. Separate from `enabled` because they answer
    * different questions: `enabled` is "does this toolbar exist and own a
@@ -466,10 +486,17 @@ export class ToolbarSystem implements RoutedInputHandler {
     for (const cell of this.cells) {
       cell.style.pointerEvents = visible ? 'auto' : 'none';
     }
+    // The satchel bar rides the same visibility as the toolbar — hidden together,
+    // shown together.
+    const satchel = this._satchelBarEl;
+    if (satchel) satchel.style.display = visible ? 'flex' : 'none';
     // Hover state belongs to the previous frame's pointer. Re-rendering makes the
     // border match the new reality instead of freezing a highlight the player can
     // no longer see the cause of.
-    if (visible) this._renderCells();
+    if (visible) {
+      this._renderCells();
+      this._renderSatchelBar();
+    }
   }
 
   isVisible(): boolean {
@@ -505,8 +532,13 @@ export class ToolbarSystem implements RoutedInputHandler {
     // Append first, restyle second. Re-parenting an element that is still
     // `position: fixed; left: 50%` inside the panel would flash it across the
     // screen before the placement swap lands.
-    (host ?? document.body).appendChild(container);
+    const resolvedHost = host ?? document.body;
+    resolvedHost.appendChild(container);
+    if (this._satchelBarEl && this._satchelBarEl.parentElement !== resolvedHost) {
+      resolvedHost.appendChild(this._satchelBarEl);
+    }
     this._applyContainerPlacement();
+    this._applySatchelBarPlacement();
   }
 
   /** True while the bar is docked rather than floating over the HUD. */
@@ -578,6 +610,16 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   setCooldownProvider(provider: (slot: ToolbarSlot) => number): void {
     this.cooldownProvider = provider;
+  }
+
+  /**
+   * Inject a satchel provider so the toolbar can draw a fill bar above itself.
+   *
+   * Same thunk discipline as `setCooldownProvider`: 2-systems stays below GAS,
+   * so the provider is called at tick time rather than captured at registration.
+   */
+  setSatchelProvider(provider: () => { fill: number; count: number; capacity: number } | null): void {
+    this._satchelProvider = provider;
   }
 
   selectSlotWithItem(itemId: string): boolean {
@@ -1037,15 +1079,17 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     // id prefix so a weapon-shaped item is still treated as a weapon.
     if (itemId.startsWith('weapon_')) return 'weapon';
     if (itemId === 'torch' || itemId.endsWith('_tool')) return 'misc';
+    if (itemId.startsWith('health_') || itemId.startsWith('potion_') || itemId.startsWith('mana_potion') || itemId === 'stim_pack' || itemId === 'antidote_vial' || itemId === 'sunwell_water' || itemId === 'bandage' || itemId === 'antivenin' || itemId === 'stamina_tonic') return 'consumable';
     return '';
   }
 
   /**
    * Whether an item may occupy a toolbar slot.
    *
-   * `weapon` and `misc` — the two things you carry and swing. `consumable` is
-   * excluded: a stack of bandages in a slot you are holding means a slot that
-   * "holds" something which has no held state at all.
+   * `weapon`, `misc`, and `consumable` — things a player may want visible/quick-
+   * accessible on the hotbar (weapons/tools to hold, consumables to see/use/drop).
+   * `consumable` slots do not create a "held weapon/tool" state; activation/click
+   * uses the item via inventory.
    *
    * GOLD IS EXCLUDED BY ID, not by category, and it used to be excluded by
    * neither. The client fallback catalog declared `gold_coin` as
@@ -1075,20 +1119,25 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     // Carried and swung in-fiction, but not a thing you bind to a hotkey slot.
     if (itemId === PHYSGUN_ITEM) return false;
     const type = this.catalogTypeOf(itemId);
-    return type === 'weapon' || type === 'misc';
+    return type === 'weapon' || type === 'misc' || type === 'consumable';
   }
 
   /**
    * Whether an item is a TOOL — carried, but not a weapon.
    *
-   * The distinction that used to be encoded as "index 0". A tool is any
-   * eligible item that is not a `weapon`, so a mode that grants a second one
-   * works without a line here.
+   * Excludes consumables: they are hotbar-visible/usable but must not trigger
+   * physgun/tool activation callbacks or "held tool" state.
    */
   private isToolItemId(itemId: string | null): boolean {
     if (!itemId) return false;
     if (!this.isEligibleToolbarItem(itemId)) return false;
-    return this.catalogTypeOf(itemId) !== 'weapon';
+    const type = this.catalogTypeOf(itemId);
+    return type !== 'weapon' && type !== 'consumable';
+  }
+
+  private isConsumableItemId(itemId: string | null): boolean {
+    if (!itemId) return false;
+    return this.catalogTypeOf(itemId) === 'consumable';
   }
 
   // ── Private — DOM ────────────────────────────────────────────────────────
@@ -1225,13 +1274,95 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       wrap.appendChild(cell);
     }
 
+    // ── Satchel bar: one fill bar directly above the hotbar ─────────────────
+    //
+    // Shown when a satchel provider is injected. Displays backpack fill level
+    // as a progress bar plus a count, so the player sees at a glance how much
+    // room is left without opening the full inventory panel. Styled to match
+    // the hotbar — same OGUI tokens, same elevation, same fixed/docked placement.
+    this._buildSatchelBar();
+
     // The host is read HERE, not only in `setDockHost`, because the panel docks
     // the bar before it is enabled and `enable()` is what gets here.
-    (this.dockHost ?? document.body).appendChild(wrap);
+    // Satchel bar first, then the hotbar — they stack vertically and the satchel
+    // reads as "above" the toolbar both visually and in DOM order.
+    const host = this.dockHost ?? document.body;
+    if (this._satchelBarEl) host.appendChild(this._satchelBarEl);
+    host.appendChild(wrap);
     this.container = wrap;
     this._applyContainerPlacement();
+    this._applySatchelBarPlacement();
     this._renderCells();
+    this._renderSatchelBar();
     this._attachCellInteractions();
+  }
+
+  /**
+   * Builds the satchel fill bar that sits above the toolbar.
+   *
+   * One bar, one fill, one count label. No cells, no slots — just a progress
+   * bar and a `count / capacity` readout, so it stays tiny even at small scales.
+   */
+  private _buildSatchelBar(): void {
+    const bar = document.createElement('div');
+    bar.id = 'ogui-satchel-bar';
+    Object.assign(bar.style, {
+      display:   'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap:       '2px',
+      userSelect: 'none',
+      pointerEvents: 'none',
+      zIndex:    '9000',
+    });
+
+    this._satchelLabelEl = document.createElement('div');
+    this._satchelLabelEl.textContent = 'Satchel';
+    Object.assign(this._satchelLabelEl.style, {
+      fontSize:    '8px',
+      letterSpacing: '1px',
+      textTransform: 'uppercase',
+      color:       OGUI.textDim,
+      lineHeight:  '1',
+    });
+    bar.appendChild(this._satchelLabelEl);
+
+    this._satchelBarEl = document.createElement('div');
+    Object.assign(this._satchelBarEl.style, {
+      background: 'rgba(120,150,200,0.15)',
+      border:     `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.sm,
+      height:     '6px',
+      width:      '120px',
+      overflow:   'hidden',
+      pointerEvents: 'none',
+    });
+    this._satchelBarEl.id = 'ogui-satchel-bar-track';
+    bar.appendChild(this._satchelBarEl);
+
+    this._satchelFillEl = document.createElement('div');
+    Object.assign(this._satchelFillEl.style, {
+      height:   '100%',
+      width:    '0%',
+      background: OGUI.textAct,
+      transformOrigin: 'left',
+    });
+    this._satchelFillEl.id = 'ogui-satchel-bar-fill';
+    this._satchelBarEl.appendChild(this._satchelFillEl);
+
+    this._satchelTextEl = document.createElement('div');
+    this._satchelTextEl.textContent = '0 / 0';
+    Object.assign(this._satchelTextEl.style, {
+      fontSize:      '9px',
+      letterSpacing: '0.5px',
+      lineHeight:    '1',
+      color:         OGUI.textPri,
+      fontVariantNumeric: 'tabular-nums',
+    });
+    this._satchelTextEl.id = 'ogui-satchel-bar-text';
+    bar.appendChild(this._satchelTextEl);
+
+    this._satchelBarEl = bar;
   }
 
   /**
@@ -1263,6 +1394,69 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     style.transform = 'translateX(-50%)';
     style.zIndex    = '9000';
     style.margin    = '0px';
+  }
+
+  /**
+   * Placement for the satchel bar: mirrors the toolbar's fixed/docked state,
+   * positioned just above the hotbar so the two read as one unit.
+   */
+  private _applySatchelBarPlacement(): void {
+    const bar = this._satchelBarEl;
+    if (!bar) return;
+    const style = bar.style;
+    if (this.dockHost !== null) {
+      style.position  = 'static';
+      style.bottom    = 'auto';
+      style.left      = 'auto';
+      style.transform = 'none';
+      style.zIndex    = 'auto';
+      style.margin    = '0 auto';
+      return;
+    }
+    // Toolbar bottom is TOOLBAR_BOTTOM ('26px'). The satchel bar sits just
+    // above it: its own height (~36px with label + track + text) plus a 6px
+    // gap, so `bottom` is the toolbar bottom plus that offset.
+    style.position  = 'fixed';
+    style.bottom    = 'calc(26px + 42px)';
+    style.left      = '50%';
+    style.transform = 'translateX(-50%)';
+    style.zIndex    = '9000';
+    style.margin    = '0px';
+  }
+
+  /**
+   * Draws the satchel fill bar, writing only what actually changed.
+   *
+   * Called once per frame from `update`. Hidden when the provider returns null
+   * or when capacity is 0 (no satchel in this mode).
+   */
+  private _renderSatchelBar(): void {
+    const provider = this._satchelProvider;
+    const bar = this._satchelBarEl;
+    const fill = this._satchelFillEl;
+    const text = this._satchelTextEl;
+    const label = this._satchelLabelEl;
+    if (!bar || !fill || !text || !label) return;
+
+    const state = provider !== null ? provider() : null;
+    const show = state !== null && state.capacity > 0;
+    bar.style.display = show ? 'flex' : 'none';
+    if (!show) return;
+
+    const fraction = Math.min(1, Math.max(0, state.fill));
+    const percent = fraction * 100;
+    if (percent !== this._satchelLastPercent) {
+      this._satchelLastPercent = percent;
+      fill.style.width = `${percent}%`;
+    }
+
+    const opacity = fraction > 0 ? '1' : '0.35';
+    if (opacity !== this._satchelLastOpacity) {
+      this._satchelLastOpacity = opacity;
+      bar.style.opacity = opacity;
+    }
+
+    text.textContent = `${state.count} / ${state.capacity}`;
   }
 
   /**
@@ -1314,15 +1508,33 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
 
       cell.addEventListener('click', () => {
         if (!this.enabled) return;
-        if (!this.slots[index]?.itemId) return;
+        const slot = this.slots[index];
+        if (!slot?.itemId) return;
         // The gold bag does not "select" like a weapon. A click tosses; there is
         // no held state to enter and nothing to fire later. Selecting instead
         // would give the player a bag in the hand that does nothing.
-        if (this.slots[index]?.itemId === GOLD_BAG_ITEM_ID) {
+        if (slot.itemId === GOLD_BAG_ITEM_ID) {
           this.goldBagToss?.(this._chargeFraction());
           return;
         }
+        // Consumables: clicking uses one (quick-use) rather than "selecting a held
+        // consumable". The inventory/grid emits effects via INVENTORY_ITEM_USED.
+        if (this.isConsumableItemId(slot.itemId) && slot.instanceId) {
+          this._activateSlot(index);
+          this.manager.useItem(slot.instanceId);
+          return;
+        }
         this._activateSlot(index);
+      });
+      // QoL: right-click a toolbar slot to drop it (throw away for others / world).
+      // InventoryGridManager.dropItem emits INVENTORY_ITEM_DROPPED for world pickup.
+      cell.addEventListener('contextmenu', (ev) => {
+        if (!this.enabled) return;
+        const slot = this.slots[index];
+        if (!slot?.instanceId) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        void this.manager.dropItem(slot.instanceId);
       });
 
       cell.addEventListener('mouseenter', () => {
@@ -1401,6 +1613,15 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       // from a stale state.
       this.visible = true;
     }
+    if (this._satchelBarEl) {
+      this._satchelBarEl.remove();
+      this._satchelBarEl = null;
+      this._satchelFillEl = null;
+      this._satchelTextEl = null;
+      this._satchelLabelEl = null;
+      this._satchelLastPercent = -1;
+      this._satchelLastOpacity = '';
+    }
     // `dockHost` deliberately SURVIVES, because the panel docks before the
     // toolbar is enabled and a later `enable()` should rebuild straight into
     // the dock. The panel owns that host and releases it in its own `destroy()`,
@@ -1415,17 +1636,25 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    */
   private _renderCooldowns(): void {
     if (this.container === null) return;
-    // No provider means no clock to read. This is the common case in the menu
-    // and in every mode that grants no tools, and it is where an unconditional
-    // per-frame loop would otherwise be pure overhead.
-    if (this.cooldownProvider === null) return;
-    for (let i = 0; i < SLOT_COUNT; i++) {
-      this._writeCooldown(i, this.slots[i]);
+    // The cooldown provider is the common absence: no provider means no clock to
+    // read. But the satchel provider is independent — a toolbar can have a
+    // satchel bar without any cooldowns, so each is checked on its own.
+    if (this.cooldownProvider !== null) {
+      for (let i = 0; i < SLOT_COUNT; i++) {
+        this._writeCooldown(i, this.slots[i]);
+      }
     }
+    this._renderSatchelBar();
   }
 
   /**
    * Draws one slot's cooldown meter, writing only what actually changed.
+   *
+   * Each slot that holds an item gets its own meter — the provider receives the
+   * slot and may return a different fraction per slot. A slot at 0% shows no
+   * bar at all (no white track, no orange fill), so an idle hotbar reads as
+   * clean cells rather than five gray tracks. Only a weapon slot shows a meter;
+   * a torch or physgun slot stays clean even if the provider returns a fraction.
    *
    * The change check is what makes the per-frame path free when it has nothing
    * to show. `style.width` and `style.opacity` are idempotent assignments to the
@@ -1435,11 +1664,9 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    */
   private _writeCooldown(index: number, slot: ToolbarSlot): void {
     const provider = this.cooldownProvider;
-    // Hide the armed-ability cooldown meter when a non-weapon (tool/misc) is
-    // selected — the bar is meaningless for a torch or physgun in hand.
-    const activeItemId = this.slots[this.activeIndex]?.itemId ?? null;
-    const activeIsWeapon = !!activeItemId && this.catalogTypeOf(activeItemId) === 'weapon';
-    if (!activeIsWeapon) {
+    // No provider means no clock to read. This is the common case in the menu
+    // and in every mode that grants no tools.
+    if (provider === null) {
       const fill = this._cooldownFills[index];
       if (fill !== undefined && this._cooldownPercents[index] !== 0) {
         this._cooldownPercents[index] = 0;
@@ -1452,7 +1679,39 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       }
       return;
     }
-    const fraction = provider !== null ? provider(slot) : 0;
+
+    // Empty slot: no meter at all.
+    if (!slot?.itemId) {
+      const fill = this._cooldownFills[index];
+      if (fill !== undefined && this._cooldownPercents[index] !== 0) {
+        this._cooldownPercents[index] = 0;
+        fill.style.width = '0%';
+      }
+      const bar = this._cooldownBars[index];
+      if (bar !== undefined && this._cooldownOpacities[index] !== '0') {
+        this._cooldownOpacities[index] = '0';
+        bar.style.opacity = '0';
+      }
+      return;
+    }
+
+    // Hide the cooldown meter when a non-weapon (tool/misc) is selected — the
+    // bar is meaningless for a torch or physgun in hand.
+    const slotIsWeapon = !!slot.itemId && this.catalogTypeOf(slot.itemId) === 'weapon';
+    if (!slotIsWeapon) {
+      const fill = this._cooldownFills[index];
+      if (fill !== undefined && this._cooldownPercents[index] !== 0) {
+        this._cooldownPercents[index] = 0;
+        fill.style.width = '0%';
+      }
+      const bar = this._cooldownBars[index];
+      if (bar !== undefined && this._cooldownOpacities[index] !== '0') {
+        this._cooldownOpacities[index] = '0';
+        bar.style.opacity = '0';
+      }
+      return;
+    }
+    const fraction = provider(slot);
     const clamped = fraction > 0 ? (fraction < 1 ? fraction : 1) : 0;
 
     const fill = this._cooldownFills[index];
@@ -1570,7 +1829,18 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       // a tooltip reading one renders as an empty title on every slot, which
       // looks like "the tooltip is broken" rather than "the wrong field is read".
       const label = def?.label ?? '';
-      cell.title = empty ? `Slot ${i + 1} — empty` : `${label} (${i + 1})`;
+      let rolledLabel = label;
+      if (!empty && slot.instanceId) {
+        const item = this.manager.getItem(slot.instanceId);
+        const meta = readFrontierItemMetadata(item?.metadata);
+        if (meta) {
+          const plus = meta.enhancementLevel > 0 ? `+${meta.enhancementLevel} ` : '';
+          const corrupt = meta.isCorrupted ? ' (Corrupted)' : '';
+          const rare = meta.rarity ? `[${meta.rarity}] ` : '';
+          rolledLabel = `${plus}${rare}${label}${corrupt}`;
+        }
+      }
+      cell.title = empty ? `Slot ${i + 1} — empty` : `${rolledLabel} (${i + 1})`;
     }
   }
 }

@@ -121,6 +121,7 @@ export type PlayExitPolicy = 'discard' | 'keep';
 export interface GameLaunchCoordinatorConfig {
   getAvailableScriptedLevels: () => ScriptedLevelListEntry[];
   getCurrentPlayerId: () => string | null;
+  getWorldSeed: () => number | undefined;
   setActiveMapCollisionLayout: (mapId: string, sessionId: string) => void;
   setPendingMatchResetMode: (mode: ResetPhase) => void;
   configureFeatures: (config: Record<string, boolean>) => void;
@@ -144,6 +145,7 @@ export interface GameLaunchCoordinatorConfig {
    */
   buildAureliaFrontierAsync?: (
     sessionId: string,
+    worldSeed?: number,
     reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
   ) => Promise<Group | null>;
   /**
@@ -1276,6 +1278,7 @@ export class GameLaunchCoordinator {
     // main thread and the overlay would never render at all.
     const levelGroup = await this.config.buildAureliaFrontierAsync?.(
       'aurelia_frontier',
+      this.config.getWorldSeed?.(),
       async (label, progress) => {
         setLoadingProgress({ label, progress });
         await yieldToFrame();
@@ -2105,6 +2108,7 @@ export class GameLaunchCoordinator {
       try {
         levelGroup = await this.config.buildAureliaFrontierAsync?.(
           data.sessionId,
+          undefined,
           async (label, progress) => {
             setLoadingProgress({ label, progress });
             await yieldToFrame();

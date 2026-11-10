@@ -1,0 +1,45 @@
+{
+  "name": "Single Door",
+  "entityType": "Prefab_Prop",
+  "color": 7368816,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.4, "height": 2.4, "depth": 0.3 }, "isStatic": true },
+  "interactable": {
+    "interactionType": "door",
+    "pickupable": false,
+    "highlightable": true,
+    "prompt": "Open",
+    "door": {
+      "mode": "swing",
+      "axis": "y",
+      "panelName": "door_panel",
+      "hinge": { "x": -0.55, "y": 1.05, "z": 0 },
+      "openAngle": -1.5707963267948966,
+      "open": false,
+      "promptClosed": "Open Door",
+      "promptOpen": "Close Door",
+      "toggleCollision": false
+    }
+  },
+  "compositeMesh": [
+    { "name": "frame_left", "type": "box", "color": "#5d4037", "scale": [0.15, 2.4, 0.25], "position": [-0.625, 1.2, 0] },
+    { "name": "frame_right", "type": "box", "color": "#5d4037", "scale": [0.15, 2.4, 0.25], "position": [0.625, 1.2, 0] },
+    { "name": "frame_top", "type": "box", "color": "#5d4037", "scale": [1.4, 0.15, 0.25], "position": [0, 2.325, 0] },
+    { "name": "door_panel", "type": "box", "color": "#8d6e63", "scale": [1.1, 2.1, 0.12], "position": [0, 1.05, 0] },
+    { "name": "door_handle", "type": "box", "color": "#c9b037", "scale": [0.08, 0.08, 0.18], "position": [0.35, 1.05, 0.12] }
+  ],
+  "tags": ["prop", "door", "interactable", "architecture", "wood"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Architecture",
+      "displayName": "Single Door",
+      "description": "Editor-placeable interactable swing door (E to toggle)."
+    },
+    "runtimeMetadata": {
+      "collisionClass": "static",
+      "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+      "streamingCost": 1,
+      "gameplay": { "static": true, "door": true }
+    }
+  }
+}

@@ -27,6 +27,7 @@ import {
   hudPickupFeedback,
 } from '@engine/2-systems/gameplay/systems/inventory/InventoryPickupService';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 
 export interface GameplayInventoryStack {
   inventoryGridManager: InventoryGridManager;
@@ -91,6 +92,58 @@ const DEFAULT_STARTING_TOOL_ITEM_IDS: readonly string[] = [];
  * "normally" is not a reason to leave a pickup path half-wired. If the system is
  * absent there is nothing to attach to, and saying so beats a silent skip.
  */
+type HealSystemLike = {
+  heal(entityId: string, amount: number): number;
+};
+
+function resolveHealthSystem(): HealSystemLike | null {
+  const candidates = ['health', 'healthSystem', 'HealthSystem'];
+  for (const name of candidates) {
+    const sys = Engine.getKernelRegisteredSystem<HealSystemLike>(name);
+    if (sys && typeof sys.heal === 'function') return sys;
+  }
+  return null;
+}
+
+/**
+ * Applies consumable effects when the grid consumes an item.
+ *
+ * `InventoryGridManager.useItem()` is inventory-only by design: it decrements the
+ * stack and emits `INVENTORY_ITEM_USED`. Without this listener the item was
+ * consumed from the menu/grid but no health/effect was applied (silent no-op for
+ * the player). Healing is applied to the local/runtime player when a health
+ * system exists; other modes may have no health system and should no-op safely.
+ */
+function attachConsumableEffects(
+  manager: InventoryGridManager,
+  teardown: { register: (callback: () => void) => void },
+): void {
+  const marker = manager as InventoryGridManager & { __consumableEffectsAttached?: boolean };
+  if (marker.__consumableEffectsAttached) return;
+  marker.__consumableEffectsAttached = true;
+
+  const off = gameBus.on('INVENTORY_ITEM_USED', (payload) => {
+    const itemId = (payload as { itemId?: unknown } | null)?.itemId;
+    if (typeof itemId !== 'string' || !itemId) return;
+
+    const def = manager.getCatalog().get(itemId) as { stats?: Record<string, number> } | undefined;
+    const healAmount = def?.stats?.heal;
+    if (typeof healAmount !== 'number' || !Number.isFinite(healAmount) || healAmount <= 0) return;
+
+    const playerId = Engine.getRuntimePlayerId?.() ?? null;
+    if (!playerId) return;
+    const health = resolveHealthSystem();
+    if (!health) return;
+
+    try {
+      health.heal(playerId, healAmount);
+    } catch (err) {
+      console.warn('[GameplayInventoryStack] Failed to apply consumable heal', { itemId, healAmount, err });
+    }
+  });
+  teardown.register(() => { try { off(); } catch { /* ignore */ } });
+}
+
 function attachPickupGrant(
   manager: InventoryGridManager,
   teardown: { register: (callback: () => void) => void },
@@ -147,6 +200,7 @@ export function bootstrapGameplayInventoryStack(options: BootstrapInventoryStack
     // a physgun on one boot route and not on the other.
     const existingToolbar = Engine.getToolbarSystem()
       ?? new ToolbarSystem(existingManager, { startingToolItemIds });
+    attachConsumableEffects(existingManager, options.teardown);
     Engine.bindEngineInventoryStack({
       inventoryGridManager: existingManager,
       inventoryGridUI: existingUi,
@@ -164,6 +218,7 @@ export function bootstrapGameplayInventoryStack(options: BootstrapInventoryStack
   const inventoryGridManager = new InventoryGridManager();
   const inventoryGridUI = new InventoryGridUI(inventoryGridManager);
   const toolbarSystem = new ToolbarSystem(inventoryGridManager, { startingToolItemIds });
+  attachConsumableEffects(inventoryGridManager, options.teardown);
   const pickupService = attachPickupGrant(inventoryGridManager, options.teardown);
 
   // Context binding state transition (not lazy getter registration).

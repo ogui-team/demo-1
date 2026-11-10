@@ -49,6 +49,8 @@ import {
   buildAureliaStructureColliders,
   computeGeometryChecksum,
   CITADEL_TERRACE,
+  FLAT_ZONE_CITADEL,
+  FLAT_ZONE_CITADEL_TOWN,
   getAureliaStructureColliderChecksum,
   getAureliaSurfaceHeight,
   isAureliaFrontierMap,
@@ -242,12 +244,13 @@ describe('Aurelia structures are seated on the terrain', () => {
   });
 
   it('gives the citadel terrace a top at the authored terrace lift', () => {
-    // The one box whose Y is not `ground + lift + height / 2` — it is derived so
-    // its TOP lands on the mesh's top. A spawn or a player standing on the wrong
-    // slab height is the "two metres under the ground inside the castle" report.
+    // The terrace slab is sized to the keep courtyard (halfWidth 30), which lies
+    // entirely inside the castle radius (45). The lowest ground under the slab is
+    // therefore the castle terrace height, and topLift (0) leaves the slab top at
+    // that level.
     const terrace = boxById('crownspire_terrace');
     const terraceTop = terrace.position.y + terrace.halfExtents.y;
-    expect(terraceTop).toBeCloseTo(CITADEL_TERRACE.topLift, 6);
+    expect(terraceTop).toBeCloseTo(FLAT_ZONE_CITADEL.height + CITADEL_TERRACE.topLift, 6);
   });
 
   it('places the keep ABOVE the terrace, so the keep is what a shot hits', () => {

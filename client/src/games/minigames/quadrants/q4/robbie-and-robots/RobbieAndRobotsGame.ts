@@ -89,6 +89,7 @@ export class RobbieAndRobotsGame implements Minigame {
       speed: 2.0,
       waypointJitter: 0.5,
       loop: true,
+      random: () => Engine.random.next(),
     });
 
     // ── Batteries: tiki witchdoctor models ──

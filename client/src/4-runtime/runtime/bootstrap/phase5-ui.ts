@@ -285,14 +285,46 @@ export function Phase5_UIRuntime(
       getPlayController: () => Engine.getPlayController() as never,
       setTimeScale: (scale) => Engine.setEngineTimeScale(scale),
       requestFrameStep: (frames) => Engine.requestEngineFrameStep(frames),
-      setFogDensity: (density) => Engine.setEngineFogDensity(density),
+      setFogDensity: (density) => {
+        Engine.setEngineFogDensity(density);
+        // Aurelia/frontier worlds may own scene fog separately from the global
+        // Fog module. Apply directly so the raw fog slider is visible in admin/debug.
+        const scene = Engine.getEngineScene() as THREE.Scene | null;
+        const fog = scene?.fog;
+        if (fog && fog instanceof THREE.FogExp2) fog.density = density;
+      },
       getFogDensity: () => {
         const fog = Engine.getEngineFogConfig();
-        return typeof fog?.density === 'number' ? fog.density : null;
+        if (typeof fog?.density === 'number') return fog.density;
+        const sceneFog = (Engine.getEngineScene() as THREE.Scene | null)?.fog;
+        return sceneFog instanceof THREE.FogExp2 ? sceneFog.density : null;
       },
       setSunAngles: (azimuth, elevation) => Engine.setEngineSunAngles(azimuth, elevation),
-      setSunIntensity: (intensity) => Engine.setEngineSunIntensity(intensity),
-      setAmbientIntensity: (intensity) => Engine.setEngineAmbientIntensity(intensity),
+      setSunIntensity: (intensity) => {
+        Engine.setEngineSunIntensity(intensity);
+        const scene = Engine.getEngineScene() as THREE.Scene | null;
+        if (!scene) return;
+        scene.traverse((obj) => {
+          const light = obj as THREE.Light & { isDirectionalLight?: boolean };
+          if (obj.name === 'aurelia_sun' && light.isDirectionalLight) {
+            (light as THREE.DirectionalLight).intensity = intensity;
+          }
+        });
+      },
+      setAmbientIntensity: (intensity) => {
+        Engine.setEngineAmbientIntensity(intensity);
+        const scene = Engine.getEngineScene() as THREE.Scene | null;
+        if (!scene) return;
+        scene.traverse((obj) => {
+          const light = obj as THREE.Light & { isAmbientLight?: boolean; isHemisphereLight?: boolean };
+          if (obj.name === 'aurelia_ambient_light' && light.isAmbientLight) {
+            (light as THREE.AmbientLight).intensity = intensity;
+          }
+          if (obj.name === 'aurelia_hemisphere_light' && light.isHemisphereLight) {
+            (light as THREE.HemisphereLight).intensity = intensity;
+          }
+        });
+      },
       // Aurelia builds its own lights and its own FogExp2, so the global
       // setters above cannot darken the world the player is looking at. Route
       // the Darkness/Visibility sliders to the world environment controller,

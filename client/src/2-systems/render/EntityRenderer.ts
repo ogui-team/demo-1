@@ -649,8 +649,15 @@ let geometry!: THREE.BufferGeometry;
             // actually got, so `applyMaterialSettings` (below, once per build)
             // can leave an artist's materials alone. A procedural template is
             // generated geometry and keeps the swatch behaviour.
-            if (sceneObject && isAuthoredModelBody(assetKey)) {
-              sceneObject.userData.isAuthoredModel = true;
+            if (sceneObject) {
+              if (isAuthoredModelBody(assetKey)) {
+                sceneObject.userData.isAuthoredModel = true;
+              } else {
+                // Procedural/template model: its own materials define the look.
+                // Preserve them from top-level swatch recoloring (e.g. a drop
+                // spawned with a neutral tint must not bleach the model white).
+                sceneObject.userData.preserveModelColors = true;
+              }
             }
           }
           if (!sceneObject) {
@@ -1196,9 +1203,18 @@ let geometry!: THREE.BufferGeometry;
     // review, which is why nobody checked it: a docblock that names a rule the
     // code breaks is worse than no docblock.
     const isAuthoredModel = root.userData?.isAuthoredModel === true;
+    const preserveModelColors = root.userData?.preserveModelColors === true;
 
     root.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
+      // A missing custom asset renders as an explicit fallback indicator (grey
+      // wireframe). Stamping the requested swatch onto it would recolor that
+      // indicator — e.g. a 0xffffff drop tint turns the fallback into a solid
+      // white box, which reads as a broken/white drop rather than a missing
+      // model. The fallback keeps its own color; only authored/composite bodies
+      // are protected from unrelated recolors above.
+      const isFallback = child.userData?.isFallbackMesh === true || child.userData?.missingAsset === true;
+      const canRecolor = !isAuthoredModel && !preserveModelColors && !isFallback;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       for (const material of materials) {
         if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhysicalMaterial) {
@@ -1209,13 +1225,13 @@ let geometry!: THREE.BufferGeometry;
           material.roughness = data.roughness ?? material.roughness;
           material.metalness = data.metalness ?? material.metalness;
           material.wireframe = data.wireframe ?? material.wireframe;
-          if (data.color !== undefined && !isAuthoredModel) material.color.setHex(data.color);
+          if (data.color !== undefined && canRecolor) material.color.setHex(data.color);
           material.map = existingMap;
           material.normalMap = existingNormalMap;
           material.needsUpdate = true;
           continue;
         }
-        if (data.color !== undefined && !isAuthoredModel) {
+        if (data.color !== undefined && canRecolor) {
           (material as THREE.Material & { color?: THREE.Color }).color?.setHex(data.color);
         }
         material.needsUpdate = true;

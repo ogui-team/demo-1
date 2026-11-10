@@ -1733,6 +1733,61 @@ export class InventoryGridManager {
   }
 
   /**
+   * Adds a rolled, non-stacking per-instance item (mob-dropped unique gear).
+   *
+   * NEVER stacks onto an existing item of the same id: two rolled weapons may
+   * share a base id but carry different seeds/GAS affixes/+levels and must remain
+   * distinct, marketable instances. Writes `metadata` onto the instance and
+   * returns its stable `instanceId` (or null if it did not fit / unknown item).
+   *
+   * Local-only (same authority model as `addItemLocal`); server-backed rolled
+   * grants go through the server inventory writer / credit path.
+   */
+  addRolledItemLocal(
+    itemId: string,
+    metadata: Record<string, unknown>,
+    quantity = 1,
+  ): { instanceId: string | null; remainder: number } {
+    if (quantity <= 0) return { instanceId: null, remainder: quantity };
+    if (isGoldItemId(itemId)) {
+      const credited = this.addGold(quantity);
+      return { instanceId: null, remainder: Math.max(0, Math.floor(quantity) - credited) };
+    }
+    if (!this.inventory) {
+      this.inventory = this.buildOfflineInventory(this.playerId || 'local_offline', []);
+      this.offlineMode = true;
+      this._notify();
+    }
+    this.ensureFallbackCatalog([itemId]);
+    const def = this.catalog.get(itemId);
+    // Rolled gear must still land even if the catalog lacks the id: fall back to
+    // a 1x1, non-stacking footprint rather than silently dropping the item.
+    const gridW = def?.gridW ?? 1;
+    const gridH = def?.gridH ?? 1;
+
+    const pos = this._findFreeSlot(gridW, gridH);
+    if (!pos) return { instanceId: null, remainder: quantity };
+
+    const metaInstanceId = typeof metadata.instanceId === 'string' && metadata.instanceId
+      ? metadata.instanceId
+      : null;
+    const instanceId = metaInstanceId
+      ?? `rolled_${this.playerId}_${itemId}_${Math.floor(Engine.time.now() * 1000) % 100000}_${this.inventory.items.length}`;
+    // Force quantity 1 per rolled instance so it never stacks.
+    this.inventory.items.push({
+      instanceId,
+      itemId,
+      gridX: pos.x,
+      gridY: pos.y,
+      quantity: 1,
+      equipped: false,
+      metadata: { ...metadata, instanceId },
+    } as GridItem);
+    this._notify();
+    return { instanceId, remainder: Math.max(0, quantity - 1) };
+  }
+
+  /**
    * Removes a quantity locally, consuming stacks (and optionally the equipped
    * instance) from the end of the list. Returns false when there is not enough.
    */

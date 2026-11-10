@@ -133,3 +133,80 @@ describe('The projectile colour table', () => {
     expect(arc).not.toBe(plasma);
   });
 });
+
+describe('Melee weapon impact VFX', () => {
+  const source = read('../../client/src/2-systems/gameplay/game/WeaponPresentationSystem.ts');
+
+  /**
+   * Every melee weapon (damageType: 'melee' in WEAPON_PRESETS) must carry its
+   * own explicit `flashPreset` and `impactPreset`. Inheriting `bulletImpactSpark`
+   * from `DEFAULT_WEAPON_VISUAL` makes a blade look like a gun on hit — the
+   * shortsword had no impact VFX at all because it fell through to the default.
+   */
+  it('gives every melee weapon an explicit impact preset', () => {
+    const meleeKeys = Object.entries(WEAPON_PRESETS)
+      .filter(([, def]) => def.damageType === 'melee')
+      .map(([key]) => key);
+
+    const missing: string[] = [];
+    const inherited: string[] = [];
+
+    for (const key of meleeKeys) {
+      const entryStart = source.indexOf(`${key}: {`);
+      if (entryStart === -1) {
+        missing.push(key);
+        continue;
+      }
+      // Read from the entry start to its closing `},`
+      const rest = source.slice(entryStart);
+      const close = rest.indexOf('\n    },');
+      const entry = rest.slice(0, close === -1 ? rest.length : close);
+
+      if (!entry.includes('impactPreset:')) {
+        inherited.push(key);
+      }
+    }
+
+    expect({ missing, inherited }).toEqual({ missing: [], inherited: [] });
+  });
+
+  it('uses bladeImpact for blades and bluntImpact for blunt weapons', () => {
+    // Blade-type melee weapons: cutting/slicing weapons. Blunt: clubs, hammers,
+    // maces, staves — anything that crushes rather than cuts.
+    const blades = [
+      'macuahuitl', 'shortsword', 'longsword', 'dagger', 'knife', 'warScythe',
+      'glaive', 'karambit', 'shortswordDawn', 'bastardSword', 'jadeDagger',
+      'cenoteScythe', 'sunDiscGlaive', 'crownsword', 'merchant_dagger',
+    ];
+    const blunt = [
+      'club', 'boneCudgel', 'stoneHammer', 'runicAxe', 'halberdEclipse',
+      'warHammer', 'soulLanternMace', 'titan_breaker', 'warden_stave',
+    ];
+
+    const wrong: string[] = [];
+
+    for (const key of blades) {
+      const entryStart = source.indexOf(`${key}: {`);
+      const rest = source.slice(entryStart);
+      const close = rest.indexOf('\n    },');
+      const entry = rest.slice(0, close === -1 ? rest.length : close);
+      const impactMatch = entry.match(/impactPreset:\s*'([^']+)'/);
+      if (!impactMatch || impactMatch[1] !== 'bladeImpact') {
+        wrong.push(`${key}: expected bladeImpact, got ${impactMatch?.[1] ?? 'none'}`);
+      }
+    }
+
+    for (const key of blunt) {
+      const entryStart = source.indexOf(`${key}: {`);
+      const rest = source.slice(entryStart);
+      const close = rest.indexOf('\n    },');
+      const entry = rest.slice(0, close === -1 ? rest.length : close);
+      const impactMatch = entry.match(/impactPreset:\s*'([^']+)'/);
+      if (!impactMatch || impactMatch[1] !== 'bluntImpact') {
+        wrong.push(`${key}: expected bluntImpact, got ${impactMatch?.[1] ?? 'none'}`);
+      }
+    }
+
+    expect(wrong).toEqual([]);
+  });
+});

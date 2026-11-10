@@ -129,6 +129,7 @@ describe('RuntimeAuxiliaryAssembly', () => {
       },
       engineGameModes: {
         notifyPlayerDeath: vi.fn(),
+        notifyPlayerJoin: vi.fn(),
         getSpawnLoadout: vi.fn(() => ({ weapons: [] })),
       },
       hordeSystem: { restartFromWaveOne: vi.fn() },
@@ -365,6 +366,48 @@ describe('RuntimeAuxiliaryAssembly', () => {
       expect(vi.getTimerCount()).toBe(0)
       vi.advanceTimersByTime(5000)
       expect(config.engineGameModes.notifyPlayerDeath).not.toHaveBeenCalled()
+      vi.useRealTimers()
+    })
+
+    it('respawns the Horde player on wave 1 when the death-screen action is clicked', () => {
+      vi.useFakeTimers()
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'horde' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1', killedBy: 'zombie' })
+
+      // The death screen shows actions; capture the respawn callback.
+      expect(config.hitFeedbackBridge.setDeathActions).toHaveBeenCalled()
+      const actions = config.hitFeedbackBridge.setDeathActions.mock.calls[0][0]
+      expect(typeof actions.onRespawnWaveOne).toBe('function')
+
+      // Click "Respawn wave 1".
+      actions.onRespawnWaveOne()
+
+      expect(config.hordeSystem.restartFromWaveOne).toHaveBeenCalledTimes(1)
+      expect(config.engineGameModes.notifyPlayerJoin).toHaveBeenCalledWith('player_1')
+      expect(config.engineGameModes.notifyPlayerDeath).not.toHaveBeenCalled()
+      expect(config.worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead).toHaveBeenCalledWith(false)
+      expect(config.hitFeedbackBridge.hideDeathScreen).toHaveBeenCalled()
+      expect(config.multiplayerRuntime.startInputSending).toHaveBeenCalled()
+      vi.useRealTimers()
+    })
+
+    it('does not respawn when the mode is not Horde', () => {
+      vi.useFakeTimers()
+      config.stateManager.getRaw.mockImplementation((key: string) => (
+        key === 'game.mode' ? 'freeplay' : key === 'mode' ? 'play' : null
+      ))
+
+      deathHandler!({ entityId: 'player_1' })
+
+      const actions = config.hitFeedbackBridge.setDeathActions.mock.calls[0][0]
+      actions.onRespawnWaveOne()
+
+      expect(config.hordeSystem.restartFromWaveOne).not.toHaveBeenCalled()
+      expect(config.engineGameModes.notifyPlayerDeath).toHaveBeenCalledWith('player_1', 'THE HORDE')
+      expect(config.worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead).toHaveBeenCalledWith(false)
       vi.useRealTimers()
     })
   })

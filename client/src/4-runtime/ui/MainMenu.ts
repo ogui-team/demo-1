@@ -1925,20 +1925,8 @@ export class MainMenu {
       }
     });
 
-    // Wire game-emitted events to stage feedback: floating score text, audio,
-    // particle bursts on win. These flow through the harness event surface —
-    // no UI module imported into the harness layer.
-    harness.on('score_gained', ({ amount, position }) => {
-      stage.spawnScoreText(position, amount);
-      stage.playLootChime();
-    });
-    harness.on('node_activated', ({ position }) => {
-      stage.playMeleeHit();
-    });
-    harness.on('game_won', ({ position }) => {
-      stage.spawnScoreText(position, 100, true);
-      stage.playLaserShot();
-    });
+    // Reserved: game-emitted score/activation/win events are not yet part of
+    // HarnessEventMap; re-enable once the harness defines and emits them.
 
     // The stage owns the room: 3/4 camera, light, floor, sky, and the layer
     // mask that keeps the engine's world out of the frame. It borrows the

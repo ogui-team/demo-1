@@ -41,6 +41,7 @@ import {
   AURELIA_TERRAIN_CONFIG,
   AURELIA_SEA_LEVEL,
   FLAT_ZONE_CITADEL,
+  FLAT_ZONE_CITADEL_TOWN,
   getAureliaSurfaceHeight,
   getDeterministicSurfaceHeight,
   getDeterministicForestDensityAtAurelia,
@@ -498,11 +499,28 @@ describe('the authored relief', () => {
     // The relief pass runs BEFORE the pads, so it must not move one. This is
     // the guard for the ordering bug that put a spawn inside the citadel
     // foundation: pads last, and only pads.
-    for (const point of [{ x: 0, z: 0 }, { x: 0, z: 18 }, { x: 30, z: -30 }, { x: -40, z: 30 }]) {
+    // Two terraces now: castle keep at height 14 (radius 45), town below at
+    // height 6 (radius 110).
+    for (const point of [
+      { x: 0, z: 0 },        // castle keep centre
+      { x: 0, z: 18 },       // inside keep terrace
+      { x: 30, z: -30 },     // inside keep terrace
+      { x: -20, z: 20 },     // inside keep terrace
+    ]) {
       expect(
         getAureliaSurfaceHeight(point.x, point.z),
-        `citadel pad drifted at (${point.x}, ${point.z})`,
+        `castle terrace drifted at (${point.x}, ${point.z})`,
       ).toBeCloseTo(FLAT_ZONE_CITADEL.height, 3);
+    }
+    for (const point of [
+      { x: 115, z: 0 },      // town terrace, outside castle feather (109)
+      { x: 0, z: 115 },      // town terrace, outside castle feather
+      { x: -80, z: 80 },     // town terrace, distance 113, outside castle feather
+    ]) {
+      expect(
+        getAureliaSurfaceHeight(point.x, point.z),
+        `town terrace drifted at (${point.x}, ${point.z})`,
+      ).toBeCloseTo(FLAT_ZONE_CITADEL_TOWN.height, 3);
     }
   });
 

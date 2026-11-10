@@ -578,8 +578,13 @@ export class InventoryManager {
     for (let y = 0; y <= inv.rows - def.gridH; y++) {
       for (let x = 0; x <= inv.cols - def.gridW; x++) {
         if (canPlace(inv, null, itemId, x, y)) {
+          const explicitId = typeof bag.instanceId === 'string' && bag.instanceId.length > 0 && bag.instanceId.length <= 128
+            ? bag.instanceId
+            : null;
+          const instanceId = explicitId ?? makeInstanceId();
+          if (!('instanceId' in bag) || bag.instanceId !== instanceId) bag.instanceId = instanceId;
           inv.items.push({
-            instanceId: makeInstanceId(),
+            instanceId,
             itemId,
             gridX: x,
             gridY: y,

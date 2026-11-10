@@ -326,6 +326,33 @@ export class AureliaInstancedProps {
     });
   }
 
+  addRockScaled(
+    name: string,
+    geometry: THREE.IcosahedronGeometry,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    scaleX: number,
+    scaleY: number,
+    scaleZ: number,
+    rotationX = 0,
+    rotationY = 0,
+    rotationZ = 0,
+  ): void {
+    this.add(`${name}:rock`, geometry, material, {
+      x,
+      y,
+      z,
+      rotationX,
+      rotationY,
+      rotationZ,
+      scaleX,
+      scaleY,
+      scaleZ,
+    });
+  }
+
   /**
    * Places a crossed-quad foliage card. Cards are instanced like every other
    * prop, so thousands of grass tufts still cost one draw call per sector.

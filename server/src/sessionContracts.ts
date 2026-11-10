@@ -20,6 +20,7 @@ export interface RoomCreateOptions {
   roundDurationSec?: number;
   spawnPoints?: Vec3[];
   botCount?: number;
+  worldSeed?: number;
   /**
    * A world rather than a match: no round clock, no kill limit, and no teardown when the
    * room empties. See `RoundState.persistent` for why this is not `killLimit: 0`.
@@ -92,6 +93,9 @@ export interface LobbyRoom {
   spawnPoints: Vec3[];
   stagedWorldObjects: Map<string, LobbyWorldObjectState>;
   botCount: number;
+  /** World seed for the frontier terrain — generated once per session and
+   * sent to clients in the handshake so every machine renders identical terrain. */
+  worldSeed: number;
 }
 
 const DEFAULT_SPAWN_POINTS: Vec3[] = [

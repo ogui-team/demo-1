@@ -226,6 +226,7 @@ export class GameAudioManager {
         hasSystemContext: this.systemContext !== null,
       },
       mixer: this.getMixerState(),
+      voice: this.audioEngine.getVoiceStats(),
     };
   }
 

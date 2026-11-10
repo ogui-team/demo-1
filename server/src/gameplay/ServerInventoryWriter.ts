@@ -26,27 +26,21 @@
  */
 
 import type { OpResult } from '../system/InventoryManager';
+import {
+  MAX_FRONTIER_ENHANCEMENT_LEVEL,
+  hasFrontierPerInstanceRolledMetadata,
+  type FrontierCreditedItemMetadata,
+  type FrontierGasAffixRoll,
+} from '@shared/contracts';
+
+/** GAS affix carried by a server-rolled unique/marketable drop (v2). */
+export type CreditedGasAffix = FrontierGasAffixRoll;
 
 /** The metadata a server-credited item may carry. */
-export interface CreditedItemMetadata {
-  /**
-   * Smith enhancement level, 0-12.
-   *
-   * SERVER-DERIVED. Never read from a client payload — a client that could
-   * send this would be a client that could send `12` for a scrap weapon. The
-   * roll that produces it is `attemptSmithRoll`, and it runs before this.
-   */
-  enhancementLevel?: number;
-  /** Set by the corruption path; blocks the item at the gate until cleansed. */
-  isCorrupted?: boolean;
-  /** Rolled affixes, opaque to the inventory and evaluated by the smith. */
-  affixes?: string[];
-  /** Which drop table produced this, for analytics and for a rebuild. */
-  sourceTableId?: string;
-}
+export type CreditedItemMetadata = FrontierCreditedItemMetadata;
 
 /** The maximum enhancement level the smith can produce. */
-export const MAX_ENHANCEMENT_LEVEL = 12;
+export const MAX_ENHANCEMENT_LEVEL = MAX_FRONTIER_ENHANCEMENT_LEVEL;
 
 /**
  * A credit request, as the loot chain knows it.
@@ -90,19 +84,11 @@ export interface ServerInventoryWriterPorts {
 /**
  * Does this item carry anything that stacking would destroy?
  *
- * An explicit whitelist rather than `Object.keys(metadata).length > 0`, because
- * a caller passing `{}` should still get a distinct instance: the cost of a
- * non-stacked drop is one grid cell, and the cost of a silently merged +12 is
- * an item that no longer exists.
+ * Delegates to shared contracts so server/client inventory credit/drop metadata
+ * semantics stay in parity for multiplayer.
  */
 function hasPerInstanceState(metadata: CreditedItemMetadata | undefined): boolean {
-  if (!metadata) return false;
-  return (
-    metadata.enhancementLevel !== undefined
-    || metadata.isCorrupted !== undefined
-    || (metadata.affixes !== undefined && metadata.affixes.length > 0)
-    || metadata.sourceTableId !== undefined
-  );
+  return hasFrontierPerInstanceRolledMetadata(metadata);
 }
 
 /**

@@ -79,6 +79,7 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
   return new GameLaunchCoordinator({
     getAvailableScriptedLevels: () => options.scriptedLevelSystem?.listLevels() ?? [],
     getCurrentPlayerId: () => options.mpClient.playerId || null,
+    getWorldSeed: () => options.mpClient.worldSeed,
     setActiveMapCollisionLayout: (mapId, sessionId) => {
       options.worldRuntime.setActiveMapCollisionLayout(mapId, sessionId);
     },
@@ -120,8 +121,9 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     buildMatchLevel: (sessionId, mapId) => options.worldRuntime.buildMatchLevel(sessionId, mapId),
     buildAureliaFrontierAsync: (
       sessionId: string,
+      worldSeed?: number,
       reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
-    ) => options.worldRuntime.buildAureliaFrontierAsync(sessionId, reportBuildProgress),
+    ) => options.worldRuntime.buildAureliaFrontierAsync(sessionId, worldSeed, reportBuildProgress),
     buildPersistentHub: (
       sessionId: string,
       reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,

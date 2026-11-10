@@ -6,6 +6,9 @@ describe('EngineDiagnostics', () => {
     const entityManager = { getEntityCount: () => 7 } as any
     const diagnostics = new EngineDiagnostics(renderer, entityManager)
 
+    // Draw calls are fed from the render path as a whole-frame accumulated
+    // total; renderer.info is reset per render() pass and must not be read here.
+    diagnostics.recordFrameDrawCalls(12)
     diagnostics.update(0.6)
     const stats = diagnostics.getDiagnostics()
 

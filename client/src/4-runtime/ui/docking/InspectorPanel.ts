@@ -2100,6 +2100,73 @@ export class InspectorPanel {
       return section;
     }
 
+    if (component.name === 'interactable') {
+      const interactionType = String(data.interactionType ?? 'door');
+      this.appendSelectInput(section, 'Interaction Type', interactionType, [
+        { value: 'item', label: 'Item' },
+        { value: 'physics', label: 'Physics' },
+        { value: 'door', label: 'Door' },
+        { value: 'npc', label: 'NPC' },
+      ], (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['interactionType'], value);
+      });
+      this.appendCheckbox(section, 'Pickupable', data.pickupable === true, (checked) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['pickupable'], checked);
+      });
+      this.appendCheckbox(section, 'Highlightable', data.highlightable !== false, (checked) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['highlightable'], checked);
+      });
+      this.appendTextInput(section, 'Prompt', String(data.prompt ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['prompt'], value);
+      });
+
+      const door = (data.door && typeof data.door === 'object') ? data.door as Record<string, unknown> : {};
+      const doorMode = String(door.mode ?? 'swing');
+      this.appendSelectInput(section, 'Door Mode', doorMode, [
+        { value: 'swing', label: 'Swing' },
+        { value: 'double_swing', label: 'Double Swing' },
+        { value: 'slide', label: 'Slide' },
+      ], (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'mode'], value);
+      });
+      this.appendSelectInput(section, 'Door Axis', String(door.axis ?? 'y'), [
+        { value: 'x', label: 'X' },
+        { value: 'y', label: 'Y' },
+        { value: 'z', label: 'Z' },
+      ], (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'axis'], value);
+      });
+      this.appendCheckbox(section, 'Door Open', door.open === true, (checked) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'open'], checked);
+        this.emitComponentUpdate(entityId, 'interactable', ['state', 'open'], checked);
+      });
+      this.appendNumberInput(section, 'Open Angle (deg)', Number(((Number(door.openAngle ?? (Math.PI / 2)) * 180) / Math.PI).toFixed(2)), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'openAngle'], (value * Math.PI) / 180);
+      }, { step: 1, min: -180, max: 180 });
+      this.appendNumberInput(section, 'Right Angle (deg)', Number(((Number(door.openAngleRight ?? -(Math.PI / 2)) * 180) / Math.PI).toFixed(2)), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'openAngleRight'], (value * Math.PI) / 180);
+      }, { step: 1, min: -180, max: 180 });
+      this.appendNumberInput(section, 'Slide Distance', Number(door.slideDistance ?? 1.5), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'slideDistance'], value);
+      }, { step: 0.1 });
+      this.appendTextInput(section, 'Panel Name', String(door.panelName ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'panelName'], value || undefined);
+      });
+      this.appendTextInput(section, 'Left Panel', String(door.leftPanelName ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'leftPanelName'], value || undefined);
+      });
+      this.appendTextInput(section, 'Right Panel', String(door.rightPanelName ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'rightPanelName'], value || undefined);
+      });
+      this.appendTextInput(section, 'Prompt (Closed)', String(door.promptClosed ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'promptClosed'], value || undefined);
+      });
+      this.appendTextInput(section, 'Prompt (Open)', String(door.promptOpen ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'promptOpen'], value || undefined);
+      });
+      return section;
+    }
+
     const pre = document.createElement('pre');
     pre.textContent = JSON.stringify(data, null, 2);
     pre.style.cssText = 'font-size:10px;color:var(--suite-fg-2);overflow:auto;max-height:120px;margin:0;';

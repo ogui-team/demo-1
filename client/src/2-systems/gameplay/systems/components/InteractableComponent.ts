@@ -88,6 +88,60 @@ export interface InteractableComponent {
    * client-authoritative local drop, and anything the server did not stamp.
    */
   availableAt?: number;
+
+  /**
+   * Server-rolled frontier item metadata (v1/v2), preserved for UI/registration.
+   * Server-authoritative drops carry this in world-object metadata and it is
+   * passed through so clients can render unique labels and sync weapon visuals
+   * after a confirmed pickup without re-rolling or inventing state.
+   */
+  metadata?: Record<string, unknown>;
+
+  /**
+   * Custom interaction hook for non-pickupable interactables (doors, NPCs,
+   * buttons, tech-demo props). Invoked by PickupSystem/interaction dispatch when
+   * the player presses the interact key on this target and it is not handled as a
+   * pickup. Return true/void to consume the press; return false to let the chain
+   * continue. May be async in implementations but callers should not await.
+   */
+  onInteract?: (ctx: { entityId: string; interactable: InteractableComponent }) => boolean | void;
+
+  /** Optional action/state payload for custom interactables (e.g. doors). */
+  action?: string;
+  state?: Record<string, unknown>;
+
+  /** Data-driven door behavior config (editor/prefab authored, runtime-interpreted). */
+  door?: {
+    /** Named child/part to rotate/slide (e.g. composite part name). */
+    panelName?: string;
+    /** Left panel name for double doors. */
+    leftPanelName?: string;
+    /** Right panel name for double doors. */
+    rightPanelName?: string;
+    /** Optional local pivot point for swing rotation (mesh-local offset from panel origin). */
+    hinge?: { x: number; y: number; z: number };
+    /** Optional local pivot point for right/double-swing leaf. */
+    hingeRight?: { x: number; y: number; z: number };
+    /** Axis for swing/slide. Default 'y' for swing, 'x'/'z' as authored. */
+    axis?: 'x' | 'y' | 'z';
+    /** Swing angle in radians when open (per panel). */
+    openAngle?: number;
+    /** Opposite swing for right/second leaf when double. */
+    openAngleRight?: number;
+    /** Slide distance in local units when open. */
+    slideDistance?: number;
+    /** 'swing' | 'slide' | 'double_swing'. Default 'swing'. */
+    mode?: 'swing' | 'slide' | 'double_swing';
+    /** Initial open state. */
+    open?: boolean;
+    /** Prompt when closed/open overrides. */
+    promptClosed?: string;
+    promptOpen?: string;
+    /** Optional animation speed multiplier hint (runtime-defined). */
+    speed?: number;
+    /** Optional: also toggle collider blocking when supported by runtime/physics wiring. */
+    toggleCollision?: boolean;
+  };
 }
 
 /** Factory with sensible defaults for a world pick-up item. */

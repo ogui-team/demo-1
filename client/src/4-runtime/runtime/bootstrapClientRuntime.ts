@@ -42,6 +42,7 @@ import { ProjectileSystem } from '../../2-systems/gameplay/systems/combat/Projec
 import { createProjectilePhysicsAdapter, createProjectileHealthAdapter } from '../../2-systems/gameplay/systems/combat/ProjectileRuntimeAdapter';
 import { PROJECTILE_PRESETS } from '../../2-systems/gameplay/systems/combat/ProjectilePresets';
 import { CaravanSystem } from '../../2-systems/gameplay/systems/world/CaravanSystem';
+import { FlightMasterSystem } from '../../2-systems/gameplay/systems/world/FlightMasterSystem';
 import { GatherSystem } from '../../2-systems/gameplay/systems/gather/GatherSystem';
 import { CastleRepairSystem } from '../../2-systems/gameplay/systems/castle/CastleRepairSystem';
 import { SpatialHashGrid } from '../../2-systems/gameplay/systems/world/SpatialHashGrid';
@@ -54,6 +55,7 @@ import { MaterialManager } from '../../2-systems/gameplay/systems/assets/Materia
 import { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
 import { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
+import { DoorRuntimeSystem } from '../../2-systems/gameplay/systems/world/DoorRuntimeSystem';
 import { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXController';
@@ -146,6 +148,8 @@ import { completePhase6CoordinatorWiring } from './bootstrap/phase6CoordinatorWi
 import { setupGameModeContext } from './bootstrap/gameModeContextSetup';
 import { ClientWorldRuntimeCoordinator } from './coordinators/ClientWorldRuntimeCoordinator';
 import { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntimeCoordinator';
+import { RuntimeOverlayCoordinator } from './coordinators/RuntimeOverlayCoordinator';
+import { setWorldSeed } from './coordinators/AureliaFrontierTerrain';
 import { EditorAuthorityCoordinator } from './EditorAuthorityCoordinator';
 import { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
 import { WorldBuildService } from './WorldBuildService';
@@ -155,7 +159,6 @@ import { PrefabPlacementSystem } from '../editor/tools/PrefabPlacementSystem';
 import { RendererRebindService } from './RendererRebindService';
 import { TitanContentPipeline } from '../content/TitanContentPipeline';
 import { RuntimeAuxiliaryAssembly } from './RuntimeAuxiliaryAssembly';
-import { RuntimeOverlayCoordinator } from './coordinators/RuntimeOverlayCoordinator';
 import { AureliaFrontierRuntimeDirector } from '../ui/AureliaFrontierRuntimeDirector';
 import { installMultiplayerProbe } from '../diagnostics/debug/MultiplayerDiagnosticProbe';
 import { FrontierPackPresenter } from '../../2-systems/gameplay/systems/frontier/FrontierPackPresenter';
@@ -760,6 +763,22 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // Extract networking systems for use in bootstrap
   const mpClient = phase4Result.systems.multiplayerClient as MultiplayerClient;
 
+  // Wire the server handshake to install the world seed before any terrain is built.
+  // The server generates one seed per frontier session and every client joins that
+  // same world — identical seeds produce identical terrain via hash2 mixing in
+  // shared-contracts/aurelia-terrain.ts.
+  mpClient.on('server_handshake', (payload: { protocol?: Record<string, unknown>; tickRateHz?: number; worldSeed?: number } | undefined) => {
+    const worldSeed = payload?.worldSeed ?? (payload?.protocol as { simulation?: { worldSeed?: number } } | undefined)?.simulation?.worldSeed;
+    if (typeof worldSeed === 'number' && Number.isFinite(worldSeed)) {
+      try {
+        setWorldSeed(worldSeed);
+        console.log(`[AureliaFrontierTerrain] Installed world seed ${worldSeed} from server handshake`);
+      } catch (error) {
+        console.warn('[AureliaFrontierTerrain] Failed to install world seed from server:', error);
+      }
+    }
+  });
+
   // Wire environment sync to atmospheric sky
   if (typeof (window as any) !== "undefined") {
     const sky = (window as any).__atmosphericSky;
@@ -930,6 +949,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // F2: CaravanSystem — Silkroad convoy with waypoint chain, contested state, loot.
   const caravanGrid = new SpatialHashGrid({ chunkSize: 200, streamRadiusChunks: 1 });
   let caravanSystem: CaravanSystem | undefined;
+  let flightMasterSystem: FlightMasterSystem | undefined;
   caravanSystem = new CaravanSystem(
     {
       spawnWagon: (convoyId: string, x: number, z: number) => {
@@ -965,7 +985,38 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     },
   );
 
-  // F3: Tropical Horror skills — post-process effects + activation system.
+  // F3: FlightMasterSystem — WoW-style flight paths between regions.
+  // Unlocks when both origin and destination regions are discovered via waypoints.
+  flightMasterSystem = new FlightMasterSystem({
+    getPlayerPosition: () => {
+      const pid = worldRuntime.getActiveRuntimePlayerId() ?? mpClient?.playerId ?? null;
+      if (!pid) return undefined;
+      const entity = Engine.getEntityManager()?.getEntity(pid);
+      const pos = entity?.getPosition?.();
+      return pos ? { x: pos.x, z: pos.z } : undefined;
+    },
+    getDiscoveredWaypointIds: () => {
+      const discovered = worldRuntime.getDiscoveredWaypoints?.() ?? [];
+      return discovered.map((wp) => wp.id);
+    },
+    teleportPlayer: (x: number, z: number) => {
+      // Reuse the world runtime's teleport path (setPosition + terrain height).
+      const dummyWaypoint = {
+        id: 'flight_destination',
+        name: 'Flight Destination',
+        x,
+        z,
+        radius: 1,
+        modelKey: '',
+      } as import('@shared/contracts').FrontierWaypoint;
+      return worldRuntime.teleportToWaypoint?.(dummyWaypoint) !== null;
+    },
+    notifyPlayer: (text, seconds) => {
+      console.log(`[flight] ${text}`);
+    },
+  });
+
+  // F4: Tropical Horror skills — post-process effects + activation system.
   const scene = Engine.getEngineScene();
   const horrorEffects = new TropicalHorrorEffects(scene ?? undefined as unknown as import('three').Scene);
   const horrorSkills = new TropicalHorrorSkillSystem(
@@ -1006,6 +1057,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // Register feature systems with the engine.
   Engine.registerRuntimeSystem('projectileSystem', projectileSystem, 'runtime', true);
   Engine.registerRuntimeSystem('caravanSystem', caravanSystem, 'runtime', true);
+  Engine.registerRuntimeSystem('flightMasterSystem', flightMasterSystem, 'runtime', true);
   Engine.registerRuntimeSystem('horrorSkills', horrorSkills, 'runtime', true);
   Engine.registerRuntimeSystem('socialMechanics', socialMechanics, 'runtime', true);
 
@@ -1013,6 +1065,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   if (typeof (window as any) !== 'undefined') {
     (window as any).__projectileSystem = projectileSystem;
     (window as any).__caravanSystem = caravanSystem;
+    (window as any).__flightMasterSystem = flightMasterSystem;
     (window as any).__horrorSkills = horrorSkills;
     (window as any).__socialMechanics = socialMechanics;
     (window as any).__horrorEffects = horrorEffects;
@@ -1142,6 +1195,11 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     entityRenderer: Engine.getEntityRenderer()!,
     isAuthoritativeSession: () => isAuthoritativeSession,
   });
+  const doorRuntimeSystem = new DoorRuntimeSystem({
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+    physicsSystem,
+  });
   audioManager.registerDefaults();
   audioManager.attachCamera(Engine.getEngineCamera());
 
@@ -1187,6 +1245,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
+  doorRuntimeSystem.setSystemContext(appSystemContext);
   // ── THE SCENE, RESOLVED ONCE ─────────────────────────────────────────────
   //
   // `EngineBootstrapCore` creates a `THREE.Group` named 'entityRoot' and adds it
@@ -1744,6 +1803,8 @@ void (async () => {
   Engine.bindExternalSystemContext('pathfindingSystem', pathfindingSystem);
   Engine.bindExternalSystemContext('objectBehaviorSystem', objectBehaviorSystem);
   runtimeTeardownRegistry.register(() => objectBehaviorSystem.destroy());
+  Engine.bindExternalSystemContext('doorRuntimeSystem', doorRuntimeSystem);
+  runtimeTeardownRegistry.register(() => doorRuntimeSystem.destroy());
   // PathfindingSystem now holds gameBus subscriptions for grid invalidation;
   // releasing them on teardown prevents stale listeners across reloads.
   runtimeTeardownRegistry.register(() => pathfindingSystem.destroy());
@@ -1994,8 +2055,18 @@ void (async () => {
         setConvoyGate: (gate: () => boolean) => {
           cs.setConvoyGate(gate);
         },
+        beginMovement: (convoyId: string) => {
+          return cs.beginMovement(convoyId);
+        },
       },
       localPlayerId: mpClient?.playerId ?? '',
+      startCaravan: () => {
+        const localId = Engine.getRuntimePlayerId?.() ?? 'local_player';
+        const convoy = cs.startConvoy('convoy_1', localId, 'castle_gate');
+        if (convoy) {
+          cs.beginMovement('convoy_1');
+        }
+      },
       mumble: audioSystem.getAudioBackend().playToneAt ? new MumbleSpeech(audioSystem.getAudioBackend()) : undefined,
     };
     npcIntegration = createNPCIntegration(npcPorts);
@@ -2098,6 +2169,7 @@ void (async () => {
     hordeSystem,
     pathfindingSystem,
     objectBehaviorSystem,
+    doorRuntimeSystem,
     spatialGridSystem: Engine.getSpatialGridSystem()!,
     visibilitySystem: Engine.getVisibilitySystem()!,
     contentPipeline: titanContentPipeline,
@@ -2293,6 +2365,10 @@ void (async () => {
       localQuestRuntime.getState(SINGLEPLAYER_PLAYER_ID),
       localQuestRuntime.getMillisUntilDailyReset(),
     );
+    gameBus.emit('QUEST_STATE', {
+      quests: [...localQuestRuntime.getState(SINGLEPLAYER_PLAYER_ID)],
+      millisUntilDailyReset: localQuestRuntime.getMillisUntilDailyReset(),
+    });
   };
 
   const ensureLocalQuestRuntime = () => {
@@ -2420,11 +2496,20 @@ void (async () => {
         ensureLocalQuestRuntime();
       },
     },
+    // Flight paths — the "Fly to..." tab in the WaypointUI teleport panel.
+    // A path unlocks when both its origin and destination regions are discovered.
+    flightPort: {
+      getAvailableFlights: () => flightMasterSystem?.getAvailableFlights() ?? [],
+      flyTo: (pathId: string) => flightMasterSystem?.flyTo(pathId) ?? false,
+    },
   });
   runtimeTeardownRegistry.register(aureliaFrontierDirector);
   // The admin panel's VENDOR tab resolves the economy + vendor shops through
   // the registry rather than importing the director, so publish it here.
   Engine.registerRuntimeSystem('aureliaFrontierDirector', aureliaFrontierDirector, 'phase5');
+  // Wire the NPC conversation Trade option to open the merchant vendor shop.
+  // The merchant NPC is the only NPC with a Trade option, mapped to sunwell-merchant.
+  npcIntegration?.setOpenVendorShop((vendorId) => aureliaFrontierDirector.openVendorShop(vendorId));
   // F12 hooks for the pack AI. `__spawnTestPack` spawns REAL dummies through
   // `DummyEnemySystem.spawnDummy`, so they get kernel entities, meshes, physics
   // bodies and terrain-seated Y — a debug path that bypassed that would report
@@ -3049,7 +3134,11 @@ const report = {
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by
   // hand. Without this a reload leaves the old presenter in the listener set,
   // still pushing snapshots into a disposed interpolator.
+  let frontierPackSnapshotsReceived = 0;
+  let lastFrontierPackSnapshotAt = 0;
   const onFrontierPackSnapshot = ({ snapshot }: { snapshot: unknown }) => {
+    frontierPackSnapshotsReceived += 1;
+    lastFrontierPackSnapshotAt = Engine.time.now();
     frontierPackPresenter.pushSnapshot(snapshot as PackSnapshotPayload);
   };
   mpClient.on('frontier_pack_snapshot', onFrontierPackSnapshot);
@@ -3091,17 +3180,9 @@ const report = {
   // out mid-fight. The match boundary already empties the population —
   // `runMultiplayerMatchLaunch` calls `hardResetRuntimeState`, which reaches
   // `dummyEnemySystem.clearAll()`.
-  dummyEnemySystem.setLocalSpawningSuppressed(() => {
-    if (!mpClient.connected) return false;
-    // `getSessionMap()`, not `getLastLobbyState()?.selectedMap`: a late joiner
-    // never receives JOIN_ACK or LOBBY_UPDATE, so the lobby state is null for
-    // exactly the player who is standing in a server-simulated frontier. Reading
-    // only the lobby state left his client running the singleplayer spawner
-    // alongside the server's own pack — he saw a zombie population the host
-    // never had, and the server saw none of his.
-    const selectedMap = mpClient.getSessionMap();
-    return isAureliaFrontierMap(selectedMap);
-  });
+  // Use the canonical session check (handles connected + session map, including late
+  // joiners with no lobby state). Must stay server-authoritative in MP frontier.
+  dummyEnemySystem.setLocalSpawningSuppressed(() => mpClient.isFrontierSessionActive());
   runtimeTeardownRegistry.register(() => {
     dummyEnemySystem.setLocalSpawningSuppressed(null);
   });
@@ -3159,22 +3240,34 @@ const report = {
    * A player the server has not given a transform for is skipped, not
    * defaulted. Defaulting to the origin puts a phantom at the middle of the
    * citadel, and every mob in the zone walks toward it.
+   *
+   * The buffer is reused across frames: this runs every render frame in a
+   * multiplayer frontier session, and allocating a fresh array plus a view
+   * object per player per frame is avoidable churn. The presenter consumes the
+   * list synchronously and never retains it.
    */
+  const packPlayerViewsScratch: FrontierPackPlayerView[] = [];
   const collectPackPlayerViews = (): FrontierPackPlayerView[] => {
     const snapshot = mpClient.getLastAuthoritativeSnapshot();
-    if (!snapshot) return [];
+    if (!snapshot) { packPlayerViewsScratch.length = 0; return packPlayerViewsScratch; }
 
-    const views: FrontierPackPlayerView[] = [];
+    let i = 0;
     for (const entity of snapshot.entities) {
       if (entity.type !== 'player' || !entity.position) continue;
-      views.push({
-        id: entity.id,
-        position: entity.position,
-        dead: entity.dead === true,
-        level: entity.level,
-      });
+      let v = packPlayerViewsScratch[i] as (FrontierPackPlayerView & { level?: number }) | undefined;
+      if (!v) {
+        v = { id: entity.id, position: entity.position, dead: entity.dead === true, level: entity.level };
+        packPlayerViewsScratch[i] = v;
+      } else {
+        v.id = entity.id;
+        v.position = entity.position;
+        v.dead = entity.dead === true;
+        v.level = entity.level;
+      }
+      i++;
     }
-    return views;
+    packPlayerViewsScratch.length = i;
+    return packPlayerViewsScratch;
   };
   // F12: is the pack actually arriving, and is it being drawn? A silent empty
   // readout here is the difference between "the socket is down" and "the
@@ -3189,7 +3282,10 @@ const report = {
     return {
       ...diagnostics,
       interpolatedLive: frontierPackPresenter.getInterpolatedLiveCount(),
+      drawnVisuals: frontierPackPresenter.getVisualCount(),
       bufferedSnapshots: frontierPackPresenter.getBufferedSnapshotCount(),
+      snapshotsReceived: frontierPackSnapshotsReceived,
+      lastSnapshotAgeMs: lastFrontierPackSnapshotAt > 0 ? Math.max(0, Engine.time.now() - lastFrontierPackSnapshotAt) : null,
       connected: mpClient.connected,
       playerId: mpClient.playerId,
       localSpawningSuppressed: mpClient.isFrontierSessionActive(),
@@ -3238,6 +3334,10 @@ const report = {
   const onQuestState = (payload: { quests: QuestView[]; millisUntilDailyReset: number }) => {
     lastQuestState = payload;
     questLog.applyServerState(payload.quests, payload.millisUntilDailyReset);
+    gameBus.emit('QUEST_STATE', {
+      quests: payload.quests,
+      millisUntilDailyReset: payload.millisUntilDailyReset,
+    });
     const ready = payload.quests.filter((quest) => quest.state === 'ready');
     if (ready.length > 0) {
       console.log(
@@ -3316,6 +3416,8 @@ const report = {
     if (worldRuntime) {
       worldRuntime.markWaypointDiscovered(payload.waypointId);
     }
+    // Unlock flight paths for the newly discovered region
+    flightMasterSystem?.onWaypointDiscovered(payload.waypointId);
   };
   mpClient.on('waypoint_discovered', onWaypointDiscovered);
   runtimeTeardownRegistry.register(() => {

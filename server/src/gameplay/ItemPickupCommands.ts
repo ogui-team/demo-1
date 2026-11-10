@@ -227,12 +227,52 @@ export function buildDropWorldObject(
   position: Vec3,
   availableAt: number,
   metadata?: {
+    /** v1 smith/affix fields */
     enhancementLevel?: number;
     isCorrupted?: boolean;
     affixes?: string[];
     sourceTableId?: string;
+    /** v2 rolled/marketable identity (server-derived). */
+    version?: number;
+    instanceId?: string;
+    seed?: number;
+    colorSeed?: number;
+    rarity?: string;
+    baseItemId?: string;
+    gasAffixes?: Array<{ templateId: string; tier: number | string; rollMultiplier: number }>;
   },
 ): WorldObjectState {
+  const bag: Record<string, unknown> = {
+    kind: 'loot_drop',
+    itemId,
+    quantity,
+    // Replicated so the client can grey out its own prompt at the same moment
+    // the server will accept. Advisory only — the server decides.
+    availableAt,
+  };
+  // Phase 4/v2: the smith/rolled outcome, spread only when the keys are actually
+  // present. `enhancementLevel: 0` and an absent key mean different things to
+  // `ServerInventoryWriter` — the first is a distinct +0 instance, the second
+  // is a stackable plain item — so the spread has to be conditional rather than
+  // `{ enhancementLevel: metadata?.enhancementLevel ?? 0 }`.
+  if (metadata?.enhancementLevel !== undefined) bag.enhancementLevel = metadata.enhancementLevel;
+  if (metadata?.isCorrupted !== undefined) bag.isCorrupted = metadata.isCorrupted;
+  if (metadata?.affixes !== undefined) bag.affixes = [...metadata.affixes];
+  if (metadata?.sourceTableId !== undefined) bag.sourceTableId = metadata.sourceTableId;
+  if (metadata?.version !== undefined) bag.version = metadata.version;
+  if (typeof metadata?.instanceId === 'string' && metadata.instanceId) bag.instanceId = metadata.instanceId;
+  if (typeof metadata?.seed === 'number' && Number.isFinite(metadata.seed)) bag.seed = metadata.seed;
+  if (typeof metadata?.colorSeed === 'number' && Number.isFinite(metadata.colorSeed)) bag.colorSeed = metadata.colorSeed >>> 0;
+  if (typeof metadata?.rarity === 'string' && metadata.rarity) bag.rarity = metadata.rarity;
+  if (typeof metadata?.baseItemId === 'string' && metadata.baseItemId) bag.baseItemId = metadata.baseItemId;
+  if (Array.isArray(metadata?.gasAffixes) && metadata!.gasAffixes.length > 0) {
+    bag.gasAffixes = metadata!.gasAffixes.map((e) => ({
+      templateId: e.templateId,
+      tier: e.tier,
+      rollMultiplier: e.rollMultiplier,
+    }));
+  }
+
   return {
     id: dropId,
     entityType: 'pickup',
@@ -244,28 +284,6 @@ export function buildDropWorldObject(
     // `loot-drop-render.ts` for how the two copies drifted apart. The bounds
     // ride along so `getWorldObjectHalfExtents` never has to default them to 1.
     renderData: buildLootChestRenderData(),
-    metadata: {
-      kind: 'loot_drop',
-      itemId,
-      quantity,
-      // Replicated so the client can grey out its own prompt at the same moment
-      // the server will accept. Advisory only — the server decides.
-      availableAt,
-      // Phase 4: the smith outcome, spread only when the keys are actually
-      // present. `enhancementLevel: 0` and an absent key mean different things
-      // to `ServerInventoryWriter` — the first is a distinct +0 instance, the
-      // second is a stackable plain item — so the spread has to be conditional
-      // rather than `{ enhancementLevel: metadata?.enhancementLevel ?? 0 }`.
-      ...(metadata?.enhancementLevel !== undefined
-        ? { enhancementLevel: metadata.enhancementLevel }
-        : {}),
-      ...(metadata?.isCorrupted !== undefined
-        ? { isCorrupted: metadata.isCorrupted }
-        : {}),
-      ...(metadata?.affixes !== undefined ? { affixes: [...metadata.affixes] } : {}),
-      ...(metadata?.sourceTableId !== undefined
-        ? { sourceTableId: metadata.sourceTableId }
-        : {}),
-    },
+    metadata: bag,
   };
 }

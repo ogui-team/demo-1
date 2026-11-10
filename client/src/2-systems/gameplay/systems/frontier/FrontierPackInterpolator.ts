@@ -81,6 +81,10 @@ export class PackSnapshotInterpolator {
   private readonly buffer: PackSnapshotPayload[] = [];
   private readonly snapshotIntervalMs: number;
   private readonly liveByIndex = new Map<number, InterpolatedMob>();
+  /** Scratch output for `sample()` — reused every frame to avoid per-frame array/object churn. */
+  private readonly sampleOut: InterpolatedMob[] = [];
+  /** Scratch lookup for `lerpPair()` — avoids allocating a Map per interpolated frame. */
+  private readonly olderByIndexScratch = new Map<number, PackSnapshotPayload['mobs'][number]>();
   private lastRenderAt = 0;
 
   constructor(snapshotHz: number = DEFAULT_PACK_SNAPSHOT_HZ) {
@@ -225,30 +229,47 @@ export class PackSnapshotInterpolator {
   }
 
   private project(snapshot: PackSnapshotPayload, aheadMs: number): InterpolatedMob[] {
-    const out: InterpolatedMob[] = [];
+    const out = this.sampleOut;
+    out.length = 0;
     for (const record of snapshot.mobs) {
       const known = this.liveByIndex.get(record.i);
       // Only a record for the SAME occupant of this slot may inherit the HP we
       // last knew. A recycled slot's new mob would otherwise be drawn with the
       // previous mob's health until something happened to damage it.
       const carriedHealth = known !== undefined && known.generation === record.g ? known.health : 0;
+      const level = this.resolveLevel(record);
+      const state = decodePackState(record.s);
+      const health = record.h ?? carriedHealth;
 
-      out.push({
-        index: record.i,
-        generation: record.g,
-        archetypeId: record.a,
-        position: { x: record.x, y: record.y, z: record.z },
-        yaw: record.r,
-        state: decodePackState(record.s),
-        // `h` is only present when HP changed, so fall back to what we last
-        // knew. Falling back to 0 instead would make every undamaged mob flash
-        // as newly-hit after the first frame that omitted the field.
-        health: record.h ?? carriedHealth,
-        level: this.resolveLevel(record),
-        extrapolating: aheadMs > 0,
-      });
+      let live = this.liveByIndex.get(record.i);
+      if (!live) {
+        live = {
+          index: record.i,
+          generation: record.g,
+          archetypeId: record.a,
+          position: { x: record.x, y: record.y, z: record.z },
+          yaw: record.r,
+          state,
+          health,
+          level,
+          extrapolating: aheadMs > 0,
+        };
+        this.liveByIndex.set(record.i, live);
+      } else {
+        live.index = record.i;
+        live.generation = record.g;
+        live.archetypeId = record.a;
+        live.position.x = record.x;
+        live.position.y = record.y;
+        live.position.z = record.z;
+        live.yaw = record.r;
+        live.state = state;
+        live.health = health;
+        live.level = level;
+        live.extrapolating = aheadMs > 0;
+      }
+      out.push(live);
     }
-    this.remember(out);
     return out;
   }
 
@@ -257,8 +278,14 @@ export class PackSnapshotInterpolator {
     newer: PackSnapshotPayload,
     t: number,
   ): InterpolatedMob[] {
-    const olderByIndex = new Map(older.mobs.map((record) => [record.i, record]));
-    const out: InterpolatedMob[] = [];
+    const olderByIndex = this.olderByIndexScratch;
+    olderByIndex.clear();
+    for (let i = 0; i < older.mobs.length; i += 1) {
+      const rec = older.mobs[i];
+      olderByIndex.set(rec.i, rec);
+    }
+    const out = this.sampleOut;
+    out.length = 0;
 
     for (const record of newer.mobs) {
       const previous = olderByIndex.get(record.i);
@@ -271,42 +298,56 @@ export class PackSnapshotInterpolator {
         // it where the server says it is rather than lerping from the origin -
         // lerping from (0,0,0) would send every new mob sliding in from the
         // world origin, which is a genuinely memorable bug if you see it once.
-        out.push({
-          index: record.i,
-          generation: record.g,
-          archetypeId: record.a,
-          position: { x: record.x, y: record.y, z: record.z },
-          yaw: record.r,
-          state: decodePackState(record.s),
-          health: record.h ?? 0,
-          level: this.resolveLevel(record),
-          extrapolating: false,
-        });
+        const level = this.resolveLevel(record);
+        const state = decodePackState(record.s);
+        const health = record.h ?? 0;
+        let live = this.liveByIndex.get(record.i);
+        if (!live) {
+          live = {
+            index: record.i, generation: record.g, archetypeId: record.a,
+            position: { x: record.x, y: record.y, z: record.z },
+            yaw: record.r, state, health, level, extrapolating: false,
+          };
+          this.liveByIndex.set(record.i, live);
+        } else {
+          live.index = record.i; live.generation = record.g; live.archetypeId = record.a;
+          live.position.x = record.x; live.position.y = record.y; live.position.z = record.z;
+          live.yaw = record.r; live.state = state; live.health = health;
+          live.level = level; live.extrapolating = false;
+        }
+        out.push(live);
         continue;
       }
 
-      out.push({
-        index: record.i,
-        generation: record.g,
-        archetypeId: record.a,
-        position: {
-          x: previous.x + (record.x - previous.x) * t,
-          y: previous.y + (record.y - previous.y) * t,
-          z: previous.z + (record.z - previous.z) * t,
-        },
-        // Yaw is an angle, so a plain lerp takes the long way round: a mob
-        // turning from 179 to -179 degrees would spin the full circle instead of
-        // two degrees. The shortest-path correction is not an optimisation here,
-        // it is the difference between a mob that turns and a mob that spins.
-        yaw: lerpAngle(previous.r, record.r, t),
-        state: decodePackState(record.s),
-        health: record.h ?? previous.h ?? 0,
-        level: this.resolveLevel(record, previous),
-        extrapolating: false,
-      });
+      const level = this.resolveLevel(record, previous);
+      const state = decodePackState(record.s);
+      const health = record.h ?? previous.h ?? 0;
+      const px = previous.x + (record.x - previous.x) * t;
+      const py = previous.y + (record.y - previous.y) * t;
+      const pz = previous.z + (record.z - previous.z) * t;
+      // Yaw is an angle, so a plain lerp takes the long way round: a mob
+      // turning from 179 to -179 degrees would spin the full circle instead of
+      // two degrees. The shortest-path correction is not an optimisation here,
+      // it is the difference between a mob that turns and a mob that spins.
+      const yaw = lerpAngle(previous.r, record.r, t);
+
+      let live = this.liveByIndex.get(record.i);
+      if (!live) {
+        live = {
+          index: record.i, generation: record.g, archetypeId: record.a,
+          position: { x: px, y: py, z: pz },
+          yaw, state, health, level, extrapolating: false,
+        };
+        this.liveByIndex.set(record.i, live);
+      } else {
+        live.index = record.i; live.generation = record.g; live.archetypeId = record.a;
+        live.position.x = px; live.position.y = py; live.position.z = pz;
+        live.yaw = yaw; live.state = state; live.health = health;
+        live.level = level; live.extrapolating = false;
+      }
+      out.push(live);
     }
 
-    this.remember(out);
     return out;
   }
 
@@ -340,6 +381,15 @@ export class PackSnapshotInterpolator {
    */
   getLiveMobs(): InterpolatedMob[] {
     return [...this.liveByIndex.values()];
+  }
+
+  /**
+   * Visits every live mob without allocating. The hot presenter path uses this
+   * instead of `getLiveMobs()` so a 60 fps reaping pass does not copy the live
+   * set into a fresh array every frame.
+   */
+  forEachLive(fn: (mob: InterpolatedMob) => void): void {
+    for (const mob of this.liveByIndex.values()) fn(mob);
   }
 
   /** Client time of the last sample, for a frame-age readout. */

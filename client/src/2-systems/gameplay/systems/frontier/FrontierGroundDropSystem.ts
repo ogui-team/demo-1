@@ -92,42 +92,68 @@ export const BEAM_AFFIXED_1 = 0xfff0a8;
 /** Two affixes rolled: the rare column. */
 export const BEAM_AFFIXED_2 = 0xc47ff0;
 
+const RARITY_BEAM_COLORS: Record<string, number> = {
+  Common: BEAM_ITEM,
+  Magic: 0x5aa8ff,
+  Rare: 0xfff0a8,
+  Unique: 0xff9a3c,
+  Legendary: 0xff66cc,
+};
+
+function hashTint(seed: number): number {
+  // Deterministic small tint variance per instance (keeps cached base materials intact;
+  // applied as beam/emissive accent, not by mutating shared meshes).
+  const h = ((seed >>> 0) * 2654435761) >>> 0;
+  const r = 180 + (h & 0x3f);
+  const g = 160 + ((h >>> 8) & 0x5f);
+  const b = 140 + ((h >>> 16) & 0x5f);
+  return (r << 16) | (g << 8) | b;
+}
+
 /**
  * The beam colour for a pending drop.
  *
- * WHY AFFIX COUNT AND NOT A "RARITY" FIELD
- * ----------------------------------------
- * The brief asked for the beam coupled to the rarity tier from the loot
- * contract — and that tier does not exist. `FrontierLootContract` rolls 1..2
- * attribute AFFIXES per drop (`FRONTIER_LOOT_MIN_AFFIXES` /
- * `FRONTIER_LOOT_MAX_AFFIXES`) and carries no rarity enum anywhere. Adding a
- * rarity field to make a beam prettier would be a second source of truth for
- * "how good is this drop", which is exactly the duplicate-mapping shape the
- * doctrine gate rejects. The affix count already answers the question the
- * beam is asking — "is this worth walking to" — so the beam reads the count
- * and the contract stays the only writer of it.
- *
- * WHY GOLD WINS: a drop can carry gold AND an affixed item (the two-half
- * split deliberately does), and the beam belongs to the bag the player sees
- * first. Gold's colour is the coin bag's own, so a gold drop stays gold
- * regardless of what the other half rolled.
- *
- * WHY THE OVER-MAX CASE CLAMPS TO THE TOP: the contract caps affixes at two,
- * so a count of three is corrupt data, not a new tier. Clamping to the top
- * colour is the safe read (the player is shown something rare), and the test
- * pins the contract's cap so the tiers and the roll can never disagree.
+ * For rolled/marketable gear the beam reflects GAS rarity plus enhancement and
+ * corruption (so a +10 corrupted legendary reads differently at range) while
+ * keeping a deterministic per-seed tint. Gold still wins. Falls back to the
+ * D2 affix-count tiers for non-rolled drops so existing behavior never changes.
  */
 export function beamColorForPending(pending: {
   gold?: number;
   affixIds?: readonly unknown[];
+  rolled?: { rarity?: string; enhancementLevel?: number; isCorrupted?: boolean; seed?: number } | null;
 }): number {
   const gold = typeof pending.gold === 'number' && Number.isFinite(pending.gold) ? pending.gold : 0;
   if (gold > 0) return BEAM_GOLD;
+  const rolled = pending.rolled ?? null;
+  if (rolled) {
+    if (rolled.isCorrupted) return 0xff3b3b;
+    const base = RARITY_BEAM_COLORS[rolled.rarity ?? ''] ?? BEAM_ITEM;
+    const plus = Math.max(0, Math.min(12, Math.floor(rolled.enhancementLevel ?? 0)));
+    if (plus >= 10) return 0xffd24a;
+    if (plus >= 7) return base;
+    // Subtle per-instance variance for lower rolls (same rarity still feels distinct).
+    return ((base & 0xfefefe) >>> 1) + ((hashTint(rolled.seed ?? 0) & 0xfefefe) >>> 1);
+  }
   const affixes = pending.affixIds;
   const count = Array.isArray(affixes) ? affixes.length : 0;
   if (count >= 2) return BEAM_AFFIXED_2;
   if (count === 1) return BEAM_AFFIXED_1;
   return BEAM_ITEM;
+}
+
+function humaniseBaseId(itemId: string): string {
+  return itemId.replace(/^weapon_/, '').replace(/_/g, ' ');
+}
+
+/** Display label for prompts/UI (unique per roll) without changing matching ids. */
+function displayLabelForPending(pending: FrontierLootPending): string {
+  const baseId = pending.itemId ?? pending.consumableId ?? 'item';
+  const rolled = pending.rolled ?? null;
+  if (!rolled) return baseId;
+  const plus = rolled.enhancementLevel > 0 ? `+${rolled.enhancementLevel} ` : '';
+  const corrupt = rolled.isCorrupted ? ' (Corrupted)' : '';
+  return `${plus}${humaniseBaseId(baseId)}${corrupt} [${rolled.rarity}]`;
 }
 
 // The chest's colour and parts are the SHARED definition
@@ -439,6 +465,13 @@ export interface FrontierGroundDropPorts {
    */
   addItem(itemId: string, quantity?: number): number;
   /**
+   * Grants a rolled, non-stacking per-instance item with metadata. Returns the
+   * stable instanceId (or null). REQUIRED for marketable rolled gear; when the
+   * pending carries `rolled` metadata, grant paths MUST use this (never
+   * `addItem`) to avoid collapsing unique instances into a plain stack.
+   */
+  addRolledItem?(itemId: string, metadata: Record<string, unknown>, quantity?: number): string | null;
+  /**
    * Resolves an item id to its 3D model key, so a drop can render the actual
    * item instead of the generic chest. Optional: when absent or returning null
    * the chest composite is used (previous behaviour).
@@ -626,6 +659,7 @@ export class FrontierGroundDropSystem {
         affixIds: pending.affixIds,
         isElixir: pending.isElixir,
         consumableId: pending.consumableId,
+        rolled: pending.rolled ?? null,
       };
       if (this.place(half, position, false, position)) placed += 1;
       else this.settleDirectly(half);
@@ -652,8 +686,14 @@ export class FrontierGroundDropSystem {
    * @param itemId the grid item id from the `itemPicked` payload.
    * @returns true when a chest held it and was settled.
    */
-  openChest(itemId: string | null | undefined): boolean {
-    if (this.disposed || !itemId) return false;
+  /**
+   * Settles a chest matched by item id (pickup/itemPicked path).
+   * Returns the removed pending payload (truthy) so callers can perform
+   * post-grant registration (weapon/enhancement/glow) without re-finding it,
+   * or null when no matching settled chest exists.
+   */
+  openChest(itemId: string | null | undefined): FrontierLootPending | null {
+    if (this.disposed || !itemId) return null;
     const index = this.drops.findIndex(
       // `settled` here for the same reason the coin-bag walk checks it: the
       // proximity scanner can see a chest that is still in the air, and a player
@@ -662,26 +702,24 @@ export class FrontierGroundDropSystem {
       // marker has not appeared.
       (drop) => drop.settled && !drop.autoCollect && drop.pending.itemId === itemId,
     );
-    if (index < 0) return false;
+    if (index < 0) return null;
     const drop = this.drops[index];
     this.drops.splice(index, 1);
     this.destroy(drop);
-    // Affixes only, plus the elite's bonus consumable. The ITEM itself is not
-    // paid here — it went through the pickup system's own add on the E press,
-    // and paying it again is the double drop this whole split exists to avoid.
+    // A rolled chest carries a per-instance identity/metadata. The panel path
+    // (onPickupBlocked → takeChestByLabel) is the intended full grant and blocks
+    // pickup, so itemPicked→openChest should not fire for it; if it does fire,
+    // grant the rolled instance here rather than assuming a plain stacked pickup
+    // happened (which would lose metadata and stack incorrectly). Non-rolled
+    // chests keep the original split: pickup added the plain item, here we pay
+    // D2 affixes + consumable only.
+    if (drop.pending.rolled) {
+      this.grantItem(drop.pending);
+    }
     if (drop.pending.affixIds.length > 0) this.ports.applyAffixes(drop.pending.affixIds);
-    //
-    // The consumable is a different case and the reason `buildChestDef` has to
-    // name only one item: a chest's prompt and its grid entry carry a single id,
-    // so an elite that rolled a war scythe AND a bandage can only show one of
-    // them. The loot service pays both in its immediate path and deliberately
-    // carries both in the pending payload — "a ground drop that showed the war
-    // scythe and quietly dropped the bandage would be a worse bug than the full
-    // pack was". Honouring that here is what makes the deferred path pay the
-    // same as the immediate one.
     if (drop.pending.consumableId !== null) this.ports.addItem(drop.pending.consumableId, 1);
     this.chestsOpened += 1;
-    return true;
+    return drop.pending;
   }
 
   update(dt: number): void {
@@ -1192,12 +1230,26 @@ export class FrontierGroundDropSystem {
    * A drop that cannot be seen is a cosmetic failure; a drop that cannot be seen
    * AND is not in the bag is the loot system lying to the player.
    */
+  private grantItem(pending: FrontierLootPending): string | null {
+    if (pending.itemId === null) return null;
+    const rolled = pending.rolled ?? null;
+    if (rolled && this.ports.addRolledItem) {
+      return this.ports.addRolledItem(
+        pending.itemId,
+        rolled.metadata as unknown as Record<string, unknown>,
+        1,
+      );
+    }
+    this.ports.addItem(pending.itemId, 1);
+    return null;
+  }
+
   private settle(pending: FrontierLootPending): void {
     if (pending.gold > 0) {
       this.ports.grantGold(pending.gold);
       this.autoCollectedGold += pending.gold;
     }
-    if (pending.itemId !== null) this.ports.addItem(pending.itemId, 1);
+    this.grantItem(pending);
     if (pending.affixIds.length > 0) this.ports.applyAffixes(pending.affixIds);
     if (pending.consumableId !== null) this.ports.addItem(pending.consumableId, 1);
   }
@@ -1254,23 +1306,29 @@ export class FrontierGroundDropSystem {
    * The drop is removed LAST, so nothing here can consume a chest whose contents
    * the player then has neither on the floor nor in the bag.
    */
-  takeChestByLabel(label: string): boolean {
+  /**
+   * Takes a chest the pickup system never touched (panel path).
+   * Returns the removed pending payload (truthy) on success so callers can
+   * perform post-grant registration (weapon/enhancement/glow) from the actual
+   * rolled instance metadata; null when missing or out of reach.
+   */
+  takeChestByLabel(label: string): FrontierLootPending | null {
     const index = this.findChestIndex(label);
-    if (index < 0) return false;
+    if (index < 0) return null;
     const drop = this.drops[index];
     // Reachability is re-checked at TAKE time, not only at open time. Without it
     // the panel is a loot-from-anywhere button: open a chest, walk out of the
     // zone, press E, and the drop is granted from the far side of the map — and
     // then rots 300 s later having already paid out.
-    if (!this.isNear(drop, LOOT_MENU_REACH)) return false;
+    if (!this.isNear(drop, LOOT_MENU_REACH)) return null;
     const pending = drop.pending;
-    if (pending.itemId !== null) this.ports.addItem(pending.itemId, 1);
+    this.grantItem(pending);
     if (pending.affixIds.length > 0) this.ports.applyAffixes(pending.affixIds);
     if (pending.consumableId !== null) this.ports.addItem(pending.consumableId, 1);
     this.drops.splice(index, 1);
     this.destroy(drop);
     this.chestsOpened += 1;
-    return true;
+    return pending;
   }
 
   /** Squared planar distance test. Same basis as the coin-bag walk: x/z only. */
@@ -1354,15 +1412,20 @@ function buildBeamDef(color: number, position: Vec3): SpawnDef {
 function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
   const coins = Math.max(1, Math.min(4, Math.round(gold / 30)));
   const parts: NonNullable<Parameters<typeof createRenderComponent>[3]>['compositeParts'] = [
-    { type: 'cylinder', color: '#3a2a1c', scale: [0.34, 0.30, 0.34], position: [0, 0.15, 0] },
-    { type: 'sphere', color: '#4a3626', scale: [0.26, 0.22, 0.26], position: [0, 0.34, 0] },
-    { type: 'sphere', color: '#c9a227', scale: [0.20, 0.18, 0.20], position: [0, 0.44, 0], animation: 'float' },
+    { type: 'cylinder', color: '#3a2a1c', surfaceTexture: 'fabric', roughness: 0.95, metalness: 0.0, scale: [0.34, 0.30, 0.34], position: [0, 0.15, 0] },
+    { type: 'sphere', color: '#4a3626', surfaceTexture: 'fabric', roughness: 0.92, metalness: 0.0, scale: [0.26, 0.22, 0.26], position: [0, 0.34, 0] },
+    { type: 'sphere', color: '#c9a227', surfaceTexture: 'metal', roughness: 0.28, metalness: 0.85, emissive: '#c9a227', emissiveIntensity: 0.35, scale: [0.20, 0.18, 0.20], position: [0, 0.44, 0], animation: 'float' },
   ];
   for (let i = 0; i < coins; i++) {
     const angle = (i / coins) * Math.PI * 2;
     parts.push({
       type: 'sphere',
       color: '#d8a531',
+      surfaceTexture: 'metal',
+      roughness: 0.25,
+      metalness: 0.9,
+      emissive: '#d8a531',
+      emissiveIntensity: 0.28,
       scale: [0.10, 0.10, 0.10],
       position: [Math.cos(angle) * 0.26, 0.06, Math.sin(angle) * 0.26],
       animation: 'wiggle',
@@ -1381,8 +1444,6 @@ function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
         // on the ground.
         compositeSpin: 0.6,
         compositeBob: 0.07,
-        emissive: GOLD_COLOR,
-        emissiveIntensity: 0.8,
         castShadow: false,
       }),
       // The COIN SPRITES that ride with the bag.
@@ -1449,7 +1510,8 @@ function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
  * the same mechanism `PrefabSystem.toSpawnDef` uses for authored models.
  */
 function buildModelItemDef(pending: FrontierLootPending, assetKey: string, position: Vec3): SpawnDef {
-  const label = pending.itemId ?? pending.consumableId;
+  const baseId = pending.itemId ?? pending.consumableId;
+  const display = baseId ? displayLabelForPending(pending) : 'item';
   return {
     name: 'LootItem',
     entityType: 'WorldItem',
@@ -1463,8 +1525,10 @@ function buildModelItemDef(pending: FrontierLootPending, assetKey: string, posit
       asComponent(createInteractableComponent({
         interactionType: 'item',
         pickupable: true,
-        itemId: label ?? undefined,
-        prompt: label ? `Take ${label}` : 'Take item',
+        // Base id is the matching key (findChest/openChest/takeChestByLabel). The
+        // prompt shows the unique rolled label; never match on display text.
+        itemId: baseId ?? undefined,
+        prompt: `Take ${display}`,
         highlightable: true,
       })),
     ],
@@ -1483,10 +1547,9 @@ function buildChestDef(pending: FrontierLootPending, position: Vec3): SpawnDef {
   // consumable alongside a war scythe shows the scythe rather than silently
   // swapping it for a bandage. The consumable is not lost — it has no slot in
   // this prompt, so `openChest` pays it on the same E press.
-  const label = pending.itemId ?? pending.consumableId;
-  if (label === null) {
-    // Cannot happen — the caller only builds a chest when one of the two is
-    // non-null — but a `SpawnDef` with no name would be a drop nobody can open,
+  const baseId = pending.itemId ?? pending.consumableId;
+  if (baseId === null) {
+    // Cannot happen: caller only builds a chest when one of the two is non-null,
     // so the guard is cheap.
     return {
       name: 'LootChest',
@@ -1496,6 +1559,7 @@ function buildChestDef(pending: FrontierLootPending, position: Vec3): SpawnDef {
       components: [createRenderComponent('box', LOOT_CHEST_COLOR, { width: 0.7, height: 0.5, depth: 0.5 })],
     };
   }
+  const display = displayLabelForPending(pending);
   return {
     name: 'LootChest',
     entityType: 'WorldItem',
@@ -1503,20 +1567,13 @@ function buildChestDef(pending: FrontierLootPending, position: Vec3): SpawnDef {
     transform: baseTransform(position),
     components: [
       createRenderComponent('composite', LOOT_CHEST_COLOR, {}, {
-        // The shared parts, not a second copy of them — this is the same
-        // chest the server puts on the wire for multiplayer drops, and the
-        // reason both ends can be fixed in one place.
         compositeParts: buildLootChestParts(),
       }),
       asComponent(createInteractableComponent({
         interactionType: 'item',
         pickupable: true,
-        itemId: label,
-        prompt: `Take ${label}`,
-        // Loot highlights when the player looks at it, exactly like a world-placed
-        // pickup. It is a REQUIRED field of the component rather than an optional
-        // one, so a chest without it does not merely render unhighlighted — it
-        // does not build.
+        itemId: baseId,
+        prompt: `Take ${display}`,
         highlightable: true,
       })),
     ],

@@ -390,6 +390,7 @@ type EventMap = {
   server_handshake: {
     protocol: Record<string, unknown>;
     tickRateHz: number;
+    worldSeed?: number;
   };
   disconnected: { reason: string };
   connection_lost: { reason: string; code?: number; wasClean?: boolean };
@@ -640,6 +641,7 @@ export class MultiplayerClient {
    * blindly.
    */
   private _serverTickRateFromHandshake = false;
+  private _worldSeed: number | undefined;
   private _playerName = '';
   private _pendingJoinRoomId: string | undefined;
   private _pendingAllowLateJoin = false;
@@ -1359,6 +1361,7 @@ sendItemPickupIntent(dropId: string): boolean {
   get playerId(): string { return this._playerId; }
   get roomId(): string { return this._roomId; }
   get connected(): boolean { return this._connected; }
+  get worldSeed(): number | undefined { return this._worldSeed; }
   get inGame(): boolean { return this._inGame; }
   get rtt(): number { return this._rtt; }
   get identitySnapshot(): { userId: string; isGuest: boolean; permissions: string[] } | null {
@@ -1818,9 +1821,11 @@ sendItemPickupIntent(dropId: string): boolean {
     // Published, so that every consumer of the rate reads the SAME value
     // from the SAME place. A consumer that re-derived it from the protocol
     // would be a second owner of a number that the server states once.
+    this._worldSeed = profile.worldSeed;
     this.emit('server_handshake', {
       protocol: protocol ?? {},
       tickRateHz: this._serverTickRateHz,
+      worldSeed: profile.worldSeed,
     });
   }
 

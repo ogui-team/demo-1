@@ -52,6 +52,12 @@ export interface LootDropCompositePart {
   scale: readonly [number, number, number];
   position: readonly [number, number, number];
   animation?: 'wiggle' | 'float' | 'none';
+  /** Optional generated surface pattern (client SurfaceTextureLibrary family name). */
+  surfaceTexture?: string;
+  roughness?: number;
+  metalness?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
 }
 
 /**
@@ -70,10 +76,10 @@ export const LOOT_CHEST_COLOR = 0x6b4a2a;
  * for every drop in the game, which is precisely why they are not copied.
  */
 const CHEST_PARTS: readonly LootDropCompositePart[] = [
-  { type: 'box', color: '#5c3f22', scale: [0.70, 0.44, 0.52], position: [0, 0.22, 0] },
-  { type: 'box', color: '#7a5430', scale: [0.76, 0.16, 0.58], position: [0, 0.50, 0] },
-  { type: 'box', color: '#c9a227', scale: [0.10, 0.20, 0.06], position: [0, 0.34, -0.27], animation: 'float' },
-  { type: 'box', color: '#8a8f96', scale: [0.08, 0.10, 0.05], position: [0, 0.34, -0.27] },
+  { type: 'box', color: '#5c3f22', surfaceTexture: 'crate', roughness: 0.92, metalness: 0.02, scale: [0.70, 0.44, 0.52], position: [0, 0.22, 0] },
+  { type: 'box', color: '#7a5430', surfaceTexture: 'crate', roughness: 0.88, metalness: 0.02, scale: [0.76, 0.16, 0.58], position: [0, 0.50, 0] },
+  { type: 'box', color: '#c9a227', surfaceTexture: 'metal', roughness: 0.3, metalness: 0.8, emissive: '#c9a227', emissiveIntensity: 0.22, scale: [0.10, 0.20, 0.06], position: [0, 0.34, -0.27], animation: 'float' },
+  { type: 'box', color: '#8a8f96', surfaceTexture: 'metal', roughness: 0.4, metalness: 0.7, scale: [0.08, 0.10, 0.05], position: [0, 0.34, -0.27] },
 ];
 
 /**

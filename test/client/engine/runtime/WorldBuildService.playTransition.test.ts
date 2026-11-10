@@ -35,9 +35,11 @@ function buildService(overrides: Record<string, unknown> = {}) {
         { sourceEntityId: 'base', kind: 'entity', entityType: 'EditorObject_Cube', authority: 'local', transform: baseEntity.transform, components: {} },
         { sourceEntityId: 'runtime', kind: 'entity', entityType: 'EditorObject_Cube', authority: 'local', transform: runtimeEntity.transform, components: {} },
       ] })),
+      deserializeScene: vi.fn(() => ({ cleared: 0, recreated: 0 })),
     } as never,
     saveLoadManager: {
       serializeWorld: vi.fn(() => ({ version: '2.0', entities: [baseEntity], hierarchy: {}, settings: {}, engineState: {}, systemData: {} })),
+      deserializeWorld: vi.fn(() => ({ entitiesCreated: 1, settingsApplied: 0 })),
     } as never,
     sceneGraph: {
       getAllNodes: vi.fn(() => new Map()),
@@ -101,6 +103,7 @@ describe('WorldBuildService play-to-editor commit', () => {
         engineState: {},
         systemData: {},
       })),
+      deserializeWorld: vi.fn(() => ({ entitiesCreated: 1, settingsApplied: 0 })),
     }
     ;(service as any).saveLoadManager = saveLoadManager
 
@@ -109,4 +112,47 @@ describe('WorldBuildService play-to-editor commit', () => {
     expect(result.rejectedEntityIds).toContain('runtime')
     expect(service.getActiveWorldBuffer()?.runtimeWorld.entities.some((entry: { id: string }) => entry.id === 'runtime')).toBe(false)
   })
-})
+
+  it('restores the editor world from the runtime buffer without ID-changing scene deserialization', async () => {
+    const makeRoot = (name: string): any => ({
+      name,
+      children: [] as any[],
+      clone: vi.fn(() => makeRoot('ordered-root')),
+      clear: vi.fn(function (this: any) { this.children = [] }),
+      add: vi.fn(function (this: any, ...nodes: any[]) { this.children.push(...nodes) }),
+    })
+    const sceneRoot = makeRoot('snapshot-root')
+    const deserializeScene = vi.fn(() => ({ cleared: 1, recreated: 99 }))
+    const deserializeWorld = vi.fn(() => ({ entitiesCreated: 2, settingsApplied: 3 }))
+    const entityRenderer = { syncEntity: vi.fn(), rebindSceneMeshes: vi.fn() }
+    const onWorldApplied = vi.fn()
+    const onEditorWorldRestored = vi.fn()
+    const { service } = buildService({
+      sceneSerializationSystem: {
+        serializeScene: vi.fn(() => ({ version: 'editor-scene-v1', savedAt: 1, entityCount: 1, entities: [
+          { sourceEntityId: 'base', kind: 'entity', entityType: 'EditorObject_Cube', authority: 'local', transform: baseEntity.transform, components: {} },
+        ] })),
+        deserializeScene,
+      },
+      saveLoadManager: {
+        serializeWorld: vi.fn(() => ({ version: '2.0', entities: [baseEntity], hierarchy: {}, settings: {}, engineState: {}, systemData: {} })),
+        deserializeWorld,
+      },
+      entityRenderer,
+      snapshotSceneRoot: vi.fn(() => sceneRoot),
+      onWorldApplied,
+      onEditorWorldRestored,
+      getScene: vi.fn(() => ({ add: vi.fn(), traverse: vi.fn() } as any)),
+    })
+
+    await service.buildActiveWorldBuffer('editor-snapshot')
+    const result = await service.restoreEditorWorldFromBuffer()
+
+    expect(result).toEqual({ success: true, entitiesCreated: 2, settingsApplied: 3 })
+    expect(deserializeWorld).toHaveBeenCalledTimes(1)
+    expect(deserializeWorld).toHaveBeenCalledWith(service.getActiveWorldBuffer()?.runtimeWorld)
+    expect(deserializeScene).not.toHaveBeenCalled()
+    expect(onWorldApplied).toHaveBeenCalledTimes(1)
+    expect(onEditorWorldRestored).toHaveBeenCalledTimes(1)
+  })
+})

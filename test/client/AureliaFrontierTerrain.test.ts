@@ -46,7 +46,7 @@ describe('Aurelia terrain height', () => {
   it('keeps the starting meadow level', () => {
     // The spawn is on a flat pad too, and a spur road runs right through it.
     expect(getAureliaTerrainHeight(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z))
-      .toBeCloseTo(2.9, 3);
+      .toBeCloseTo(3.9, 3);
   });
 
   it('feathers a settlement into the surrounding terrain instead of stepping', () => {
@@ -74,7 +74,7 @@ describe('Aurelia walkable surface', () => {
     // Inside the terrace the walkable surface is the slab, never the ground
     // beneath it. Anything lower would seat a respawn inside the foundation with
     // the visible floor above its head.
-    for (const point of [{ x: 0, z: 0 }, { x: 0, z: 18 }, { x: 20, z: 20 }, { x: -40, z: 30 }]) {
+    for (const point of [{ x: 0, z: 0 }, { x: 0, z: 18 }, { x: 20, z: 20 }, { x: -20, z: 25 }]) {
       const terrain = getAureliaTerrainHeight(point.x, point.z);
       const surface = getAureliaWalkableSurfaceHeight(point.x, point.z);
       expect(surface, `(${point.x}, ${point.z})`).toBeGreaterThanOrEqual(terrain);

@@ -46,7 +46,7 @@ import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinator
 import { loadSettingsState } from '../../ui/SettingsPanel';
 // `beginHeightMemo` is a VALUE import, unlike the `import type` lines above it.
 // It opens a build-scoped cache and has to be called, not merely referenced.
-import { beginHeightMemo } from './AureliaFrontierTerrain';
+import { beginHeightMemo, setWorldSeed } from './AureliaFrontierTerrain';
 import {
   buildMatchLevelHelper,
   clearActiveLevelHelper,
@@ -1559,6 +1559,14 @@ export class ClientWorldRuntimeCoordinator {
     const culling = Engine.getCullingSystem();
     if (!culling) return;
     group.traverse((object) => {
+      // InstancedMeshes already carry their own cull data (cullCenter,
+      // cullRadius, cullMaxDistance, frustumCulled=true) baked by
+      // AureliaInstancedProps.build(). Registering them again creates
+      // redundant cull entries that the CullingSystem processes every pass
+      // (every 0.1s), multiplying the entry count by ~23 and costing
+      // milliseconds per frame. Skip them — three.js's own frustum test
+      // plus the per-object cullMaxDistance already handles them.
+      if (object instanceof THREE.InstancedMesh) return;
       if (object instanceof THREE.Mesh) {
         const registrationId = `static_level:${group.uuid}:${object.uuid}`;
         object.userData.cullingRegistrationId = registrationId;
@@ -2123,7 +2131,14 @@ export class ClientWorldRuntimeCoordinator {
    * Builds the the world world, reporting progress and yielding a frame between
    * stages. Resolves with the mounted level group.
    */
-  async buildAureliaFrontierAsync(sessionId: string, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+  async buildAureliaFrontierAsync(sessionId: string, worldSeed?: number, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+    // Install the world seed BEFORE any terrain sampling happens, so every
+    // height/density call during the build resolves against the same seed.
+    // The server generated this seed once and sent it in the handshake; the
+    // client installs it here so all clients render identical terrain.
+    if (typeof worldSeed === 'number' && Number.isFinite(worldSeed)) {
+      setWorldSeed(worldSeed);
+    }
     // THE BUILD MEMO LIVES HERE, in a try/finally, rather than inside the
     // builder.
     //

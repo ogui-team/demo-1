@@ -1,8 +1,8 @@
 # 📚 DOCUMENTATION GUIDE
 ## What to Read & When
 
-**Last Updated**: April 15, 2026  
-**Status**: Clean, Active, v0.1.4-Ready
+**Last Updated**: November 9, 2026  
+**Status**: Active, v0.3.2 — Layered Engine Architecture
 
 ---
 
@@ -18,26 +18,23 @@
 **⏱️ When**: After each milestone completes  
 **📖 What**: Your success journal + progress tracking  
 **🎯 Why**: See what you've accomplished, build momentum  
-**📝 Action**: Add entry each time v0.1.X ships  
+**📝 Action**: Add entry each time a feature ships
 
 ---
 
 # 🏗️ ARCHITECTURE DOCUMENTS (For Understanding HOW)
 
-## TRANSACTIONAL_KERNEL_DIRECTIVE.md
-**Purpose**: Why determinism matters + 3-pillar architecture  
-**When to Read**: Before integration (understand the vision)  
-**Length**: 15 minutes  
+## Layer Order Is Law
+```
+0-foundation  <  1-kernel  <  2-systems  <  3-network  <  4-runtime
+```
 
-## TRANSACTIONAL_KERNEL_INTEGRATION_GUIDE.md
-**Purpose**: Exact step-by-step implementation (v0.1.4)  
-**When to Read**: Tomorrow morning before coding  
-**Length**: 30 minutes  
+`client/src/assets/` is layer-null. Imports use the `@engine/*` aliases.
+The order is machine-enforced: `npm run validate:architecture`
 
-## TRANSACTIONAL_KERNEL_FINAL_SUMMARY.md
-**Purpose**: Power recap + philosophical foundation  
-**When to Read**: When you need motivation  
-**Length**: 20 minutes  
+Never widen a layer's imports to make something work. If a low layer needs a
+capability, the capability belongs in a lower layer or in
+`packages/shared-contracts`.
 
 ---
 
@@ -61,18 +58,88 @@
 
 | File | Purpose | When Needed |
 |------|---------|-------------|
-| ARCHITECTURE.md | Engine architecture overview | When designing new systems |
-| DEVELOPER_GUIDE.md | How to work in the codebase | Getting started with coding |
-| DEBUG_SYSTEM.md | Debugging tools + capabilities | When debugging issues |
+| 02_ARCHITECTURE/ARCHITECTURE.md | Engine architecture overview | When designing new systems |
 | EDITOR_QUICK_START.md | Level editor quick reference | When using editor |
 | COMMUNICATION_PROTOCOL.md | Network message format | v0.1.8+ multiplayer work |
-| MODE_SYSTEM.md | Game mode system | Understanding game states |
+| 02_ARCHITECTURE/MODE_SYSTEM.md | Game mode system | Understanding game states |
 | STATE_MANAGER.md | State management patterns | Gameplay system design |
 | GIZMO_SYSTEM_GUIDE.md | Editor gizmo tools | Editor work |
 | SELECTION_SYSTEM_GUIDE.md | Entity selection system | Selection-based features |
 | EVENTS.md | Event system reference | Event-based gameplay |
-| ENGINE_CAPABILITY_TRUTH_TABLE.md | Feature matrix | "Does engine support X?" |
 | NETCODE_MEMORY_UPGRADE_PLAN.md | Multiplayer optimization ideas | v0.1.8+ planning |
+
+---
+
+# 🎮 NEW GAMEPLAY SYSTEMS (v0.3.2 Features)
+
+The following systems were recently implemented and are **live in the engine**:
+
+## NPC Conversation System
+**File**: `client/src/2-systems/gameplay/systems/npc/NPCConversationSystem.ts`
+
+Classic RPG conversation flow with quest-giving NPCs. Walk up to an NPC, press **E** to open dialogue.
+
+**NPCs and their dialogue:**
+| NPC | Location | Dialogue |
+|-----|----------|----------|
+| Sunwell Bounty Board | Sunwell Meadow | Kill-ladder quests (frontier_kill_50/500/1000) |
+| Sunwell Smith | Sunwell Meadow | Daily quests (frontier_daily_smith) |
+| Castle Guard | Crownspire Citadel gates | frontier_guard_introduction |
+| King Aldric | Castle Gate (0, 12) | frontier_meet_the_king → frontier_supply_the_caravan |
+| Skyclasp Warden | Skyclasp Sunspire (980, 1180) | quest_skyclasp_ascent |
+| Sunwell Merchant | Sunwell Meadow | frontier_merchant_supplies + vendor trade |
+
+**Conversation options:**
+- **Chitchat** — Random flavour text, stay in conversation
+- **Accept** — Accept a quest offered by this NPC
+- **Claim** — Turn in a completed quest
+- **Trade** (Merchant only) — Open the vendor shop
+- **Leave** — Close conversation
+
+## Vendor / Trade System
+**File**: `client/src/4-runtime/ui/AureliaVendorHUD.ts`
+
+The Sunwell Merchant is a vendor at (178, 116) in Sunwell Meadow. Press **E**, select **Trade**, and a shop opens with:
+
+| Item | Price | Stock | Description |
+|------|-------|-------|-------------|
+| health_small | 25 gold | 12 | Restores 25 HP |
+| stim_pack | 15 gold | 12 | Restores 10 HP |
+| ammo_9mm | 30 gold | 20 | 15-round box of 9 mm ammo |
+| shotgun_shells | 35 gold | 20 | 8 shotgun shells |
+| frontier_elixir | 180 gold | 6 | Refinement elixir (smith needs one per +roll) |
+
+## Quest System
+**File**: `packages/shared-contracts/src/gameplay/frontier-quests.ts`
+
+Quest chain gating the caravan:
+
+1. **frontier_meet_the_king** — Walk to Castle Gate, talk to King Aldric (visit objective). Given by Sunwell Bounty Board.
+2. **frontier_supply_the_caravan** — Kill 50 frontier beasts, return to King. Given by King Aldric.
+3. **frontier_guard_introduction** — Visit Castle Guard at citadel gates.
+4. **frontier_merchant_supplies** — Visit Sunwell Merchant at meadow.
+
+**Rewards:** Gold, items, weapon tier steps, XP. Claiming `frontier_supply_the_caravan` authorises caravan departures.
+
+## Flight Master System
+**File**: `client/src/2-systems/gameplay/systems/world/FlightMasterSystem.ts`
+
+WoW-style flight paths between regions. Unlock a path by discovering **both** origin and destination regions via waypoints. Only fly **from** your current region.
+
+**Active path:** Sunwell Meadow → Crownspire Citadel (40s, 60 gold)
+
+Open the Waypoint panel → "Fly" tab to see available flights from your current region.
+
+## Crownspire Citadel Terracing
+**File**: `packages/shared-contracts/src/spatial/aurelia-terrain.ts`
+
+Three terrace levels you walk up:
+
+| Level | Height | What's There |
+|-------|--------|--------------|
+| Sunwell Meadow | 3.9 m | Spawn, merchant, bounty board |
+| Town Terrace | 6 m | Houses below the keep |
+| Castle Keep | 10 m | King Aldric, citadel |
 
 ---
 
@@ -97,13 +164,13 @@
 - `CODEBASE_STRUCTURE_ANALYSIS.json` - Outdated snapshot
 - 5x `SPEC_*.md` files - Old specifications
 
-**Why**: All superseded by v0.1.4+ roadmap. Clean slate = clear thinking.
+**Why**: All superseded by v0.3.2 roadmap. Clean slate = clear thinking.
 
 ---
 
 # 📖 CURRENT DOCUMENTATION COUNT
 
-**Root (8 files)**:
+**Root (8 files):**
 - ROADMAP_MYTHOS.md ← **MASTER REFERENCE**
 - MASTER_ROADMAP_v0_1_4_to_v0_1_9.md
 - MILESTONE_ROADMAP_v0_1_4_to_v0_1_9.md
@@ -113,21 +180,21 @@
 - VICTORY_LOG.md ← **NEW** (Your Success Journal)
 - README.md
 
-**/docs (12 files)**:
-- ARCHITECTURE.md
-- DEVELOPER_GUIDE.md
-- DEBUG_SYSTEM.md
+**/docs (12 files):**
+- 02_ARCHITECTURE/ARCHITECTURE.md
+- EDITOR_QUICK_START.md
 - COMMUNICATION_PROTOCOL.md
-- EVENTS.md
-- ENGINE_CAPABILITY_TRUTH_TABLE.md
-- MODE_SYSTEM.md
+- 02_ARCHITECTURE/MODE_SYSTEM.md
 - STATE_MANAGER.md
 - GIZMO_SYSTEM_GUIDE.md
 - SELECTION_SYSTEM_GUIDE.md
-- EDITOR_QUICK_START.md
+- EVENTS.md
 - NETCODE_MEMORY_UPGRADE_PLAN.md
+- 01_GUIDES/LAZY_LOAD_DEBUG_SCRIPT.js
+- 05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md
+- 05_PERFORMANCE/NETCODE_MEMORY_UPGRADE_PLAN.md
 
-**Total**: 20 active documentation files (down from 100+)
+**Total**: 20 active documentation files
 
 ---
 
@@ -146,8 +213,8 @@
 4. Celebrate your progress
 
 ## When Stuck on Code:
-1. Check **DEVELOPER_GUIDE.md** or relevant system doc in `/docs/`
-2. No answer? Check **DEBUG_SYSTEM.md**
+1. Check **STATE_MANAGER.md** or relevant system doc in `/docs/`
+2. No answer? Check **02_ARCHITECTURE/ARCHITECTURE.md**
 
 ## Planning Next Milestone:
 1. Read **MASTER_ROADMAP_v0_1_4_to_v0_1_9.md** (that week)
@@ -156,25 +223,36 @@
 
 ---
 
-# ✨ WHAT CHANGED TONIGHT
+# ✨ RECENT FEATURES SHIPPED (v0.3.2 Sprint)
 
-### Before:
-```
-❌ 100+ documentation files
-❌ Many obsolete (v0.1.2, v0.1.3)
-❌ Hard to find "what's current"
-❌ No success tracking
-❌ Archive mixed with active
-```
+### Sunwell Merchant + Vendor Trade
+- Merchant NPC at Sunwell Meadow (178, 116) interactable via **E**
+- 3-option conversation: Chitchat / Trade / Leave (+ quests)
+- Trade opens `AureliaVendorHUD` with stocked inventory
+- Voiced via `merchant` mumble voice (pitch 165 Hz, triangle wave)
 
-### After:
-```
-✅ 20 active documentation files
-✅ All current and relevant
-✅ Clear hierarchy: Master Plan → Roadmaps → References
-✅ VICTORY_LOG.md tracks progress
-✅ Archive moved out, brain is clear
-```
+### Castle Guard + King Aldric
+- Both interactable via **E** with full dialogue
+- King's quest chain: meet the king → supply caravan (kill 50) → claim → caravan departs
+- Guard offers `frontier_guard_introduction` visit quest
+
+### Caravan System Actually Starts
+- `QUEST_STATE` now emitted on `gameBus` (multiplayer + singleplayer)
+- `startConvoy` retried when `frontier_supply_the_caravan` is claimable
+- `beginMovement` wired so the wagon departs Castle Gate
+
+### Flight Master System
+- Region-based flight path unlocking (discover both ends via waypoints)
+- Sunwell → Crownspire path activated
+- "Fly to..." tab visible in WaypointUI
+
+### Crownspire Citadel Terraces
+- Sunwell Meadow (3.9m) → Town (6m) → Castle Keep (10m)
+- Gentle ~12% slopes (walkable, not walls)
+
+### skyclasp_warden
+- Dialogue added (was showing `"..."` fallback)
+- Gives `quest_skyclasp_ascent` at Skyclasp Sunspire
 
 ---
 
@@ -202,8 +280,8 @@ That's your **motivation fuel**. 🔥
 
 ---
 
-**Status**: Documentation is CLEAN and CURRENT  
+**Status**: Documentation is CURRENT  
 **You**: Ready to build  
-**Next Step**: Tomorrow morning, open ROADMAP_MYTHOS.md and start v0.1.4 STEP 1
+**Next Step**: Tomorrow morning, open ROADMAP_MYTHOS.md and start v0.3.2 STEP 1
 
 🚀 Let's ship!

@@ -111,7 +111,7 @@ export const FLIGHT_PATHS: FlightPathTable = [
     travelTimeSec: 40,
     cost: 60,
     oneWay: false,
-    active: false,
+    active: true,
   },
 ];
 

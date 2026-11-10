@@ -72,13 +72,7 @@ interface ReadyMsg {
   type: 'ready';
 }
 
-interface LatticeProgressMsg {
-  type: 'latticeProgress';
-  fraction: number;
-  done: boolean;
-}
-
-type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg | LatticeProgressMsg;
+type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg;
 
 export class TerrainWorkerClient {
   private worker: Worker | null = null;
@@ -91,7 +85,6 @@ export class TerrainWorkerClient {
   private worldSize = 0;
   private readonly pendingChunks = new Map<string, { resolve: (chunk: ChunkData) => void; reject: (reason?: any) => void }>();
   private readonly chunkCache = new Map<string, ChunkData>();
-  private pendingLatticeBatch: { resolve: (result: { fraction: number; done: boolean }) => void; reject: (reason?: any) => void } | null = null;
 
   constructor() {
     // `new URL(..., import.meta.url)` lets webpack emit the worker as its own
@@ -132,12 +125,6 @@ export class TerrainWorkerClient {
           pending.resolve(chunk);
           this.pendingChunks.delete(key);
         }
-      } else if (type === 'latticeProgress') {
-        const pending = this.pendingLatticeBatch;
-        if (pending) {
-          this.pendingLatticeBatch = null;
-          pending.resolve({ fraction: event.data.fraction, done: event.data.done });
-        }
       } else if (type === 'error') {
         console.error('[TerrainWorkerClient] Worker reported error:', event.data.message);
         const err = new Error(`[TerrainWorkerClient] Worker error: ${event.data.message}`);
@@ -145,10 +132,6 @@ export class TerrainWorkerClient {
         this._readyReject(err);
         for (const pending of this.pendingChunks.values()) pending.reject(err);
         this.pendingChunks.clear();
-        if (this.pendingLatticeBatch) {
-          this.pendingLatticeBatch.reject(err);
-          this.pendingLatticeBatch = null;
-        }
       }
     };
 
@@ -159,10 +142,6 @@ export class TerrainWorkerClient {
       this._readyReject(err);
       for (const pending of this.pendingChunks.values()) pending.reject(err);
       this.pendingChunks.clear();
-      if (this.pendingLatticeBatch) {
-        this.pendingLatticeBatch.reject(err);
-        this.pendingLatticeBatch = null;
-      }
     };
   }
 
@@ -316,36 +295,6 @@ export class TerrainWorkerClient {
       }
     }
     await Promise.all(promises);
-  }
-
-  /**
-   * Build the terrain lattice row by row, yielding between batches so the
-   * browser can paint the loading overlay. Reports progress through `onProgress`
-   * (fraction 0..1) after each batch.
-   *
-   * Must be called after `init()` and before `buildAllChunks()`.
-   */
-  async buildLatticeIncremental(onProgress: (fraction: number) => void, batchRows = 32): Promise<void> {
-    if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
-    if (!this.workerReady) throw new Error('[TerrainWorkerClient] Worker not initialized');
-
-    let done = false;
-    while (!done) {
-      const result = await this.requestLatticeBatch(batchRows);
-      done = result.done;
-      onProgress(result.fraction);
-      // Yield to the browser so the loading overlay can paint between batches.
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-  }
-
-  private requestLatticeBatch(batchRows: number): Promise<{ fraction: number; done: boolean }> {
-    if (!this.worker) throw new Error('[TerrainWorkerClient] Worker not created');
-
-    return new Promise((resolve, reject) => {
-      this.pendingLatticeBatch = { resolve, reject };
-      this.worker!.postMessage({ type: 'buildLatticeBatch', batchRows });
-    });
   }
 
   dispose(): void {

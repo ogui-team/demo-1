@@ -328,6 +328,22 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     hold: false,
   },
   {
+    id: 'fly_up',
+    label: 'Fly up',
+    group: 'movement',
+    description: 'Ascend while in fly mode.',
+    defaults: [{ code: 'KeyE' }],
+    hold: true,
+  },
+  {
+    id: 'fly_down',
+    label: 'Fly down',
+    group: 'movement',
+    description: 'Descend while in fly mode.',
+    defaults: [{ code: 'KeyQ' }],
+    hold: true,
+  },
+  {
     id: 'scoreboard',
     label: 'Scoreboard',
     group: 'interface',

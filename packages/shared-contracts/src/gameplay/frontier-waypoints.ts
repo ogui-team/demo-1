@@ -125,9 +125,9 @@ export const FRONTIER_WAYPOINTS: readonly FrontierWaypoint[] = [
   {
     id: 'waypoint_verdant_hollow',
     name: 'Verdant Hollow',
-    // Fort outpost and dungeon entrance, east of Greenford.
-    x: 420,
-    z: 180,
+    // Inside the Verdant Hollow fort/respawn formation (matches respawn anchor).
+    x: 356,
+    z: 292,
     radius: 6,
     modelKey: 'model_prop_obelisk_obsidian',
   },

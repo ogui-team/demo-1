@@ -8,6 +8,7 @@ import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefau
 import { initAtmosphericEffects } from '@engine/2-systems/render/AtmosphericEffects';
 import { beginGpuFrame, endGpuFrame } from '@engine/2-systems/render/GpuTimer';
 import { PS1RenderingPipeline, registerActivePipeline, unregisterActivePipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { EngineDiagnostics } from '@engine/1-kernel/core/public-api';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { ChunkSeedWorkerPool } from '@engine/1-kernel/core/workers/ChunkSeedWorkerPool';
 
@@ -219,6 +220,7 @@ const engineScope = new ResourceScope();
     enableLogging: false,
     maxEntities: 10000,
   });
+  const engineDiagnostics = new EngineDiagnostics(renderer, entityManager);
 
   const lightingSystem = new LightingSystem(entityManager, scene, camera, {
     shadowCastDistance: 50,
@@ -489,6 +491,9 @@ const engineScope = new ResourceScope();
       beginGpuFrame();
       try {
         renderingPipeline.render();
+        // Frame-total draw calls accumulated across every pipeline pass.
+        // Reading renderer.info here would report only the final pass.
+        engineDiagnostics.recordFrameDrawCalls(renderingPipeline.getLastFrameDrawCalls());
       } catch (pipelineError) {
         console.error('[Engine Core] PS1 pipeline render failed', pipelineError);
       }
@@ -525,6 +530,7 @@ const engineScope = new ResourceScope();
     const activeCamera = getCamera() ?? camera;
     updateGlobalSunlight(activeCamera.position);
     engineController.update(updateDelta);
+    engineDiagnostics.update(updateDelta);
   });
   cleanupCallbacks.push(updateUnsub);
 
@@ -631,7 +637,7 @@ const context: EngineInternalContext = {
      engineController,
      inputRouter: null,
      inputManager: null,
-     engineDiagnostics: null,
+     engineDiagnostics,
      systemWatchdog: null,
      controlTower: null,
      debugOverlay: null,

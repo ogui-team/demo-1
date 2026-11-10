@@ -7,6 +7,8 @@
 export const SNAPSHOT_SCHEMA_VERSION = 2;
 export const SNAPSHOT_DELTA_MODE = 'sparse-entity-delta-v1' as const;
 
+import type { WorldMapState } from '../world/world-map-state';
+
 /**
  * How far, in metres, a non-forced entity must be before the server stops
  * replicating it.
@@ -89,6 +91,17 @@ export interface SimulationProfile {
   relevanceRadiusM: number;
   /** Snapshot schema version. Fixed by the wire — see `SNAPSHOT_SCHEMA_VERSION`. */
   snapshotSchemaVersion: number;
+  /**
+   * World seed for procedural terrain generation. The server generates one
+   * seed per frontier session and every client joins that same world.
+   * Mixed into every terrain noise call via `hash2`, so identical seeds
+   * produce identical terrain on every machine.
+   */
+  worldSeed: number;
+  /** Per-player world map progress: discovered regions, completed acts,
+   * walked connections, unlocked gates. Optional because it is sent per
+   * player in the handshake, not globally in the simulation block. */
+  worldMapState?: WorldMapState;
 }
 
 export interface SnapshotEnvelopeContract {

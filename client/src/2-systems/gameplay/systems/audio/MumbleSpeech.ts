@@ -62,6 +62,8 @@ export const VOICES: Record<string, MumbleVoice> = {
   child: { id: 'child', label: 'Child', pitchBase: 250, tubeSize: 0.85, imperfection: 0.12, volume: 0.26, waveform: 'triangle' },
   old:   { id: 'old',   label: 'Old',   pitchBase: 140, tubeSize: 1.0, imperfection: 0.30, volume: 0.20, waveform: 'triangle' },
   pirate:{ id: 'pirate',label: 'Pirate',pitchBase: 130, tubeSize: 0.70, imperfection: 0.25, volume: 0.18, waveform: 'sawtooth' },
+  merchant: { id: 'merchant', label: 'Merchant', pitchBase: 165, tubeSize: 0.95, imperfection: 0.18, volume: 0.23, waveform: 'triangle' },
+  king:   { id: 'king',   label: 'King',   pitchBase: 110, tubeSize: 1.10, imperfection: 0.08, volume: 0.25, waveform: 'triangle' },
 };
 
 export interface MumbleTiming {

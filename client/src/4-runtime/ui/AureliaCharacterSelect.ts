@@ -597,10 +597,16 @@ export class AureliaCharacterSelect {
     this.textureStyle = appearance.textureStyle;
 
     // Preserve the gender the player picked in the sheet. `cloneTropicalHorrorArchetypeAppearance`
-    // returns a `TropicalHorrorAvatarAppearance` that carries no `gender`, so writing it raw would
-    // erase the choice the allocator just made. The allocator's profile is the source of truth for
-    // gender while the sheet is being built.
-    const allocatorGender = this.allocator.getProfile().gender;
+    // returns a `TropicalHorrorArchetypeAppearance` that carries no `gender`, so writing it raw would
+    // erase the choice the allocator just made.
+    //
+    // When `syncAllocator` is false we are adopting a committed character (from `adoptCommittedCharacter`).
+    // The allocator is NOT synced yet — `setLocked(true)` runs later — so its gender is still the
+    // default ('neutral'), not the committed character's gender ('undead', etc.). Reading it here
+    // would write the default gender over the committed one, and the re-assertion below would keep
+    // overriding it. Use the committed profile's gender instead when adopting.
+    const committed = options.syncAllocator !== false ? null : this.committedProfile();
+    const allocatorGender = committed?.gender ?? this.allocator.getProfile().gender;
 
     this.stateManager.set(STATE_ARCHETYPE_PATH, effectivePresentationId);
     this.stateManager.set(STATE_PLAYER_ARCHETYPE_PATH, effectivePresentationId);

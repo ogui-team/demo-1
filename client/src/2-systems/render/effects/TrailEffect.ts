@@ -12,7 +12,6 @@
  */
 
 import * as THREE from 'three';
-import { PALETTE, mat } from '../../../games/minigames/visuals';
 
 interface TrailParticle {
   mesh: THREE.Mesh;
@@ -44,7 +43,7 @@ export class TrailEffect {
   constructor(scene: THREE.Group | null, config: TrailEffectConfig = {}) {
     this.scene = scene;
     this.config = {
-      color: config.color ?? PALETTE.neonCyan,
+      color: config.color ?? 0x00ffff,
       countPerFrame: config.countPerFrame ?? 3,
       maxLife: config.maxLife ?? 0.4,
       speed: config.speed ?? 2,

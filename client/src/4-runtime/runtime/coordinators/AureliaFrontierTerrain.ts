@@ -193,6 +193,27 @@ export function beginHeightMemo(): () => void {
 let heightMemo: Map<string, number> | null = null;
 
 /**
+ * Install the world seed into the shared terrain config.
+ *
+ * Called once at world creation, before any terrain sampling happens. The seed
+ * is mixed into every `hash2` call inside `naturalHeight`, so the same seed
+ * produces identical terrain on every client and on the server. Zero means
+ * "no seed" â€” the legacy deterministic behaviour.
+ *
+ * Throws if the seed has already been installed, because changing it mid-build
+ * would make the terrain disagree with itself.
+ */
+export function setWorldSeed(seed: number): void {
+  if (AURELIA_TERRAIN_CONFIG.seed !== 0 && AURELIA_TERRAIN_CONFIG.seed !== seed) {
+    throw new Error(
+      `AureliaFrontierTerrain: world seed already installed as ${AURELIA_TERRAIN_CONFIG.seed}; `
+      + `refusing to overwrite with ${seed}.`,
+    );
+  }
+  AURELIA_TERRAIN_CONFIG.seed = seed;
+}
+
+/**
  * Cache granularity, in meters.
  *
  * Half a metre rather than a whole one: at 1 m the error reaches the height of a
@@ -222,7 +243,7 @@ export function getAureliaTerrainHeight(x: number, z: number): number {
     memo.set(key, computed);
     return computed;
   }
-  // Runtime cache (gameplay) — avoids recomputing fbm noise every frame.
+  // Runtime cache (gameplay) ï¿½ avoids recomputing fbm noise every frame.
   if (runtimeTerrainHeightCache !== null) {
     const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = runtimeTerrainHeightCache.get(key);
@@ -275,7 +296,7 @@ export function getAureliaForestDensity(x: number, z: number): number {
     memo.set(key, computed);
     return computed;
   }
-  // Runtime cache (gameplay) — avoids recomputing fbm noise every frame.
+  // Runtime cache (gameplay) ï¿½ avoids recomputing fbm noise every frame.
   if (runtimeForestDensityCache !== null) {
     const key = `d${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = runtimeForestDensityCache.get(key);
@@ -294,7 +315,7 @@ export function getAureliaForestDensity(x: number, z: number): number {
  * lands in the same 0.5 m cell reuses one computation instead of re-walking all
  * 18 road segments.
  *
- * SHARED MEMO, SEPARATE KEY PREFIX — `r` keeps road distance from colliding
+ * SHARED MEMO, SEPARATE KEY PREFIX ï¿½ `r` keeps road distance from colliding
  * with the un-prefixed height keys and the `d` density keys.
  */
 function pointSegmentDistance(

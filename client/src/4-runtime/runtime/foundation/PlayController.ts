@@ -882,8 +882,8 @@ export class PlayController {
     // Space and Control are the natural pair, but both are already used by the
     // normal jump/crouch path, and Q/E are free. Accept all of them so the mode
     // feels right whichever the player reaches for first.
-    const climbInput = (this.isActionActive('jump') || this.isActionPressed(['e', 'E'], ['KeyE']) ? 1 : 0)
-      - (this.isActionActive('crouch') || this.isActionPressed(['q', 'Q'], ['KeyQ']) ? 1 : 0);
+    const climbInput = (this.isActionActive('jump') || this.isActionActive('fly_up') ? 1 : 0)
+      - (this.isActionActive('crouch') || this.isActionActive('fly_down') ? 1 : 0);
 
     const forward = new THREE.Vector3();
     camera.getWorldDirection(forward);
@@ -1708,10 +1708,6 @@ export class PlayController {
 
   isCrouching(): boolean {
     return this.isActionActive('crouch');
-  }
-
-  private isActionPressed(keys: string[], codes: string[] = []): boolean {
-    return keys.some((key) => this.keys.has(key)) || codes.some((code) => this.keyCodes.has(code));
   }
 
   isMouseLocked(): boolean {

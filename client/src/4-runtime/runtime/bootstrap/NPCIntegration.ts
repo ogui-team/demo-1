@@ -29,8 +29,13 @@ interface NPCIntegrationPorts {
   caravanSystem: {
     startConvoy: (convoyId: string, ownerId: string, waypointId?: string) => CaravanInstance | null;
     setConvoyGate: (gate: () => boolean) => void;
+    beginMovement: (convoyId: string) => boolean;
   };
   localPlayerId: string;
+  /** Open a vendor shop by vendor id (wired by the frontier director after construction). */
+  openVendorShop?: (vendorId: string) => void;
+  /** Start the caravan convoy (wired once the King authorises departure). */
+  startCaravan?: () => void;
   /** Optional mumble port for voiced dialogue (typed out letter by letter). */
   mumble?: MumblePort;
 }
@@ -42,6 +47,7 @@ export class NPCIntegration {
   private readonly ports: NPCIntegrationPorts;
   private readonly disposers: Array<() => void> = [];
   private talkPromptVisible = false;
+  private caravanStarted = false;
 
   constructor(ports: NPCIntegrationPorts) {
     this.ports = ports;
@@ -58,10 +64,20 @@ export class NPCIntegration {
         sendQuestVisit: (npcId) => {
           ports.multiplayerClient.sendGameplayCommand('quest_visit', { npcId });
         },
+        onTrade: (npcId) => {
+          // The merchant is the only NPC with a Trade option. Map him to his vendor id.
+          if (npcId === 'npc_sunwell_merchant' && ports.openVendorShop) {
+            ports.openVendorShop('sunwell-merchant');
+          }
+        },
       },
       {
         openConversation: (npcId, npcLabel, dialogue, options) => {
-          this.ui.open(npcId, npcLabel, dialogue, options);
+          const voiceId = npcId === 'npc_sunwell_merchant' ? 'merchant'
+            : npcId === 'npc_castle_king' ? 'king'
+            : npcId === 'npc_castle_guard' ? 'guard'
+            : undefined;
+          this.ui.open(npcId, npcLabel, dialogue, options, voiceId);
         },
         closeConversation: () => {
           this.ui.close();
@@ -126,6 +142,20 @@ export class NPCIntegration {
   private wireQuestState(): void {
     gameBus.on('QUEST_STATE', ({ quests }: { quests: QuestView[] }) => {
       this.conversation.setQuestViews(quests);
+
+      // Start the caravan when the King authorises departure.
+      // `frontier_supply_the_caravan` is claimable once the player has killed 50
+      // mobs and visited the King again. The gate in CaravanSystem.startConvoy
+      // checks the same condition, but startConvoy was already called once at
+      // world-build time (before the quest could be complete) — so we retry here.
+      if (
+        !this.caravanStarted &&
+        this.ports.startCaravan &&
+        this.conversation.isQuestClaimable('frontier_supply_the_caravan')
+      ) {
+        this.ports.startCaravan();
+        this.caravanStarted = true;
+      }
     });
   }
 
@@ -157,6 +187,11 @@ export class NPCIntegration {
     for (const d of this.disposers) d();
     this.disposers.length = 0;
     this.ui.dispose();
+  }
+
+  /** Set the vendor-shop opener (called after the frontier director is constructed). */
+  setOpenVendorShop(cb: (vendorId: string) => void): void {
+    this.ports.openVendorShop = cb;
   }
 }
 

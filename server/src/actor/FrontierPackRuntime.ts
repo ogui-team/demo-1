@@ -185,12 +185,29 @@ export interface FrontierPackRuntimePorts {
   rollLoot: (archetype: PackMobArchetype, position: Vec3, roll: () => number) => FrontierLootDrop[];
 }
 
+/** GAS affix on a loot drop (shared shape). */
+export type FrontierLootDropGasAffix = import('@shared/contracts').FrontierGasAffixRoll;
+
 export interface FrontierLootDrop {
   itemId: string;
   quantity: number;
   position: Vec3;
   /** World-object id the server will own once this drop is placed. */
   worldObjectId: string;
+  /** v2: schema version for rolled/marketable gear metadata. */
+  version?: number;
+  /** v2: stable per-drop identity; present => distinct non-stacking instance. */
+  instanceId?: string;
+  /** v2: deterministic roll seed. */
+  seed?: number;
+  /** v2: deterministic visual color seed. */
+  colorSeed?: number;
+  /** v2: GAS rarity tier name. */
+  rarity?: string;
+  /** v2: base item id (same as itemId for rolled drops). */
+  baseItemId?: string;
+  /** v2: GAS rarity/affixes (marketability/equip metadata). */
+  gasAffixes?: FrontierLootDropGasAffix[];
   /**
    * Phase 4: the smith roll that already happened for this drop.
    *

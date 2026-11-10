@@ -30,6 +30,8 @@ interface NPCConversationNetworkAdapter {
   sendQuestClaim(questId: string): void;
   /** Send a quest visit intent to the server (talk to NPC to progress visit objective). */
   sendQuestVisit(npcId: string): void;
+  /** The player asked to trade with this NPC — open the vendor shop. */
+  onTrade?: (npcId: string) => void;
 }
 
 interface NPCConversationUIAdapter {
@@ -41,7 +43,7 @@ interface NPCConversationUIAdapter {
   showMessage(text: string): void;
 }
 
-export type ConversationOptionKind = 'chitchat' | 'accept' | 'claim' | 'leave';
+export type ConversationOptionKind = 'chitchat' | 'accept' | 'claim' | 'leave' | 'trade';
 
 export interface ConversationOption {
   kind: ConversationOptionKind;
@@ -102,6 +104,21 @@ export class NPCConversationSystem {
       "Hail, traveler. The caravan road to Castle Gate is long and dangerous.",
       "Prove yourself in the frontier, and I will authorise your departure.",
       "The caravan carries more than gold — it carries hope for the settlements.",
+    ]);
+    this.dialogue.set('npc_castle_guard', [
+      "The gates stay shut to those the King has not met. Speak to him at Castle Gate.",
+      "Every traveler passes through my hands — name and business, please.",
+      "The caravan road north is open only to those the King authorises.",
+    ]);
+    this.dialogue.set('npc_sunwell_merchant', [
+      "Wares fresh from the caravan. Take a look, see if anything takes your fancy.",
+      "Steel, powder, and elixir — everything a frontier traveler needs.",
+      "Fair prices for honest coin. The caravan road pays better than banditry.",
+    ]);
+    this.dialogue.set('skyclasp_warden', [
+      "The Skyclasp rises above the world. The obelisk at its peak is the only way up.",
+      "Climb the island. Stand where the ward stands. Prove you can reach the sky.",
+      "Few make it to the Sunspire. Fewer still remember the way down.",
     ]);
   }
 
@@ -190,6 +207,10 @@ export class NPCConversationSystem {
       case 'leave':
         this.endConversation();
         break;
+      case 'trade':
+        this.network.onTrade?.(this.state.npcId!);
+        this.endConversation();
+        break;
       default:
         return;
     }
@@ -226,6 +247,16 @@ export class NPCConversationSystem {
       // 'active', 'claimed', 'locked' → not actionable from conversation.
     }
 
+    // The Sunwell Merchant is also a vendor: Trade sits alongside his quests.
+    // Exactly four settings — chitchat, quest(s), trade, leave — self explanatory.
+    if (npcId === 'npc_sunwell_merchant') {
+      options.push({
+        kind: 'trade',
+        label: 'Trade',
+        enabled: true,
+      });
+    }
+
     for (const quest of toAccept) {
       options.push({
         kind: 'accept',
@@ -233,16 +264,6 @@ export class NPCConversationSystem {
         questId: quest.id,
         enabled: true,
         hint: quest.summary,
-      });
-    }
-
-    for (const quest of toClaim) {
-      options.push({
-        kind: 'claim',
-        label: `Turn in: ${quest.title}`,
-        questId: quest.id,
-        enabled: true,
-        hint: 'All objectives complete.',
       });
     }
 

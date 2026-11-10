@@ -715,6 +715,8 @@ export interface GameEvents {
     entityId: EntityID;
     itemId:   string;
     quantity: number;
+    /** Optional server-rolled/instance metadata (v1/v2) for presentation/registration. */
+    metadata?: Record<string, unknown>;
   };
 
   /**

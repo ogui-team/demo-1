@@ -26,6 +26,54 @@
 
 import * as THREE from 'three';
 import type { RenderCompositePart } from '../gameplay/game/components/RenderComponent';
+import { getTiledSurfaceTexture, resolveSurfaceFamily } from './textures/SurfaceTextureLibrary';
+
+/**
+ * Shared MeshStandardMaterial cache for composite parts.
+ *
+ * Without this, every composite part gets its own `MeshStandardMaterial` object
+ * even when colour/emissive/roughness/metalness/map all agree. three.js treats
+ * each material object as a separate shader-program key, so identical-looking
+ * parts cannot be batched and the `maxMaterials` render budget burns through on
+ * duplicates. Parts with the same authored values now share one material.
+ */
+const compositeMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+
+function compositeMaterialKey(
+  color: number,
+  emissive: number,
+  emissiveIntensity: number,
+  roughness: number,
+  metalness: number,
+  mapId: number | undefined,
+): string {
+  return `${color}|${emissive}|${emissiveIntensity}|${roughness}|${metalness}|${mapId ?? 0}`;
+}
+
+function sharedCompositeMaterial(
+  color: number,
+  emissive: number,
+  emissiveIntensity: number,
+  roughness: number,
+  metalness: number,
+  map: THREE.Texture | undefined,
+): THREE.MeshStandardMaterial {
+  const key = compositeMaterialKey(color, emissive, emissiveIntensity, roughness, metalness, map?.id);
+  let material = compositeMaterialCache.get(key);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      emissive: new THREE.Color(emissive),
+      emissiveIntensity,
+      roughness,
+      metalness,
+      flatShading: true,
+      map,
+    });
+    compositeMaterialCache.set(key, material);
+  }
+  return material;
+}
 
 /**
  * Geometry for one composite part.
@@ -96,12 +144,38 @@ export function buildCompositeObject(
   root.add(motion);
 
   for (const part of parts) {
-    const material = new THREE.MeshPhongMaterial({
-      color: new THREE.Color(part.color),
-      emissive: new THREE.Color(0x000000),
-      flatShading: true,
-    });
+    const colorHex = new THREE.Color(part.color).getHex();
+    const emissive = new THREE.Color((part as { emissive?: string }).emissive ?? '#000000');
+    const emissiveIntensity = (part as { emissiveIntensity?: number }).emissiveIntensity ?? 0;
+    const roughness = (part as { roughness?: number }).roughness ?? 0.82;
+    const metalness = (part as { metalness?: number }).metalness ?? 0.04;
+
+    let material: THREE.MeshStandardMaterial;
+    const surfaceKey = (part as { surfaceTexture?: string }).surfaceTexture;
+    if (typeof surfaceKey === 'string' && surfaceKey.length > 0) {
+      const family = resolveSurfaceFamily(surfaceKey);
+      const maxDim = Math.max(part.scale[0], part.scale[1], part.scale[2]);
+      const metresPerTile = maxDim < 1 ? 0.35 : maxDim < 3 ? 1 : 2;
+      const tiles = Math.max(1, Math.min(8, Math.round(maxDim / metresPerTile)));
+      const map = getTiledSurfaceTexture({ family, variant: surfaceKey }, tiles, tiles);
+      material = sharedCompositeMaterial(
+        colorHex,
+        emissive.getHex(),
+        emissiveIntensity,
+        roughness,
+        metalness,
+        map,
+      );
+      material.map = map;
+      material.needsUpdate = true;
+    } else {
+      material = sharedCompositeMaterial(colorHex, emissive.getHex(), emissiveIntensity, roughness, metalness, undefined);
+    }
     const mesh = new THREE.Mesh(partGeometry(part.type), material);
+    if (typeof part.name === 'string' && part.name.trim().length > 0) {
+      mesh.name = part.name.trim();
+      mesh.userData.compositePartName = mesh.name;
+    }
     mesh.position.set(part.position[0], part.position[1], part.position[2]);
     mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
     mesh.userData.compositeAnimation = part.animation ?? 'none';

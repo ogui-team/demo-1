@@ -1929,7 +1929,20 @@ export class AdminPanelController {
 
   setFogDensity(density: number): void {
     this.simulation.fogDensity = clamp(density, 0, 1);
-    this.deps.setFogDensity(this.simulation.fogDensity);
+    // Aurelia/frontier worlds own their fog via the world environment controller
+    // (darkness + visibility meters). A raw FogExp2 density slider is invisible
+    // there unless we translate it to visibility and route through the same owner.
+    // sqrt(-ln(0.02)) is the transmittance constant used by visibilityToFogDensity.
+    if (this.deps.setWorldEnvironment) {
+      const VIS_K = 1.9778836; // sqrt(-ln(TRANSMITTANCE_AT_CUTOFF)), T=0.02
+      const visibilityMeters = this.simulation.fogDensity > 1e-6
+        ? Math.max(10, Math.min(600, VIS_K / this.simulation.fogDensity))
+        : 600;
+      this.deps.setWorldEnvironment(this.getWorldDarkness(), visibilityMeters);
+      this.worldVisibilityMeters = visibilityMeters;
+    } else {
+      this.deps.setFogDensity(this.simulation.fogDensity);
+    }
     this.appendLog(`Fog density → ${this.simulation.fogDensity.toFixed(3)}`, 'info');
     this.emitStateChanged();
   }

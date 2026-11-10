@@ -158,7 +158,7 @@ const STYLE = {
 const CAPTION_DURATION_MS = 7000;
 
 interface ConversationOption {
-  kind: 'chitchat' | 'accept' | 'claim' | 'leave';
+  kind: 'chitchat' | 'accept' | 'claim' | 'leave' | 'trade';
   label: string;
   questId?: string;
   enabled: boolean;

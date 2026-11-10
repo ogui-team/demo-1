@@ -1029,24 +1029,24 @@ export class AbilitySystem {
       // An unarmed passive would otherwise be scanned on every click forever,
       // which is different from being in it and losing.
       //
-      // A weapon with an `activeAbilityId` and no explicit `inputSlot` defaults to
-      // `primary` — primary fire is a weapon's identity. Non-weapon actives
-      // (spellbooks, tomes, sigils, class-granted-style items) with no explicit
-      // `inputSlot` default to `secondary` instead of `primary`: defaulting them to
-      // `primary` at `INPUT_PRIORITY.primaryAbility` (100) beats weapons (10), so
-      // any equipped spell would hijack LMB and auto-cast on every click (firing on
-      // cooldown, falling back to weapon fire while cooling down — "every couple of
-      // seconds on mouse click"). Items that intentionally bind to LMB/primary
-      // declare `inputSlot: 'primary'` explicitly and keep it.
+      // A weapon/tome with an `activeAbilityId` and no explicit `inputSlot` defaults
+      // to `primary` — primary fire/cast is its identity when equipped. Other
+      // non-weapon actives (class signatures, passive-granted style items) with no
+      // explicit `inputSlot` default to `secondary`: defaulting them to `primary`
+      // at `INPUT_PRIORITY.primaryAbility` (100) beats weapons (10) and hijacks
+      // LMB/auto-casts on every click. Castable tomes (category `Tome`, equipped
+      // spell items) intentionally cast on primary; items that must never bind LMB
+      // declare `inputSlot: 'secondary'` explicitly.
+      const castableOnPrimary = template.category === 'Weapon' || template.category === 'Tome';
       const slot = template.inputSlot
         ?? (template.activeAbilityId !== null && template.activeAbilityId !== undefined
           ? (template.equipSlot === 'Secondary'
             ? 'secondary'
-            : (template.category === 'Weapon' ? 'primary' : 'secondary'))
+            : (castableOnPrimary ? 'primary' : 'secondary'))
           : undefined);
       if (slot === undefined) continue;
       const priority = template.inputPriority
-        ?? (template.category === 'Weapon' ? INPUT_PRIORITY.weapon : INPUT_PRIORITY.primaryAbility);
+        ?? (castableOnPrimary ? INPUT_PRIORITY.weapon : INPUT_PRIORITY.primaryAbility);
       for (const abilityId of entry.abilityIds) {
         this.armAbility(abilityId, slot, priority, entry.itemUuid);
       }

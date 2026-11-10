@@ -1,0 +1,55 @@
+{
+  "name": "Cathedral Double Doors",
+  "entityType": "Prefab_Prop",
+  "color": 7368816,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 8.5, "height": 7.2, "depth": 0.8 }, "isStatic": true },
+  "interactable": {
+    "interactionType": "door",
+    "pickupable": false,
+    "highlightable": true,
+    "prompt": "Open",
+    "door": {
+      "mode": "double_swing",
+      "axis": "y",
+      "leftPanelName": "door_left",
+      "rightPanelName": "door_right",
+      "hinge": { "x": -3.85, "y": 3.2, "z": 0 },
+      "hingeRight": { "x": 3.85, "y": 3.2, "z": 0 },
+      "openAngle": -1.3962634015954636,
+      "openAngleRight": 1.3962634015954636,
+      "open": false,
+      "promptClosed": "Open Grand Doors",
+      "promptOpen": "Close Grand Doors",
+      "toggleCollision": false
+    }
+  },
+  "compositeMesh": [
+    { "name": "frame_left", "type": "box", "color": "#4a3426", "scale": [0.45, 7.2, 0.7], "position": [-4.025, 3.6, 0] },
+    { "name": "frame_right", "type": "box", "color": "#4a3426", "scale": [0.45, 7.2, 0.7], "position": [4.025, 3.6, 0] },
+    { "name": "frame_top", "type": "box", "color": "#4a3426", "scale": [8.5, 0.45, 0.7], "position": [0, 6.975, 0] },
+    { "name": "arch_center", "type": "box", "color": "#5a402f", "scale": [1.2, 0.9, 0.55], "position": [0, 6.2, 0] },
+    { "name": "door_left", "type": "box", "color": "#6d4c41", "scale": [3.8, 6.4, 0.22], "position": [-1.95, 3.2, 0] },
+    { "name": "door_right", "type": "box", "color": "#6d4c41", "scale": [3.8, 6.4, 0.22], "position": [1.95, 3.2, 0] },
+    { "name": "trim_left", "type": "box", "color": "#3e2723", "scale": [0.25, 6.0, 0.28], "position": [-3.55, 3.2, 0.06] },
+    { "name": "trim_right", "type": "box", "color": "#3e2723", "scale": [0.25, 6.0, 0.28], "position": [3.55, 3.2, 0.06] },
+    { "name": "trim_mid", "type": "box", "color": "#3e2723", "scale": [0.18, 6.0, 0.28], "position": [0, 3.2, 0.06] },
+    { "name": "handle_left", "type": "box", "color": "#c9b037", "scale": [0.12, 0.5, 0.2], "position": [-0.45, 3.0, 0.18] },
+    { "name": "handle_right", "type": "box", "color": "#c9b037", "scale": [0.12, 0.5, 0.2], "position": [0.45, 3.0, 0.18] },
+    { "name": "crest", "type": "box", "color": "#8d6e63", "scale": [1.6, 0.4, 0.35], "position": [0, 5.6, 0.08] }
+  ],
+  "tags": ["prop", "door", "double_door", "cathedral", "basilica", "architecture", "interactable", "large"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Architecture",
+      "displayName": "Cathedral Double Doors",
+      "description": "Large editor-placeable double swing doors for basilica/cathedral entrances (E to toggle)."
+    },
+    "runtimeMetadata": {
+      "collisionClass": "static",
+      "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+      "streamingCost": 2,
+      "gameplay": { "static": true, "door": true, "grandEntrance": true }
+    }
+  }
+}

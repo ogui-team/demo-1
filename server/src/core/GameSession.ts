@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -38,6 +38,7 @@ import {
   discoverRegionsNear,
   type WorldMapLedgerState,
 } from '../gameplay/WorldMapStateLedger';
+import { marshalWorldMapState } from '@shared/contracts';
 import { FrontierQuestRuntime } from '../actor/FrontierQuestRuntime';
 import type {
   PlayerState,
@@ -272,43 +273,12 @@ const ALLOW_DEBUG_STATUS_HOOKS = process.env.NODE_ENV !== 'production' && proces
 /**
  * Validate a metadata bag into the subset that survives a round trip.
  *
- * ONE implementation for two callers that must agree: a placed drop's metadata
- * (read back when the loot is picked up) and an inventory row's metadata (read
- * when that row is dropped). They were the same five lines duplicated, and the
- * duplication was already costing a bug — the drop path validated and the
- * inventory-drop path did not, so a +12 corrupted weapon dropped by hand lost its
- * roll on the way to the floor and came back as a plain +0.
- *
- * Every field is checked rather than trusted. The bag is server-written in both
- * cases, but it round-trips through the wire and the disk, and a value that
- * survived that is not automatically a value worth crediting. An out-of-range
- * level is DROPPED, not clamped: a clamp would hide a bug, and here a hidden bug
- * is a weapon that silently stops being worth anything.
- *
- * Returns undefined rather than an empty bag when nothing valid survives, because
- * that is the signal `hasPerInstanceState` reads to decide the item may stack.
+ * Delegates to shared contracts for multiplayer parity (server + client share
+ * the same rolled-metadata whitelist/clamps). Returns undefined when nothing
+ * valid survives; `hasPerInstanceState` uses that to decide stackability.
  */
 function sanitizeCreditedItemMetadata(raw: unknown): CreditedItemMetadata | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const metadata = raw as Record<string, unknown>;
-
-  const bag: CreditedItemMetadata = {};
-  const level = metadata.enhancementLevel;
-  if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_ENHANCEMENT_LEVEL) {
-    bag.enhancementLevel = level;
-  }
-  if (typeof metadata.isCorrupted === 'boolean') {
-    bag.isCorrupted = metadata.isCorrupted;
-  }
-  if (Array.isArray(metadata.affixes)) {
-    bag.affixes = metadata.affixes.filter((entry): entry is string => typeof entry === 'string');
-  }
-  if (typeof metadata.sourceTableId === 'string' && metadata.sourceTableId.length > 0) {
-    bag.sourceTableId = metadata.sourceTableId;
-  }
-
-  if (Object.keys(bag).length === 0) return undefined;
-  return bag;
+  return sanitizeFrontierCreditedItemMetadata(raw) as CreditedItemMetadata | undefined;
 }
 
 export class GameSession {
@@ -3405,31 +3375,50 @@ export class GameSession {
     itemId: string;
     quantity: number;
     position: Vec3;
+    /** Legacy smith outcome (v1) */
     enhancementLevel?: number;
     isCorrupted?: boolean;
     affixes?: string[];
     sourceTableId?: string;
+    /** Rolled/marketable identity (v2, server-derived at death) */
+    version?: number;
+    instanceId?: string;
+    seed?: number;
+    colorSeed?: number;
+    rarity?: string;
+    baseItemId?: string;
+    gasAffixes?: Array<{ templateId: string; tier: number | string; rollMultiplier: number }>;
   }): void {
     const now = Date.now();
+    const hasRolledIdentity =
+      drop.version === 2
+      || typeof drop.instanceId === 'string'
+      || typeof drop.seed === 'number'
+      || typeof drop.colorSeed === 'number'
+      || typeof drop.rarity === 'string'
+      || (Array.isArray(drop.gasAffixes) && drop.gasAffixes.length > 0);
+    const metadata = (drop.enhancementLevel === undefined && !hasRolledIdentity)
+      ? undefined
+      : {
+          ...(drop.enhancementLevel !== undefined ? { enhancementLevel: drop.enhancementLevel } : {}),
+          ...(drop.isCorrupted !== undefined ? { isCorrupted: drop.isCorrupted } : {}),
+          ...(drop.affixes !== undefined ? { affixes: [...drop.affixes] } : {}),
+          ...(drop.sourceTableId !== undefined ? { sourceTableId: drop.sourceTableId } : {}),
+          ...(hasRolledIdentity || drop.version !== undefined ? { version: drop.version ?? 2 } : {}),
+          ...(typeof drop.instanceId === 'string' ? { instanceId: drop.instanceId } : {}),
+          ...(typeof drop.seed === 'number' ? { seed: drop.seed } : {}),
+          ...(typeof drop.colorSeed === 'number' ? { colorSeed: drop.colorSeed } : {}),
+          ...(typeof drop.rarity === 'string' ? { rarity: drop.rarity } : {}),
+          ...(typeof drop.baseItemId === 'string' ? { baseItemId: drop.baseItemId } : {}),
+          ...(Array.isArray(drop.gasAffixes) && drop.gasAffixes.length > 0 ? { gasAffixes: drop.gasAffixes.map((e) => ({ ...e })) } : {}),
+        };
     const worldObject = buildDropWorldObject(
       drop.worldObjectId,
       drop.itemId,
       drop.quantity,
       drop.position,
       now + PICKUP_COOLDOWN_MS,
-      // Phase 4: the smith outcome rides onto the drop. It was rolled at death,
-      // so it must be persisted HERE rather than rolled again at pickup — a
-      // player who walks away and comes back must get the same item, and a
-      // player who picks it up and drops it again must not reroll on the way
-      // back to the corpse.
-      drop.enhancementLevel === undefined
-        ? undefined
-        : {
-            enhancementLevel: drop.enhancementLevel,
-            isCorrupted: drop.isCorrupted,
-            affixes: drop.affixes,
-            sourceTableId: drop.sourceTableId ?? 'loot_low',
-          },
+      metadata,
     );
 
     this.worldObjects.withWriteMeta({ ownerPlayerId: null, serverAuthoritative: true }, () => {
@@ -4167,7 +4156,7 @@ export class GameSession {
  * the ONLY way an envelope acquires the block, so there is one place to look
  * for "what does the client learn about the simulation".
  */
-  getProtocolHandshake(): {
+  getProtocolHandshake(playerId?: string): {
     collisionAuthority: {
       version: number;
       checksum: string;
@@ -4175,9 +4164,14 @@ export class GameSession {
     };
     snapshotSchemaVersion: number;
   } & { simulation: SimulationProfile } {
+    const worldMapState = playerId
+      ? marshalWorldMapState(this.worldMapLedger.state)
+      : undefined;
     return withSimulationProfile({
       collisionAuthority: this.collisionAuthority.getHandshake(),
       snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      worldSeed: this.room.worldSeed,
+      worldMapState,
     });
   }
 

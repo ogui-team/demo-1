@@ -65,79 +65,98 @@ export function initializeNetworkSyncSystem(context: any, config: NetworkSyncCon
     context.handleAbilityValidation(validation);
   });
 
-  gameBus.on('playerMovementInputCaptured', (payload: any) => {
-    if (payload.entityId) {
-      if (
-        payload.reconciliationActive === true
-        && payload.reconciliationPositionOverride
-        && context.localPlayerId
-        && context.reconciliationOverrideEnabled
-      ) {
-        const binding = context.bindings.get(context.localPlayerId);
-        if (binding && binding.entity.id === payload.entityId) {
-          const currentPos = binding.entity.getPosition();
-          const overridePos = payload.reconciliationPositionOverride as Vector3;
-          const distance = Math.hypot(
-            currentPos.x - overridePos.x,
-            currentPos.y - overridePos.y,
-            currentPos.z - overridePos.z,
-          );
-          if (distance > PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD * 2) {
-            binding.entity.setPosition(overridePos);
+  // Track gameBus subscriptions so they can be torn down on mode transition
+  // (v0.1.4 Issue #1: untracked listeners leaked memory).
+  const _unsubs: Array<() => void> = [];
+  _unsubs.push(
+    gameBus.on('playerMovementInputCaptured', (payload: any) => {
+      if (payload.entityId) {
+        if (
+          payload.reconciliationActive === true
+          && payload.reconciliationPositionOverride
+          && context.localPlayerId
+          && context.reconciliationOverrideEnabled
+        ) {
+          const binding = context.bindings.get(context.localPlayerId);
+          if (binding && binding.entity.id === payload.entityId) {
+            const currentPos = binding.entity.getPosition();
+            const overridePos = payload.reconciliationPositionOverride as Vector3;
+            const distance = Math.hypot(
+              currentPos.x - overridePos.x,
+              currentPos.y - overridePos.y,
+              currentPos.z - overridePos.z,
+            );
+            if (distance > PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD * 2) {
+              binding.entity.setPosition(overridePos);
+            }
           }
         }
+        context.setLiveLocalInput({
+          forward: payload.forward,
+          backward: payload.backward,
+          left: payload.left,
+          right: payload.right,
+          jump: payload.jump,
+          sprint: payload.sprint,
+          crouch: payload.crouch,
+          ...(typeof payload.moveMagnitude === 'number' ? { moveMagnitude: payload.moveMagnitude } : {}),
+          movementIntent: payload.movementIntent,
+          yaw: payload.yaw,
+          pitch: payload.pitch,
+        });
       }
-      context.setLiveLocalInput({
-        forward: payload.forward,
-        backward: payload.backward,
-        left: payload.left,
-        right: payload.right,
-        jump: payload.jump,
-        sprint: payload.sprint,
-        crouch: payload.crouch,
-        // Analog stick magnitude, forwarded verbatim. Absent (keyboard, or
-        // an older emitter) is NOT defaulted to 0 here — the readers own the
-        // default of 1, because "no magnitude" means "full speed", and
-        // defaulting here would freeze every keyboard player.
-        ...(typeof payload.moveMagnitude === 'number' ? { moveMagnitude: payload.moveMagnitude } : {}),
-        movementIntent: payload.movementIntent,
-        yaw: payload.yaw,
-        pitch: payload.pitch,
-      });
-    }
-  });
+    }),
+  );
+  _unsubs.push(
+    gameBus.on('FORCE_SNAPSHOT', ({ snapshot, source }) => {
+      if (!snapshot || !Array.isArray(snapshot.entities)) {
+        return;
+      }
+      if (
+        source === 'full_sync_data'
+        && context.lastAppliedSnapshotTick !== null
+        && snapshot.tick <= context.lastAppliedSnapshotTick
+      ) {
+        return;
+      }
+      context.applyAuthoritativeSnapshot(snapshot);
+      if (source !== 'full_sync_data') {
+        console.log('[NetworkSyncSystem] forceSnapshot applied', {
+          source,
+          tick: snapshot.tick,
+          entityCount: snapshot.entities.length,
+        });
+      }
+    }),
+  );
+  _unsubs.push(
+    gameBus.on('FULL_SYNC_READY', ({ tick }) => {
+      context.enforceLocalIdentityRebind('full_sync_ready', tick);
+    }),
+  );
+  _unsubs.push(
+    gameBus.on('STALE_SNAPSHOT_ENTITY_DROPPED', ({ netId, entityType }) => {
+      if (!netId) {
+        return;
+      }
+      context.dropNetworkEntityCache(netId, `stale_prefab:${entityType}`);
+    }),
+  );
+  context._networkSyncUnsubs = _unsubs;
+}
 
-  gameBus.on('FORCE_SNAPSHOT', ({ snapshot, source }) => {
-    if (!snapshot || !Array.isArray(snapshot.entities)) {
-      return;
+/** Tear down all tracked gameBus subscriptions for this network sync context. */
+export function disposeNetworkSyncSystem(context: any): void {
+  const unsubs = context._networkSyncUnsubs;
+  if (!unsubs) return;
+  for (const unsub of unsubs) {
+    try {
+      unsub();
+    } catch {
+      // Best-effort cleanup.
     }
-    if (
-      source === 'full_sync_data'
-      && context.lastAppliedSnapshotTick !== null
-      && snapshot.tick <= context.lastAppliedSnapshotTick
-    ) {
-      return;
-    }
-    context.applyAuthoritativeSnapshot(snapshot);
-    if (source !== 'full_sync_data') {
-      console.log('[NetworkSyncSystem] forceSnapshot applied', {
-        source,
-        tick: snapshot.tick,
-        entityCount: snapshot.entities.length,
-      });
-    }
-  });
-
-  gameBus.on('FULL_SYNC_READY', ({ tick }) => {
-    context.enforceLocalIdentityRebind('full_sync_ready', tick);
-  });
-
-  gameBus.on('STALE_SNAPSHOT_ENTITY_DROPPED', ({ netId, entityType }) => {
-    if (!netId) {
-      return;
-    }
-    context.dropNetworkEntityCache(netId, `stale_prefab:${entityType}`);
-  });
+  }
+  context._networkSyncUnsubs = undefined;
 }
 
 export function initNetworkSyncSystem(context: any, ctx: SystemContext): void {

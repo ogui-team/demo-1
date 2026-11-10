@@ -1,0 +1,370 @@
+import * as THREE from 'three';
+import {
+  gameBus,
+  type Entity,
+  type SystemCapabilities,
+  type SystemContext,
+} from '@engine/1-kernel/core/public-api';
+import type { InteractableComponent } from '../components/InteractableComponent';
+
+interface EntityManagerAdapter {
+  getEntity(entityId: string): Entity | undefined;
+  getEntities(): Entity[];
+  onEntityCreated(listener: (entity: Entity) => void): () => void;
+  onEntityDestroyed(listener: (entity: Entity) => void): () => void;
+  onEntityUpdated(listener: (entity: Entity) => void): () => void;
+}
+
+interface EntityRendererAdapter {
+  getMeshForEntity?(entityId: string): THREE.Object3D | null | undefined;
+}
+
+interface PhysicsSystemAdapter {
+  addBody?(entityId: string, config: unknown): void;
+  removeBody?(entityId: string): void;
+}
+
+type DoorMode = 'swing' | 'slide' | 'double_swing';
+
+interface DoorRuntimeRecord {
+  entityId: string;
+  mode: DoorMode;
+  axis: 'x' | 'y' | 'z';
+  open: boolean;
+  target: number;
+  progress: number;
+  panel?: THREE.Object3D | null;
+  leftPanel?: THREE.Object3D | null;
+  rightPanel?: THREE.Object3D | null;
+  basePanelPos?: THREE.Vector3;
+  baseLeftPos?: THREE.Vector3;
+  baseRightPos?: THREE.Vector3;
+  basePanelRot?: THREE.Euler;
+  baseLeftRot?: THREE.Euler;
+  baseRightRot?: THREE.Euler;
+  basePanelQuat?: THREE.Quaternion;
+  baseLeftQuat?: THREE.Quaternion;
+  baseRightQuat?: THREE.Quaternion;
+  slideDistance: number;
+  openAngle: number;
+  openAngleRight: number;
+  speed: number;
+  toggleCollision: boolean;
+  colliderBlocked: boolean | null;
+  resolvedPanelNames: string;
+  hinge?: THREE.Vector3;
+  hingeRight?: THREE.Vector3;
+}
+
+function readDoorConfig(ic: InteractableComponent) {
+  const door = ic.door ?? {};
+  const state = (ic.state && typeof ic.state === 'object') ? ic.state as Record<string, unknown> : undefined;
+  const open = typeof door.open === 'boolean' ? door.open : (state?.open === true);
+  const mode = (door.mode ?? 'swing') as DoorMode;
+  const axis = (door.axis ?? 'y') as 'x' | 'y' | 'z';
+  const hinge = door.hinge && typeof door.hinge === 'object'
+    ? new THREE.Vector3(Number(door.hinge.x ?? 0), Number(door.hinge.y ?? 0), Number(door.hinge.z ?? 0))
+    : undefined;
+  const hingeRight = door.hingeRight && typeof door.hingeRight === 'object'
+    ? new THREE.Vector3(Number(door.hingeRight.x ?? 0), Number(door.hingeRight.y ?? 0), Number(door.hingeRight.z ?? 0))
+    : hinge ? hinge.clone() : undefined;
+  return {
+    open,
+    mode,
+    axis,
+    panelName: door.panelName,
+    leftPanelName: door.leftPanelName,
+    rightPanelName: door.rightPanelName,
+    hinge,
+    hingeRight,
+    openAngle: typeof door.openAngle === 'number' ? door.openAngle : (mode === 'swing' || mode === 'double_swing' ? Math.PI / 2 : 0),
+    openAngleRight: typeof door.openAngleRight === 'number' ? door.openAngleRight : -(typeof door.openAngle === 'number' ? door.openAngle : Math.PI / 2),
+    slideDistance: typeof door.slideDistance === 'number' ? door.slideDistance : 1.5,
+    speed: typeof door.speed === 'number' && Number.isFinite(door.speed) ? Math.max(0.1, door.speed) : 6,
+    toggleCollision: door.toggleCollision === true,
+    promptClosed: door.promptClosed ?? 'Open',
+    promptOpen: door.promptOpen ?? 'Close',
+  };
+}
+
+function findNamed(root: THREE.Object3D, name: string | undefined): THREE.Object3D | null {
+  if (!name) return null;
+  let found: THREE.Object3D | null = null;
+  root.traverse((obj) => {
+    if (found) return;
+    if (obj.name === name || obj.userData?.compositePartName === name) found = obj;
+  });
+  return found;
+}
+
+function normalizeDoorState(ic: InteractableComponent, cfg: ReturnType<typeof readDoorConfig>): void {
+  ic.state = (ic.state && typeof ic.state === 'object') ? ic.state : {};
+  (ic.state as Record<string, unknown>).open = cfg.open;
+  ic.door = ic.door ?? {};
+  ic.door.open = cfg.open;
+  if (!ic.prompt || ic.prompt === cfg.promptOpen || ic.prompt === cfg.promptClosed) {
+    ic.prompt = cfg.open ? cfg.promptOpen : cfg.promptClosed;
+  }
+}
+
+export class DoorRuntimeSystem {
+  private readonly entityManager: EntityManagerAdapter;
+  private readonly entityRenderer: EntityRendererAdapter;
+  private readonly physicsSystem: PhysicsSystemAdapter | null;
+  private systemContext: SystemContext | null = null;
+  private readonly records = new Map<string, DoorRuntimeRecord>();
+  private readonly unsubscribers: Array<() => void> = [];
+
+  constructor(config: {
+    entityManager: EntityManagerAdapter;
+    entityRenderer: EntityRendererAdapter;
+    physicsSystem?: PhysicsSystemAdapter | null;
+  }) {
+    this.entityManager = config.entityManager;
+    this.entityRenderer = config.entityRenderer;
+    this.physicsSystem = config.physicsSystem ?? null;
+  }
+
+  init(ctx: SystemContext): void {
+    this.systemContext = ctx;
+    this.rebindAll();
+    this.unsubscribers.push(this.entityManager.onEntityCreated((entity) => this.bindEntity(entity)));
+    this.unsubscribers.push(this.entityManager.onEntityUpdated((entity) => this.bindEntity(entity)));
+    this.unsubscribers.push(this.entityManager.onEntityDestroyed((entity) => this.records.delete(entity.id)));
+    this.unsubscribers.push(gameBus.on('prefabCreated', () => this.rebindAll()));
+  }
+
+  setSystemContext(ctx: SystemContext): void {
+    this.init(ctx);
+  }
+
+  update(dt: number): void {
+    if (dt <= 0) return;
+    for (const [entityId, record] of this.records) {
+      const entity = this.entityManager.getEntity(entityId);
+      if (!entity) {
+        this.records.delete(entityId);
+        continue;
+      }
+      const comp = entity.getComponent('interactable');
+      const ic = comp?.data as InteractableComponent | undefined;
+      if (!ic?.door) {
+        this.records.delete(entityId);
+        continue;
+      }
+
+      const cfg = readDoorConfig(ic);
+      normalizeDoorState(ic, cfg);
+
+      const resolvedNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
+      record.open = cfg.open;
+      record.target = cfg.open ? 1 : 0;
+      record.mode = cfg.mode;
+      record.axis = cfg.axis;
+      record.openAngle = cfg.openAngle;
+      record.openAngleRight = cfg.openAngleRight;
+      record.slideDistance = cfg.slideDistance;
+      record.speed = cfg.speed;
+      record.toggleCollision = cfg.toggleCollision;
+      record.hinge = cfg.hinge?.clone();
+      record.hingeRight = cfg.hingeRight?.clone();
+
+      if (resolvedNames !== record.resolvedPanelNames || (!record.panel && !record.leftPanel && !record.rightPanel)) {
+        record.resolvedPanelNames = resolvedNames;
+        this.attachPanels(record, cfg, entityId, true);
+      } else {
+        this.attachPanels(record, cfg, entityId, false);
+      }
+
+      this.syncCollision(entity, cfg.open, cfg.toggleCollision, record);
+
+      const step = 1 - Math.exp(-cfg.speed * dt);
+      record.progress += (record.target - record.progress) * step;
+      if (Math.abs(record.target - record.progress) < 0.001) record.progress = record.target;
+      this.apply(record);
+    }
+  }
+
+  getCapabilities(): SystemCapabilities {
+    return {
+      usesEventBus: true,
+      usesReplication: false,
+      exposesDebug: true,
+      hasDebugIntegration: true,
+      deterministic: false,
+      usesSystemContext: this.systemContext !== null,
+      usesNetworkFacade: false,
+    };
+  }
+
+  getDebugState(): Record<string, unknown> {
+    let openCount = 0;
+    for (const record of this.records.values()) {
+      if (record.open) openCount += 1;
+    }
+    return {
+      status: 'active',
+      active: true,
+      metrics: {
+        trackedDoors: this.records.size,
+        openDoors: openCount,
+      },
+    };
+  }
+
+  destroy(): void {
+    for (const unsub of this.unsubscribers.splice(0)) unsub();
+    this.records.clear();
+  }
+
+  private rebindAll(): void {
+    for (const entity of this.entityManager.getEntities()) {
+      this.bindEntity(entity);
+    }
+  }
+
+  private bindEntity(entity: Entity): void {
+    const comp = entity.getComponent('interactable');
+    const ic = comp?.data as InteractableComponent | undefined;
+    if (!ic?.door) {
+      this.records.delete(entity.id);
+      return;
+    }
+    const cfg = readDoorConfig(ic);
+    normalizeDoorState(ic, cfg);
+
+    let record = this.records.get(entity.id);
+    if (!record) {
+      record = {
+        entityId: entity.id,
+        mode: cfg.mode,
+        axis: cfg.axis,
+        open: cfg.open,
+        target: cfg.open ? 1 : 0,
+        progress: cfg.open ? 1 : 0,
+        slideDistance: cfg.slideDistance,
+        openAngle: cfg.openAngle,
+        openAngleRight: cfg.openAngleRight,
+        speed: cfg.speed,
+        toggleCollision: cfg.toggleCollision,
+        colliderBlocked: null,
+        resolvedPanelNames: `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`,
+        hinge: cfg.hinge?.clone(),
+        hingeRight: cfg.hingeRight?.clone(),
+      };
+      this.records.set(entity.id, record);
+    } else {
+      record.resolvedPanelNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
+      record.hinge = cfg.hinge?.clone();
+      record.hingeRight = cfg.hingeRight?.clone();
+    }
+
+    this.attachPanels(record, cfg, entity.id, true);
+    this.syncCollision(entity, cfg.open, cfg.toggleCollision, record);
+    this.apply(record);
+  }
+
+  private attachPanels(record: DoorRuntimeRecord, cfg: ReturnType<typeof readDoorConfig>, entityId: string, force: boolean): void {
+    const root = this.entityRenderer.getMeshForEntity?.(entityId) ?? null;
+    if (!root) return;
+
+    if (cfg.mode === 'double_swing') {
+      const left = findNamed(root, cfg.leftPanelName) ?? findNamed(root, 'door_left') ?? findNamed(root, 'left_panel');
+      const right = findNamed(root, cfg.rightPanelName) ?? findNamed(root, 'door_right') ?? findNamed(root, 'right_panel');
+      if (left && (force || !record.leftPanel || record.leftPanel !== left)) {
+        record.leftPanel = left;
+        record.baseLeftPos = left.position.clone();
+        record.baseLeftRot = left.rotation.clone();
+        record.baseLeftQuat = left.quaternion.clone();
+      }
+      if (right && (force || !record.rightPanel || record.rightPanel !== right)) {
+        record.rightPanel = right;
+        record.baseRightPos = right.position.clone();
+        record.baseRightRot = right.rotation.clone();
+        record.baseRightQuat = right.quaternion.clone();
+      }
+      return;
+    }
+
+    const panel = findNamed(root, cfg.panelName) ?? findNamed(root, 'door_panel') ?? findNamed(root, 'panel') ?? root;
+    if (panel && (force || !record.panel || record.panel !== panel)) {
+      record.panel = panel;
+      record.basePanelPos = panel.position.clone();
+      record.basePanelRot = panel.rotation.clone();
+      record.basePanelQuat = panel.quaternion.clone();
+    }
+  }
+
+  private syncCollision(entity: Entity, open: boolean, toggleCollision: boolean, record: DoorRuntimeRecord): void {
+    if (!toggleCollision || !this.physicsSystem) return;
+    const blocked = !open;
+    if (record.colliderBlocked === blocked) return;
+
+    const collider = entity.getComponent('collider')?.data as Record<string, unknown> | undefined;
+    if (!collider) {
+      record.colliderBlocked = blocked;
+      return;
+    }
+
+    if (blocked) {
+      this.physicsSystem.addBody?.(entity.id, collider);
+    } else {
+      this.physicsSystem.removeBody?.(entity.id);
+    }
+    record.colliderBlocked = blocked;
+  }
+
+  private apply(record: DoorRuntimeRecord): void {
+    const t = THREE.MathUtils.clamp(record.progress, 0, 1);
+    const axis = new THREE.Vector3(
+      record.axis === 'x' ? 1 : 0,
+      record.axis === 'y' ? 1 : 0,
+      record.axis === 'z' ? 1 : 0,
+    );
+    if (record.mode === 'double_swing') {
+      if (record.leftPanel && record.baseLeftRot && record.baseLeftPos && record.baseLeftQuat) {
+        this.applySwing(record.leftPanel, record.baseLeftPos, record.baseLeftQuat, axis, record.openAngle * t, record.hinge);
+      }
+      if (record.rightPanel && record.baseRightRot && record.baseRightPos && record.baseRightQuat) {
+        this.applySwing(record.rightPanel, record.baseRightPos, record.baseRightQuat, axis, record.openAngleRight * t, record.hingeRight ?? record.hinge);
+      }
+      return;
+    }
+
+    if (!record.panel) return;
+    if (record.mode === 'slide') {
+      if (!record.basePanelPos) return;
+      const p = record.basePanelPos.clone();
+      (p as any)[record.axis] = (p as any)[record.axis] + record.slideDistance * t;
+      record.panel.position.copy(p);
+      if (record.basePanelQuat) record.panel.quaternion.copy(record.basePanelQuat);
+      else if (record.basePanelRot) record.panel.rotation.copy(record.basePanelRot);
+      return;
+    }
+
+    // swing
+    if (!record.basePanelRot || !record.basePanelPos || !record.basePanelQuat) return;
+    this.applySwing(record.panel, record.basePanelPos, record.basePanelQuat, axis, record.openAngle * t, record.hinge);
+  }
+
+  private applySwing(
+    panel: THREE.Object3D,
+    basePos: THREE.Vector3,
+    baseQuat: THREE.Quaternion,
+    axis: THREE.Vector3,
+    angle: number,
+    hinge?: THREE.Vector3,
+  ): void {
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+    panel.quaternion.copy(baseQuat).premultiply(q);
+    if (hinge) {
+      // Rotate base position around hinge point in panel local space (relative to parent).
+      const offset = basePos.clone().sub(hinge);
+      offset.applyQuaternion(q);
+      panel.position.copy(hinge.clone().add(offset));
+    } else {
+      panel.position.copy(basePos);
+    }
+  }
+}
+
