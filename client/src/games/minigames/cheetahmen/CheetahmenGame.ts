@@ -5,15 +5,12 @@
  * 3 playable brothers (Aries clubs, Hercules fists, Apollo crossbow), combat
  * hitboxes, procedural arena, strict resource disposal. Implements Minigame.
  *
- * Doctrine #2: all animation/combat/hitbox state advances in tick(dt).
- * Doctrine #5: velocity and projectile vectors never mutate base positions —
- * all three.js ops use fresh clones or addVectors/subVectors.
- * Doctrine #10: every geometry/material/map registered via ctx.registerTeardown
- * and disposed on teardown.
+ * ENGINE FEATURE: `iframe-invulnerability` — post-hit invulnerability is driven
+ * by the engine's InvulnerabilityFrames combat rule, not a private timer.
  */
 
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../types';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../types';
 import {
   buildArena,
   buildBrother,
@@ -37,11 +34,6 @@ import {
 import { InvulnerabilityFrames } from '@engine/2-systems/gameplay/systems/combat/InvulnerabilityFrames';
 
 const BROTHER_TYPES: BrotherType[] = ['aries', 'hercules', 'apollo'];
-const BROTHER_NAMES: Record<BrotherType, string> = {
-  aries: 'Aries',
-  hercules: 'Hercules',
-  apollo: 'Apollo',
-};
 const WEAPON_FOR: Record<BrotherType, WeaponType> = {
   aries: 'clubs',
   hercules: 'fists',
@@ -53,7 +45,8 @@ const PROJECTILE_SPEED = 18;
 const PROJECTILE_LIFE = 1.2;
 const ENEMY_SPEED = 3;
 const ENEMY_SPAWN_INTERVAL = 2.0;
-const CAMERA_LOOK_AT_HEIGHT = 1.4;
+const MAX_ENEMIES = 12;
+const IFRAME_DURATION = 0.6;
 
 interface BrotherState {
   type: BrotherType;
@@ -63,6 +56,7 @@ interface BrotherState {
   facing: THREE.Vector3;
   attackTimer: number;
   animTime: number;
+  iFrames: InvulnerabilityFrames;
 }
 
 interface Projectile {
@@ -84,8 +78,7 @@ interface Enemy {
 export class CheetahmenGame implements Minigame {
   readonly id = minigameId('cheetahmen');
 
-    private _iFrames: InvulnerabilityFrames | null = null;
-private scene: THREE.Group | null = null;
+  private scene: THREE.Group | null = null;
   private arena: THREE.Group | null = null;
   private brothers: BrotherState[] = [];
   private activeIndex = 0;
@@ -93,6 +86,9 @@ private scene: THREE.Group | null = null;
   private projectiles: Projectile[] = [];
   private spawnTimer = 0;
   private gameTime = 0;
+  private score = 0;
+  private kills = 0;
+  private gameOver = false;
   private keys = new Set<string>();
   private unsubs: (() => void)[] = [];
   private light: THREE.DirectionalLight | null = null;
@@ -102,26 +98,31 @@ private scene: THREE.Group | null = null;
     return this.brothers[this.activeIndex] ?? null;
   }
 
+  get isGameOver(): boolean {
+    return this.gameOver;
+  }
+
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.score = 0;
+    this.kills = 0;
+    this.gameOver = false;
+    this.gameTime = 0;
+    this.spawnTimer = 0;
 
-    // Lights
     this.ambient = new THREE.AmbientLight(0x404040, 0.6);
     this.scene.add(this.ambient);
     ctx.registerTeardown(this.ambient);
 
     this.light = new THREE.DirectionalLight(0xffffff, 0.8);
     this.light.position.set(10, 15, 10);
-    this.light.castShadow = true;
     this.scene.add(this.light);
     ctx.registerTeardown(this.light);
 
-    // Arena
     this.arena = buildArena(40);
     this.scene.add(this.arena);
     registerGroupTeardown(ctx, this.arena);
 
-    // Build 3 brothers
     let x = -6;
     for (const type of BROTHER_TYPES) {
       const mesh = buildBrother(type);
@@ -152,25 +153,26 @@ private scene: THREE.Group | null = null;
         facing,
         attackTimer: 0,
         animTime: 0,
+        iFrames: new InvulnerabilityFrames({ duration: IFRAME_DURATION }),
       });
     }
 
-    // Active brother highlighted
     this.updateActiveHighlight();
 
-    // Input listeners
     this.unsubs.push(
       ctx.addEventListener('keydown', (event) => {
         this.keys.add(event.key);
+        this.keys.add(event.code);
         if (event.key === '1') this.switchBrother(ctx, 0);
         else if (event.key === '2') this.switchBrother(ctx, 1);
         else if (event.key === '3') this.switchBrother(ctx, 2);
-        else if (event.key === ' ') this.attemptAttack(ctx);
+        else if (event.key === ' ' || event.code === 'Space') this.attemptAttack(ctx);
       }),
     );
     this.unsubs.push(
       ctx.addEventListener('keyup', (event) => {
         this.keys.delete(event.key);
+        this.keys.delete(event.code);
       }),
     );
   }
@@ -195,13 +197,14 @@ private scene: THREE.Group | null = null;
   }
 
   private attemptAttack(ctx: MinigameContext): void {
+    if (this.gameOver) return;
     const brother = this.activeBrother;
     if (!brother || brother.attackTimer > 0) return;
     brother.attackTimer = ATTACK_COOLDOWN;
     brother.animTime = 0;
 
     const facing = brother.facing.clone();
-    const damage = brother.type === 'hercules' ? 40 : brother.type === 'aries' ? 30 : 0;
+    const damage = brother.type === 'hercules' ? 40 : brother.type === 'aries' ? 30 : 35;
 
     if (brother.type === 'apollo') {
       this.spawnProjectile(ctx, brother, facing);
@@ -226,6 +229,7 @@ private scene: THREE.Group | null = null;
 
   private applyHitboxToEnemies(hitbox: Hitbox): void {
     for (const enemy of this.enemies) {
+      if (enemy.combatant.health <= 0) continue;
       if (hitboxesOverlap(hitbox, enemy.hitbox)) {
         applyDamage(enemy.combatant, hitbox.damage, this.gameTime);
       }
@@ -234,50 +238,64 @@ private scene: THREE.Group | null = null;
 
   private updateEnemies(ctx: MinigameContext, dt: number): void {
     this.spawnTimer += dt;
-    if (this.spawnTimer >= ENEMY_SPAWN_INTERVAL) {
+    if (!this.gameOver && this.spawnTimer >= ENEMY_SPAWN_INTERVAL && this.enemies.length < MAX_ENEMIES) {
       this.spawnTimer = 0;
       this.spawnEnemy(ctx);
     }
 
     const brother = this.activeBrother;
     if (!brother) return;
+
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      const dir = new THREE.Vector3().subVectors(brother.mesh.position, enemy.mesh.position).normalize();
-      enemy.facing.copy(dir);
-      enemy.mesh.position.x += dir.x * ENEMY_SPEED * dt;
-      enemy.mesh.position.z += dir.z * ENEMY_SPEED * dt;
-      enemy.mesh.lookAt(enemy.mesh.position.clone().add(dir));
+      if (enemy.combatant.health > 0) {
+        const dir = new THREE.Vector3().subVectors(brother.mesh.position, enemy.mesh.position);
+        if (dir.lengthSq() > 0.0001) dir.normalize();
+        enemy.facing.copy(dir);
+        enemy.mesh.position.x += dir.x * ENEMY_SPEED * dt;
+        enemy.mesh.position.z += dir.z * ENEMY_SPEED * dt;
+        enemy.mesh.lookAt(enemy.mesh.position.clone().add(dir.lengthSq() > 0 ? dir : new THREE.Vector3(0, 0, 1)));
+      }
 
-      // Enemy hitbox
       enemy.hitbox = makeHitbox(enemy.mesh.position, new THREE.Vector3(0, 0.7, 0), new THREE.Vector3(0.8, 1.2, 0.8), 0, enemy.combatant.id);
 
-      // Touch damage to active brother
-      if (brother) {
+      // Touch damage to active brother (engine iframe rule gates repeated hits)
+      if (!this.gameOver && enemy.combatant.health > 0) {
         const bBox = new THREE.Box3().setFromObject(brother.mesh);
-        if (enemy.hitbox.box.intersectsBox(bBox)) {
+        if (enemy.hitbox.box.intersectsBox(bBox) && !brother.iFrames.isInvulnerable()) {
           applyDamage(brother.combatant, 10, this.gameTime);
+          brother.iFrames.trigger();
+          if (brother.combatant.health <= 0) {
+            this.gameOver = true;
+          }
         }
       }
 
       if (enemy.combatant.health <= 0) {
-        ctx.scene.remove(enemy.mesh);
+        this.kills++;
+        this.score += 100;
+        this.scene?.remove(enemy.mesh);
         disposeGroup(enemy.mesh);
         this.enemies.splice(i, 1);
       }
     }
   }
 
+  private random(): number {
+    const e = (globalThis as { Engine?: { random?: { next?: () => number } } }).Engine;
+    return e?.random?.next ? e.random.next() : Math.random();
+  }
+
   private spawnEnemy(ctx: MinigameContext): void {
-    const type: EnemyType = Engine.random.next() < 0.15 ? 'boss' : 'dog';
+    const type: EnemyType = this.random() < 0.15 ? 'boss' : 'dog';
     const mesh = buildEnemy(type);
-    const angle = Engine.random.next() * Math.PI * 2;
+    const angle = this.random() * Math.PI * 2;
     const dist = 25;
     mesh.position.set(Math.cos(angle) * dist, 0.6, Math.sin(angle) * dist);
     this.scene!.add(mesh);
     registerGroupTeardown(ctx, mesh);
     const combatant: Combatant = {
-      id: `cheetahmen_enemy_${Date.now()}`,
+      id: `cheetahmen_enemy_${this.kills + this.enemies.length}_${Math.floor(this.gameTime * 1000)}`,
       mesh,
       health: type === 'boss' ? 100 : 50,
       maxHealth: type === 'boss' ? 100 : 50,
@@ -289,24 +307,27 @@ private scene: THREE.Group | null = null;
     this.enemies.push({ mesh, combatant, facing, hitbox });
   }
 
-  private updateProjectiles(dt: number): void {
+  private updateProjectiles(_ctx: MinigameContext, dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      // Doctrine #5: never mutate base position with in-place add on a stored vector
       const next = p.mesh.position.clone().add(p.velocity.clone().multiplyScalar(dt));
       p.mesh.position.copy(next);
 
       p.hitbox = makeHitbox(next, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.35, 0.35, 0.9), p.damage, p.ownerId);
 
+      let hit = false;
       for (const enemy of this.enemies) {
+        if (enemy.combatant.health <= 0) continue;
         if (hitboxesOverlap(p.hitbox, enemy.hitbox)) {
           applyDamage(enemy.combatant, p.damage, this.gameTime);
+          hit = true;
+          break;
         }
       }
 
       p.life -= dt;
-      if (p.life <= 0) {
-        this.scene!.remove(p.mesh);
+      if (hit || p.life <= 0) {
+        this.scene?.remove(p.mesh);
         (p.mesh.geometry as THREE.BufferGeometry).dispose();
         (p.mesh.material as THREE.Material).dispose();
         this.projectiles.splice(i, 1);
@@ -320,48 +341,70 @@ private scene: THREE.Group | null = null;
       if (brother.attackTimer > 0) {
         brother.attackTimer = Math.max(0, brother.attackTimer - dt);
       }
-      // Bobbing idle animation
+      brother.iFrames.step(dt);
       const bob = Math.sin(brother.animTime * 4) * 0.06;
       brother.mesh.position.y = 0.6 + bob;
       if (brother.weapon) {
         brother.weapon.position.y = 1.2 + bob;
       }
+      // Visual flash while invulnerable
+      if (brother.iFrames.isInvulnerable()) {
+        brother.mesh.visible = Math.floor(this.gameTime * 20) % 2 === 0;
+      } else {
+        brother.mesh.visible = true;
+      }
     }
   }
 
-  tick(ctx: MinigameContext, dt: number): void {
+  tick(ctx: MinigameContext, dt: number, input?: MinigameInput): void {
+    if (!this.scene) return;
     this.gameTime += dt;
     const brother = this.activeBrother;
     if (!brother) return;
 
-    // Movement (Doctrine #5: use clones, never mutate base vectors in place)
+    // Prefer harness input snapshot, fall back to internal key listeners
+    const keys = input?.keys ?? this.keys;
     const move = new THREE.Vector3(0, 0, 0);
-    if (this.keys.has('ArrowLeft') || this.keys.has('a')) move.x -= 1;
-    if (this.keys.has('ArrowRight') || this.keys.has('d')) move.x += 1;
-    if (this.keys.has('ArrowUp') || this.keys.has('w')) move.z -= 1;
-    if (this.keys.has('ArrowDown') || this.keys.has('s')) move.z += 1;
+    if (keys.has('ArrowLeft') || keys.has('KeyA') || keys.has('a')) move.x -= 1;
+    if (keys.has('ArrowRight') || keys.has('KeyD') || keys.has('d')) move.x += 1;
+    if (keys.has('ArrowUp') || keys.has('KeyW') || keys.has('w')) move.z -= 1;
+    if (keys.has('ArrowDown') || keys.has('KeyS') || keys.has('s')) move.z += 1;
 
-    if (move.lengthSq() > 0) {
+    if (!this.gameOver && move.lengthSq() > 0) {
       move.normalize();
       const delta = move.multiplyScalar(MOVE_SPEED * dt);
       brother.mesh.position.x += delta.x;
       brother.mesh.position.z += delta.z;
+      brother.mesh.position.x = Math.max(-18, Math.min(18, brother.mesh.position.x));
+      brother.mesh.position.z = Math.max(-18, Math.min(18, brother.mesh.position.z));
       brother.facing.copy(move);
       brother.mesh.lookAt(brother.mesh.position.clone().add(move));
     }
 
+    // Pointer/space attack via input snapshot (edge-like by cooldown)
+    if (!this.gameOver && (input?.pointerDown || keys.has('Space') || keys.has(' '))) {
+      this.attemptAttack(ctx);
+    }
+
+    // Brother switching via harness input keys (1/2/3)
+    if (keys.has('Digit1') || keys.has('1')) this.switchBrother(ctx, 0);
+    else if (keys.has('Digit2') || keys.has('2')) this.switchBrother(ctx, 1);
+    else if (keys.has('Digit3') || keys.has('3')) this.switchBrother(ctx, 2);
+
     this.updateAnimations(dt);
     this.updateEnemies(ctx, dt);
-    this.updateProjectiles(dt);
+    this.updateProjectiles(ctx, dt);
+
+    // Survival score trickle
+    if (!this.gameOver) this.score += dt * 2;
   }
 
-  
   /** Score earned in the current session. */
   getScore(): number {
-    return 0;
+    return Math.floor(this.score);
   }
-  teardown(ctx: MinigameContext): void {
-    // Remove projectiles and dispose
+
+  teardown(_ctx: MinigameContext): void {
     for (const p of this.projectiles) {
       this.scene?.remove(p.mesh);
       (p.mesh.geometry as THREE.BufferGeometry).dispose();
@@ -369,14 +412,12 @@ private scene: THREE.Group | null = null;
     }
     this.projectiles = [];
 
-    // Remove enemies and dispose
     for (const e of this.enemies) {
       this.scene?.remove(e.mesh);
       disposeGroup(e.mesh);
     }
     this.enemies = [];
 
-    // Remove brothers and weapons
     for (const b of this.brothers) {
       if (b.weapon) {
         b.mesh.remove(b.weapon);
@@ -387,33 +428,30 @@ private scene: THREE.Group | null = null;
     }
     this.brothers = [];
 
-    // Remove arena
     if (this.arena) {
       this.scene?.remove(this.arena);
       disposeGroup(this.arena);
       this.arena = null;
     }
 
-    // Lights
     if (this.light) {
       this.scene?.remove(this.light);
-      (this.light as unknown as { dispose?: () => void }).dispose?.();
       this.light = null;
     }
     if (this.ambient) {
       this.scene?.remove(this.ambient);
-      (this.ambient as unknown as { dispose?: () => void }).dispose?.();
       this.ambient = null;
     }
 
-    // Input listeners
     for (const unsub of this.unsubs) {
       unsub();
     }
     this.unsubs = [];
 
+    for (const b of this.brothers) b.iFrames.reset();
     this.scene = null;
     this.keys.clear();
+    this.gameOver = false;
   }
 }
 

@@ -195,12 +195,16 @@ export function buildBrother(type: BrotherType): THREE.Group {
   root.add(tail);
 
   // Spots
+  const rand = () => {
+    const e = (globalThis as { Engine?: { random?: { next?: () => number } } }).Engine;
+    return e?.random?.next ? e.random.next() : Math.random();
+  };
   for (let i = 0; i < 6; i++) {
     const sp = sphere(0.12 * s, CHEETAH_SPOT);
     sp.position.set(
-      (Engine.random.next() - 0.5) * 0.6 * s,
-      0.9 * s + (Engine.random.next() * 0.6) * s,
-      -0.4 * s + Engine.random.next() * 1.2 * s,
+      (rand() - 0.5) * 0.6 * s,
+      0.9 * s + (rand() * 0.6) * s,
+      -0.4 * s + rand() * 1.2 * s,
     );
     root.add(sp);
   }

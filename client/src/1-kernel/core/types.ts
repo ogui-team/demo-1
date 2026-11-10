@@ -1319,6 +1319,18 @@ export interface GameEvents {
     remaining:  number;
   };
 
+  /**
+   * Emitted by InventoryGridUI when a drop is confirmed by the server.
+   * Only fired after `dropItem` succeeds — never on the optimistic removal
+   * or on a revert. Subscribers that act on the drop (e.g. VFX, sound) can
+   * trust this event means the item is actually gone.
+   */
+  ITEM_DROPPED_FROM_INVENTORY: {
+    itemId:     string;
+    instanceId: string;
+    quantity:   number;
+  };
+
   /** Emitted by InventoryGridUI when a tome is right-clicked → "Open Skill Tree".
    * Phase 5 UI subscribes and opens that tome's per-tome tree in SkillPanel. */
   INVENTORY_OPEN_SKILL_TREE: {

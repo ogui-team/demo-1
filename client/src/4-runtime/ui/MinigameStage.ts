@@ -520,17 +520,35 @@ export class MinigameStage {
     this.atmosphericSky.update(0);
 
     // ── weather overlays ────────────────────────────────────────────────
-    this.weatherService = new ScreenSpaceWeatherService();
+    // Non-essential; tolerate headless/test environments where global scene
+    // singletons may not be initialized for the weather service.
+    try {
+      this.weatherService = new ScreenSpaceWeatherService();
+    } catch {
+      this.weatherService = null;
+    }
 
     // ── floating combat text ────────────────────────────────────────────
-    this.combatTextService = new FloatingCombatTextService(
-      { atlasSize: 512, glyphSize: 64, maxConcurrent: 32, lifetime: 1.6 },
-    );
+    // Non-essential in headless/test environments where global scene/camera
+    // singletons may not be initialized.
+    try {
+      this.combatTextService = new FloatingCombatTextService(
+        { atlasSize: 512, glyphSize: 64, maxConcurrent: 32, lifetime: 1.6 },
+      );
+    } catch {
+      this.combatTextService = null;
+    }
 
     // ── procedural audio ────────────────────────────────────────────────
-    this.audioContext = SafeAudioContext.getInstance();
-    this.audioBus = new AudioBusManager(this.audioContext.getContext());
-    this.synth = new ProceduralSoundSynth(this.audioContext, this.audioBus);
+    try {
+      this.audioContext = SafeAudioContext.getInstance();
+      this.audioBus = new AudioBusManager(this.audioContext.getContext());
+      this.synth = new ProceduralSoundSynth(this.audioContext, this.audioBus);
+    } catch {
+      this.audioContext = null;
+      this.audioBus = null;
+      this.synth = null;
+    }
 
     // ── render / update channel subscriptions ───────────────────────────
     if (typeof window !== 'undefined') {

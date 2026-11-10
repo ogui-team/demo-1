@@ -360,7 +360,7 @@ export class DoorRuntimeSystem {
     if (hinge) {
       // Rotate base position around hinge point in panel local space (relative to parent).
       const offset = basePos.clone().sub(hinge);
-      offset.applyQuaternion(q);
+      offset.applyQuaternion(q); // doctrine-allow: offset is a fresh clone (basePos.clone().sub(hinge)), consumed immediately, no aliasing risk
       panel.position.copy(hinge.clone().add(offset));
     } else {
       panel.position.copy(basePos);

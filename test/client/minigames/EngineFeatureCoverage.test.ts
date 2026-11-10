@@ -49,7 +49,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const CLIENT_SRC = path.join(REPO_ROOT, 'client', 'src');
-const MINIGAMES_SRC = path.join(CLIENT_SRC, '2-systems', 'minigames');
+const MINIGAMES_SRC = path.join(CLIENT_SRC, 'games', 'minigames');
 
 /**
  * How many games currently import the module their registry entry names.
@@ -66,7 +66,7 @@ const MINIGAMES_SRC = path.join(CLIENT_SRC, '2-systems', 'minigames');
  * difference. A list entry that is NOT a real wire is a detector bug — fix the
  * detector, never the number.
  */
-const EXPECTED_WIRED = 51;
+const EXPECTED_WIRED = 52;
 
 // ── Source-level helpers ─────────────────────────────────────────────────────
 

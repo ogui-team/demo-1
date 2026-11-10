@@ -87,7 +87,7 @@ export class AlfredoGame implements Minigame {
       const projectile = new THREE.Mesh(pGeo, pMat);
       projectile.position.copy(this.launcher.position);
       const dir = new THREE.Vector3(0, 0, 1);
-      dir.applyEuler(new THREE.Euler(this.launcher.rotation.x, this.launcher.rotation.y, 0));
+      dir.applyEuler(new THREE.Euler(this.launcher.rotation.x, this.launcher.rotation.y, 0)); // doctrine-allow: dir is a fresh Vector3, consumed immediately, no aliasing risk
       const arc = new BallisticArc();
       arc.launch(
         this.launcher.position,

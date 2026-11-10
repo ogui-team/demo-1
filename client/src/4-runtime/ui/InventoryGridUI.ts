@@ -2136,7 +2136,6 @@ export class InventoryGridUI {
       }
 
       console.log('[InventoryGridUI] Drop confirmed, emitting ITEM_DROPPED_FROM_INVENTORY event...');
-      // @ts-ignore - custom event not in GameEvents type
       gameBus.emit('ITEM_DROPPED_FROM_INVENTORY', {
         itemId: item.itemId,
         instanceId: item.instanceId,
