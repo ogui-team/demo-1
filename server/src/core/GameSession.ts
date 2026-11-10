@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -29,6 +29,16 @@ import {
   getPlayerDiscoveredWaypoints,
   validateWaypointTeleport,
 } from '../gameplay/FrontierWaypoint';
+import {
+  createWorldMapLedger,
+  tryWalkConnection,
+  tryCompleteAct,
+  tryUnlockGate,
+  tryDiscoverRegion,
+  discoverRegionsNear,
+  type WorldMapLedgerState,
+} from '../gameplay/WorldMapStateLedger';
+import { marshalWorldMapState } from '@shared/contracts';
 import { FrontierQuestRuntime } from '../actor/FrontierQuestRuntime';
 import type {
   PlayerState,
@@ -81,6 +91,8 @@ import {
 // because the write is what owns the dirty flag, the version bump, the disk save
 // and the change event.
 import { planPlusTierStepGrant } from '../gameplay/PlusTierSteps';
+// Explicit MMO portal/instance contracts (persistent overworld -> instanced dungeon).
+import { findDungeonPortalById } from '@shared/contracts';
 // The server-side gold balance. Gold is an inventory item on both sides, not a
 // `PlayerState` field, so this reads the grid — see `GOLD_ITEM_IDS` for why five
 // denominations are one balance.
@@ -129,6 +141,12 @@ import {
   statusMovementModifiersEqual,
 } from '../gameplay/StatusRuntime';
 import { executeGameplayCommand, mapLegacyGameplayAction, type GameplayCommand } from '../gameplay/GameplayCommands';
+import { createBankState, deposit, withdraw, getSlots, type BankState } from '@shared/contracts';
+import { createTradeState, createTrade, acceptTrade, declineTrade, cancelTrade, getPending, type TradeState, type TradePorts, type TradeOfferedItem } from '@shared/contracts';
+import { createGatheringState, gather, getProgress, type GatheringSkillState } from '@shared/contracts';
+import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, type BestiaryState } from '@shared/contracts';
+import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
+import { resolveSocialMechanic, isValidSocialMechanicId, type SocialMechanicId } from '@shared/contracts';
 import { applyAbilityMovementStatuses } from '../gameplay/StatusEffects';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../rules/WeaponRuntime';
@@ -255,43 +273,12 @@ const ALLOW_DEBUG_STATUS_HOOKS = process.env.NODE_ENV !== 'production' && proces
 /**
  * Validate a metadata bag into the subset that survives a round trip.
  *
- * ONE implementation for two callers that must agree: a placed drop's metadata
- * (read back when the loot is picked up) and an inventory row's metadata (read
- * when that row is dropped). They were the same five lines duplicated, and the
- * duplication was already costing a bug — the drop path validated and the
- * inventory-drop path did not, so a +12 corrupted weapon dropped by hand lost its
- * roll on the way to the floor and came back as a plain +0.
- *
- * Every field is checked rather than trusted. The bag is server-written in both
- * cases, but it round-trips through the wire and the disk, and a value that
- * survived that is not automatically a value worth crediting. An out-of-range
- * level is DROPPED, not clamped: a clamp would hide a bug, and here a hidden bug
- * is a weapon that silently stops being worth anything.
- *
- * Returns undefined rather than an empty bag when nothing valid survives, because
- * that is the signal `hasPerInstanceState` reads to decide the item may stack.
+ * Delegates to shared contracts for multiplayer parity (server + client share
+ * the same rolled-metadata whitelist/clamps). Returns undefined when nothing
+ * valid survives; `hasPerInstanceState` uses that to decide stackability.
  */
 function sanitizeCreditedItemMetadata(raw: unknown): CreditedItemMetadata | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const metadata = raw as Record<string, unknown>;
-
-  const bag: CreditedItemMetadata = {};
-  const level = metadata.enhancementLevel;
-  if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_ENHANCEMENT_LEVEL) {
-    bag.enhancementLevel = level;
-  }
-  if (typeof metadata.isCorrupted === 'boolean') {
-    bag.isCorrupted = metadata.isCorrupted;
-  }
-  if (Array.isArray(metadata.affixes)) {
-    bag.affixes = metadata.affixes.filter((entry): entry is string => typeof entry === 'string');
-  }
-  if (typeof metadata.sourceTableId === 'string' && metadata.sourceTableId.length > 0) {
-    bag.sourceTableId = metadata.sourceTableId;
-  }
-
-  if (Object.keys(bag).length === 0) return undefined;
-  return bag;
+  return sanitizeFrontierCreditedItemMetadata(raw) as CreditedItemMetadata | undefined;
 }
 
 export class GameSession {
@@ -382,6 +369,15 @@ export class GameSession {
     room: LobbyRoom,
     tickRate = 60,
     hasCosmeticEntitlement: (playerId: string, productId: string) => boolean = () => false,
+    private readonly requestDungeonTransfer?: (request: {
+      ws: WebSocket;
+      playerId: string;
+      portalId: string;
+      dungeonId: string;
+      map: string;
+      seed: number;
+      maxPlayers: number;
+    }) => void | Promise<void>,
   ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
     this.room = room;
@@ -481,6 +477,7 @@ export class GameSession {
     // entire session lifecycle. Discovery is account/character-wide and
     // persists across sessions via this ledger.
     this.waypointLedger = createWaypointLedger();
+    this.worldMapLedger = createWorldMapLedger();
 
     this.serverAudioEngine = new ServerAudioEngine({
       sessionId: this.sessionId,
@@ -695,6 +692,23 @@ export class GameSession {
    * client cannot fake discoveries.
    */
   private readonly waypointLedger: WaypointDiscoveryLedger;
+  private readonly worldMapLedger: WorldMapLedgerState;
+
+  /** W8: server-side bank state (one bank per player, shared storage). */
+  private bankState: BankState = createBankState({
+    capacity: 100,
+    knownItemIds: new Set(CATALOG_MAP.keys()),
+  });
+  /** W8: server-side player trading ledger. */
+  private tradeState: TradeState = createTradeState();
+  /** W8: server-side gathering skill state. */
+  private gatheringState: GatheringSkillState = createGatheringState([]);
+  /** W8: per-player bestiary unlock state. */
+  private bestiaryStates: Map<string, BestiaryState> = new Map();
+  /** W8: per-player social (friend/ignore) lists. */
+  private socialListState: SocialListState = createSocialListState();
+  /** W8: social mechanic cooldowns (playerId -> mechanicId -> untilMs). */
+  private socialMechanicCooldowns: Map<string, Map<string, number>> = new Map();
 
   /**
    * F5: chat persistence + channel gating. One per session.
@@ -1024,6 +1038,42 @@ export class GameSession {
     return this.wsToId.get(ws) ?? null;
   }
 
+  /** Authoritative position for a connected socket's player, or null. */
+  getPlayerPositionByWs(ws: WebSocket): { x: number; y: number; z: number } | null {
+    const player = this.getPlayerByWs(ws);
+    if (!player) return null;
+    return { x: player.position.x, y: player.position.y, z: player.position.z };
+  }
+
+  /** Session/lobby metadata needed to transfer this player to another instance. */
+  getTransferPlayerDataByWs(ws: WebSocket): {
+    sessionPlayerId: string;
+    name: string;
+    appearance: Record<string, unknown> | null;
+    archetypeId: TropicalHorrorArchetypeId;
+    frontierArchetypeId: FrontierArchetypeId | string | null;
+    allocation: unknown;
+    inventoryId: string;
+    characterId: string | null;
+  } | null {
+    const sessionPlayerId = this.wsToId.get(ws);
+    if (!sessionPlayerId) return null;
+    const player = this.players.get(sessionPlayerId);
+    if (!player) return null;
+    const inventoryId = this.inventoryIdFor(sessionPlayerId);
+    const character = this.characterForPlayer(sessionPlayerId);
+    return {
+      sessionPlayerId,
+      name: player.name,
+      appearance: (player.appearance ?? null) as Record<string, unknown> | null,
+      archetypeId: player.archetypeId,
+      frontierArchetypeId: player.frontierArchetypeId ?? null,
+      allocation: player.allocation ?? null,
+      inventoryId,
+      characterId: character?.characterId ?? this.inventoryIdByPlayer.get(sessionPlayerId) ?? null,
+    };
+  }
+
   processInput(ws: WebSocket, seq: number, _clientTs: number, input: Record<string, unknown>): void {
     const actor = this.getPlayerByWs(ws);
     processPlayerInput({
@@ -1097,12 +1147,35 @@ export class GameSession {
       // Phase 6: waypoint discovery and teleport. Same fail-closed gating.
       discoverWaypoint: (playerId, waypointId, playerX, playerZ) => this._handleWaypointDiscover(playerId, waypointId, playerX, playerZ),
       teleportToWaypoint: (playerId, targetWaypointId, playerX, playerZ) => this._handleWaypointTeleport(playerId, targetWaypointId, playerX, playerZ),
+      // Phase 7: world map progress. Fail-closed gating: only wired in frontier sessions.
+      walkWorldConnection: (playerId, connectionId) => this._handleWorldMapWalkConnection(playerId, connectionId),
+      completeWorldAct: (playerId, actId) => this._handleWorldMapCompleteAct(playerId, actId),
+      unlockWorldGate: (playerId, gateId) => this._handleWorldMapUnlockGate(playerId, gateId),
+      enterDungeonPortal: (playerId, portalId) => this._handleEnterDungeonPortal(ws, playerId, portalId),
       // Mount handlers. Same fail-closed gating: only wired in frontier sessions.
       summonMount: (playerId, variantId, position) => this._handleMountSummon(playerId, variantId, position),
       dismissMount: (playerId) => this._handleMountDismiss(playerId),
       equipMountGear: (playerId, slot, gearId) => this._handleMountGearEquip(playerId, slot, gearId),
       unequipMountGear: (playerId, slot) => this._handleMountGearUnequip(playerId, slot),
-      getMountState: (playerId) => this._handleGetMountState(playerId),
+       getMountState: (playerId) => this._handleGetMountState(playerId),
+       // W8
+       bankDeposit: (playerId, itemId, count) => this._handleBankDeposit(playerId, itemId, count),
+       bankWithdraw: (playerId, itemId, count) => this._handleBankWithdraw(playerId, itemId, count),
+       bankState: (playerId) => this._handleBankState(playerId),
+       tradeOffer: (fromPlayerId, toPlayerId, offeredItems, requestedItems) => this._handleTradeOffer(fromPlayerId, toPlayerId, offeredItems as any, requestedItems as any),
+       tradeAccept: (playerId, tradeId) => this._handleTradeAccept(playerId, tradeId),
+       tradeDecline: (playerId, tradeId) => this._handleTradeDecline(playerId, tradeId),
+       tradeCancel: (playerId, tradeId) => this._handleTradeCancel(playerId, tradeId),
+       gatherNode: (playerId, nodeId) => this._handleGather(playerId, nodeId),
+       bestiarySight: (playerId, variantId) => this._handleBestiarySight(playerId, variantId),
+       bestiaryKill: (playerId, variantId) => this._handleBestiaryKill(playerId, variantId),
+       bestiaryState: (playerId) => this._handleBestiaryState(playerId),
+       socialAddFriend: (playerId, friendId, note) => this._handleSocialAddFriend(playerId, friendId, note),
+       socialAddIgnore: (playerId, targetId) => this._handleSocialAddIgnore(playerId, targetId),
+       socialRemoveFriend: (playerId, friendId) => this._handleSocialRemoveFriend(playerId, friendId),
+       socialRemoveIgnore: (playerId, targetId) => this._handleSocialRemoveIgnore(playerId, targetId),
+       socialState: (playerId) => this._handleSocialState(playerId),
+       socialMechanicActivate: (playerId, mechanicId, x, z) => this._handleSocialMechanicActivate(playerId, mechanicId, x, z),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -1236,6 +1309,71 @@ export class GameSession {
     // top-level handler could only echo what the client claimed.
     if (action === 'inventory_toolbar_pins' || action === 'INVENTORY_TOOLBAR_PINS') {
       this._handleToolbarPins(actor, data);
+      return;
+    }
+
+    // W8: bank/trade/gather/social intents via ACTION channel
+    const upper = action.toUpperCase();
+    if (upper === 'BANK_DEPOSIT') {
+      const itemId = String(data.itemId ?? data.item ?? '').trim();
+      const count = Number(data.quantity ?? data.count ?? 1);
+      this._handleBankDeposit(actor.id, itemId, Math.floor(count));
+      return;
+    }
+    if (upper === 'BANK_WITHDRAW') {
+      const itemId = String(data.itemId ?? data.item ?? '').trim();
+      const count = Number(data.quantity ?? data.count ?? 1);
+      this._handleBankWithdraw(actor.id, itemId, Math.floor(count));
+      return;
+    }
+    if (upper === 'BANK_STATE') {
+      this._handleBankState(actor.id);
+      return;
+    }
+    if (upper === 'TRADE_OFFER') {
+      const toPlayerId = String(data.targetId ?? data.toPlayerId ?? '').trim();
+      const offeredItems = Array.isArray(data.offeredItems) ? data.offeredItems : [];
+      const requestedItems = Array.isArray(data.requestedItems) ? data.requestedItems : [];
+      this._handleTradeOffer(actor.id, toPlayerId, offeredItems as any, requestedItems as any);
+      return;
+    }
+    if (upper === 'TRADE_ACCEPT') {
+      this._handleTradeAccept(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'TRADE_DECLINE') {
+      this._handleTradeDecline(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'TRADE_CANCEL') {
+      this._handleTradeCancel(actor.id, String(data.tradeId ?? data.offerId ?? '').trim());
+      return;
+    }
+    if (upper === 'GATHER') {
+      this._handleGather(actor.id, String(data.nodeId ?? '').trim());
+      return;
+    }
+    if (upper === 'BESTIARY_STATE') {
+      this._handleBestiaryState(actor.id);
+      return;
+    }
+    if (upper === 'SOCIAL_STATE') {
+      this._handleSocialState(actor.id);
+      return;
+    }
+    if (upper === 'SOCIAL_MECHANIC_ACTIVATE' || upper === 'SOCIAL_MECHANIC') {
+      const mechanicId = String(data.mechanicId ?? '').trim();
+      const x = Number(data.x ?? 0);
+      const z = Number(data.z ?? 0);
+      this._handleSocialMechanicActivate(actor.id, mechanicId, x, z);
+      return;
+    }
+    if (upper === 'BESTIARY_SIGHT') {
+      this._handleBestiarySight(actor.id, String(data.variantId ?? '').trim());
+      return;
+    }
+    if (upper === 'BESTIARY_KILL') {
+      this._handleBestiaryKill(actor.id, String(data.variantId ?? '').trim());
       return;
     }
 
@@ -1707,6 +1845,10 @@ export class GameSession {
       }
     }
     this.purgeDisallowedReplicatedObjects('tick');
+    // Phase 7: world map — proximity-based region discovery per tick.
+    for (const player of this.players.values()) {
+      this.discoverNearbyWorldRegions(player.id, player.position.x, player.position.z);
+    }
     this._captureHistoryFrame(now);
     this._broadcastWorldDelta();
   }
@@ -2009,6 +2151,7 @@ export class GameSession {
     if (!this.players.has(death.killedByPlayerId)) return;
 
     this.questRuntime.recordKill(death.killedByPlayerId, death.archetypeId, 1);
+    this._handleBestiaryKill(death.killedByPlayerId, death.archetypeId);
 
     // MOB XP. Awarded to the killer's SESSION character (last-played, not most-recent —
     // see `findSessionCharacter`), mirrored onto the session player state, and broadcast on
@@ -2293,6 +2436,85 @@ export class GameSession {
     return { ok: true };
   }
 
+  /**
+   * Enter an instanced dungeon through an authored portal.
+   *
+   * Explicit MMO topology: persistent/shared overworld session -> separate
+   * instanced dungeon room/session. Validates the portal and the player's
+   * authoritative position; the server runtime provisions/transfers.
+   */
+  private async _handleEnterDungeonPortal(ws: WebSocket, playerId: string, portalId: string): Promise<void> {
+    const portal = findDungeonPortalById(portalId);
+    if (!portal) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'portal_not_found',
+        message: 'Unknown dungeon portal.',
+      });
+      return;
+    }
+
+    const player = this.players.get(playerId);
+    if (!player || player.dead) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'player_busy',
+        message: 'Cannot enter a dungeon right now.',
+      });
+      return;
+    }
+
+    const dx = player.position.x - portal.x;
+    const dz = player.position.z - portal.z;
+    if (dx * dx + dz * dz > portal.interactRadius * portal.interactRadius) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'portal_not_found',
+        message: 'You are not close enough to that portal.',
+      });
+      return;
+    }
+
+    if (!this.requestDungeonTransfer) {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'not_implemented',
+        message: 'Dungeon instance transfer is not available on this server.',
+      });
+      return;
+    }
+
+    const seed = (Date.now() ^ hashSessionId(`${this.sessionId}:${playerId}:${portal.id}`)) >>> 0;
+    try {
+      await this.requestDungeonTransfer({
+        ws,
+        playerId,
+        portalId: portal.id,
+        dungeonId: portal.dungeonId,
+        map: portal.dungeonId,
+        seed,
+        maxPlayers: portal.maxPlayers,
+      });
+    } catch (error) {
+      console.error('[GameSession] Dungeon transfer failed', { playerId, portalId, error });
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'server_capacity',
+        message: 'Could not open the dungeon instance.',
+      });
+    }
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // MOUNT HANDLERS
   // ═══════════════════════════════════════════════════════════════════════
@@ -2304,7 +2526,90 @@ export class GameSession {
    * Creates a mount entity with the variant's stats, attaches it to the player,
    * and broadcasts the mount state.
    */
-  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string } {
+  /**
+   * Phase 7: world map — walk a connection between two regions.
+   *
+   * An INTENT. The client reports the connection id; the session validates
+   * it against the authored table and credits the walk. Broadcasts
+   * WORLD_MAP_CONNECTION_WALKED on a new walk.
+   */
+  private _handleWorldMapWalkConnection(playerId: string, connectionId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryWalkConnection(this.worldMapLedger, playerId, connectionId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_CONNECTION_WALKED',
+        playerId,
+        connectionId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — mark an act as completed.
+   */
+  private _handleWorldMapCompleteAct(playerId: string, actId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryCompleteAct(this.worldMapLedger, playerId, actId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_ACT_COMPLETED',
+        playerId,
+        actId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — unlock a gate.
+   */
+  private _handleWorldMapUnlockGate(playerId: string, gateId: string): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    const wasNew = tryUnlockGate(this.worldMapLedger, playerId, gateId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_GATE_UNLOCKED',
+        playerId,
+        gateId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 7: world map — server-side proximity discovery.
+   *
+   * Called from the movement tick. Discovers any region the player is within
+   * `discoveryRadius` of, and broadcasts `WORLD_MAP_REGION_DISCOVERED` for
+   * each NEW discovery. Returns the list of newly discovered region ids.
+   */
+  public discoverNearbyWorldRegions(playerId: string, x: number, z: number): string[] {
+    if (!this.isAureliaFrontierSession()) return [];
+    const player = this.players.get(playerId);
+    if (!player) return [];
+    const newly = discoverRegionsNear(this.worldMapLedger, playerId, x, z);
+    for (const regionId of newly) {
+      this._broadcastAll({
+        type: 'WORLD_MAP_REGION_DISCOVERED',
+        playerId,
+        regionId,
+      });
+    }
+    return newly;
+  }
+
+  /**
+   * Phase 7: world map — mount summon.
+   */
+  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; cooldownMs?: number; reason?: string; mountId?: string } {
     if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
 
     // Validate variant
@@ -3070,31 +3375,50 @@ export class GameSession {
     itemId: string;
     quantity: number;
     position: Vec3;
+    /** Legacy smith outcome (v1) */
     enhancementLevel?: number;
     isCorrupted?: boolean;
     affixes?: string[];
     sourceTableId?: string;
+    /** Rolled/marketable identity (v2, server-derived at death) */
+    version?: number;
+    instanceId?: string;
+    seed?: number;
+    colorSeed?: number;
+    rarity?: string;
+    baseItemId?: string;
+    gasAffixes?: Array<{ templateId: string; tier: number | string; rollMultiplier: number }>;
   }): void {
     const now = Date.now();
+    const hasRolledIdentity =
+      drop.version === 2
+      || typeof drop.instanceId === 'string'
+      || typeof drop.seed === 'number'
+      || typeof drop.colorSeed === 'number'
+      || typeof drop.rarity === 'string'
+      || (Array.isArray(drop.gasAffixes) && drop.gasAffixes.length > 0);
+    const metadata = (drop.enhancementLevel === undefined && !hasRolledIdentity)
+      ? undefined
+      : {
+          ...(drop.enhancementLevel !== undefined ? { enhancementLevel: drop.enhancementLevel } : {}),
+          ...(drop.isCorrupted !== undefined ? { isCorrupted: drop.isCorrupted } : {}),
+          ...(drop.affixes !== undefined ? { affixes: [...drop.affixes] } : {}),
+          ...(drop.sourceTableId !== undefined ? { sourceTableId: drop.sourceTableId } : {}),
+          ...(hasRolledIdentity || drop.version !== undefined ? { version: drop.version ?? 2 } : {}),
+          ...(typeof drop.instanceId === 'string' ? { instanceId: drop.instanceId } : {}),
+          ...(typeof drop.seed === 'number' ? { seed: drop.seed } : {}),
+          ...(typeof drop.colorSeed === 'number' ? { colorSeed: drop.colorSeed } : {}),
+          ...(typeof drop.rarity === 'string' ? { rarity: drop.rarity } : {}),
+          ...(typeof drop.baseItemId === 'string' ? { baseItemId: drop.baseItemId } : {}),
+          ...(Array.isArray(drop.gasAffixes) && drop.gasAffixes.length > 0 ? { gasAffixes: drop.gasAffixes.map((e) => ({ ...e })) } : {}),
+        };
     const worldObject = buildDropWorldObject(
       drop.worldObjectId,
       drop.itemId,
       drop.quantity,
       drop.position,
       now + PICKUP_COOLDOWN_MS,
-      // Phase 4: the smith outcome rides onto the drop. It was rolled at death,
-      // so it must be persisted HERE rather than rolled again at pickup — a
-      // player who walks away and comes back must get the same item, and a
-      // player who picks it up and drops it again must not reroll on the way
-      // back to the corpse.
-      drop.enhancementLevel === undefined
-        ? undefined
-        : {
-            enhancementLevel: drop.enhancementLevel,
-            isCorrupted: drop.isCorrupted,
-            affixes: drop.affixes,
-            sourceTableId: drop.sourceTableId ?? 'loot_low',
-          },
+      metadata,
     );
 
     this.worldObjects.withWriteMeta({ ownerPlayerId: null, serverAuthoritative: true }, () => {
@@ -3252,6 +3576,253 @@ export class GameSession {
     this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
   }
 
+  // ── W8: Bank ─────────────────────────────────────────────────────────────
+  private _handleBankDeposit(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
+    const player = this.players.get(playerId);
+    const invId = this.inventoryIdFor(playerId);
+    // Validate bank side first.
+    const bankResult = deposit(this.bankState, playerId, itemId, count);
+    if (!bankResult.result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
+      return { ok: false, reason: bankResult.result.reason };
+    }
+    // Move items out of inventory.
+    const removal = inventoryManager.removeItem(invId, itemId, count);
+    if (!removal.ok) {
+      // Revert bank.
+      const revert = withdraw(this.bankState, playerId, itemId, count);
+      this.bankState = revert.nextState;
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'insufficient' });
+      return { ok: false, reason: 'insufficient' };
+    }
+    this.bankState = bankResult.nextState;
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true };
+  }
+
+  private _handleBankWithdraw(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
+    const player = this.players.get(playerId);
+    const invId = this.inventoryIdFor(playerId);
+    const bankResult = withdraw(this.bankState, playerId, itemId, count);
+    if (!bankResult.result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
+      return { ok: false, reason: bankResult.result.reason };
+    }
+    const grant = inventoryManager.giveItem(invId, itemId, count);
+    if (!grant.ok) {
+      // Revert bank.
+      const revert = deposit(this.bankState, playerId, itemId, count);
+      this.bankState = revert.nextState;
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'capacity-full' });
+      return { ok: false, reason: 'capacity-full' };
+    }
+    this.bankState = bankResult.nextState;
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true };
+  }
+
+  private _handleBankState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
+  }
+
+  // ── W8: Player trading ───────────────────────────────────────────────────
+  private _handleTradeOffer(fromPlayerId: string, toPlayerId: string, offeredItems: readonly TradeOfferedItem[], requestedItems: readonly TradeOfferedItem[]): { ok: boolean; reason?: string; tradeId?: string } {
+    const tradeId = `trade_${fromPlayerId}_${toPlayerId}_${Date.now()}`;
+    const { result, nextState } = createTrade(this.tradeState, tradeId, fromPlayerId, toPlayerId, offeredItems, requestedItems);
+    if (!result.ok) {
+      const player = this.players.get(fromPlayerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'TRADE_RESULT', ok: false, reason: result.reason });
+      return { ok: false, reason: result.reason };
+    }
+    this.tradeState = nextState;
+    const toPlayer = this.players.get(toPlayerId);
+    if (toPlayer?.ws) this._sendTo(toPlayer.ws, { type: 'TRADE_OFFER', trade: result.trade });
+    const fromPlayer = this.players.get(fromPlayerId);
+    if (fromPlayer?.ws) this._sendTo(fromPlayer.ws, { type: 'TRADE_OFFER', trade: result.trade });
+    return { ok: true, tradeId };
+  }
+
+  private _handleTradeAccept(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = acceptTrade(this.tradeState, tradeId, this.tradePorts);
+    if (!result.ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'TRADE_RESULT', ok: false, reason: result.reason, trade: result.trade });
+      return { ok: false, reason: result.reason };
+    }
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) {
+        this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+        this._sendTo(p.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(pid)) });
+      }
+    }
+    return { ok: true };
+  }
+
+  private _handleTradeDecline(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = declineTrade(this.tradeState, tradeId);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+    }
+    return { ok: true };
+  }
+
+  private _handleTradeCancel(playerId: string, tradeId: string): { ok: boolean; reason?: string } {
+    const { result, nextState } = cancelTrade(this.tradeState, tradeId);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.tradeState = nextState;
+    const trade = result.trade!;
+    for (const pid of [trade.fromPlayerId, trade.toPlayerId]) {
+      const p = this.players.get(pid);
+      if (p?.ws) this._sendTo(p.ws, { type: 'TRADE_RESULT', ok: true, trade });
+    }
+    return { ok: true };
+  }
+
+  // ── W8: Gathering ────────────────────────────────────────────────────────
+  private _handleGather(playerId: string, nodeId: string): { ok: boolean; reason?: string; yields?: readonly { itemId: string; count: number }[] } {
+    const player = this.players.get(playerId);
+    const { result, nextState } = gather(this.gatheringState, playerId, nodeId, Date.now());
+    if (!result.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: false, reason: result.reason });
+      return { ok: false, reason: result.reason };
+    }
+    this.gatheringState = nextState;
+    const invId = this.inventoryIdFor(playerId);
+    for (const y of result.yields) {
+      inventoryManager.giveItem(invId, y.itemId, y.count);
+    }
+    if (player?.ws) {
+      this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: true, yields: result.yields, xpGained: result.xpGained, level: result.level });
+      this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
+    }
+    return { ok: true, yields: result.yields };
+  }
+
+  // ── W8: Bestiary ─────────────────────────────────────────────────────────
+  private _getBestiaryState(playerId: string): BestiaryState {
+    let s = this.bestiaryStates.get(playerId);
+    if (!s) {
+      s = createBestiaryState();
+      this.bestiaryStates.set(playerId, s);
+    }
+    return s;
+  }
+
+  private _handleBestiarySight(playerId: string, variantId: string): void {
+    const state = this._getBestiaryState(playerId);
+    const next = onFirstSight(state, variantId as any);
+    this.bestiaryStates.set(playerId, next);
+    if (next !== state) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'BESTIARY_UNLOCK', variantId });
+    }
+  }
+
+  private _handleBestiaryKill(playerId: string, variantId: string): void {
+    const state = this._getBestiaryState(playerId);
+    const next = onFirstKill(state, variantId as any);
+    this.bestiaryStates.set(playerId, next);
+    if (next !== state) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'BESTIARY_UNLOCK', variantId });
+    }
+  }
+
+  private _handleBestiaryState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    const state = this._getBestiaryState(playerId);
+    this._sendTo(player.ws, { type: 'BESTIARY_STATE', unlocked: [...state.unlocked] });
+  }
+
+  // ── W8: Social lists ─────────────────────────────────────────────────────
+  private _handleSocialAddFriend(playerId: string, friendId: string, note?: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState, entry } = addFriend(this.socialListState, playerId, friendId, Date.now(), note) as any;
+    if (!ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
+      return { ok: false, reason };
+    }
+    this.socialListState = nextState;
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    return { ok: true };
+  }
+
+  private _handleSocialAddIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState, entry } = addIgnore(this.socialListState, playerId, targetId, Date.now()) as any;
+    if (!ok) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
+      return { ok: false, reason };
+    }
+    this.socialListState = nextState;
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    return { ok: true };
+  }
+
+  private _handleSocialRemoveFriend(playerId: string, friendId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState } = removeFriend(this.socialListState, playerId, friendId) as any;
+    if (!ok) return { ok: false, reason };
+    this.socialListState = nextState;
+    return { ok: true };
+  }
+
+  private _handleSocialRemoveIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
+    const { ok, reason, nextState } = removeIgnore(this.socialListState, playerId, targetId) as any;
+    if (!ok) return { ok: false, reason };
+    this.socialListState = nextState;
+    return { ok: true };
+  }
+
+  private _handleSocialState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'SOCIAL_STATE', entries: listEntries(this.socialListState, playerId) });
+  }
+
+  // ── W8: Social mechanics activation ──────────────────────────────────────
+  private _handleSocialMechanicActivate(playerId: string, mechanicId: string, x: number, z: number): { ok: boolean; reason?: string } {
+    if (!isValidSocialMechanicId(mechanicId)) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: false, reason: 'Unknown mechanic' });
+      return { ok: false, reason: 'Unknown mechanic' };
+    }
+    const mech = resolveSocialMechanic(mechanicId as SocialMechanicId)!;
+    const now = Date.now();
+    let cdMap = this.socialMechanicCooldowns.get(playerId);
+    if (!cdMap) { cdMap = new Map(); this.socialMechanicCooldowns.set(playerId, cdMap); }
+    const until = cdMap.get(mechanicId) ?? 0;
+    if (now < until) {
+      const player = this.players.get(playerId);
+      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: false, reason: 'On cooldown' });
+      return { ok: false, reason: 'On cooldown' };
+    }
+    cdMap.set(mechanicId, now + mech.cooldownSeconds * 1000);
+    this._broadcastAll({ type: 'SOCIAL_MECHANIC_ACTIVATED', mechanicId, playerId, x, z, range: mech.range, durationSeconds: mech.durationSeconds, visualEffect: mech.visualEffect, audioSting: mech.audioSting });
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_MECHANIC_RESULT', ok: true, cooldownUntil: cdMap.get(mechanicId) });
+    return { ok: true };
+  }
+
   private _handleItemPickupIntent(actor: PlayerState, data: Record<string, unknown>): void {
     const dropId = typeof data.id === 'string' ? data.id.trim() : '';
     if (!dropId) return;
@@ -3377,6 +3948,31 @@ export class GameSession {
     getInventory: (playerId) => inventoryManager.get(this.inventoryIdFor(playerId)),
     removeItem: (playerId, itemId, quantity) =>
       inventoryManager.removeItem(this.inventoryIdFor(playerId), itemId, quantity).ok,
+  };
+
+  private readonly tradePorts: TradePorts = {
+    hasItems: (playerId, items) => {
+      const inv = inventoryManager.get(this.inventoryIdFor(playerId));
+      if (!inv) return false;
+      return items.every((item) => {
+        const total = inv.items.filter((i) => i.itemId === item.itemId).reduce((s, i) => s + (i.quantity || 0), 0);
+        return total >= item.count;
+      });
+    },
+    applyDelta: (playerId, delta) => {
+      const inventoryId = this.inventoryIdFor(playerId);
+      for (const d of delta) {
+        if (d.count > 0) {
+          const res = inventoryManager.giveItem(inventoryId, d.itemId, d.count);
+          if (!res.ok) return false;
+        } else if (d.count < 0) {
+          const res = inventoryManager.removeItem(inventoryId, d.itemId, -d.count);
+          if (!res.ok) return false;
+        }
+      }
+      this._sendTo(this.players.get(playerId)?.ws as WebSocket, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(inventoryId) });
+      return true;
+    },
   };
 
   /**
@@ -3560,7 +4156,7 @@ export class GameSession {
  * the ONLY way an envelope acquires the block, so there is one place to look
  * for "what does the client learn about the simulation".
  */
-  getProtocolHandshake(): {
+  getProtocolHandshake(playerId?: string): {
     collisionAuthority: {
       version: number;
       checksum: string;
@@ -3568,9 +4164,14 @@ export class GameSession {
     };
     snapshotSchemaVersion: number;
   } & { simulation: SimulationProfile } {
+    const worldMapState = playerId
+      ? marshalWorldMapState(this.worldMapLedger.state)
+      : undefined;
     return withSimulationProfile({
       collisionAuthority: this.collisionAuthority.getHandshake(),
       snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      worldSeed: this.room.worldSeed,
+      worldMapState,
     });
   }
 

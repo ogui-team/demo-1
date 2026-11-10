@@ -112,6 +112,8 @@ export const CAPACITY_DEFAULTS = {
   maxPlayersPerRoundRoom: 16,
   /** Seat ceiling for a persistent frontier room. */
   maxPlayersPerPersistentRoom: 256,
+  /** World seed for procedural terrain generation. Zero means "no seed" (legacy deterministic behaviour). */
+  worldSeed: 0,
   /** Largest WebSocket frame the server will accept, in bytes. */
   wsMaxPayloadBytes: 64 * 1024,
   /** Largest JSON body express will parse. Express's own size syntax. */
@@ -130,6 +132,7 @@ export const CAPACITY_ENV_VARS = {
   maxSessionsPerProcess: 'MAX_SESSIONS_PER_PROCESS',
   maxPlayersPerRoundRoom: 'MAX_PLAYERS_PER_ROUND_ROOM',
   maxPlayersPerPersistentRoom: 'MAX_PLAYERS_PER_PERSISTENT_ROOM',
+  worldSeed: 'WORLD_SEED',
   wsMaxPayloadBytes: 'WS_MAX_PAYLOAD_BYTES',
   httpJsonLimit: 'HTTP_JSON_LIMIT',
 } as const;
@@ -170,6 +173,12 @@ export interface CapacityConfig {
    * session ceiling with it instead of leaving a second number behind.
    */
   readonly maxPlayersPerSession: number;
+  /**
+   * World seed for procedural terrain generation. Zero means "no seed"
+   * (legacy deterministic behaviour). Mixed into every terrain noise call via
+   * `hash2`, so identical seeds produce identical terrain on every machine.
+   */
+  readonly worldSeed: number;
   /** Largest WebSocket frame the server will accept, in bytes. */
   readonly wsMaxPayloadBytes: number;
   /** Largest JSON body express will parse, in express's own size syntax. */
@@ -300,6 +309,13 @@ export function resolveCapacityConfig(env: EnvRecord = process.env): CapacityCon
     1,
     4096,
   );
+  const worldSeed = readInteger(
+    env,
+    CAPACITY_ENV_VARS.worldSeed,
+    CAPACITY_DEFAULTS.worldSeed,
+    0,
+    0xffffffff,
+  );
   const wsMaxPayloadBytes = readInteger(
     env,
     CAPACITY_ENV_VARS.wsMaxPayloadBytes,
@@ -344,6 +360,7 @@ export function resolveCapacityConfig(env: EnvRecord = process.env): CapacityCon
     maxPlayersPerRoundRoom,
     maxPlayersPerPersistentRoom,
     maxPlayersPerSession: maxPlayersPerPersistentRoom,
+    worldSeed,
     wsMaxPayloadBytes,
     httpJsonLimit,
     httpJsonLimitBytes,
@@ -380,6 +397,7 @@ export function buildSimulationProfile(config: CapacityConfig = capacityConfig):
     maxPackActors: MAX_FRONTIER_PACK_ACTORS,
     relevanceRadiusM: SNAPSHOT_RELEVANCE_RADIUS,
     snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    worldSeed: config.worldSeed,
   };
 }
 

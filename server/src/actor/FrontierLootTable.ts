@@ -22,18 +22,34 @@
  */
 
 import {
+  Pcg32RandomImpl,
+  FRONTIER_FALLBACK_GAS_AFFIX_POOL,
+  FRONTIER_GAS_RARITY_AFFIX_COUNT,
+  decodeFrontierAffixMask,
+  deriveFrontierDropSeed,
+  deterministicFrontierUuid,
+  isFrontierAffixableItem,
+  isRollableFrontierGearId,
+  pickFrontierGasAffixes,
+  resolveFrontierGasAffixPool,
+  rollFrontierAffixMask,
+  rollFrontierAffixTier,
+  rollFrontierColorSeed,
+  rollFrontierCorruption,
+  rollFrontierEnhancementLevel,
+  rollFrontierGasRarity,
+  type EnemyVariantId,
+  type FrontierGasAffixRoll,
+  type FrontierGasRarity,
+  type FrontierZoneLootAxes,
+} from '@shared/contracts';
+import {
   PACK_ARCHETYPES_BY_ID,
   type FrontierLootDrop,
+  type FrontierLootDropGasAffix,
   type PackMobArchetype,
 } from './FrontierPackRuntime';
 import { type Vec3 } from '../sessionContracts';
-import {
-  decodeFrontierAffixMask,
-  isFrontierAffixableItem,
-  rollFrontierAffixMask,
-  type EnemyVariantId,
-  type FrontierZoneLootAxes,
-} from '@shared/contracts';
 
 export interface LootEntry {
   itemId: string;
@@ -71,6 +87,11 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'gold_small', weight: 54, minQuantity: 3, maxQuantity: 12 },
       { itemId: 'health_small', weight: 25, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'ammo_9mm', weight: 20, minQuantity: 4, maxQuantity: 16 },
+      // Spell tomes (rolled per-instance when dropped). Low weight: a tome is a
+      // skill-changing find, not common fodder.
+      { itemId: 'tome_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_frost_nova', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_poison_seed', weight: 2, minQuantity: 1, maxQuantity: 1 },
       // The grind economy's floor: every kill in the meadow is a
       // chance at the +4-and-up reagent, so the shard economy
       // starts where the Safe band ends.
@@ -118,6 +139,11 @@ export const LOOT_TABLES: readonly LootTable[] = [
       // reward, it is furniture.
       { itemId: 'charm_hunters_tooth', weight: 3, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'charm_pilgrims_mark', weight: 3, minQuantity: 1, maxQuantity: 1 },
+      // Mid-tier spell tomes.
+      { itemId: 'tome_ice_lance', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_shadow_clone', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_earth_shatter', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_nature_bloom', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -164,6 +190,11 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'charm_fortune_seal', weight: 3, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'charm_ashen_heart', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'material_catalyst', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      // High-tier spell tomes.
+      { itemId: 'tome_storm', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_void_rift', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_arcane_volley', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_holy', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -214,6 +245,10 @@ export const LOOT_TABLES: readonly LootTable[] = [
       // unreachable under the measured forest gradient); it now drops
       // at this base rate everywhere elite.
       { itemId: 'charm_ancient_sigil', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      // Elite spell tomes (rare, rolled with full identity/affixes/+level/color seed).
+      { itemId: 'tome_snowstorm', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_spirit_walk', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_curse_of_one', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
 ];
@@ -293,61 +328,92 @@ function pickWeighted<T extends { readonly weight: number }>(
   return entries[entries.length - 1];
 }
 
+// ── Server-side deterministic rolled gear (v2 parity) ────────────────────────
+// Server-authoritative roll at death; metadata persisted on the drop. Shared
+// seed/eligibility/pool/roll mechanics come from @shared/contracts so server
+// and client use one source of truth.
+
+/** Compat export; canonical source is shared contracts. */
+export const SERVER_FALLBACK_GAS_AFFIX_POOL = FRONTIER_FALLBACK_GAS_AFFIX_POOL;
+/** Compat export; canonical source is shared contracts. */
+export const deriveServerDropSeed = deriveFrontierDropSeed;
+/** Compat export; canonical source is shared contracts. */
+export const isServerRollableFrontierGear = isRollableFrontierGearId;
+
+export interface ServerRolledGearPayload {
+  version: 2;
+  instanceId: string;
+  seed: number;
+  colorSeed?: number;
+  rarity: FrontierGasRarity;
+  baseItemId: string;
+  gasAffixes: FrontierLootDropGasAffix[];
+  affixes: string[];
+  enhancementLevel: number;
+  isCorrupted: boolean;
+  sourceTableId: string;
+}
+
+/**
+ * Deterministic seeded roll for one gear drop. D2 affixes consume from `next`
+ * (main stream, same as legacy/client behavior); per-drop identity/GAS/+level
+ * consume from a seeded Pcg32 stream so the full drop is reproducible.
+ */
+export function rollServerGearPayload(
+  itemId: string,
+  sourceTableId: string,
+  next: () => number,
+  salt = 0,
+): ServerRolledGearPayload | null {
+  if (!isRollableFrontierGearId(itemId)) return null;
+  const seed = deriveFrontierDropSeed(next, salt);
+  const random = new Pcg32RandomImpl(seed);
+  const rarity = rollFrontierGasRarity(random);
+  const tier = rollFrontierAffixTier(random, 1);
+  const gasAffixes = pickFrontierGasAffixes(
+    random,
+    resolveFrontierGasAffixPool(itemId),
+    FRONTIER_GAS_RARITY_AFFIX_COUNT[rarity],
+    tier,
+  ) as FrontierGasAffixRoll[] as FrontierLootDropGasAffix[];
+  const enhancementLevel = rollFrontierEnhancementLevel(random, rarity);
+  const isCorrupted = rollFrontierCorruption(random, rarity, enhancementLevel);
+  // D2 frontier affixes (BASE stat application) from the main stream.
+  const d2Mask = isFrontierAffixableItem(itemId) ? rollFrontierAffixMask(next) : 0;
+  const affixes = decodeFrontierAffixMask(d2Mask);
+  const instanceId = deterministicFrontierUuid(random);
+  const colorSeed = rollFrontierColorSeed(random);
+  return {
+    version: 2,
+    instanceId,
+    seed,
+    colorSeed,
+    rarity,
+    baseItemId: itemId,
+    gasAffixes,
+    affixes,
+    enhancementLevel,
+    isCorrupted,
+    sourceTableId,
+  };
+}
+
 /**
  * Build the loot roller the pack runtime takes as a port.
  *
  * THE DROP LANDS AT THE POSITION IT IS GIVEN, VERBATIM.
- *
- * That position is the mob's FEET: `FrontierPackRuntime` seats every mob on the
- * walkable surface each tick (`snapToWalkableSurface`, which writes
- * `position.y = getWalkableSurfaceHeightAt(x, z)`), and the death position is a
- * copy of that. Subtracting `archetype.halfExtents.y` here — as this used to —
- * buried every drop 0.9–1.5 m below the terrain it came from: the loot table
- * re-derived "feet" from a value that was already feet.
- *
- * This file has no notion of a mob, and that is exactly why it must not do
- * feet/centre arithmetic on the coordinate it is handed. The convention lives
- * where the number is created (the pack runtime), not where it is consumed.
+ * (See mob feet/centre convention — the pack runtime owns the number.)
  *
  * WHAT IS ROLLED HERE, AND WHY IT IS ROLLED HERE
  * ----------------------------------------------
- * Affixes, for an elite's gear, at the moment of the drop. This is the piece that
- * used to be missing on the server, and the consequence was that the whole affix
- * and branding system was singleplayer-only: `FrontierLootService` runs off
- * `DUMMY_ENEMY_KILLED`, which the local `DummyEnemySystem` emits, so in multiplayer —
- * where the server simulates the pack — it never fired and an elite dropped a plain
- * item. Two modes, two very different drops.
+ * Deterministic, server-authoritative drop outcomes at death. For rollable gear
+ * this emits v2 seeded metadata (GAS rarity/affixes, D2 affixes, +level,
+ * corruption, stable instanceId/seed) so the drop is unique/marketable and is a
+ * distinct non-stacking instance. The result is persisted on the world-object
+ * drop and must not be re-rolled on pickup or hand-drop.
  *
- * Rolling here fixes the parity AND the ownership question at once: the roll is
- * decided by the authority that simulates the mob, from the same RNG the rest of
- * the pack uses, and it rides out on the drop. Nobody re-rolls it later.
- *
- * The singleplayer behaviour this mirrors is deliberately partial, and the gap is
- * named rather than quietly papered over: `FrontierLootService.rollEliteDrop` pays a
- * gold BONUS on top of the base award and rolls an independent consumable. Neither
- * exists here. Those are loot-table design decisions, not missing wiring, so they are
- * left alone — see `docs/SCALE_AUDIT_30_POINTS.md` point 16.
- *
- * `enhancementLevel: 0` is not the same as absent, and that is the point:
- * `ServerInventoryWriter` treats a missing level as a stackable plain item and a
- * present one as a distinct instance. An affixed weapon has to be its own inventory
- * entry or it would stack with a plain one and the affixes would belong to whichever
- * copy the player picked up first.
- *
- * No `isCorrupted`: in singleplayer that comes from the anvil
- * (`FrontierAlchemySystem`), never from a drop, and inventing a drop-side corruption
- * roll would be a difficulty change.
- *
- * THE GRIND ECONOMY (2026-10-09)
- * ---------------------------------
- * The four tables above now carry the charm and material rows
- * (`frontier-items.ts` owns the definitions, both catalogs
- * carry the entries — see `itemCatalog.ts`'s fourteen-id
- * failure for why a table row without a catalog entry is a
- * drop that can never be picked up). The zone-level economy —
- * per-district bonus pools and family trickle drops — is
- * `rollZoneBonusLoot` below, on the axes from
- * `frontier-zone-loot.ts`.
+ * Non-rollable items (gold, consumables, ammo, materials, charms, runes) keep
+ * plain stackable drops with no per-instance metadata.
  */
 export function createLootRoller(
   nextWorldObjectId: () => string,
@@ -356,29 +422,32 @@ export function createLootRoller(
     const tableId = archetype.lootTableId;
     if (!LOOT_TABLES_BY_ID.has(tableId)) return [];
 
-    const isElite = archetype.eliteModifierId !== null;
-
+    let salt = 0;
     return rollLootTable(tableId, roll).map((drop) => {
-      // Rolled per DROP, not per mob: one elite can drop two things, and only the
-      // gear one carries affixes. A husk gets none — the same tiering
-      // `FrontierLootService.rollDrop` applies when it splits elite from ordinary.
-      const affixes = isElite && isFrontierAffixableItem(drop.itemId)
-        ? decodeFrontierAffixMask(rollFrontierAffixMask(roll))
-        : undefined;
-
-      return {
+      const base: FrontierLootDrop = {
         itemId: drop.itemId,
         quantity: drop.quantity,
         position: { x: position.x, y: position.y, z: position.z },
         worldObjectId: nextWorldObjectId(),
-        ...(affixes === undefined
-          ? {}
-          : {
-              enhancementLevel: 0,
-              isCorrupted: false,
-              affixes,
-              sourceTableId: tableId,
-            }),
+      };
+      if (!isServerRollableFrontierGear(drop.itemId)) return base;
+      // Per-drop salt keeps multiple gear drops from one kill distinct even
+      // when they share the same main-stream position.
+      const rolled = rollServerGearPayload(drop.itemId, tableId, roll, salt++);
+      if (!rolled) return base;
+      return {
+        ...base,
+        version: rolled.version,
+        instanceId: rolled.instanceId,
+        seed: rolled.seed,
+        colorSeed: rolled.colorSeed,
+        rarity: rolled.rarity,
+        baseItemId: rolled.baseItemId,
+        gasAffixes: rolled.gasAffixes,
+        enhancementLevel: rolled.enhancementLevel,
+        isCorrupted: rolled.isCorrupted,
+        affixes: rolled.affixes,
+        sourceTableId: rolled.sourceTableId,
       };
     });
   };

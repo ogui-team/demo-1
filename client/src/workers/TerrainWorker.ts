@@ -76,8 +76,54 @@ let terrainLatticeWidth = 0;
 let terrainLatticeStep = 0;
 let terrainChunkSegments = 0;
 let terrainChunkVerts = 0;
-let terrainHeights: Float32Array | null = null;
-let terrainColors: Float32Array | null = null;
+/** Per-chunk cache: built chunks are stored by "chunkX,chunkZ" so a reload
+ *  never re-samples the heightfield for the same chunk. */
+const chunkCache = new Map<string, ChunkReadyMsg>();
+
+/** Coordinate cache for height/density/road lookups during lattice build.
+ *
+ *  Adjacent lattice vertices sample coordinates only ~19.5 m apart, and the
+ *  four neighbour samples for slope fall on coordinates that neighbour
+ *  vertices also sample as their own centre. Caching at half-metre
+ *  granularity collapses the ~1.3M height calls down to ~0.27M unique cells.
+ */
+const heightCache = new Map<string, number>();
+const densityCache = new Map<string, number>();
+const roadCache = new Map<string, number>();
+
+function cacheKey(x: number, z: number): string {
+  return `${Math.round(x / 0.5)},${Math.round(z / 0.5)}`;
+}
+
+function groundAt(x: number, z: number): number {
+  const key = cacheKey(x, z);
+  const hit = heightCache.get(key);
+  if (hit !== undefined) return hit;
+  const computed = getAureliaSurfaceHeight(x, z);
+  heightCache.set(key, computed);
+  return computed;
+}
+
+function forestDensity(x: number, z: number): number {
+  const key = cacheKey(x, z);
+  const hit = densityCache.get(key);
+  if (hit !== undefined) return hit;
+  const computed = getDeterministicForestDensityAtAurelia(x, z);
+  densityCache.set(key, computed);
+  return computed;
+}
+
+function roadDistance(x: number, z: number): number {
+  const key = cacheKey(x, z);
+  const hit = roadCache.get(key);
+  if (hit !== undefined) return hit;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const road of AURELIA_ROADS) {
+    nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
+  }
+  roadCache.set(key, nearest);
+  return nearest;
+}
 
 const PROP_COLOR = {
   grassLow: 0x3f7a34,
@@ -123,76 +169,10 @@ function pointSegmentDistance(point: { x: number; z: number }, a: { x: number; z
   return Math.hypot(point.x - (a.x + abx * t), point.z - (a.z + abz * t));
 }
 
-function getRoadDistanceWorker(x: number, z: number): number {
-  let nearest = Number.POSITIVE_INFINITY;
-  for (const road of AURELIA_ROADS) {
-    nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
-  }
-  return nearest;
-}
-
-function groundAt(x: number, z: number): number {
-  return getAureliaSurfaceHeight(x, z);
-}
-
-function buildLattice(): void {
-  const width = terrainLatticeWidth;
-  terrainHeights = new Float32Array(width * width);
-  terrainColors = new Float32Array(width * width * 3);
-
-  for (let index = 0; index < width * width; index += 1) {
-    const ix = index % width;
-    const iz = (index - ix) / width;
-    const x = -worldHalf + ix * terrainLatticeStep;
-    const z = -worldHalf + iz * terrainLatticeStep;
-    const height = groundAt(x, z);
-    terrainHeights[index] = height;
-
-    const nx = x / worldHalf;
-    const nz = z / worldHalf;
-    const forest = getDeterministicForestDensityAtAurelia(x, z);
-    const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
-
-    const heightEast = groundAt(x + 2, z);
-    const heightWest = groundAt(x - 2, z);
-    const heightNorth = groundAt(x, z + 2);
-    const heightSouth = groundAt(x, z - 2);
-    const slope = Math.hypot(heightEast - heightWest, heightNorth - heightSouth) / 4;
-
-    let [r, g, b] = colorCopy(PROP_COLOR.grassLow);
-    [r, g, b] = colorLerp(r, g, b, PROP_COLOR.grassHigh, Math.max(0, Math.min(1, 0.5 + height * 0.09)));
-    if (forest > 0.05) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
-    if (height < 12 && forest < 0.2) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.meadow, 0.28);
-    if (nx < -0.72) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
-    if (height >= seaLevel && height < seaLevel + 3) {
-      [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(0.65, (seaLevel + 3 - height) / 3));
-    }
-    if (height < seaLevel) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.seabed, Math.min(1, (seaLevel - height) * 0.8));
-    if (height > 18) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
-    if (slope > 0.22) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.cliff, Math.min(0.75, (slope - 0.22) * 1.6));
-    if (height > 34) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
-    if (nz > 0.6) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
-    const roadDistance = getRoadDistanceWorker(x, z);
-    if (roadDistance < 14) {
-      [r, g, b] = colorLerp(r, g, b, PROP_COLOR.pathDirt, Math.min(0.42, (14 - roadDistance) / 14 * 0.42));
-    }
-    // Subtle noise shift approximating three.js Color.offsetHSL as a small RGB
-    // perturbation. Positions are identical to the main-thread builder; colors
-    // are within a few percent.
-    const nShift = noise * 0.05;
-    r = Math.min(1, Math.max(0, r + nShift));
-    g = Math.min(1, Math.max(0, g + nShift * 0.8));
-    b = Math.min(1, Math.max(0, b + nShift * 1.2));
-
-    terrainColors[index * 3] = r;
-    terrainColors[index * 3 + 1] = g;
-    terrainColors[index * 3 + 2] = b;
-  }
-}
-
 function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
-  const heights = terrainHeights!;
-  const colorData = terrainColors!;
+  const cached = chunkCache.get(`${chunkX},${chunkZ}`);
+  if (cached) return cached;
+
   const vertexCount = terrainChunkVerts * terrainChunkVerts;
   const positions = new Float32Array(vertexCount * 3);
   const uvs = new Float32Array(vertexCount * 2);
@@ -204,23 +184,59 @@ function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
   const centreX = -worldHalf + (chunkX + 0.5) * (worldSize / terrainChunks);
   const centreZ = -worldHalf + (chunkZ + 0.5) * (worldSize / terrainChunks);
 
+  // ── Sample heights and colors for this chunk's vertices ──────────────────
   for (let iz = 0; iz < terrainChunkVerts; iz += 1) {
     for (let ix = 0; ix < terrainChunkVerts; ix += 1) {
       const vertex = iz * terrainChunkVerts + ix;
-      const latticeIndex = (baseIz + iz) * terrainLatticeWidth + (baseIx + ix);
       const x = -worldHalf + (baseIx + ix) * terrainLatticeStep;
       const z = -worldHalf + (baseIz + iz) * terrainLatticeStep;
 
+      const height = groundAt(x, z);
+
+      // Slope from neighbouring lattice heights (central difference).
+      const hEast = ix < terrainChunkVerts - 1 ? groundAt(x + terrainLatticeStep, z) : height;
+      const hWest = ix > 0 ? groundAt(x - terrainLatticeStep, z) : height;
+      const hNorth = iz < terrainChunkVerts - 1 ? groundAt(x, z + terrainLatticeStep) : height;
+      const hSouth = iz > 0 ? groundAt(x, z - terrainLatticeStep) : height;
+      const slope = Math.hypot(hEast - hWest, hNorth - hSouth) / (2 * terrainLatticeStep);
+
+      const nx = x / worldHalf;
+      const nz = z / worldHalf;
+      const forest = forestDensity(x, z);
+      const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
+
+      let [r, g, b] = colorCopy(PROP_COLOR.grassLow);
+      [r, g, b] = colorLerp(r, g, b, PROP_COLOR.grassHigh, Math.max(0, Math.min(1, 0.5 + height * 0.09)));
+      if (forest > 0.05) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
+      if (height < 12 && forest < 0.2) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.meadow, 0.28);
+      if (nx < -0.72) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
+      if (height >= seaLevel && height < seaLevel + 3) {
+        [r, g, b] = colorLerp(r, g, b, PROP_COLOR.sand, Math.min(0.65, (seaLevel + 3 - height) / 3));
+      }
+      if (height < seaLevel) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.seabed, Math.min(1, (seaLevel - height) * 0.8));
+      if (height > 18) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
+      if (slope > 0.22) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.cliff, Math.min(0.75, (slope - 0.22) * 1.6));
+      if (height > 34) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
+      if (nz > 0.6) [r, g, b] = colorLerp(r, g, b, PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
+      const roadDist = roadDistance(x, z);
+      if (roadDist < 14) {
+        [r, g, b] = colorLerp(r, g, b, PROP_COLOR.pathDirt, Math.min(0.42, (14 - roadDist) / 14 * 0.42));
+      }
+      const nShift = noise * 0.05;
+      r = Math.min(1, Math.max(0, r + nShift));
+      g = Math.min(1, Math.max(0, g + nShift * 0.8));
+      b = Math.min(1, Math.max(0, b + nShift * 1.2));
+
       positions[vertex * 3] = x - centreX;
       positions[vertex * 3 + 1] = -(z - centreZ);
-      positions[vertex * 3 + 2] = heights[latticeIndex];
+      positions[vertex * 3 + 2] = height;
 
       uvs[vertex * 2] = (x + worldHalf) / worldSize;
       uvs[vertex * 2 + 1] = (worldHalf - z) / worldSize;
 
-      colors[vertex * 3] = colorData[latticeIndex * 3];
-      colors[vertex * 3 + 1] = colorData[latticeIndex * 3 + 1];
-      colors[vertex * 3 + 2] = colorData[latticeIndex * 3 + 2];
+      colors[vertex * 3] = r;
+      colors[vertex * 3 + 1] = g;
+      colors[vertex * 3 + 2] = b;
     }
   }
 
@@ -241,7 +257,9 @@ function buildChunk(chunkX: number, chunkZ: number): ChunkReadyMsg {
     }
   }
 
-  return { type: 'chunkReady', chunkX, chunkZ, positions, colors, uvs, indices };
+  const msg: ChunkReadyMsg = { type: 'chunkReady', chunkX, chunkZ, positions, colors, uvs, indices };
+  chunkCache.set(`${chunkX},${chunkZ}`, msg);
+  return msg;
 }
 
 self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
@@ -258,9 +276,10 @@ self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
       terrainLatticeStep = ws / ts;
       terrainChunkSegments = ts / tc;
       terrainChunkVerts = terrainChunkSegments + 1;
-      console.log('[TerrainWorker] Building lattice, width=', terrainLatticeWidth);
-      buildLattice();
-      console.log('[TerrainWorker] Lattice built, posting ready');
+      // No full lattice allocation needed — each chunk samples its own
+      // vertices independently via `buildChunk`, so near-player chunks can
+      // be built first without waiting for the whole 263 k-vertex lattice.
+      console.log('[TerrainWorker] Worker ready, width=', terrainLatticeWidth, 'lattice pending');
       self.postMessage({ type: 'ready' });
     } catch (error) {
       console.error('[TerrainWorker] init failed:', error);
@@ -270,16 +289,23 @@ self.addEventListener('message', (event: MessageEvent<InboundMsg>) => {
   }
 
   if (type === 'buildChunk') {
-    const { chunkX, chunkZ } = event.data;
-    const msg = buildChunk(chunkX, chunkZ);
-    // Transfer the typed arrays so they are not copied.
-    self.postMessage(msg, [msg.positions.buffer, msg.colors.buffer, msg.uvs.buffer, msg.indices.buffer]);
+    const { chunkX, chunkZ } = event.data as { chunkX: number; chunkZ: number };
+    try {
+      const msg = buildChunk(chunkX, chunkZ);
+      // Transfer the typed arrays so they are not copied.
+      self.postMessage(msg, [msg.positions.buffer, msg.colors.buffer, msg.uvs.buffer, msg.indices.buffer]);
+    } catch (error) {
+      console.error('[TerrainWorker] buildChunk failed:', chunkX, chunkZ, error);
+      self.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    }
     return;
   }
 
   if (type === 'dispose') {
-    terrainHeights = null;
-    terrainColors = null;
+    chunkCache.clear();
+    heightCache.clear();
+    densityCache.clear();
+    roadCache.clear();
     self.close();
     return;
   }

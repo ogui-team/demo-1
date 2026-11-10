@@ -252,13 +252,145 @@ export const FRONTIER_TRASH_DROP_CHANCE = 0.28;
  * pay only gold.
  */
 export const FRONTIER_HUSK_DROP_TABLE: readonly FrontierLootEntry[] = [
+  // ── Common consumables & ammo ──
   { itemId: 'health_small',      weight: 10 },
   { itemId: 'ammo_9mm',          weight:  8 },
+  { itemId: 'health_potion_sm',  weight:  8 },
+  { itemId: 'bandage',           weight:  6 },
+  { itemId: 'stim_pack',         weight:  6 },
+  { itemId: 'mana_potion_sm',    weight:  6 },
+  { itemId: 'antidote_vial',     weight:  5 },
+  { itemId: 'sunwell_water',     weight:  3 },
+  { itemId: 'health_medium',     weight:  5 },
+  { itemId: 'potion_focus',      weight:  5 },
+  { itemId: 'potion_heal',       weight:  5 },
+  { itemId: 'stamina_tonic',     weight:  5 },
+  { itemId: 'antivenin',         weight:  4 },
+
+  // ── Common ammo ──
+  { itemId: 'shotgun_shells',    weight:  5 },
+  { itemId: 'ammo_rifle_mag',    weight:  5 },
+  { itemId: 'ammo_smg_mag',      weight:  5 },
+  { itemId: 'ammo_rifle',        weight:  5 },
+  { itemId: 'ammo_12ga',         weight:  5 },
+  { itemId: 'ammo_556',          weight:  5 },
+  { itemId: 'ammo_arrow',        weight:  5 },
+  { itemId: 'ammo_battery',      weight:  5 },
+
+  // ── Common weapons ──
+  { itemId: 'weapon_pistol',     weight:  6 },
+  { itemId: 'weapon_shotgun',    weight:  6 },
+  { itemId: 'weapon_rifle',      weight:  6 },
+  { itemId: 'weapon_smg',        weight:  6 },
   { itemId: 'weapon_club',       weight:  5 },
   { itemId: 'weapon_dagger',     weight:  4 },
   { itemId: 'weapon_shortsword', weight:  3 },
   { itemId: 'weapon_macuahuitl', weight:  2 },
-  { itemId: 'tome_frost_nova',   weight:  1 },
+
+  // ── Uncommon ranged weapons ──
+  { itemId: 'weapon_knife',      weight:  4 },
+  { itemId: 'weapon_longsword',  weight:  4 },
+  { itemId: 'weapon_revolver',   weight:  4 },
+  { itemId: 'weapon_machinePistol', weight: 4 },
+  { itemId: 'weapon_repeater',   weight:  4 },
+  { itemId: 'weapon_marksmanRifle', weight: 4 },
+  { itemId: 'weapon_scatterGun', weight:  4 },
+  { itemId: 'weapon_autoShotgun', weight: 4 },
+  { itemId: 'weapon_nailgun',    weight:  4 },
+  { itemId: 'weapon_arcProjector', weight: 4 },
+  { itemId: 'weapon_flamethrower', weight: 4 },
+  { itemId: 'weapon_plasmaCarbine', weight: 4 },
+  { itemId: 'weapon_rifle_ar',   weight:  4 },
+  { itemId: 'weapon_spiritSwarmStaff', weight: 4 },
+  { itemId: 'weapon_poisonBlowgun', weight: 4 },
+  { itemId: 'debug_fireball',    weight:  4 },
+  { itemId: 'weapon_bow',        weight:  4 },
+  { itemId: 'weapon_quetzalBow', weight:  4 },
+  { itemId: 'weapon_longbow',    weight:  4 },
+  { itemId: 'weapon_recurveBow', weight:  4 },
+  { itemId: 'weapon_duelingPistol', weight: 4 },
+  { itemId: 'weapon_burstRifle', weight:  4 },
+  { itemId: 'base_grenade_launcher', weight: 2 },
+  { itemId: 'base_flare_gun',        weight: 2 },
+
+  // ── Uncommon melee weapons ──
+  { itemId: 'weapon_warScythe',   weight: 4 },
+  { itemId: 'weapon_glaive',      weight: 4 },
+  { itemId: 'weapon_boneCudgel',  weight: 4 },
+  { itemId: 'weapon_stoneHammer', weight: 4 },
+  { itemId: 'weapon_karambit',    weight: 4 },
+  { itemId: 'weapon_spiritLantern', weight: 4 },
+  { itemId: 'weapon_boneCaster',  weight: 4 },
+  { itemId: 'weapon_shortswordDawn', weight: 4 },
+  { itemId: 'weapon_bastardSword', weight: 4 },
+  { itemId: 'weapon_runicAxe',    weight: 4 },
+  { itemId: 'weapon_halberdEclipse', weight: 4 },
+  { itemId: 'weapon_warHammer',   weight: 4 },
+  { itemId: 'weapon_jadeDagger',  weight: 4 },
+  { itemId: 'weapon_cenoteScythe', weight: 4 },
+  { itemId: 'weapon_sunDiscGlaive', weight: 4 },
+  { itemId: 'weapon_jungleCrossbow', weight: 4 },
+  { itemId: 'weapon_fireStaff',   weight: 4 },
+  { itemId: 'weapon_soulLanternMace', weight: 4 },
+  { itemId: 'weapon_crownsword',  weight: 4 },
+  { itemId: 'weapon_wayfarer_reis', weight: 4 },
+  { itemId: 'weapon_titan_breaker', weight: 4 },
+  { itemId: 'weapon_warden_stave', weight: 4 },
+  { itemId: 'weapon_merchant_dagger', weight: 4 },
+  { itemId: 'weapon_scimitar',    weight: 4 },
+
+  // ── Skill tomes ──
+  { itemId: 'tome_fireball',           weight: 2 },
+  { itemId: 'tome_storm',              weight: 2 },
+  { itemId: 'tome_shadow_clone',       weight: 2 },
+  { itemId: 'tome_earth_shatter',      weight: 2 },
+  { itemId: 'tome_nature_bloom',       weight: 2 },
+  { itemId: 'tome_void_rift',          weight: 2 },
+  { itemId: 'tome_arcane_volley',      weight: 2 },
+  { itemId: 'tome_poison_seed',        weight: 2 },
+  { itemId: 'tome_laser_bolt',         weight: 2 },
+  { itemId: 'tome_root_grasp',         weight: 2 },
+  { itemId: 'tome_snowstorm',          weight: 2 },
+  { itemId: 'tome_spirit_walk',        weight: 2 },
+  { itemId: 'tome_curse_of_one',       weight: 2 },
+  { itemId: 'tome_frost_nova',         weight: 1 },
+  { itemId: 'tome_it_follows',         weight: 1 },
+  { itemId: 'tome_crash_zoom',         weight: 1 },
+  { itemId: 'tome_hallucinogenic_spore', weight: 1 },
+  { itemId: 'tome_cursed_coconut',     weight: 1 },
+  { itemId: 'tome_voodoo_radio',       weight: 1 },
+  { itemId: 'tome_ragdoll_slip',       weight: 1 },
+  { itemId: 'tome_mirrored_dimension', weight: 1 },
+  { itemId: 'tome_distress_rocket',    weight: 1 },
+  { itemId: 'tome_ego_banner',         weight: 1 },
+  { itemId: 'tome_cursed_bait',        weight: 1 },
+  { itemId: 'tome_soul_tether',        weight: 1 },
+  { itemId: 'tome_herd_rodeo',         weight: 1 },
+
+  // ── Gold ──
+  { itemId: 'gold_small',  weight: 5 },
+  { itemId: 'gold_medium', weight: 4 },
+  { itemId: 'gold_large',  weight: 3 },
+  { itemId: 'gold_elite',  weight: 2 },
+
+  // ── Misc ──
+  { itemId: 'torch',          weight: 3 },
+  { itemId: 'soulstone',      weight: 2 },
+  { itemId: 'grenade',        weight: 2 },
+  { itemId: 'data_chip',      weight: 2 },
+  { itemId: 'drift_bomb_device', weight: 1 },
+  { itemId: 'physgun_tool',   weight: 1 },
+
+  // ── Armor ──
+  { itemId: 'armor_vest',     weight: 4 },
+  { itemId: 'armor_helmet',   weight: 4 },
+  { itemId: 'armor_boots',    weight: 4 },
+  { itemId: 'armor_gloves',   weight: 4 },
+  { itemId: 'armor_belt',     weight: 4 },
+  { itemId: 'amulet_wolf',    weight: 3 },
+  { itemId: 'ring_maw',       weight: 3 },
+  { itemId: 'armor_leather',  weight: 4 },
+  { itemId: 'armor_chain',    weight: 4 },
 ];
 
 /** Chance that an ordinary kill yields a consumable, weapon, or tome at all. */
@@ -332,6 +464,7 @@ export function rollEliteDropItemId(rng: () => number): string | null {
 import {
   decodeFrontierAffixMask,
   rollFrontierAffixMask,
+  type FrontierGasAffixRoll,
 } from '@shared/contracts';
 
 /**
@@ -402,8 +535,20 @@ export function getLootDamageBonus(affixes: FrontierLootAffixSet): number {
 // metadata accessors â€” the only place that knows the storage shape
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-/** Bump when the metadata shape changes, so an old save is rejected not misread. */
-export const FRONTIER_METADATA_VERSION = 1;
+/**
+ * Metadata schema version. v1 = original D2 affix/+level/corruption/soulbound
+ * shape; v2 adds the seeded/marketable identity and GAS roll (rarity, GAS
+ * affixes, instance id, seed) carried by mob-dropped unique gear. The reader
+ * accepts v1 and v2 so a v1 save or payload still loads, and writers emit the
+ * version that matches the fields they carry.
+ */
+export const FRONTIER_METADATA_VERSION = 2;
+
+/** Versions the reader understands. Newest first is not required; the set is. */
+const SUPPORTED_FRONTIER_METADATA_VERSIONS = new Set<number>([1, 2]);
+
+/** One GAS affix as stored in rolled item metadata (shared shape). */
+export type FrontierGasAffixMeta = FrontierGasAffixRoll;
 
 export interface FrontierItemMetadata {
   readonly version: number;
@@ -414,6 +559,19 @@ export interface FrontierItemMetadata {
   readonly baseItemId: string;
   /** True once the item has been soulbound, which blocks all further plusing. */
   readonly soulbound: boolean;
+  // ── v2: seeded, marketable, per-instance identity (all optional for v1 compat) ──
+  /** Stable per-drop identity. A rolled gear drop is never stacked. */
+  readonly instanceId?: string;
+  /** Deterministic roll seed, so the same drop can be reproduced/verified. */
+  readonly seed?: number;
+  /** Deterministic visual color seed for rolled gear (unique tint/identity). */
+  readonly colorSeed?: number;
+  /** GAS rarity tier name (e.g. 'Common'|'Magic'|'Rare'|'Unique'|'Legendary'). */
+  readonly rarity?: string;
+  /** GAS affixes rolled from the template affix pool (uniqueness/marketability). */
+  readonly gasAffixes?: readonly FrontierGasAffixMeta[];
+  /** Which drop/table produced this, for provenance and rebuilds. */
+  readonly sourceTableId?: string;
 }
 
 export function createFrontierItemMetadata(baseItemId: string, affixes: FrontierLootAffixSet): FrontierItemMetadata {
@@ -427,18 +585,52 @@ export function createFrontierItemMetadata(baseItemId: string, affixes: Frontier
   };
 }
 
+/** v2 creator for a fully-rolled, marketable mob drop. */
+export function createRolledFrontierItemMetadata(init: {
+  baseItemId: string;
+  affixes: FrontierLootAffixSet;
+  enhancementLevel?: number;
+  isCorrupted?: boolean;
+  instanceId?: string;
+  seed?: number;
+  colorSeed?: number;
+  rarity?: string;
+  gasAffixes?: readonly FrontierGasAffixMeta[];
+  sourceTableId?: string;
+}): FrontierItemMetadata {
+  const level = typeof init.enhancementLevel === 'number' && Number.isFinite(init.enhancementLevel)
+    ? Math.max(0, Math.min(12, Math.floor(init.enhancementLevel)))
+    : 0;
+  return {
+    version: FRONTIER_METADATA_VERSION,
+    enhancementLevel: level,
+    isCorrupted: init.isCorrupted === true,
+    affixes: init.affixes,
+    baseItemId: init.baseItemId,
+    soulbound: false,
+    ...(typeof init.instanceId === 'string' && init.instanceId ? { instanceId: init.instanceId } : {}),
+    ...(typeof init.seed === 'number' && Number.isFinite(init.seed) ? { seed: Math.floor(init.seed) >>> 0 } : {}),
+    ...(typeof init.colorSeed === 'number' && Number.isFinite(init.colorSeed) ? { colorSeed: Math.floor(init.colorSeed) >>> 0 } : {}),
+    ...(typeof init.rarity === 'string' && init.rarity ? { rarity: init.rarity } : {}),
+    ...(Array.isArray(init.gasAffixes) && init.gasAffixes.length > 0 ? { gasAffixes: init.gasAffixes } : {}),
+    ...(typeof init.sourceTableId === 'string' && init.sourceTableId ? { sourceTableId: init.sourceTableId } : {}),
+  };
+}
+
 /**
  * Reads frontier metadata off a raw metadata bag, validating every field.
  *
- * The bag is untrusted: it comes from a save file or a network payload and
- * could be any shape. Every field is checked and a bad version falls back to a
- * clean +0 uncorrupted item rather than a partially-initialised one, so a
- * corrupt save degrades to "a plain item" instead of "an item with NaN damage".
+ * Accepts v1 and v2 for backward compatibility. The bag is untrusted (save file
+ * or network payload): every field is checked and an unreadable/unsupported
+ * shape degrades to null (the caller treats that as "a plain item") rather than
+ * yielding NaN damage. Unknown D2 affix ids and unknown GAS affix entries are
+ * filtered, not fatal, so a future entry does not invalidate the rest of the
+ * item.
  */
 export function readFrontierItemMetadata(raw: unknown): FrontierItemMetadata | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const bag = raw as Record<string, unknown>;
-  if (bag.version !== FRONTIER_METADATA_VERSION) return null;
+  if (typeof bag.version !== 'number' || !SUPPORTED_FRONTIER_METADATA_VERSIONS.has(bag.version)) return null;
   const level = bag.enhancementLevel;
   if (typeof level !== 'number' || !Number.isFinite(level) || level < 0) return null;
   if (typeof bag.isCorrupted !== 'boolean') return null;
@@ -449,20 +641,45 @@ export function readFrontierItemMetadata(raw: unknown): FrontierItemMetadata | n
   const ids: FrontierLootAffixId[] = [];
   if (rawAffixes && Array.isArray(rawAffixes.ids)) {
     for (const candidate of rawAffixes.ids) {
-      // Filter unknown ids rather than rejecting the whole item: a future save
-      // that carries a new affix should still load the rest of the item.
       if (typeof candidate === 'string' && candidate in FRONTIER_LOOT_AFFIXES) {
         ids.push(candidate as FrontierLootAffixId);
       }
     }
   }
 
-  return {
-    version: FRONTIER_METADATA_VERSION,
+  const meta: FrontierItemMetadata = {
+    version: bag.version,
     enhancementLevel: Math.floor(level),
     isCorrupted: bag.isCorrupted,
     affixes: { ids },
     baseItemId: bag.baseItemId,
     soulbound: bag.soulbound,
+    ...(typeof bag.instanceId === 'string' && bag.instanceId ? { instanceId: bag.instanceId } : {}),
+    ...(typeof bag.seed === 'number' && Number.isFinite(bag.seed) ? { seed: Math.floor(bag.seed) >>> 0 } : {}),
+    ...(typeof bag.colorSeed === 'number' && Number.isFinite(bag.colorSeed) ? { colorSeed: Math.floor(bag.colorSeed) >>> 0 } : {}),
+    ...(typeof bag.rarity === 'string' && bag.rarity ? { rarity: bag.rarity } : {}),
+    ...(typeof bag.sourceTableId === 'string' && bag.sourceTableId ? { sourceTableId: bag.sourceTableId } : {}),
   };
+
+  if (Array.isArray(bag.gasAffixes)) {
+    const gas: FrontierGasAffixMeta[] = [];
+    for (const entry of bag.gasAffixes) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const e = entry as Record<string, unknown>;
+      if (typeof e.templateId !== 'string' || !e.templateId) continue;
+      const tier = typeof e.tier === 'number' && Number.isFinite(e.tier)
+        ? Math.max(1, Math.min(5, Math.floor(e.tier)))
+        : (typeof e.tier === 'string' && e.tier.length > 0 && e.tier.length <= 24 ? e.tier : 1);
+      const rollMultiplier = typeof e.rollMultiplier === 'number' && Number.isFinite(e.rollMultiplier) ? e.rollMultiplier : 1;
+      gas.push({ templateId: e.templateId, tier, rollMultiplier });
+    }
+    if (gas.length > 0) (meta as { gasAffixes?: readonly FrontierGasAffixMeta[] }).gasAffixes = gas;
+  }
+  return meta;
+}
+
+/** True when metadata marks a distinct, non-stacking rolled instance (v2 gear). */
+export function isRolledFrontierInstance(meta: FrontierItemMetadata | null | undefined): boolean {
+  if (!meta) return false;
+  return typeof meta.instanceId === 'string' && meta.instanceId.length > 0;
 }

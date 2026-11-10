@@ -288,6 +288,20 @@ export const AURELIA_VENDORS: readonly AureliaVendorDefinition[] = [
     // 5 m offset the smith stood 7.07 m from the spawn point and EVERY singleplayer
     // session began with a shop panel already open. These two numbers are the same
     // number for a reason and must move together.
+    id: 'sunwell-merchant',
+    name: 'Sunwell Merchant',
+    x: 178,
+    z: 116,
+    faction: 'crown',
+    inventory: [
+      { id: 'merchant-health', itemId: 'health_small', price: 25, stock: 12, kind: 'item', description: 'Restores 25 HP.' },
+      { id: 'merchant-stim', itemId: 'stim_pack', price: 15, stock: 12, kind: 'item', description: 'Restores 10 HP.' },
+      { id: 'merchant-ammo', itemId: 'ammo_9mm', price: 30, stock: 20, kind: 'item', description: '15-round box of 9 mm ammo.' },
+      { id: 'merchant-shells', itemId: 'shotgun_shells', price: 35, stock: 20, kind: 'item', description: '8 shotgun shells.' },
+      { id: 'merchant-elixir', itemId: 'frontier_elixir', price: 180, stock: 6, kind: 'item', description: 'Refinement elixir. The smith needs one per +roll.' },
+    ],
+  },
+  {
     id: 'sunwell-smith',
     name: 'Sunwell Smith',
     x: 168,

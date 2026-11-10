@@ -60,6 +60,7 @@ import type { EditorMenu } from '../../editor/EditorMenu';
 import type { SelectionSystem } from '../../editor/tools/SelectionSystem';
 import { GizmoSystem } from '../../editor/tools/GizmoSystem';
 import { EditorToolCoordinator } from '../../editor/tools/EditorToolCoordinator';
+import { EditorEventRouter } from '../../editor/EditorEventRouter';
 import { PrefabPlacementSystem } from '../../editor/tools/PrefabPlacementSystem';
 import type { EditorPainterSystem } from '../../editor/tools/EditorPainterSystem';
 import type { TriggerVolumeTool } from '../../editor/tools/TriggerVolumeTool';
@@ -179,6 +180,7 @@ let selectionSystem: SelectionSystem | null = null;
 let gizmoSystem: GizmoSystem | null = null;
 let componentInspector: ComponentInspector | null = null;
 let editorToolCoordinator: EditorToolCoordinator | null = null;
+let editorEventRouter: EditorEventRouter | null = null;
 let prefabPlacementSystem: PrefabPlacementSystem | null = null;
 let prefabSystem: PrefabSystem | null = null;
 let editorPainterSystem: EditorPainterSystem | null = null;
@@ -1111,6 +1113,7 @@ export function bindEngineEditorStack(stack: {
   prefabSystem?: PrefabSystem | null;
   selectionSystem?: SelectionSystem | null;
   gizmoSystem?: GizmoSystem | null;
+  editorEventRouter?: EditorEventRouter | null;
 }): void {
   if (stack.editorToolCoordinator) {
     editorToolCoordinator = stack.editorToolCoordinator;
@@ -1131,6 +1134,12 @@ export function bindEngineEditorStack(stack: {
     gizmoSystem = stack.gizmoSystem;
     if (currentContext) {
       currentContext.gizmoSystem = stack.gizmoSystem;
+    }
+  }
+  if (stack.editorEventRouter && !editorEventRouter) {
+    editorEventRouter = stack.editorEventRouter;
+    if (currentContext) {
+      currentContext.editorEventRouter = stack.editorEventRouter;
     }
   }
   if (stack.wallDraftingTool) {

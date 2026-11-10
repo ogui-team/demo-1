@@ -65,6 +65,9 @@ import rockRubblePile from './rock_rubble_pile.json';
 import woodenFencePost from './prop_wooden_fence_post.json';
 import woodenFenceSegment from './prop_wooden_fence_segment.json';
 import woodenFenceGate from './prop_wooden_fence_gate.json';
+import propDoorSingle from './prop_door_single.json';
+import propDoorDoubleCathedral from './prop_door_double_cathedral.json';
+import propDoorSliding from './prop_door_sliding.json';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
@@ -179,6 +182,9 @@ export const BUILTIN_PREFABS = {
   prop_wooden_fence_post: woodenFencePost,
   prop_wooden_fence_segment: woodenFenceSegment,
   prop_wooden_fence_gate: woodenFenceGate,
+  prop_door_single: propDoorSingle,
+  prop_door_double_cathedral: propDoorDoubleCathedral,
+  prop_door_sliding: propDoorSliding,
   prop_wooden_well: woodenWell,
   prop_torch_standing: torchStanding,
   prop_torch_wall: torchWall,

@@ -1,0 +1,45 @@
+{
+  "name": "Sliding Door",
+  "entityType": "Prefab_Prop",
+  "color": 7368816,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.8, "height": 2.5, "depth": 0.25 }, "isStatic": true },
+  "interactable": {
+    "interactionType": "door",
+    "pickupable": false,
+    "highlightable": true,
+    "prompt": "Open",
+    "door": {
+      "mode": "slide",
+      "axis": "x",
+      "panelName": "door_panel",
+      "slideDistance": 1.25,
+      "open": false,
+      "promptClosed": "Open Sliding Door",
+      "promptOpen": "Close Sliding Door",
+      "toggleCollision": false
+    }
+  },
+  "compositeMesh": [
+    { "name": "frame_left", "type": "box", "color": "#455a64", "scale": [0.12, 2.5, 0.22], "position": [-0.84, 1.25, 0] },
+    { "name": "frame_right", "type": "box", "color": "#455a64", "scale": [0.12, 2.5, 0.22], "position": [0.84, 1.25, 0] },
+    { "name": "frame_top", "type": "box", "color": "#455a64", "scale": [1.8, 0.12, 0.22], "position": [0, 2.44, 0] },
+    { "name": "track", "type": "box", "color": "#37474f", "scale": [1.7, 0.05, 0.16], "position": [0, 2.32, 0.05] },
+    { "name": "door_panel", "type": "box", "color": "#78909c", "scale": [1.35, 2.2, 0.08], "position": [0, 1.1, 0] },
+    { "name": "handle", "type": "box", "color": "#cfd8dc", "scale": [0.05, 0.25, 0.12], "position": [0.45, 1.1, 0.08] }
+  ],
+  "tags": ["prop", "door", "sliding_door", "interactable", "architecture"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Architecture",
+      "displayName": "Sliding Door",
+      "description": "Editor-placeable sliding interactable door (E to toggle). Slides within frame opening."
+    },
+    "runtimeMetadata": {
+      "collisionClass": "static",
+      "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+      "streamingCost": 1,
+      "gameplay": { "static": true, "door": true }
+    }
+  }
+}

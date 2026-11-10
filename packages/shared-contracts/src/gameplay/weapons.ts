@@ -41,7 +41,7 @@ export interface WeaponDefinition {
   damageType?: WeaponDamageType;
   fireRate: number;
   recoil?: number;
-  /** Stagger inflicted on hit — how hard the target's aim/flinch is interrupted. Melee weights differ here. */
+  /** Stagger inflicted on hit ï¿½ how hard the target's aim/flinch is interrupted. Melee weights differ here. */
   stagger?: number;
   range?: number;
   pellets?: number;
@@ -74,13 +74,13 @@ export interface WeaponDefinition {
    *
    * A THIRD trigger shape, and it needs its own field rather than a `triggerMode`
    * member: `semi` and `auto` both describe what holding the button does to a
-   * weapon that fires on press, and a bow is not that — holding the button
+   * weapon that fires on press, and a bow is not that ï¿½ holding the button
    * draws the string and the shot leaves on release. Encoding it as a fire mode
    * would fold "when does the shot leave" into "how is the shot delivered",
    * which is the distinction `FireMode`'s own docblock exists to keep.
    *
    * READ by `WeaponSystem`: `setTriggerHeld(true)` begins a draw instead of a
-   * shot, `update` advances it, and the release fires — provided the draw
+   * shot, `update` advances it, and the release fires ï¿½ provided the draw
    * reached `drawTime`. A release before that is a snap-shot: the string is let
    * down and nothing is spent, which is the whole risk/reward of the shape.
    *
@@ -755,7 +755,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
   // This preset exists because of LOC-001: the grid catalog's Combat Knife
   // (`weapon_knife`) resolved through `COMBAT_ITEM_ID_ALIASES` to `macuahuitl`,
   // so the weapon HUD read "Macuahuitl" for an item the satchel called "Combat
-  // Knife". Two names for one item, and neither of them was a mistake — the
+  // Knife". Two names for one item, and neither of them was a mistake ï¿½ the
   // alias was doing a job, it was just the WRONG job.
   //
   // What that job was: "a legacy melee id with no preset". Without an entry here
@@ -763,8 +763,8 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
   // not be fired and could not be smithed, and the failure was silent because
   // "unknown item" is a normal return value everywhere on this path.
   //
-  // A BLADE IS NOT A KNIFE. 'Macuahuitl' is an obsidian-edged club — 58 damage,
-  // 1.55 swings a second, 3.2 m reach — and the Combat Knife is 45 damage,
+  // A BLADE IS NOT A KNIFE. 'Macuahuitl' is an obsidian-edged club ï¿½ 58 damage,
+  // 1.55 swings a second, 3.2 m reach ï¿½ and the Combat Knife is 45 damage,
   // 2.0 swings a second, 1.0 m reach. Aliasing one to the other did not just
   // misname it, it gave the player numbers the item never had. So the fix is the
   // PRESET, not a better alias.
@@ -858,7 +858,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
   // registered and then never instantiated by anything: the models existed, the
   // presets did not. Each class is a preset here, a pickup prefab in
   // `client/src/assets/prefabs/`, and a `BUILTIN_PREFABS` entry, so a class is
-  // three coordinated rows and nothing else — the shape that keeps a new weapon
+  // three coordinated rows and nothing else ï¿½ the shape that keeps a new weapon
   // from being half-added and silently missing from the world.
   //
   // Damage is scaled by REACH, which is the number that actually decides a
@@ -1297,7 +1297,7 @@ const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
 
   // The frontier drop table's bow, aliased to the longbow. `weapon_bow` is the
   // id the tables emit and the catalog carries; `quetzalBow` is the weapon that
-  // actually exists — a model, a hold-to-draw, an arrow. Without this line the
+  // actually exists ï¿½ a model, a hold-to-draw, an arrow. Without this line the
   // drop registered nothing: `giveWeapon('bow')` found no definition, the
   // toolbar resolved the id to null, and the player picked up a bag row that
   // could not fire, could not draw and held no model. Two writers of one
@@ -1310,7 +1310,7 @@ const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
 
   // The frontier drop table's scimitar, same situation: a catalog id with no
   // preset, aliased to the sword the view model already renders. A scimitar
-  // with its own model and its own feel row is the art lane's call — until
+  // with its own model and its own feel row is the art lane's call ï¿½ until
   // then the honest options are a curved sword that works or a curved sword
   // that can never be swung, and the drop table already made its choice about
   // which one players should meet.
@@ -1326,6 +1326,12 @@ export function resolveCombatWeaponKey(itemId: string | null | undefined): strin
   if (!itemId) return null;
   if (itemId === 'debug_fireball') return itemId;
   if (WEAPON_PRESETS[itemId]) return itemId;
+  // Spell tomes: resolve to their own preset if present, else fall back to the
+  // debug_fireball spell preset so combat/toolbar/presentation systems recognize
+  // dropped tomes as castable spell weapons.
+  if (itemId.startsWith('tome_')) {
+    return WEAPON_PRESETS[itemId] ? itemId : 'debug_fireball';
+  }
   if (!itemId.startsWith('weapon_')) return null;
   const bare = itemId.replace(/^weapon_/, '');
   return WEAPON_PRESETS[bare] ? bare : (COMBAT_ITEM_ID_ALIASES[bare] ?? null);

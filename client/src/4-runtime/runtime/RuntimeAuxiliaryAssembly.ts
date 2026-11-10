@@ -27,6 +27,7 @@ import type { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSy
 import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import type { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
+import type { DoorRuntimeSystem } from '../../2-systems/gameplay/systems/world/DoorRuntimeSystem';
 import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilityMovementIntent, AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -91,6 +92,7 @@ export class RuntimeAuxiliaryAssembly {
   private readonly hordeSystem: HordeSystem;
   private readonly pathfindingSystem: PathfindingSystem;
   private readonly objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
+  private readonly doorRuntimeSystem: DoorRuntimeSystem;
   private readonly runtimeEventQueue: RuntimeEventQueue;
   private readonly runtimeSimulationDirector: RuntimeSimulationDirector;
   private readonly runtimeDeterminismTrace: RuntimeDeterminismTrace;
@@ -168,6 +170,7 @@ export class RuntimeAuxiliaryAssembly {
     this.hordeSystem = config.hordeSystem;
     this.pathfindingSystem = config.pathfindingSystem;
     this.objectBehaviorSystem = config.objectBehaviorSystem;
+    this.doorRuntimeSystem = config.doorRuntimeSystem;
     this.runtimeEventQueue = new RuntimeEventQueue();
     this.runtimeDeterminismTrace = new RuntimeDeterminismTrace(config.replaySystem);
     const spatialRuntimeView: ISpatialRuntimeView = {
@@ -362,6 +365,10 @@ export class RuntimeAuxiliaryAssembly {
         objectBehaviorSystem: {
           update: (dt: number) => this.objectBehaviorSystem.update(dt),
           getTrackedObjectCount: () => this.objectBehaviorSystem.getTrackedObjectCount(),
+        },
+        doorRuntimeSystem: {
+          update: (dt: number) => this.doorRuntimeSystem.update(dt),
+          getDebugState: () => this.doorRuntimeSystem.getDebugState(),
         },
         // Enemy spawners and dummy simulation are PLAY-mode only.
         // EngineController ticks every auxiliary system in EVERY app state
@@ -763,6 +770,23 @@ export class RuntimeAuxiliaryAssembly {
       const armed = this.abilitySystem.getArmedAbilityId(runtimeId, 'primary');
       if (armed === null) return 0;
       return this.abilitySystem.getCooldownFraction(runtimeId, armed);
+    });
+
+    // Satchel fill bar above the toolbar: reads backpack fill from the GAS item
+    // system, same source the HUD's satchel bar reads. Thunk discipline — 2-systems
+    // stays below GAS, so the provider is called at tick time.
+    toolbarSystem.setSatchelProvider(() => {
+      const gasItems = Engine.getGasItemSystem();
+      if (!gasItems) return null;
+      const pid = Engine.getRuntimePlayerId();
+      if (!pid) return null;
+      const inv = gasItems.getInventory(pid);
+      if (!inv) return null;
+      return {
+        fill:   inv.maxBackpackSize > 0 ? inv.backpack.length / inv.maxBackpackSize : 0,
+        count:  inv.backpack.length,
+        capacity: inv.maxBackpackSize,
+      };
     });
 
     this.bindGrantRefresh();

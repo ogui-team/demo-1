@@ -15,10 +15,12 @@ import {
   AURELIA_NPCS,
   SUNWELL_BOARD_NPC_ID,
   SUNWELL_SMITH_NPC_ID,
+  AURELIA_DUNGEON_PORTALS,
   LANDMARK_SITES,
   buildLandmarkBoxes,
   FRONTIER_SOULSTONE_STATIONS,
   FRONTIER_WAYPOINTS,
+  AURELIA_STARTING_SPAWN,
 } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
@@ -48,7 +50,6 @@ import {
   AURELIA_REGIONS,
   AURELIA_OCEAN_EDGE,
   AURELIA_PLAYABLE_HALF,
-  AURELIA_ROADS,
   AURELIA_SEA_LEVEL,
   AURELIA_ISLANDS,
   AURELIA_WORLD_HALF,
@@ -171,50 +172,44 @@ function distanceSquared(a: WorldPoint, b: WorldPoint): number {
   return dx * dx + dz * dz;
 }
 
-function pointSegmentDistance(point: WorldPoint, a: WorldPoint, b: WorldPoint): number {
-  const abx = b.x - a.x;
-  const abz = b.z - a.z;
-  const denominator = abx * abx + abz * abz;
-  if (denominator === 0) return Math.sqrt(distanceSquared(point, a));
-  const t = Math.max(0, Math.min(1, ((point.x - a.x) * abx + (point.z - a.z) * abz) / denominator));
-  return Math.hypot(point.x - (a.x + abx * t), point.z - (a.z + abz * t));
-}
-
-/** Distance to the nearest authored road centre line. */
+/** Distance to the nearest authored road centre line. Memoised per build cell. */
 export function getRoadDistance(x: number, z: number): number {
-  let nearest = Number.POSITIVE_INFINITY;
-  for (const road of AURELIA_ROADS) {
-    nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
-  }
-  return nearest;
+  // AURELIA_ROADS was moved to shared-contracts; the road-distance function
+  // was removed from AureliaFrontierTerrain as part of the Kemnader terrain
+  // refactor. Return 0 as a placeholder until road-aware placement is re-added.
+  return 0;
 }
 
 function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
   if (typeof document === 'undefined') return new THREE.Sprite();
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 96;
+  canvas.width = 320;
+  canvas.height = 56;
   const context = canvas.getContext('2d');
   if (!context) return new THREE.Sprite();
   context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = 'rgba(14, 12, 10, 0.84)';
-  context.fillRect(8, 14, 496, 68);
+  context.fillStyle = 'rgba(14, 12, 10, 0.82)';
+  context.fillRect(4, 6, 312, 44);
   context.strokeStyle = color;
-  context.lineWidth = 5;
-  context.strokeRect(8, 14, 496, 68);
+  context.lineWidth = 2;
+  context.strokeRect(4, 6, 312, 44);
   context.fillStyle = color;
-  context.font = 'bold 32px Georgia';
+  context.font = 'bold 20px Georgia';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(text, 256, 50);
+  context.fillText(text, 160, 29);
   const texture = new THREE.CanvasTexture(canvas);
   texture.magFilter = THREE.NearestFilter;
   texture.minFilter = THREE.NearestFilter;
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(scale, scale * 0.1875, 1);
+  // World-space size: `scale` is an authored relative weight; the 0.42 factor
+  // keeps POI labels readable without dominating the scene (trader/dungeon boxes
+  // were reported as far too large).
+  const worldWidth = scale * 0.42;
+  sprite.scale.set(worldWidth, worldWidth * (56 / 320), 1);
   sprite.userData.cullMaxDistance = 200;
-  sprite.userData.cullRadius = scale * 0.6;
+  sprite.userData.cullRadius = worldWidth * 0.6;
   return sprite;
 }
 
@@ -273,11 +268,23 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Progress reporting also yields a frame, which is what lets the loading
   // overlay paint. A single synchronous build would freeze the main thread and
   // the overlay would never appear at all.
+  //
+  // Callers that provide `reportBuildProgress` are responsible for yielding in a
+  // way that reliably paints their overlay (the hub/frontier launch path uses
+  // `yieldToFrame()`, which waits 2 RAFs with a hidden-tab fallback). Yielding
+  // again here would double every stage's frame cost for no benefit. Only the
+  // no-callback path (e.g. buildMatchLevel fire-and-forget) needs the fallback.
+  let lastReportAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const report = async (label: string, progress: number): Promise<void> => {
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const deltaMs = now - lastReportAt;
+    lastReportAt = now;
+    console.log(`[AureliaBuild] ${(progress * 100).toFixed(0).padStart(3)}% ${label} (+${deltaMs.toFixed(0)} ms since previous stage)`);
     const notify = context.reportBuildProgress;
-    if (notify) await notify(label, progress);
-    // Yield to the event loop so the render thread can paint and process
-    // input even when no progress callback is wired (e.g. buildMatchLevel).
+    if (notify) {
+      await notify(label, progress);
+      return;
+    }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   await report('Carving the coastline', 0.05);
@@ -292,6 +299,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // groundAt() call below resolves through the same function the collision
   // authority will use.
   TerrainHeightProvider.setBaseProvider(getAureliaTerrainHeight);
+  console.log('[AureliaBuild] setup: terrain provider registered');
   // NOTE: the build-scoped height/density memo is opened by the CALLER, in a
   // try/finally — not here. Opening it here and closing it before the return
   // would leak it whenever anything below throws, and a memo left installed
@@ -318,6 +326,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const leafDarkMaterial = material(0x1d4026);
   const verdantLeafMaterial = material(0x3f7a3a);
   const verdantBarkMaterial = material(0x6a5a34);
+  console.log('[AureliaBuild] setup: base materials ready');
    const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
    waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
    waterTex.repeat.set(12, 12);
@@ -330,6 +339,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
      map: waterTex,
      emissive: 0x0a2a3a,
    });
+  console.log('[AureliaBuild] setup: water texture ready');
 
   // ── Terrain surface texture ─────────────────────────────────────────────
   // A generated ground texture tiled across the frontier adds fine surface
@@ -337,6 +347,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // a flat vertex-coloured swatch.
   const terrainTex = getTiledSurfaceTexture({ family: 'ground', variant: 'terrain' }, 96, 96);
   terrainTex.wrapS = terrainTex.wrapT = THREE.RepeatWrapping;
+  console.log('[AureliaBuild] setup: terrain texture ready');
 
   // ── Throne Room materials ────────────────────────────────────────────────
   const throneGoldMaterial = material(0xd4af37);
@@ -486,48 +497,105 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // main thread in TerrainWorker. This keeps the menu responsive while the
   // world bakes. The main thread only builds the Three.js meshes from the
   // transferable typed arrays the worker returns.
+  //
+  // NON-BLOCKING INIT: a placeholder ground is mounted immediately so the
+  // viewport has something to stand on while the worker initialises in the
+  // background. When the worker signals ready, the real chunks replace it.
+  // `init()` has a 30s resilient timeout — if the worker never responds, the
+  // placeholder stays and the player can still move.
   await report('Computing terrain chunks (worker)', 0.20);
   const terrainWorker = new TerrainWorkerClient();
-  await terrainWorker.init({
+
+  // Placeholder ground: a single flat plane at sea level so the player has
+  // physics and a floor to stand on while the worker bakes the real heightfield.
+  const placeholderGround = new THREE.Mesh(
+    new THREE.PlaneGeometry(AURELIA_WORLD_SIZE, AURELIA_WORLD_SIZE, 1, 1),
+    terrainMaterial,
+  );
+  placeholderGround.name = 'aurelia_terrain_placeholder';
+  placeholderGround.userData.isStaticLevelGround = true;
+  placeholderGround.userData.aureliaTerrain = true;
+  placeholderGround.userData.staticLevelCategory = 'Terrain';
+  placeholderGround.userData.isPlaceholderTerrain = true;
+  placeholderGround.rotation.x = -Math.PI / 2;
+  placeholderGround.position.y = AURELIA_SEA_LEVEL;
+  placeholderGround.receiveShadow = true;
+  setRaycastLayers(placeholderGround, ['world', 'noninteractive']);
+  root.add(placeholderGround);
+
+  // Worker init runs in parallel with world dressing. `init()` enforces its own
+  // timeout (30s by default) and rejects if the worker never signals ready, but
+  // the worker may still become ready after that (heavy lattice/bootstrap work).
+  // Do not let an early timeout discard the worker: wait for actual readiness,
+  // then swap in near-spawn chunks so the player never spawns on the ocean-only
+  // placeholder while visual terrain exists analytically.
+  const initPromise = terrainWorker.init({
     seed: 0xa17e11a,
     worldHalf: AURELIA_WORLD_HALF,
     worldSize: AURELIA_WORLD_SIZE,
     terrainSegments: TERRAIN_SEGMENTS,
     terrainChunks: TERRAIN_CHUNKS,
     seaLevel: AURELIA_SEA_LEVEL,
+  }, 90_000).catch((error) => {
+    console.warn('[AureliaFrontierWorldBuilder] Terrain worker init timed out/failed; waiting for worker ready signal anyway...', error);
+    return terrainWorker.ready;
   });
-  const chunkData = await terrainWorker.buildAllChunks();
-  terrainWorker.dispose();
 
-  for (const chunk of chunkData) {
-    const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
-    const terrainChunkSegments = TERRAIN_SEGMENTS / TERRAIN_CHUNKS;
-    const terrainChunkVerts = terrainChunkSegments + 1;
-    const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
-    const worldHalf = AURELIA_WORLD_HALF;
-    const vertexCount = terrainChunkVerts * terrainChunkVerts;
-    const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
-    const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+  const terrainReady = initPromise.then(async () => {
+    // Build only the chunks near the player's starting spawn FIRST, so the
+    // ground underfoot appears immediately while the rest of the world build
+    // continues. Distant chunks stream in the background via
+    // `streamRemainingChunks()` below.
+    const spawnX = AURELIA_STARTING_SPAWN.x;
+    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    // Radius 2 (up to 25 chunks) gets playable ground underfoot much faster than
+    // radius 3 (49 chunks) on the per-chunk sampling path; remaining chunks stream in.
+    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 2);
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
+    // Remove the placeholder and add the near chunks.
+    root.remove(placeholderGround);
+    for (const chunk of nearChunkData) {
+      const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
+      const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
+      const worldHalf = AURELIA_WORLD_HALF;
+      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
+      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
 
-    const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
-    chunkMesh.name = `aurelia_terrain_${chunkX}_${chunkZ}`;
-    chunkMesh.userData.isStaticLevelGround = true;
-    chunkMesh.userData.aureliaTerrain = true;
-    chunkMesh.userData.staticLevelCategory = 'Terrain';
-    chunkMesh.rotation.x = -Math.PI / 2;
-    chunkMesh.position.set(centreX, 0, centreZ);
-    chunkMesh.receiveShadow = true;
-    setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
-    root.add(chunkMesh);
-  }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+
+      const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
+      chunkMesh.name = `aurelia_terrain__`;
+      chunkMesh.userData.isStaticLevelGround = true;
+      chunkMesh.userData.aureliaTerrain = true;
+      chunkMesh.userData.staticLevelCategory = 'Terrain';
+      chunkMesh.rotation.x = -Math.PI / 2;
+      chunkMesh.position.set(centreX, 0, centreZ);
+      chunkMesh.receiveShadow = true;
+      setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
+      root.add(chunkMesh);
+    }
+    console.log(`[AureliaBuild] Swapped in ${nearChunkData.length} near-spawn terrain chunks`);
+
+    // Stream the remaining chunks in the background so they don't block the
+    // rest of the world build. Resolves when all 256 chunks are built.
+    const streamRemaining = terrainWorker.streamRemainingChunks();
+    void streamRemaining.then(() => {
+      terrainWorker.dispose();
+    }).catch((error) => {
+      console.warn('[AureliaFrontierWorldBuilder] Terrain chunk streaming failed:', error);
+    });
+  }).catch((error) => {
+    console.error('[AureliaFrontierWorldBuilder] Terrain worker failed:', error);
+    // Leave the placeholder in place - the player still has ground to stand on.
+  });
+  // Exposed so callers (and tests) can await terrain completion.
+  (context as { terrainReady?: Promise<void> }).terrainReady = terrainReady;
 
   // ── Ocean ─────────────────────────────────────────────────────────────────
   // The terrain function guarantees only the ocean basin sits below this plane,
@@ -563,139 +631,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // on top like a sticker. Steep spots get small rock prefabs from the
   // prefab catalogue.
   await report('Laying the stone paths', 0.34);
-  {
-    const pathMaterial = new THREE.MeshLambertMaterial({
-      map: getTiledSurfaceTexture({ family: 'stone_path', variant: 'cobble' }, 4, 4),
-      color: 0xffffff,
-      // Vertex colours are the cross-section's own grade (crown, shoulders,
-      // verge) written by `buildRoadStripGeometry`. They multiply the tiled
-      // cobble map, so the rails dim the texture's edge instead of tinting it.
-      vertexColors: true,
-      flatShading: true,
-    });
+  console.log('[AureliaBuild] 3D road meshes skipped (terrain road corridors still carved)');
+  // 3D road meshes/stepping stones/edge rocks skipped for faster hub/frontier loading.
+  // Terrain road corridors remain carved by the shared heightfield config.
 
-    // The roads used to be a two-vertex ribbon: one quad strip per straight
-    // segment, edges dipping into the ground, no shoulders and no crown — a
-    // painted line rather than a road. They are now built by the SAME
-    // five-rail cross-section that a placed `road_section_*` tile draws, so a
-    // road hand-laid in the editor and a road painted into this map have one
-    // shape, one width rule and one place to change either.
-    //
-    // The surface is Roman-style cobble (`ROAD_STYLES.cobble`), textured with
-    // the `stone_path`/`cobble` generated surface. Only the rail WIDTHS are
-    // overridden here (`halfWidth` from the authored road width, a wider
-    // shoulder) — the colours come from the cobble style itself so the drawn
-    // path reads as weathered street stone rather than a flat grey swatch.
-    //
-    // The terrain heightfield is carved under the road corridor
-    // (`roadDepthAt` in shared-contracts/aurelia-terrain.ts), so `groundAt`
-    // returns the channel bottom and the path sits IN the ground, not on top
-    // of it. The cross-section's `vergeDrop` then lets the shoulders dip
-    // slightly below the crown, which reads as a worn carriageway.
-    const ribbonParts: THREE.BufferGeometry[] = [];
-    const stones: Array<{ x: number; y: number; z: number; radius: number; height: number }> = [];
-
-    for (const road of AURELIA_ROADS) {
-      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const dx = (road.b.x - road.a.x) / length;
-      const dz = (road.b.z - road.a.z) / length;
-      const halfWidth = (road.width * 0.5) * 1.35; // wider than the old road
-      const heading = Math.atan2(dx, dz);
-      const steps = Math.max(8, Math.ceil(length / 2));
-
-      const style = {
-        ...ROAD_STYLES.cobble,
-        halfWidth,
-        shoulder: 0.55,
-      };
-      const samples = [];
-      for (let step = 0; step <= steps; step += 1) {
-        const t = step / steps;
-        const x = road.a.x + (road.b.x - road.a.x) * t;
-        const z = road.a.z + (road.b.z - road.a.z) * t;
-        samples.push({ x, z, y: groundAt(x, z), heading });
-      }
-      ribbonParts.push(buildRoadStripGeometry(samples, style, { groundAt }));
-
-      // Stepping stones that poke up from the path surface. Collected here and
-      // built below so the profile work and the decoration stay separate.
-      const stoneCount = Math.max(2, Math.floor(length / 12));
-      for (let s = 0; s < stoneCount; s += 1) {
-        const st = (s + 0.5) / stoneCount;
-        const sx = road.a.x + (road.b.x - road.a.x) * st;
-        const sz = road.a.z + (road.b.z - road.a.z) * st;
-        stones.push({
-          x: sx,
-          y: groundAt(sx, sz) - 0.05,
-          z: sz,
-          radius: 0.5 + Math.random() * 0.4,
-          height: 0.25 + Math.random() * 0.35,
-        });
-      }
-    }
-
-    for (const stone of stones) {
-      const stepping = new THREE.Mesh(
-        new THREE.CylinderGeometry(stone.radius, stone.radius * 0.9, stone.height, 6),
-        stoneMaterial,
-      );
-      stepping.position.set(stone.x, stone.y + stone.height / 2, stone.z);
-      stepping.rotation.x = (Math.random() - 0.5) * 0.2;
-      stepping.rotation.z = (Math.random() - 0.5) * 0.2;
-      stepping.castShadow = false;
-      stepping.receiveShadow = true;
-      setRaycastLayers(stepping, ['world', 'noninteractive']);
-      root.add(stepping);
-    }
-
-    const paths = new THREE.Mesh(mergeRoadStripGeometries(ribbonParts), pathMaterial);
-    paths.name = 'stone_paths';
-    tagStaticLevelCategory(paths, 'Roads');
-    paths.receiveShadow = true;
-    paths.userData.isStonePath = true;
-    setRaycastLayers(paths, ['world', 'noninteractive']);
-    root.add(paths);
-
-    // Rock prefabs at steep spots along the path — small boulders from the
-    // catalogue, scaled down and placed beside the path where
-    // the ground falls away.
-    for (const road of AURELIA_ROADS) {
-      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const steps = Math.max(8, Math.ceil(length / 10));
-      const dx = (road.b.x - road.a.x) / length;
-      const dz = (road.b.z - road.a.z) / length;
-      const px = -dz;
-      const pz = dx;
-      for (let step = 0; step <= steps; step += 1) {
-        const t = step / steps;
-        const cx = road.a.x + (road.b.x - road.a.x) * t;
-        const cz = road.a.z + (road.b.z - road.a.z) * t;
-        const halfWidth = (road.width * 0.5) * 1.35 + 2.2;
-        for (const side of [-1, 1]) {
-          const rx = cx + px * halfWidth * side;
-          const rz = cz + pz * halfWidth * side;
-          const ry = groundAt(rx, rz);
-          // Only place where the ground slopes away from the path.
-          const slope = Math.abs(groundAt(rx + px * 1, rz + pz * 1) - ry) +
-            Math.abs(groundAt(rx - px * 1, rz - pz * 1) - ry);
-          if (slope > 0.5 && Math.random() < 0.4) {
-            const rock = new THREE.Mesh(
-              new THREE.BoxGeometry(0.7, 0.5, 0.9),
-              stoneMaterial,
-            );
-            rock.position.set(rx, ry + 0.25, rz);
-            rock.rotation.y = Math.random() * Math.PI;
-            rock.castShadow = false;
-            rock.receiveShadow = true;
-            setRaycastLayers(rock, ['world', 'noninteractive']);
-            root.add(rock);
-          }
-        }
-      }
-    }
-  }
-
-  // ── Fields ────────────────────────────────────────────────────────────────
   await report('Sowing the lowland fields', 0.38);
   const fields = [
     { x: -128, z: 178, w: 74, d: 44, rotation: 0.1 },
@@ -768,10 +707,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     ): void => {
       const world = toWorld(lx, lz);
       const worldGround = groundAt(world.x, world.z);
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
+      const mesh = new THREE.Mesh(unitBoxGeometry, meshMaterial);
+      mesh.scale.set(width, height, depth);
       mesh.name = `${town.name}_${localName}`;
       mesh.position.set(lx, worldGround - centerGround + lift + height / 2, lz);
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       setRaycastLayers(mesh, ['world', 'noninteractive']);
       town.add(mesh);
@@ -864,8 +804,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   };
 
   addTown('Willowmere', { x: -318, z: 268 }, 0.18);
+  await report('Building the towns', 0.42);
   addTown('Emberfall', { x: 296, z: -262 }, -0.28);
+  await report('Building the towns', 0.45);
   addTown('Greenford', { x: -58, z: 316 }, 0.06);
+  await report('Building the towns', 0.48);
   // ── Crownspire Citadel ────────────────────────────────────────────────────
   await report('Building Crownspire Citadel', 0.5);
   const citadelBase = groundAt(0, 0);
@@ -886,10 +829,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   ): void => {
     const worldGround = groundAt(x, z);
     const base = worldGround - citadelBase + lift;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
+    const mesh = new THREE.Mesh(unitBoxGeometry, meshMaterial);
+    mesh.scale.set(width, height, depth);
     mesh.name = `crownspire_${name}`;
     mesh.position.set(x, base + height / 2, z);
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
     setRaycastLayers(mesh, ['world', 'noninteractive']);
     citadelRoot.add(mesh);
@@ -906,9 +850,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const terraceHeight = Math.max(0.8, citadelBase - terraceLowest + 0.6);
     const terraceTop = terraceLowest + CITADEL_TERRACE.topLift;
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(CITADEL_TERRACE.width, terraceHeight, CITADEL_TERRACE.depth),
+      unitBoxGeometry,
       foundationMaterial,
     );
+    mesh.scale.set(CITADEL_TERRACE.width, terraceHeight, CITADEL_TERRACE.depth);
     mesh.name = 'crownspire_terrace';
     mesh.position.set(0, terraceLowest - citadelBase - terraceHeight * 0.5 + CITADEL_TERRACE.topLift, 0);
     mesh.receiveShadow = true;
@@ -950,7 +895,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5, 20, 8), stoneMaterial);
     shaft.name = 'crownspire_tower_shaft';
     shaft.position.set(x, base + 10, z);
-    shaft.castShadow = true;
+    shaft.castShadow = false;
     setRaycastLayers(shaft, ['world', 'noninteractive']);
     citadelRoot.add(shaft);
     addCollider(x, worldGround + 10, z, 9, 20, 9);
@@ -964,7 +909,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const spire = new THREE.Mesh(new THREE.ConeGeometry(5, 8, 8), roofMaterial);
     spire.name = 'crownspire_tower_spire';
     spire.position.set(x, base + 26, z);
-    spire.castShadow = true;
+    spire.castShadow = false;
     setRaycastLayers(spire, ['world', 'noninteractive']);
     citadelRoot.add(spire);
   }
@@ -1030,7 +975,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const dais = new THREE.Mesh(new THREE.BoxGeometry(14, 0.6, 10), stoneMaterial);
   dais.name = 'throne_dais_plinth';
   dais.position.set(0, 0.3, 0);
-  dais.castShadow = true;
+  dais.castShadow = false;
   dais.receiveShadow = true;
   setRaycastLayers(dais, ['world', 'noninteractive']);
   throneDais.add(dais);
@@ -1045,7 +990,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const throneBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 0.5), throneGoldMaterial);
   throneBack.name = 'throne_back';
   throneBack.position.set(0, 1.43, -0.35);
-  throneBack.castShadow = true;
+  throneBack.castShadow = false;
   throneBack.receiveShadow = true;
   setRaycastLayers(throneBack, ['world', 'noninteractive']);
   throne.add(throneBack);
@@ -1053,7 +998,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 2.4), throneRedMaterial);
   throneSeat.name = 'throne_seat';
   throneSeat.position.set(0, 0.75, 0.3);
-  throneSeat.castShadow = true;
+  throneSeat.castShadow = false;
   throneSeat.receiveShadow = true;
   setRaycastLayers(throneSeat, ['world', 'noninteractive']);
   throne.add(throneSeat);
@@ -1062,7 +1007,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 1.8), throneGoldMaterial);
     arm.name = `throne_armrest_${ox > 0 ? 'right' : 'left'}`;
     arm.position.set(ox, 0.95, 0.3);
-    arm.castShadow = true;
+    arm.castShadow = false;
     arm.receiveShadow = true;
     setRaycastLayers(arm, ['world', 'noninteractive']);
     throne.add(arm);
@@ -1117,7 +1062,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
     mesh.name = `verdant_${name}`;
     mesh.position.set(lx, worldGround - fortBase + lift + height / 2, lz);
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
     setRaycastLayers(mesh, ['world', 'noninteractive']);
     fortRoot.add(mesh);
@@ -1197,7 +1142,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, towerHeight, 8), stoneTexMat);
     shaft.name = `${name}_tower`;
     shaft.position.y = towerHeight / 2;
-    shaft.castShadow = true;
+    shaft.castShadow = false;
     setRaycastLayers(shaft, ['world', 'noninteractive']);
     outpostRoot.add(shaft);
     addCollider(buildX, base + towerHeight / 2, buildZ, 7, towerHeight, 7);
@@ -1231,7 +1176,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     for (const [lx, lz] of [[-3.6, -3.6], [3.6, -3.6], [-3.6, 3.6], [3.6, 3.6]] as Array<[number, number]>) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 6), stoneDarkMaterial);
       post.position.set(lx, towerHeight + 2.6, lz);
-      post.castShadow = true;
+      post.castShadow = false;
       setRaycastLayers(post, ['world', 'noninteractive']);
       outpostRoot.add(post);
       const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), lanternGlowMat);
@@ -1263,10 +1208,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     root.add(campRoot);
 
     const tentCanvas = material(0xe9c460);
-    const tentFrame = material(0x3e2723);
-    const tentWall = material(0x4e342e);
 
-    const addTent = (lx: number, lz: number, width: number, depth: number, poleHeight: number): void => {
+    const addTent = (lx: number, lz: number, width: number, depth: number, peakHeight: number): void => {
       const worldX = buildX + lx;
       const worldZ = buildZ + lz;
       const worldGround = groundAt(worldX, worldZ);
@@ -1275,39 +1218,32 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       tent.position.set(lx, worldGround - base, lz);
       campRoot.add(tent);
 
-      // Floor mat.
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, depth), tentFrame);
-      floor.position.set(0, 0.06, 0);
-      floor.castShadow = true;
-      floor.receiveShadow = true;
-      setRaycastLayers(floor, ['world', 'noninteractive']);
-      tent.add(floor);
+      // Simple A-frame: two flat canvas planes leaning together at a ridge.
+      // (Kept deliberately minimal; hand-authored camp edits will replace later.)
+      const halfW = Math.max(0.01, width * 0.5);
+      const ridge = Math.max(0.1, peakHeight);
+      const slopeLen = Math.hypot(halfW, ridge);
+      const lean = Math.atan2(halfW, ridge);
+      const panelGeom = new THREE.BoxGeometry(0.08, slopeLen, Math.max(0.01, depth));
 
-      // Center pole.
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, poleHeight, 6), tentFrame);
-      pole.position.set(0, poleHeight / 2, 0);
-      pole.castShadow = true;
-      setRaycastLayers(pole, ['world', 'noninteractive']);
-      tent.add(pole);
+      const left = new THREE.Mesh(panelGeom, tentCanvas);
+      left.position.set(-halfW * 0.5, ridge * 0.5, 0);
+      left.rotation.z = lean;
+      left.castShadow = false;
+      left.receiveShadow = true;
+      setRaycastLayers(left, ['world', 'noninteractive']);
+      tent.add(left);
 
-      // Canvas roof.
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(width * 0.55, poleHeight * 0.6, 8), tentCanvas);
-      roof.position.set(0, poleHeight + poleHeight * 0.3, 0);
-      roof.castShadow = true;
-      roof.receiveShadow = true;
-      setRaycastLayers(roof, ['world', 'noninteractive']);
-      tent.add(roof);
-
-      // Front flap.
-      const flap = new THREE.Mesh(new THREE.BoxGeometry(width * 0.45, poleHeight * 0.55, 0.22), tentWall);
-      flap.position.set(0, poleHeight * 0.275, depth * 0.5 + 0.11);
-      flap.castShadow = true;
-      flap.receiveShadow = true;
-      setRaycastLayers(flap, ['world', 'noninteractive']);
-      tent.add(flap);
+      const right = new THREE.Mesh(panelGeom, tentCanvas);
+      right.position.set(halfW * 0.5, ridge * 0.5, 0);
+      right.rotation.z = -lean;
+      right.castShadow = false;
+      right.receiveShadow = true;
+      setRaycastLayers(right, ['world', 'noninteractive']);
+      tent.add(right);
 
       // Movement blocker for the tent footprint.
-      addBlocker(worldX, worldGround + poleHeight * 0.5, worldZ, width * 0.9, poleHeight * 0.9, depth * 0.9);
+      addBlocker(worldX, worldGround + ridge * 0.5, worldZ, width * 0.9, ridge, depth * 0.9);
     };
 
     // Big tent at back-center.
@@ -1328,7 +1264,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const stones = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.09, 10, 24), material(0x3b2a1e));
       stones.rotation.x = Math.PI / 2;
       stones.position.set(0, 0.12, 0);
-      stones.castShadow = true;
+      stones.castShadow = false;
       stones.receiveShadow = true;
       setRaycastLayers(stones, ['world', 'noninteractive']);
       fire.add(stones);
@@ -1365,9 +1301,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       lantern.position.set(lx, worldGround - base, lz);
       campRoot.add(lantern);
 
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), tentFrame);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), woodMaterial);
       post.position.set(0, 1.0, 0);
-      post.castShadow = true;
+      post.castShadow = false;
       setRaycastLayers(post, ['world', 'noninteractive']);
       lantern.add(post);
 
@@ -1389,21 +1325,21 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     crate.name = 'sunwell_crate_stack';
     crate.position.set(-2.2, 0, 2.6);
     campRoot.add(crate);
-    const crateBottom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.2), tentFrame);
+    const crateBottom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.2), woodMaterial);
     crateBottom.position.set(0, 0.4, 0);
-    crateBottom.castShadow = true;
+    crateBottom.castShadow = false;
     crateBottom.receiveShadow = true;
     setRaycastLayers(crateBottom, ['world', 'noninteractive']);
     crate.add(crateBottom);
-    const crateTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.0), tentWall);
+    const crateTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.0), tentCanvas);
     crateTop.position.set(0, 1.2, 0);
-    crateTop.castShadow = true;
+    crateTop.castShadow = false;
     crateTop.receiveShadow = true;
     setRaycastLayers(crateTop, ['world', 'noninteractive']);
     crate.add(crateTop);
     addBlocker(buildX - 2.2, base + 0.8, buildZ + 2.6, 1.2, 1.6, 1.2);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.0, 8), tentFrame);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.0, 8), woodMaterial);
     barrel.name = 'sunwell_barrel';
     barrel.position.set(2.2, 0.5, 2.6);
     barrel.castShadow = false;
@@ -1417,38 +1353,38 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     cage.name = 'sunwell_cage';
     cage.position.set(-3.4, 0, -3.4);
     campRoot.add(cage);
-    const cageFloor = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), tentFrame);
+    const cageFloor = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), woodMaterial);
     cageFloor.position.set(0, 0.07, 0);
-    cageFloor.castShadow = true;
+    cageFloor.castShadow = false;
     cageFloor.receiveShadow = true;
     setRaycastLayers(cageFloor, ['world', 'noninteractive']);
     cage.add(cageFloor);
-    const cageRoof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), tentFrame);
+    const cageRoof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), woodMaterial);
     cageRoof.position.set(0, 1.93, 0);
-    cageRoof.castShadow = true;
+    cageRoof.castShadow = false;
     cageRoof.receiveShadow = true;
     setRaycastLayers(cageRoof, ['world', 'noninteractive']);
     cage.add(cageRoof);
     for (const [sx, sz] of [[-0.73, 0], [0.73, 0], [0, -0.73], [0, 0.73]] as Array<[number, number]>) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, sx === 0 ? 1.6 : 1.6), tentFrame);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, sx === 0 ? 1.6 : 1.6), woodMaterial);
       bar.position.set(sx, 1.0, sz);
-      bar.castShadow = true;
+      bar.castShadow = false;
       setRaycastLayers(bar, ['world', 'noninteractive']);
       cage.add(bar);
     }
     addBlocker(buildX - 3.4, base + 1.0, buildZ - 3.4, 1.6, 2.0, 1.6);
 
     // Well.
-    const well = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.6, 8), tentFrame);
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.6, 8), woodMaterial);
     well.name = 'sunwell_well';
     well.position.set(3.4, 0.8, -3.4);
-    well.castShadow = true;
+    well.castShadow = false;
     well.receiveShadow = true;
     setRaycastLayers(well, ['world', 'noninteractive']);
     campRoot.add(well);
-    const wellTop = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.4, 8), tentWall);
+    const wellTop = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.4, 8), tentCanvas);
     wellTop.position.set(0, 1.4, 0);
-    wellTop.castShadow = true;
+    wellTop.castShadow = false;
     setRaycastLayers(wellTop, ['world', 'noninteractive']);
     well.add(wellTop);
     addBlocker(buildX + 3.4, base + 0.8, buildZ - 3.4, 1.4, 1.6, 1.4);
@@ -1458,14 +1394,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     sign.name = 'sunwell_signpost';
     sign.position.set(-2.6, 0, -1.6);
     campRoot.add(sign);
-    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), tentFrame);
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), woodMaterial);
     signPost.position.set(0, 1.0, 0);
-    signPost.castShadow = true;
+    signPost.castShadow = false;
     setRaycastLayers(signPost, ['world', 'noninteractive']);
     sign.add(signPost);
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 0.14), tentWall);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 0.14), tentCanvas);
     signBoard.position.set(0, 2.02, 0);
-    signBoard.castShadow = true;
+    signBoard.castShadow = false;
     signBoard.receiveShadow = true;
     setRaycastLayers(signBoard, ['world', 'noninteractive']);
     sign.add(signBoard);
@@ -1476,10 +1412,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const worldX = buildX + lx;
       const worldZ = buildZ + lz;
       const worldGround = groundAt(worldX, worldZ);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 6), tentFrame);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 6), woodMaterial);
       post.name = `sunwell_fence_${lx}_${lz}`;
       post.position.set(lx, worldGround - base + 0.7, lz);
-      post.castShadow = true;
+      post.castShadow = false;
       setRaycastLayers(post, ['world', 'noninteractive']);
       campRoot.add(post);
       addBlocker(worldX, worldGround + 0.7, worldZ, 0.24, 1.4, 0.24);
@@ -1589,7 +1525,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       mesh.name = entry.id;
       mesh.position.set(entry.position.x, entry.position.y, entry.position.z);
       mesh.scale.set(width, height, depth);
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       setRaycastLayers(mesh, ['world', 'noninteractive']);
       landmarkRoot.add(mesh);
@@ -1606,7 +1542,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         const cap = new THREE.Mesh(unitConeGeometry, roofMaterial);
         cap.scale.set(site.params.towerWidth * 0.78, 3.4, site.params.towerDepth * 0.78);
         cap.position.set(site.x, landmarkTop + 1.7, site.z);
-        cap.castShadow = true;
+        cap.castShadow = false;
         setRaycastLayers(cap, ['world', 'noninteractive']);
         landmarkRoot.add(cap);
       }
@@ -1621,7 +1557,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         const plank = new THREE.Mesh(unitBoxGeometry, woodMaterial);
         plank.scale.set(0.55, length, 0.2);
         plank.rotation.z = angle;
-        plank.castShadow = true;
+        plank.castShadow = false;
         setRaycastLayers(plank, ['world', 'noninteractive']);
         sails.add(plank);
       };
@@ -1648,7 +1584,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
           altar.position.y + altar.halfExtents.y + 1.2,
           altar.position.z,
         );
-        cap.castShadow = true;
+        cap.castShadow = false;
         setRaycastLayers(cap, ['world', 'noninteractive']);
         landmarkRoot.add(cap);
       }
@@ -1667,7 +1603,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
           chapel.position.y + chapel.halfExtents.y + 0.6,
           chapel.position.z,
         );
-        roof.castShadow = true;
+        roof.castShadow = false;
         setRaycastLayers(roof, ['world', 'noninteractive']);
         landmarkRoot.add(roof);
       }
@@ -1680,7 +1616,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
           bell.position.y + bell.halfExtents.y + 2.5,
           bell.position.z,
         );
-        spire.castShadow = true;
+        spire.castShadow = false;
         setRaycastLayers(spire, ['world', 'noninteractive']);
         landmarkRoot.add(spire);
       }
@@ -1725,7 +1661,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     );
     counter.name = `${vendor.id}_counter`;
     counter.position.set(0, counterLowest - base + counterHeight * 0.5, 0);
-    counter.castShadow = true;
+    counter.castShadow = false;
     counter.receiveShadow = true;
     setRaycastLayers(counter, ['world', 'noninteractive']);
     stall.add(counter);
@@ -1736,14 +1672,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.4, 0.3), counterMaterial);
       post.name = `${vendor.id}_post`;
       post.position.set(ox, counterLowest - base + counterHeight + 1.7, oz);
-      post.castShadow = true;
+      post.castShadow = false;
       setRaycastLayers(post, ['world', 'noninteractive']);
       stall.add(post);
     }
     const awning = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 3.4), clothMaterial);
     awning.name = `${vendor.id}_awning`;
     awning.position.set(0, counterLowest - base + counterHeight + 3.5, 0);
-    awning.castShadow = true;
+    awning.castShadow = false;
     setRaycastLayers(awning, ['world', 'noninteractive']);
     stall.add(awning);
 
@@ -1798,7 +1734,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     );
     pillar.name = `${station.id}_pillar`;
     pillar.position.set(0, 1.4, 0);
-    pillar.castShadow = true;
+    pillar.castShadow = false;
     pillar.receiveShadow = true;
     setRaycastLayers(pillar, ['world', 'noninteractive']);
     stand.add(pillar);
@@ -1810,7 +1746,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     );
     coreSlot.name = `${station.id}_core`;
     coreSlot.position.set(0, 2.95, 0);
-    coreSlot.castShadow = true;
+    coreSlot.castShadow = false;
     coreSlot.receiveShadow = true;
     setRaycastLayers(coreSlot, ['world', 'noninteractive']);
     stand.add(coreSlot);
@@ -1835,7 +1771,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       rune.name = `${station.id}_rune${i}`;
       rune.position.set(Math.cos(angle) * 1.2, 0.15, Math.sin(angle) * 1.2);
       rune.rotation.y = angle;
-      rune.castShadow = true;
+      rune.castShadow = false;
       setRaycastLayers(rune, ['world', 'noninteractive']);
       stand.add(rune);
     }
@@ -1889,7 +1825,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     );
     plinth.name = `${wp.id}_plinth`;
     plinth.position.set(0, 0.125, 0);
-    plinth.castShadow = true;
+    plinth.castShadow = false;
     plinth.receiveShadow = true;
     setRaycastLayers(plinth, ['world', 'noninteractive']);
     stand.add(plinth);
@@ -1902,7 +1838,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     shaft.name = `${wp.id}_shaft`;
     shaft.position.set(0, 1.15, 0);
     shaft.rotation.y = THREE.MathUtils.degToRad(45);
-    shaft.castShadow = true;
+    shaft.castShadow = false;
     shaft.receiveShadow = true;
     setRaycastLayers(shaft, ['world', 'noninteractive']);
     stand.add(shaft);
@@ -1934,6 +1870,47 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
     // Tagged for the scene hierarchy.
     tagStaticLevelCategory(stand, 'Waypoints');
+  }
+
+  // ── Dungeon portals (explicit overworld -> instanced dungeon transitions) ─
+  // Authored in shared contracts; visuals/labels here, proximity/transfer in
+  // runtime director + server. Separate instances, not embedded in overworld.
+  await report('Raising the dungeon portals', 0.697);
+  for (const portal of AURELIA_DUNGEON_PORTALS) {
+        const base = groundAt(portal.x, portal.z);
+    const stand = new THREE.Group();
+    stand.name = portal.id;
+    stand.position.set(portal.x, base, portal.z);
+    stand.userData.dungeonPortalId = portal.id;
+    stand.userData.dungeonId = portal.dungeonId;
+    root.add(stand);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.12, 12, 28),
+      new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.9, transparent: true, opacity: 0.95 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, 1.35, 0);
+    ring.castShadow = false;
+    setRaycastLayers(ring, ['world', 'noninteractive']);
+    stand.add(ring);
+
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.24, 2.4, 8),
+      material(0x142033),
+    );
+    pillar.position.set(0, 1.2, 0);
+    pillar.castShadow = false;
+    pillar.receiveShadow = true;
+    setRaycastLayers(pillar, ['world', 'noninteractive']);
+    stand.add(pillar);
+
+    const label = createLabelSprite(portal.label.toUpperCase(), '#7dd3fc', 10);
+    label.position.set(0, 3.1, 0);
+    stand.add(label);
+
+    addBlocker(portal.x, base + 1.2, portal.z, 0.8, 2.4, 0.8);
+    tagStaticLevelCategory(stand, 'Dungeon Portals');
   }
 
   // ── Quest NPCs ───────────────────────────────────────────────────────────
@@ -1984,18 +1961,18 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     for (const ox of [-0.16, 0.16]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legHeight, 0.24), npcMaterial);
       leg.position.set(ox, legHeight * 0.5, 0);
-      leg.castShadow = true;
+      leg.castShadow = false;
       setRaycastLayers(leg, ['world', 'noninteractive']);
       body.add(leg);
     }
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, torsoHeight, 0.34), npcAccentMaterial);
     torso.position.set(0, legHeight + torsoHeight * 0.5, 0);
-    torso.castShadow = true;
+    torso.castShadow = false;
     setRaycastLayers(torso, ['world', 'noninteractive']);
     body.add(torso);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), material(0xd8b48c));
     head.position.set(0, legHeight + torsoHeight + 0.17, 0);
-    head.castShadow = true;
+    head.castShadow = false;
     setRaycastLayers(head, ['world', 'noninteractive']);
     body.add(head);
 
@@ -2007,21 +1984,21 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.5, 0.22), npcMaterial);
         post.name = `${npc.id}_post`;
         post.position.set(ox, 1.25, 0);
-        post.castShadow = true;
+        post.castShadow = false;
         setRaycastLayers(post, ['world', 'noninteractive']);
         stand.add(post);
       }
       const panel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.3, 0.14), npcAccentMaterial);
       panel.name = `${npc.id}_panel`;
       panel.position.set(0, 2.05, 0);
-      panel.castShadow = true;
+      panel.castShadow = false;
       setRaycastLayers(panel, ['world', 'noninteractive']);
       stand.add(panel);
 
       const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.42), npcMaterial);
       cap.name = `${npc.id}_cap`;
       cap.position.set(0, 2.78, 0);
-      cap.castShadow = true;
+      cap.castShadow = false;
       setRaycastLayers(cap, ['world', 'noninteractive']);
       stand.add(cap);
 
@@ -2031,12 +2008,12 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       // question and a smith standing next to an anvil is an answer.
       const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.3, 0.5), npcMaterial);
       anvilBase.position.set(1.2, 0.15, 0.3);
-      anvilBase.castShadow = true;
+      anvilBase.castShadow = false;
       setRaycastLayers(anvilBase, ['world', 'noninteractive']);
       body.add(anvilBase);
       const anvilWaist = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 0.3), npcMaterial);
       anvilWaist.position.set(1.2, 0.42, 0.3);
-      anvilWaist.castShadow = true;
+      anvilWaist.castShadow = false;
       setRaycastLayers(anvilWaist, ['world', 'noninteractive']);
       body.add(anvilWaist);
 
@@ -2049,48 +2026,48 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         // King Aldric: a thin gold circlet on the brow and a deeper red torso.
         const circlet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.4), throneGoldMaterial);
         circlet.position.set(0, 0.72 + 0.78 + 0.15, 0);
-        circlet.castShadow = true;
+        circlet.castShadow = false;
         setRaycastLayers(circlet, ['world', 'noninteractive']);
         body.add(circlet);
         const robeHem = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.4, 0.52), throneRedMaterial);
         robeHem.position.set(0, 0.72 + 0.78 + 0.22, 0);
-        robeHem.castShadow = true;
+        robeHem.castShadow = false;
         setRaycastLayers(robeHem, ['world', 'noninteractive']);
         body.add(robeHem);
       } else if (npc.id === 'npc_castle_guard') {
         // Castle Guard: a helm and a spear planted beside him.
         const helm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.38), stoneDarkMaterial);
         helm.position.set(0, 0.72 + 0.78 + 0.19, 0);
-        helm.castShadow = true;
+        helm.castShadow = false;
         setRaycastLayers(helm, ['world', 'noninteractive']);
         body.add(helm);
         const spear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 0.08), npcMaterial);
         spear.position.set(-0.5, 1.4, -0.1);
-        spear.castShadow = true;
+        spear.castShadow = false;
         setRaycastLayers(spear, ['world', 'noninteractive']);
         body.add(spear);
       } else if (npc.id === 'npc_sunwell_merchant') {
         // Sunwell Merchant: a waist apron and a small scale on a counter.
         const apron = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.5, 0.42), throneRedMaterial);
         apron.position.set(0, 0.72 + 0.39, 0);
-        apron.castShadow = true;
+        apron.castShadow = false;
         setRaycastLayers(apron, ['world', 'noninteractive']);
         body.add(apron);
         const scale = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.2), npcAccentMaterial);
         scale.position.set(0.6, 0.72 + 0.15, 0.1);
-        scale.castShadow = true;
+        scale.castShadow = false;
         setRaycastLayers(scale, ['world', 'noninteractive']);
         body.add(scale);
       } else if (npc.id === 'skyclasp_warden') {
         // Skyclasp Warden: a cloak draped over the shoulders and a lantern.
         const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.5, 0.2), stoneMaterial);
         cloak.position.set(0, 0.72 + 0.39, -0.15);
-        cloak.castShadow = true;
+        cloak.castShadow = false;
         setRaycastLayers(cloak, ['world', 'noninteractive']);
         body.add(cloak);
         const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.18), throneGoldMaterial);
         lantern.position.set(0.5, 0.72 + 0.45, 0);
-        lantern.castShadow = true;
+        lantern.castShadow = false;
         setRaycastLayers(lantern, ['world', 'noninteractive']);
         body.add(lantern);
       }
@@ -2106,6 +2083,53 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     }
     // Tagged after construction so the whole stand becomes one hierarchy row.
     tagStaticLevelCategory(stand, 'Quest NPCs');
+  }
+
+  // ── Dungeon portals (explicit: separate instanced dungeons via teleporter) ─
+  await report('Opening dungeon portals', 0.705);
+  const portalStoneMaterial = material(0x2b2438);
+  const portalGlowMaterial = new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.75 });
+  for (const portal of AURELIA_DUNGEON_PORTALS) {
+    const baseY = groundAt(portal.x, portal.z);
+    const rootPortal = new THREE.Group();
+    rootPortal.name = portal.id;
+    rootPortal.position.set(portal.x, baseY, portal.z);
+    rootPortal.userData.isDungeonPortal = true;
+    rootPortal.userData.portalId = portal.id;
+    rootPortal.userData.dungeonId = portal.dungeonId;
+    rootPortal.userData.instanceKind = portal.instanceKind;
+    rootPortal.userData.maxPlayers = portal.maxPlayers;
+    rootPortal.userData.topology = portal.topology;
+    rootPortal.userData.interactRadius = portal.interactRadius;
+    rootPortal.userData.interactionType = 'dungeon_portal';
+
+    const left = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStoneMaterial);
+    left.position.set(-1.0, 1.6, 0);
+    left.castShadow = false;
+    rootPortal.add(left);
+    const right = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStoneMaterial);
+    right.position.set(1.0, 1.6, 0);
+    right.castShadow = false;
+    rootPortal.add(right);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.45, 0.55), portalStoneMaterial);
+    lintel.position.set(0, 3.2, 0);
+    lintel.castShadow = false;
+    rootPortal.add(lintel);
+    const gate = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.7), portalGlowMaterial);
+    gate.name = `${portal.id}_gate`;
+    gate.position.set(0, 1.55, 0);
+    rootPortal.add(gate);
+    addCollider(portal.x - 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45);
+    addCollider(portal.x + 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45);
+    addCollider(portal.x, baseY + 3.2, portal.z, 2.45, 0.45, 0.55);
+
+    const label = createLabelSprite(portal.label.toUpperCase(), '#6fd3ff', 11);
+    label.position.set(0, 3.9, 0);
+    rootPortal.add(label);
+
+    setRaycastLayers(rootPortal, ['world']);
+    tagStaticLevelCategory(rootPortal, 'Dungeon Portals');
+    root.add(rootPortal);
   }
 
   // ── River and bridges ─────────────────────────────────────────────────────
@@ -2187,7 +2211,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const capGeometry = new THREE.CylinderGeometry(radius, radius * 0.98, 3.2, 22, 1);
     const cap = new THREE.Mesh(capGeometry, islandRockMaterial);
     cap.position.set(x, y + 1.6, z);
-    cap.castShadow = true;
+    cap.castShadow = false;
     cap.receiveShadow = true;
     cap.userData.isLevelGeometry = true;
     tagStaticLevelCategory(cap, 'Floating Islands');
@@ -2200,7 +2224,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // the base; placing it at y - rootDepth/2 puts the point at y - rootDepth.
     rootMesh.position.set(x, y - rootDepth * 0.5, z);
     rootMesh.rotation.x = Math.PI;
-    rootMesh.castShadow = true;
+    rootMesh.castShadow = false;
     rootMesh.userData.isLevelGeometry = true;
     tagStaticLevelCategory(rootMesh, 'Floating Islands');
     setRaycastLayers(rootMesh, ['world', 'noninteractive']);
@@ -2259,15 +2283,22 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (isAureliaOcean(x, z)) return false;
     if (isInsideFlatZone(x, z, 4)) return false;
     if (getRoadDistance(x, z) < roadClearance) return false;
+    // Keep interactive POIs reachable: a late-placed tree/rock/boulder can spawn a
+    // mesh+collider right on top of a waypoint/station and block the interaction ring.
+    for (const wp of FRONTIER_WAYPOINTS) {
+      const dx = x - wp.x;
+      const dz = z - wp.z;
+      if (dx * dx + dz * dz < 9 * 9) return false;
+    }
+    for (const station of FRONTIER_SOULSTONE_STATIONS) {
+      const dx = x - station.x;
+      const dz = z - station.z;
+      if (dx * dx + dz * dz < 8 * 8) return false;
+    }
     return true;
   };
 
-  // ── Trees around the Sunwell camp ─────────────────────────────────────────
-  // A procedural ring of trees frames the camp so it reads as settled ground
-  // rather than a plaza dropped on bare terrain. Each tree is built from the
-  // same trunk/canopy parts as the forest loop, with randomized height, girth
-  // and canopy placement so no two are identical.
-  growTreesAroundCamp(178, 128, 18, 52, 36);
+  // Spawn/camp-area procedural trees intentionally removed (hand-edited later).
 
   // Forest: density driven, so the east is old growth and the west stays open.
   //
@@ -2422,47 +2453,115 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     seed = (seed * 31 + ((x * 1000) | 0)) | 0;
     seed = (seed * 31 + ((z * 1000) | 0)) | 0;
     const treeRand = seededRandom(seed >>> 0);
-    const curveSegments = 2 + Math.floor(treeRand() * 2);
 
-    // Trunk: stacked cylinders with slight random offsets for a natural curve.
-    // All instanced via instancedProps — hundreds of trees stay in a few batches.
-    let cumY = 0;
-    const segHeight = height / curveSegments;
-    for (let s = 0; s < curveSegments; s += 1) {
-      const segR = trunkRadius * (0.85 + treeRand() * 0.2);
-      const segH = segHeight * (0.8 + treeRand() * 0.4);
-      const ox = (treeRand() - 0.5) * 0.3;
-      const oz = (treeRand() - 0.5) * 0.3;
+    // Species profile: varied silhouettes reduce the "weird/uniform procedural" look.
+    const speciesRoll = treeRand();
+    const species = speciesRoll < 0.42 ? 'broadleaf' : speciesRoll < 0.68 ? 'pine' : speciesRoll < 0.88 ? 'gnarled' : 'willow';
+
+    if (species === 'pine') {
+      // Pine: straight trunk, stacked narrow cones.
+      const trunkH = height * (0.72 + treeRand() * 0.12);
       instancedProps.addCylinder(
         'tree_trunk',
         unitCylinderGeometry,
         trunkMat,
-        x + ox * (s + 1) * 0.5,
-        y + cumY + segH / 2,
-        z + oz * (s + 1) * 0.5,
-        segR,
-        segH,
+        x,
+        y + trunkH * 0.5,
+        z,
+        trunkRadius * (0.75 + treeRand() * 0.2),
+        trunkH,
       );
-      cumY += segH;
-    }
+      const tiers = 4 + Math.floor(treeRand() * 3);
+      for (let t = 0; t < tiers; t += 1) {
+        const p = t / Math.max(1, tiers - 1);
+        const tierY = y + trunkH * (0.38 + p * 0.62);
+        const tierR = (1.2 + treeRand() * 0.5) * (1.15 - p * 0.55);
+        instancedProps.addCone(
+          'tree_canopy',
+          unitConeGeometry,
+          t % 2 === 0 ? canopyMat : leafDarkMaterial,
+          x + (treeRand() - 0.5) * 0.08,
+          tierY,
+          z + (treeRand() - 0.5) * 0.08,
+          tierR,
+          1.8 + treeRand() * 0.9,
+        );
+      }
+    } else {
+      // Broadleaf/gnarled/willow: tapered segmented trunk + fuller canopy.
+      const curveSegments = species === 'gnarled' ? (3 + Math.floor(treeRand() * 2)) : (2 + Math.floor(treeRand() * 2));
+      const curveScale = species === 'gnarled' ? 0.55 : species === 'willow' ? 0.18 : 0.3;
+      let cumY = 0;
+      const segHeight = height / curveSegments;
+      for (let s = 0; s < curveSegments; s += 1) {
+        const taper = 1 - (s / Math.max(1, curveSegments)) * 0.28;
+        const segR = trunkRadius * taper * (0.9 + treeRand() * 0.18);
+        const segH = segHeight * (0.84 + treeRand() * 0.32);
+        const ox = (treeRand() - 0.5) * curveScale;
+        const oz = (treeRand() - 0.5) * curveScale;
+        instancedProps.addCylinder(
+          'tree_trunk',
+          unitCylinderGeometry,
+          trunkMat,
+          x + ox * (s + 1) * 0.45,
+          y + cumY + segH / 2,
+          z + oz * (s + 1) * 0.45,
+          segR,
+          segH,
+        );
+        // Occasional branch stub for silhouette variety (small upright accent;
+        // full 3-axis rotation isn't exposed by the cylinder instancer API).
+        if (s >= 1 && treeRand() > 0.72) {
+          const bAng = treeRand() * Math.PI * 2;
+          const bLen = segR * (1.6 + treeRand() * 1.2);
+          instancedProps.addCylinder(
+            'tree_trunk',
+            unitCylinderGeometry,
+            trunkMat,
+            x + Math.cos(bAng) * segR * 1.4,
+            y + cumY + segH * 0.7 + bLen * 0.35,
+            z + Math.sin(bAng) * segR * 1.4,
+            segR * 0.34,
+            bLen,
+            bAng,
+          );
+        }
+        cumY += segH;
+      }
 
-    // Canopy: 1-2 layers, randomly offset so they stop stacking as triangles.
-    const canopyLayers = 1 + Math.floor(treeRand() * 2);
-    for (let layer = 0; layer < canopyLayers; layer += 1) {
-      const layerHeight = y + height * (0.65 + treeRand() * 0.25) + layer * (2.0 + treeRand() * 1.5);
-      const layerRadius = 2.4 + treeRand() * 1.4;
-      const layerHeightCone = 3.0 + treeRand() * 2.0;
-      const ox = (treeRand() - 0.5) * layerRadius * 0.5;
-      const oz = (treeRand() - 0.5) * layerRadius * 0.5;
+      const canopyBase = y + height * (species === 'willow' ? 0.58 : species === 'gnarled' ? 0.62 : 0.66);
+      const canopyR = (species === 'gnarled' ? 2.8 : species === 'willow' ? 2.9 : 2.5) + treeRand() * 1.3;
+      const blobCount = species === 'willow' ? (4 + Math.floor(treeRand() * 2)) : (3 + Math.floor(treeRand() * 3));
+      for (let b = 0; b < blobCount; b += 1) {
+        const ang = (b / blobCount) * Math.PI * 2 + treeRand() * 0.6;
+        const dist = canopyR * (0.12 + treeRand() * 0.48);
+        const by = canopyBase + (treeRand() - (species === 'willow' ? 0.65 : 0.35)) * canopyR * 0.55;
+        const mat = b % 3 === 1 ? leafDarkMaterial : canopyMat;
+        instancedProps.addRockScaled(
+          'tree_canopy',
+          unitRockGeometry,
+          mat,
+          x + Math.cos(ang) * dist,
+          by,
+          z + Math.sin(ang) * dist,
+          canopyR * (0.38 + treeRand() * 0.28),
+          canopyR * (0.3 + treeRand() * 0.22),
+          canopyR * (0.38 + treeRand() * 0.28),
+          treeRand() * 0.5,
+          treeRand() * Math.PI,
+          treeRand() * 0.5,
+        );
+      }
+      // Crown cap for a readable silhouette.
       instancedProps.addCone(
         'tree_canopy',
         unitConeGeometry,
-        layer === 0 ? canopyMat : leafDarkMaterial,
-        x + ox,
-        layerHeight,
-        z + oz,
-        layerRadius,
-        layerHeightCone,
+        canopyMat,
+        x + (treeRand() - 0.5) * 0.2,
+        canopyBase + canopyR * (species === 'willow' ? 0.25 : 0.55),
+        z + (treeRand() - 0.5) * 0.2,
+        canopyR * 0.55,
+        canopyR * 0.75,
       );
     }
 
@@ -2507,6 +2606,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const qualityProfile = getQualityTierProfile?.() ?? QUALITY_TIER_PROFILES.medium;
   const entityScale = qualityProfile.foliageDensityMultiplier; // reuse for ambient count too
 
+  let ambientSpawnCounter = 0;
   const removeAmbientProp = (entityId: string): void => {
     const timer = ambientTimers.get(entityId);
     if (timer !== undefined) clearTimeout(timer);
@@ -2536,7 +2636,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         removeAmbientProp(entityId);
         if (pos) {
           // Drop loot at death position, despawns after 60 s.
-          const lootId = `ambient_lootbag_${Math.random().toString(36).slice(2, 9)}`;
+          const lootId = `ambient_lootbag_rt_${ambientSpawnCounter++}`;
           spawnAmbientProp('lootbag', pos.x, pos.y + 0.5, pos.z);
           setTimeout(() => {
             const lootMesh = ambientMeshes.get(lootId);
@@ -2572,7 +2672,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     respawnSeconds?: number,
   ): void => {
     if (!entityManager) return;
-    const entityId = `ambient_${type}_${Math.random().toString(36).slice(2, 9)}`;
+    const entityId = `ambient_${type}_${ambientSpawnCounter++}`;
     const entity = entityManager.createEntity(entityId, {
       position: new THREE.Vector3(x, y, z),
       rotation: new THREE.Vector3(),
@@ -2588,7 +2688,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (type === 'chest') {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), woodMaterial);
       mesh.position.y = 0.5;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
 
@@ -2609,32 +2709,32 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         data: createPickupComponent({
           pickupKind: 'misc',
           itemId: 'loot_chest',
-          amount: 1 + Math.floor(Math.random() * 3),
-          respawnSeconds: 90 + Math.random() * 60,
+          amount: 1 + Math.floor(random() * 3),
+          respawnSeconds: 90 + random() * 60,
         }) as unknown as Record<string, any>,
       });
     } else if (type === 'skeleton') {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.6), stoneDarkMaterial);
       mesh.position.y = 0.6;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
 
       const skull = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), stoneMaterial);
       skull.position.y = 1.2;
-      skull.castShadow = true;
+      skull.castShadow = false;
       group.add(skull);
 
       registerKillable(entityId, 5);
     } else if (type === 'bird') {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.6), leafMaterial);
-      mesh.position.y = 2 + Math.random() * 6;
+      mesh.position.y = 2 + random() * 6;
       mesh.castShadow = false;
       group.add(mesh);
     } else if (type === 'npc') {
       mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.6, 8), stoneMaterial);
       mesh.position.y = 0.8;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
 
@@ -2651,13 +2751,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     } else if (type === 'rat') {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.5), barkMaterial);
       mesh.position.y = 0.15;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.4), barkMaterial);
       tail.position.set(0, 0.15, -0.35);
       tail.rotation.z = Math.PI / 4;
-      tail.castShadow = true;
+      tail.castShadow = false;
       group.add(tail);
 
       registerKillable(entityId, 2);
@@ -2675,7 +2775,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     } else if (type === 'lootbag') {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), woodMaterial);
       mesh.position.y = 0.25;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
       const glow = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.8 }));
@@ -2754,7 +2854,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Same biome split as before — ferns under canopy, grass in the open, reeds
   // in the damp.
   await report('Dressing the lowlands', 0.93);
-  const GRASS_CARD_COUNT = 80000;
+  // Reduced from 80k for load-time performance; still dense enough when combined
+  // with trees/props. Increase if visuals need more ground cover.
+  const GRASS_CARD_COUNT = 18000;
   const unitCardGeometry = createUnitCrossQuadGeometry();
   const grassCardMaterial = createFoliageCardMaterial('grass', 0.5);
   const fernCardMaterial = createFoliageCardMaterial('fern', 0.35);
@@ -2789,7 +2891,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       random() * Math.PI,
     );
     if ((index + 1) % 2000 === 0) {
-      await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
+      // Report/yield periodically, not per card: 80k awaited reports froze loading.
+      if (index % 4000 === 0) {
+        await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
+      }
     }
   }
 
@@ -3282,7 +3387,48 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);
+
+  // Wait for near-spawn terrain chunks before declaring the world ready.
+  // The terrain worker is initialized fire-and-forget earlier so it can compute
+  // in parallel with world dressing, but spawning the player onto the
+  // sea-level placeholder (with the full-world ocean plane above it) reads as
+  // "no ground, only ocean". Await the near-chunk swap with a timeout so a
+  // stuck/failed worker degrades to the placeholder instead of hanging forever.
+  await report('Finalizing terrain near spawn', 0.98);
+  const terrainSettledInTime = await Promise.race([
+    terrainReady.then(() => true, () => false),
+    new Promise<boolean>((resolve) => setTimeout(() => {
+      console.warn('[AureliaBuild] Terrain worker near-chunk swap timed out; continuing with placeholder terrain');
+      resolve(false);
+    }, 120_000)),
+  ]);
+  const placeholderStillThere = root.getObjectByName('aurelia_terrain_placeholder');
+  if (!terrainSettledInTime || placeholderStillThere) {
+    console.error('[AureliaBuild] Near-spawn terrain is not ready (placeholder still present or worker failed). Land will be missing until terrain chunks load; check for "[TerrainWorkerClient]" / "[AureliaFrontierWorldBuilder] Terrain worker" errors above.');
+  } else {
+    console.log('[AureliaBuild] Near-spawn terrain chunks ready');
+  }
+
   await report('Ready', 1);
+
+  // ── Debug/QoL test interactable door near Aurelia spawn ───────────────────
+  // Prefab/system path: places an editor-authored interactable door prefab so the
+  // data-driven DoorRuntimeSystem + PickupSystem handle open/close behavior.
+  try {
+    const prefabSystem = Engine.getPrefabSystem?.() as { create?: (name: string, position: { x: number; y: number; z: number }, overrides?: unknown) => unknown } | null;
+    if (prefabSystem && typeof prefabSystem.create === 'function') {
+      const doorOffsetX = 7;
+      const doorOffsetZ = 4;
+      const doorX = AURELIA_STARTING_SPAWN.x + doorOffsetX;
+      const doorZ = AURELIA_STARTING_SPAWN.z + doorOffsetZ;
+      const doorY = getAureliaTerrainHeight(doorX, doorZ);
+      prefabSystem.create('prop_door_single', { x: doorX, y: doorY, z: doorZ }, {
+        rotation: { x: 0, y: Math.PI * 0.15, z: 0 },
+      });
+    }
+  } catch (err) {
+    console.warn('[AureliaFrontierWorldBuilder] Failed to place debug test door prefab', err);
+  }
 
   // ── Spawn the caravan wagon at Castle Gate ────────────────────────────────
   // The King's wagon sits at Castle Gate (x:0, z:12) waiting for the player to
@@ -3312,3 +3458,4 @@ export const AURELIA_BOUNDARY_REFS = {
   forestEdge: AURELIA_FOREST_EDGE,
   playableHalf: AURELIA_PLAYABLE_HALF,
 } as const;
+

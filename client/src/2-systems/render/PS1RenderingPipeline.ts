@@ -1339,6 +1339,22 @@ export class PS1RenderingPipeline {
   }
 
   /**
+   * Draw calls for the last completed frame, accumulated across every render
+   * pass in this pipeline (world, viewmodel, 2D layers, composite).
+   */
+  getLastFrameDrawCalls(): number {
+    return this.lastFrameDrawCalls;
+  }
+
+  /**
+   * Triangles for the last completed frame, accumulated across every render
+   * pass in this pipeline.
+   */
+  getLastFrameTriangles(): number {
+    return this.lastFrameTriangles;
+  }
+
+  /**
    * Cleanup
    */
   destroy(): void {

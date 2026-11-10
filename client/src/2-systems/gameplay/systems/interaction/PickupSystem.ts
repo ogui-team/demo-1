@@ -330,12 +330,65 @@ export class PickupSystem implements RoutedInputHandler {
     if (!comp) return false;
 
     const ic = comp.data as InteractableComponent;
-    if (!ic.pickupable) return false;
-
-    // ── Perform pickup ──────────────────────────────────────────────────────
     const result: PickupResult = { entityId: target.entityId, interactable: ic };
 
-    // ── Server cool-down gate ────────────────────────────────────────────────
+    // Non-pickup interactables (doors, NPCs, buttons, tech-demo props): dispatch
+    // custom interaction hooks/state toggles before the pickup-only flow. This keeps
+    // E working for `interactionType: 'door'` / `pickupable: false` entities without
+    // hijacking pickup cooldown/settlement semantics.
+    if (!ic.pickupable) {
+      try {
+        if (typeof ic.onInteract === 'function') {
+          const consumed = ic.onInteract({ entityId: target.entityId, interactable: ic });
+          if (consumed !== false) {
+            this._lastPromptId = null;
+            this._updatePrompt();
+            this._syncWorldPrompt();
+            return true;
+          }
+        }
+      } catch (err) {
+        console.warn('[PickupSystem] Interactable onInteract failed', err);
+        return true;
+      }
+
+      if (ic.door) {
+        const doorState = (ic.state && typeof ic.state === 'object') ? ic.state : (ic.state = {});
+        const nextOpen = !(ic.door.open === true || (doorState as Record<string, unknown>).open === true);
+        ic.door.open = nextOpen;
+        (doorState as Record<string, unknown>).open = nextOpen;
+        ic.prompt = nextOpen
+          ? (ic.door.promptOpen ?? ic.prompt ?? 'Close')
+          : (ic.door.promptClosed ?? ic.prompt ?? 'Open');
+        gameBus.emit('stateMutation', {
+          source: 'pickupSystem',
+          path: 'interaction.door.toggle',
+          changedCount: 1,
+        });
+        this._lastPromptId = null;
+        this._updatePrompt();
+        this._syncWorldPrompt();
+        return true;
+      }
+
+      if (ic.action) {
+        gameBus.emit('stateMutation', {
+          source: 'pickupSystem',
+          path: `interaction.action.${ic.action}`,
+          changedCount: 1,
+        });
+        this._lastPromptId = null;
+        this._updatePrompt();
+        this._syncWorldPrompt();
+        return true;
+      }
+
+      // Non-pickupable with no custom handler/action: do not consume, so other
+      // systems can decide (matches legacy behavior for inert non-pickupables).
+      return false;
+    }
+
+    // ── Server cool-down gate (pickupable only) ──────────────────────────────
     //
     // Checked HERE, at press time, and not when the drop spawned — see the
     // `availableAt` docblock on `InteractableComponent`. A spawn-time boolean
@@ -413,6 +466,7 @@ export class PickupSystem implements RoutedInputHandler {
           entityId:   result.entityId,
           itemId:     ic.itemId,
           quantity:   ic.quantity ?? 1,
+          ...(ic.metadata && typeof ic.metadata === 'object' ? { metadata: ic.metadata as Record<string, unknown> } : {}),
         });
       }
 

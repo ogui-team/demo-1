@@ -22,6 +22,9 @@
  */
 
 import { isCaptionsEnabled } from '@engine/2-systems/render/ui/AccessibilityPreferences';
+import { timer } from '@engine/0-foundation/foundation/EngineGlobals';
+import { DEFAULT_VOICE, DEFAULT_TIMING, MumblePort, MumbleVoice, VOICES } from '@engine/2-systems/gameplay/systems/audio/MumbleSpeech';
+import type { MumbleLetterContext } from '@engine/2-systems/gameplay/systems/audio/MumbleSpeech';
 
 const Z_INDEX = '8800';
 
@@ -155,7 +158,7 @@ const STYLE = {
 const CAPTION_DURATION_MS = 7000;
 
 interface ConversationOption {
-  kind: 'chitchat' | 'accept' | 'claim' | 'leave';
+  kind: 'chitchat' | 'accept' | 'claim' | 'leave' | 'trade';
   label: string;
   questId?: string;
   enabled: boolean;
@@ -170,9 +173,19 @@ export class NPCConversationUI {
   /** The caption strip currently on screen, if any. */
   private captionEl: HTMLDivElement | null = null;
   private captionTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Optional mumble port: when present the dialogue types out letter by letter with talking noises. */
+  private mumble: MumblePort | null = null;
+  private voice: MumbleVoice = DEFAULT_VOICE;
+  /** Typewriter state. */
+  private dialogueEl: HTMLParagraphElement | null = null;
+  private fullText = '';
+  private typeIndex = 0;
+  private typeTimer: ReturnType<typeof timer.setTimeout> | null = null;
 
-  constructor() {
+  constructor(ports?: { mumble?: MumblePort; voiceId?: string }) {
     this.build();
+    if (ports?.mumble) this.mumble = ports.mumble;
+    if (ports?.voiceId && VOICES[ports.voiceId]) this.voice = VOICES[ports.voiceId];
   }
 
   private build(): void {
@@ -197,9 +210,122 @@ export class NPCConversationUI {
     this.root.style.display = 'none';
   }
 
+  /** Remove every child of the box so a new conversation starts clean. */
+  private clearBox(): void {
+    if (this.box) {
+      while (this.box.firstChild) {
+        this.box.removeChild(this.box.firstChild);
+      }
+    }
+  }
+
+  /** Stop the typewriter and every in-flight mumble voice. */
+  private stopTypewriter(): void {
+    if (this.typeTimer) {
+      timer.clearTimeout(this.typeTimer);
+      this.typeTimer = null;
+    }
+    if (this.mumble) {
+      this.mumble.stop();
+    }
+  }
+
+  private static isSentenceEnd(character: string): boolean {
+    return character === '.' || character === '?' || character === '!';
+  }
+
+  /**
+   * Compute the phrase context for the letter at `index`, so the mumble tune
+   * is a pure function of position in the line (no shared random stream).
+   */
+  private buildContext(index: number): MumbleLetterContext {
+    const letter = this.fullText[index];
+    const previous = index > 0 ? this.fullText[index - 1] : '';
+    let phraseStart = 0;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      if (NPCConversationUI.isSentenceEnd(this.fullText[i])) {
+        phraseStart = i + 1;
+        break;
+      }
+    }
+    let phraseEnd = this.fullText.length;
+    for (let i = index + 1; i < this.fullText.length; i += 1) {
+      if (NPCConversationUI.isSentenceEnd(this.fullText[i])) {
+        phraseEnd = i;
+        break;
+      }
+    }
+    const phraseIndex = index - phraseStart;
+    const phraseLength = phraseEnd - phraseStart;
+    const upper = letter.toUpperCase();
+    const lower = letter.toLowerCase();
+    const shout = upper !== lower && letter === upper;
+    const next = index + 1 < this.fullText.length ? this.fullText[index + 1] : '';
+    const endPunctuation = NPCConversationUI.isSentenceEnd(next) ? next : '';
+    const exclamationStart = phraseIndex === 0 && this.fullText.startsWith('!');
+    return {
+      letterIndex: index,
+      previousLetter: previous,
+      phraseIndex: phraseIndex,
+      phraseLength: phraseLength,
+      shout: shout,
+      endPunctuation: endPunctuation,
+      exclamationStart: exclamationStart,
+      isLast: index === this.fullText.length - 1,
+    };
+  }
+
+  private delayFor(letter: string): number {
+    if (letter === ',') {
+      return DEFAULT_TIMING.baseMs * DEFAULT_TIMING.commaMultiplier;
+    }
+    if (NPCConversationUI.isSentenceEnd(letter)) {
+      return DEFAULT_TIMING.baseMs * DEFAULT_TIMING.commaMultiplier * DEFAULT_TIMING.sentenceMultiplier;
+    }
+    return DEFAULT_TIMING.baseMs;
+  }
+
+  /** Reveal the next letter and voice it (mumble), then schedule the one after. */
+  private typeNext(): void {
+    if (this.disposed || !this.dialogueEl) return;
+    if (this.typeIndex >= this.fullText.length) {
+      this.typeTimer = null;
+      if (this.mumble) this.mumble.stop();
+      return;
+    }
+
+    const letter = this.fullText[this.typeIndex];
+    this.dialogueEl.textContent = this.fullText.slice(0, this.typeIndex + 1);
+    const context = this.buildContext(this.typeIndex);
+    if (this.mumble) {
+      this.mumble.playLetter(letter, this.voice, context);
+    }
+    this.typeIndex += 1;
+
+    this.typeTimer = timer.setTimeout(() => {
+      this.typeNext();
+    }, this.delayFor(letter));
+  }
+
+  /** Skip to the end of the line and stop the voice (press-a-button-to-finish). */
+  private skip(): void {
+    this.stopTypewriter();
+    if (this.dialogueEl) {
+      this.dialogueEl.textContent = this.fullText;
+    }
+    this.typeIndex = this.fullText.length;
+  }
+
   /** Open the conversation box. */
-  open(npcId: string, npcLabel: string, dialogueText: string, options: ConversationOption[]): void {
+  open(npcId: string, npcLabel: string, dialogueText: string, options: ConversationOption[], voiceId?: string): void {
     if (!this.box || this.disposed) return;
+
+    this.stopTypewriter();
+    this.clearBox();
+    this.fullText = dialogueText;
+    this.typeIndex = 0;
+    this.dialogueEl = null;
+    if (voiceId && VOICES[voiceId]) this.voice = VOICES[voiceId];
 
     // Header.
     const header = document.createElement('div');
@@ -214,13 +340,19 @@ export class NPCConversationUI {
     header.appendChild(name);
     this.box.appendChild(header);
 
-    // Dialogue text.
+    // Dialogue text (starts empty; the typewriter fills it when mumble is active).
     const dialogueEl = document.createElement('p');
     dialogueEl.className = 'npc-dialogue';
     dialogueEl.style.cssText = STYLE.dialogue;
-    dialogueEl.textContent = dialogueText; // textContent only — XSS impossible
+    dialogueEl.textContent = this.mumble ? '' : dialogueText; // textContent only — XSS impossible
 
     this.box.appendChild(dialogueEl);
+    this.dialogueEl = dialogueEl;
+
+    // Clicking the dialogue text while it is typing finishes the line at once.
+    dialogueEl.addEventListener('click', () => {
+      this.skip();
+    });
 
     // Options.
     const optionsEl = document.createElement('div');
@@ -279,6 +411,11 @@ export class NPCConversationUI {
       this.showCaption(npcLabel, dialogueText);
     } else {
       this.hideCaption();
+    }
+
+    // Start the typewriter; mumble voices the line as it types out.
+    if (this.mumble && this.fullText.length > 0) {
+      this.typeNext();
     }
   }
 
@@ -341,6 +478,7 @@ export class NPCConversationUI {
   /** Close the conversation box. */
   close(): void {
     if (!this.root || this.disposed) return;
+    this.stopTypewriter();
     this.root.style.display = 'none';
     this.hideCaption();
     if (this.box) {
@@ -349,6 +487,7 @@ export class NPCConversationUI {
         this.box.removeChild(this.box.firstChild);
       }
     }
+    this.dialogueEl = null;
     this.onSelect?.({ kind: 'leave', label: 'Leave', enabled: true });
   }
 

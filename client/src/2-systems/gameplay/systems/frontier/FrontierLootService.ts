@@ -43,9 +43,12 @@ import {
   rollWeightedLootEntry,
   type FrontierLootAffixId,
 } from './FrontierLootContract';
+import { isRollableFrontierGear, rollFrontierGearPayload, type RolledGearPayload } from './FrontierRolledDrop';
+
+import { FRONTIER_REFINEMENT_ELIXIR_ID } from '@shared/contracts';
 
 /** The inventory item id for the refinement elixir, matching the vendor stock. */
-export const FRONTIER_REFINEMENT_ELIXIR_ID = 'frontier_elixir';
+export { FRONTIER_REFINEMENT_ELIXIR_ID };
 
 /** A clean data-only view of an elite, so this service never imports the system. */
 export interface FrontierLootEliteView {
@@ -60,6 +63,12 @@ export interface FrontierLootPorts {
   grantGold(amount: number): number;
   /** Adds an item to the grid. Returns the new stack count, or 0 on failure. */
   addItem(itemId: string, quantity?: number): number;
+  /**
+   * Adds a rolled, non-stacking per-instance item with metadata. Returns the
+   * stable instanceId, or null on failure. When present, rolled gear grants
+   * MUST use this (never `addItem`) so uniqueness/metadata survive.
+   */
+  addRolledItem?(itemId: string, metadata: Record<string, unknown>, quantity?: number): string | null;
   /**
    * Applies an item's affixes to the local player's GAS attribute container.
    * Injected so this service never reaches for the attribute store itself.
@@ -112,6 +121,8 @@ export interface FrontierLootResult {
    * rather than a decoration.
    */
   readonly pending: FrontierLootPending | null;
+  /** Full seeded roll for marketable gear (GAS rarity/affixes, +level, id). */
+  readonly rolled?: RolledGearPayload | null;
 }
 
 /**
@@ -132,6 +143,12 @@ export interface FrontierLootPending {
   readonly isElixir: boolean;
   /** A second consumable, paid alongside `itemId`. */
   readonly consumableId: string | null;
+  /**
+   * Seeded, marketable per-instance roll (GAS rarity/affixes, +level, identity,
+   * metadata). When present the item MUST be granted as a non-stacking rolled
+   * instance (`addRolledItem`/metadata), never as a plain stacked `addItem`.
+   */
+  readonly rolled?: RolledGearPayload | null;
 }
 
 /** How a roll should be paid out. */
@@ -296,7 +313,7 @@ export class FrontierLootService {
    */
   private rollConsumableDrop(): FrontierLootResult | null {
     const nothing: FrontierLootResult = {
-      gold: 0, itemId: null, affixIds: [], label: '', consumableId: null, pending: null,
+      gold: 0, itemId: null, affixIds: [], label: '', consumableId: null, pending: null, rolled: null,
     };
     if (engineRandom.next() >= FRONTIER_HUSK_DROP_CHANCE) return nothing;
 
@@ -310,10 +327,16 @@ export class FrontierLootService {
     if (!entry) return nothing;
 
     this.trashDrops += 1;
-    const label = humaniseItemId(entry.itemId);
+    const baseLabel = humaniseItemId(entry.itemId);
+    const rolled = isRollableFrontierGear(entry.itemId)
+      ? rollFrontierGearPayload(entry.itemId, 'husk', () => engineRandom.next(), 0x4855534b)
+      : null;
+    const label = rolled
+      ? `${rolled.enhancementLevel > 0 ? `+${rolled.enhancementLevel} ` : ''}${baseLabel}${rolled.isCorrupted ? ' (Corrupted)' : ''} [${rolled.rarity}]`
+      : baseLabel;
     // Same role split as before: `itemId` is the drop, `consumableId` is null.
     return this.settle(
-      { gold: 0, itemId: entry.itemId, affixIds: [], isElixir: false, consumableId: null },
+      { gold: 0, itemId: entry.itemId, affixIds: rolled ? [...rolled.affixIds] : [], isElixir: false, consumableId: null, rolled },
       label,
       `Found ${label}.`,
     );
@@ -334,13 +357,7 @@ export class FrontierLootService {
     const goldSpan = FRONTIER_ELITE_GOLD_MAX - FRONTIER_ELITE_GOLD_MIN + 1;
     const goldRoll = FRONTIER_ELITE_GOLD_MIN + Math.floor(engineRandom.next() * goldSpan);
 
-    // ── Item, 1..2 affixes ──────────────────────────────────────────────
-    const affixes = rollLootAffixes(() => engineRandom.next());
-    this.affixesRolled += affixes.ids.length;
-
-    // One drop in four is an elixir instead of gear. Rolled AFTER the affixes
-    // so the affix roll is never wasted: if the elixir wins, the affixes are
-    // simply not used, and the next gear drop rolls fresh.
+    // One drop in four is an elixir instead of gear.
     const isElixir = engineRandom.next() < 0.25;
     // Weighted, not a flat index into the table. The table is 26 rows now, and a
     // uniform roll would make the stone hammer exactly as likely as the pistol —
@@ -360,29 +377,47 @@ export class FrontierLootService {
         this.ports.grantGold(goldRoll);
         this.ports.notify?.('Elite champion: the drop table is empty.', 6);
       }
-      return { gold: goldRoll, itemId: null, affixIds: [], label: '', consumableId: null, pending: null };
+      return { gold: goldRoll, itemId: null, affixIds: [], label: '', consumableId: null, pending: null, rolled: null };
     }
 
-    // An elixir has no weapon for affixes to sit on, so they are dropped rather
-    // than applied — the same rule the immediate path always used.
-    const appliedAffixes = isElixir ? [] : affixes.ids;
-    const suffix = isElixir
-      ? ''
-      : affixes.ids.map((id) => FRONTIER_LOOT_AFFIXES[id].label).join(' ');
-    const label = suffix.length > 0 ? `${itemId} ${suffix}` : itemId;
+    // ── Full seeded roll (GAS rarity/affixes + D2 BASE affixes + +level/corruption/identity) ──
+    // Gear gets the complete marketable roll; an elixir has no weapon/identity roll.
+    const rolled = !isElixir && isRollableFrontierGear(itemId)
+      ? rollFrontierGearPayload(itemId, 'elite', () => engineRandom.next(), 0x454c4954)
+      : null;
+
+    // D2 affixes applied as character BASE stats on pickup (preserved). For a
+    // rolled gear drop the roller produced them; for non-rollable/legacy fall back
+    // to the original 1..2 D2 roll so behavior never regresses.
+    let appliedAffixes: readonly FrontierLootAffixId[] = [];
+    if (isElixir) {
+      appliedAffixes = [];
+    } else if (rolled) {
+      appliedAffixes = rolled.affixIds;
+      this.affixesRolled += rolled.affixIds.length + rolled.gasAffixes.length;
+    } else {
+      const affixes = rollLootAffixes(() => engineRandom.next());
+      appliedAffixes = affixes.ids;
+      this.affixesRolled += affixes.ids.length;
+    }
+
+    const d2Suffix = appliedAffixes.map((id) => FRONTIER_LOOT_AFFIXES[id].label).join(' ');
+    const plus = rolled && rolled.enhancementLevel > 0 ? `+${rolled.enhancementLevel} ` : '';
+    const corrupt = rolled?.isCorrupted ? ' (Corrupted)' : '';
+    const rarityTag = rolled ? ` [${rolled.rarity}]` : '';
+    const baseName = humaniseItemId(itemId);
+    const label = isElixir
+      ? 'refinement elixir'
+      : `${plus}${baseName}${d2Suffix ? ` ${d2Suffix}` : ''}${corrupt}${rarityTag}`;
 
     // ── Consumable, INDEPENDENT of the item roll ─────────────────────────
-    // Rolled after the item so a full pack cannot swallow it silently, and
-    // carried in the SAME pending payload — a ground drop that showed the war
-    // scythe and quietly dropped the bandage would be a worse bug than the full
-    // pack was.
     let consumableId: string | null = null;
     if (engineRandom.next() < FRONTIER_ELITE_CONSUMABLE_CHANCE) {
       consumableId = rollConsumableId(() => engineRandom.next());
     }
 
     return this.settle(
-      { gold: goldRoll, itemId, affixIds: appliedAffixes, isElixir, consumableId },
+      { gold: goldRoll, itemId, affixIds: appliedAffixes, isElixir, consumableId, rolled },
       label,
       consumableId !== null
         ? `Elite champion: ${goldRoll} gold, a ${label}, and a ${humaniseItemId(consumableId)}.`

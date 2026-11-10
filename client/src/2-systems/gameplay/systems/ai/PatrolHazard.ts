@@ -17,6 +17,12 @@ export interface PatrolHazardConfig {
   waypointJitter: number;
   /** Whether to loop the patrol. */
   loop: boolean;
+  /**
+   * Random source returning [0, 1), used to generate waypoint jitter offsets.
+   * Defaults to `Math.random` for backward compatibility; pass a seeded source
+   * (e.g. `() => rng.next()`) for deterministic patrol paths.
+   */
+  random?: () => number;
 }
 
 export const DEFAULT_PATROL_HAZARD_CONFIG: PatrolHazardConfig = {
@@ -36,21 +42,23 @@ export interface PatrolHazardState {
 }
 
 export class PatrolHazard {
-  private readonly config: Required<PatrolHazardConfig>;
+  private readonly config: PatrolHazardConfig & { speed: number; waypointJitter: number; loop: boolean };
+  private readonly random: () => number;
   private state: PatrolHazardState;
   private readonly seededOffsets: { x: number; y: number; z: number }[];
 
   constructor(config: PatrolHazardConfig = DEFAULT_PATROL_HAZARD_CONFIG) {
     this.config = { ...DEFAULT_PATROL_HAZARD_CONFIG, ...config };
+    this.random = this.config.random ?? Math.random;
     this.state = {
       currentWaypoint: 0,
       progress: 0,
       complete: false,
     };
     this.seededOffsets = this.config.waypoints.map(() => ({
-      x: (Math.random() - 0.5) * 2 * this.config.waypointJitter,
+      x: (this.random() - 0.5) * 2 * this.config.waypointJitter,
       y: 0,
-      z: (Math.random() - 0.5) * 2 * this.config.waypointJitter,
+      z: (this.random() - 0.5) * 2 * this.config.waypointJitter,
     }));
   }
 

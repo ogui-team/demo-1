@@ -15,6 +15,9 @@ export * from './world/aurelia-zones';
 // validation, a future authoritative ground clamp — otherwise had to either
 // reimplement the noise or guess a height and place a player inside a citadel.
 export * from './spatial/aurelia-terrain';
+// Kemnader Stausee terrain data (Part A) � lake, roads, river, flat zone.
+export * from './spatial/kemnader-geo';
+export * from './spatial/kemnader-terrain';
 // Phase 5: where the frontier's quest-givers STAND. Quest objectives name NPCs by
 // id, so the server has to be able to answer "did this player actually walk to
 // that NPC" — an NPC table it cannot read is a visit objective the client gets to
@@ -74,3 +77,4 @@ export * from './world/zone-audio';
 export * from './world/flight-paths';
 // time-of-day: per-hour lighting lookup.
 export * from './world/time-of-day';
+export * from './world/dungeon-portals';

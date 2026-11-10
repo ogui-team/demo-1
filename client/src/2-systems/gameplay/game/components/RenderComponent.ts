@@ -7,12 +7,20 @@
 export type MeshType = 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'cone' | 'wedge' | 'custom' | 'composite';
 
 export interface RenderCompositePart {
+  /** Optional stable name for runtime targeting/editor authoring (e.g. door panels). */
+  name?: string;
   type: 'box' | 'sphere' | 'cylinder' | 'cone';
   color: string;
   // readonly: composite parts are static data; allows `as const` / literal tuples
   scale: readonly [number, number, number];
   position: readonly [number, number, number];
   animation?: 'wiggle' | 'float' | 'none';
+  /** Optional generated surface pattern (SurfaceTextureLibrary family name). */
+  surfaceTexture?: string;
+  roughness?: number;
+  metalness?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
 }
 
 export interface RenderGeometry {

@@ -244,11 +244,6 @@ export class InGameModePanel {
   }
 
   private _onKey(e: KeyboardEvent): void {
-    if (e.key === 'o' || e.key === 'O') {
-      // Only act when in-game (caller controls that via show/hide)
-      // but panel itself will toggle via this key
-      return; // handled by index.ts keydown — panel.toggle()
-    }
     if (!this.visible) return;
 
     const modes = this._modes();

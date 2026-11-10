@@ -31,6 +31,9 @@ import { PrefabPlacementSystem } from '@engine/4-runtime/editor/tools/PrefabPlac
 import { SelectionSystem, type SelectionModeManagerFacade } from '@engine/4-runtime/editor/tools/SelectionSystem';
 import { GizmoSystem } from '@engine/4-runtime/editor/tools/GizmoSystem';
 import { ComponentInspector } from '@engine/4-runtime/editor/ComponentInspector';
+import { EditorEventRouter } from '@engine/4-runtime/editor/EditorEventRouter';
+import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 export interface GameplayEditorStack {
@@ -53,11 +56,24 @@ export interface BootstrapEditorStackOptions {
 }
 
 /**
+ * Yield to the browser frame paint so the viewport canvas renders before
+ * the next batch of heavy UI construction. Prevents main-thread freeze
+ * during editor launch (Task E.3).
+ */
+function yieldToFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
  * Construct and bind the editor drafting stack. Idempotent: if the engine
  * already exposes a wall drafting tool (full bootstrap ran first), the
  * existing stack is returned.
+ *
+ * Async with frame-budgeted phases: after each major construction block,
+ * yields to `requestAnimationFrame` so the browser can paint the viewport
+ * canvas before mounting the next set of heavy panels.
  */
-export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOptions): GameplayEditorStack | null {
+export async function bootstrapEditorDraftingStack(options: BootstrapEditorStackOptions): Promise<GameplayEditorStack | null> {
   const existingWall = Engine.getWallDraftingTool();
   if (existingWall) {
     return {
@@ -79,16 +95,14 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     return null;
   }
 
+  // ─ PHASE 1: Core coordinator + biome/room grouping ─
   const editorToolCoordinator = new EditorToolCoordinator();
   const biomeSystem = new BiomeSystem();
   const roomGroupingSystem = sceneGraph ? new RoomGroupingSystem(sceneGraph) : null;
 
-  // ─ SELECTION + GIZMO (minimal-boot gap) ─
-  // EngineBootstrapCore (the live initCore path) leaves selectionSystem and
-  // gizmoSystem null; only the never-called full EngineBootstrapper created
-  // them. Without a SelectionSystem, PrefabPlacementSystem (and with it the
-  // 1-4 tool hotkeys, whitebox/trigger volume tool, painter, and the drafting
-  // tools' placement finalizer) silently never constructs.
+  await yieldToFrame();
+
+  // ─ PHASE 2: Selection + Gizmo ─
   const modeManagerAdapter = options.modeManager as SelectionModeManagerFacade | null;
   let selectionSystem = Engine.getSelectionSystem();
   let gizmoSystem = Engine.getGizmoSystem();
@@ -111,7 +125,6 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     gizmoSystem.setEntityRenderer(entityRenderer);
     gizmoSystem.setToolCoordinator(editorToolCoordinator);
     if (sceneGraph) gizmoSystem.setSceneGraph(sceneGraph);
-    // Keep gizmo selection and bounding-box visuals in sync.
     const activeSelectionSystem = selectionSystem;
     selectionSystem.bindGizmoTransformChangeSource(gizmoSystem);
     const selectUnsub = activeSelectionSystem.onSelect(() => {
@@ -125,20 +138,9 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     console.log('[EditorDraftingStack] Constructed missing GizmoSystem (minimal boot path)');
   }
 
-  // ─ COMPONENT INSPECTOR (the WRITE half of the Transform panel) ─
-  //
-  // The third null in `EngineBootstrapCore`'s system block, and the one that was
-  // never repaired here. `InspectorPanel` reads the selected entity every frame,
-  // so the panel always SHOWED the truth a gizmo drag produced — and every edit
-  // typed into it emits `EDITOR_UPDATE_COMPONENT`, whose ONLY listener lives in
-  // `ComponentInspector` (`ComponentInspector.ts:70`). On the live boot route
-  // that system did not exist, so the emit went to a bus with no subscriber:
-  // drag the position slider and nothing moved, with no error anywhere.
-  //
-  // The handler itself is well covered (`ComponentInspector.test.ts` emits the
-  // real event and asserts the entity changed), which is precisely why this
-  // stayed invisible — the same shape as the interaction/pickup stack. See
-  // `ComponentInspectorWiring.guard.test.ts`.
+  await yieldToFrame();
+
+  // ─ PHASE 3: Component Inspector ─
   let componentInspector = Engine.getComponentInspector();
   const ownsComponentInspector = componentInspector === null;
   if (!componentInspector && entityManager && selectionSystem) {
@@ -147,17 +149,13 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
       entityManager,
       enableLogging: false,
     });
-    // Binds the SYSTEM CONTEXT too, which `ComponentInspector.init()` needs to
-    // reach `systems.entityRenderer` — without it an edit changes the ECS
-    // transform and never reaches the mesh.
     Engine.bindExternalSystemContext('componentInspector', componentInspector);
     console.log('[EditorDraftingStack] Constructed missing ComponentInspector (minimal boot path)');
   }
 
-  // ─ PREFAB PLACEMENT (shared dependency of painter + trigger volume tools) ─
-  // bootstrapClientRuntime constructs its own PrefabPlacementSystem later
-  // (line ~787); constructing it here first makes that later construction a
-  // no-op reuse (it checks Engine.getPrefabPlacementSystem() first).
+  await yieldToFrame();
+
+  // ─ PHASE 4: Prefab Placement + Drafting/Painting tools ─
   const prefabPlacementSystem = existingPlacement ?? (() => {
     if (!entityManager || !entityRenderer || !camera || !selectionSystem) {
       return null;
@@ -202,9 +200,6 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     placementFinalizer: (prefabPlacementSystem ?? existingPlacement) as unknown as any,
   });
 
-  // ─ PAINTER (foliage painting) ─
-  // Constructed only on the dead full path before; the live editor had no
-  // painter instance, so EDITOR_PAINTER_CONFIG_CHANGED events went to nobody.
   const editorPainterSystem = prefabPlacementSystem
     ? new EditorPainterSystem({
       toolCoordinator: editorToolCoordinator,
@@ -214,7 +209,6 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     })
     : null;
 
-  // ─ TERRAIN PEN ─
   const terrainPenTool = camera
     ? new TerrainPenTool({
       scene,
@@ -229,13 +223,6 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     ? new TexturePaintTool(scene, camera, () => editorToolCoordinator.getActiveTool() === 'TEXTURE')
     : null;
 
-  // ─ LEVEL BLOCKOUT WHITEBOX ─
-  // Constructed unconditionally from the hard dependencies only (scene +
-  // entityManager + entityRenderer). The tool owns its own raycast and an
-  // unconditional Y=0 ground-plane fallback, so gating it behind
-  // prefabPlacementSystem left the whole left-click authoring path dead on a
-  // partially bootstrapped stack (missing camera/selection ⇒ no placement
-  // system ⇒ no whitebox tool ⇒ clicks silently did nothing).
   const triggerVolumeTool = entityManager && entityRenderer
     ? new TriggerVolumeTool({
       scene,
@@ -248,19 +235,71 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
     })
     : null;
 
-  // If the engine is already in editor mode at bind time (P-menu editor
-  // entry before first play), the late-constructed selection/gizmo systems
-  // must start enabled like enableEditorRuntimeLifecycle would have done.
+  await yieldToFrame();
+
+  // ─ PHASE 5: Editor Event Router + shortcuts + binding ─
   if (Engine.getEngineController()?.getRuntimeMode?.() === 'editor') {
     selectionSystem?.enable();
     gizmoSystem?.enable();
   }
 
-  // Context binding state transition (not lazy getter registration).
+  const editorEventRouter = new EditorEventRouter({
+    canvas: options.canvas,
+    onTrace: (msg) => console.log(msg),
+  });
+
+  const registerTool = (id: string, handler: RoutedInputHandler | null | undefined, priority: number): void => {
+    if (handler) {
+      editorEventRouter.registerToolHandler(id, handler, priority);
+    }
+  };
+  registerTool('selection', selectionSystem ?? undefined, 10);
+  registerTool('gizmo', gizmoSystem ?? undefined, 20);
+  registerTool('prefabPlacement', prefabPlacementSystem ?? undefined, 50);
+  registerTool('wallDrafting', wallDraftingTool ?? undefined, 60);
+  registerTool('splineDrafting', splineDraftingTool ?? undefined, 60);
+  registerTool('editorPainter', editorPainterSystem ?? undefined, 70);
+  registerTool('terrainPen', terrainPenTool ?? undefined, 80);
+  registerTool('texturePaint', texturePaintTool ?? undefined, 80);
+  registerTool('triggerVolume', triggerVolumeTool ?? undefined, 90);
+
+  editorEventRouter.registerShortcut({
+    id: 'delete_selected',
+    key: 'Delete',
+    description: 'Delete selected entity',
+    global: true,
+    handler: () => {
+      const sel = selectionSystem?.getSelected();
+      if (!sel) return false;
+      gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: sel, timestamp: Engine.time.now() });
+      return true;
+    },
+  });
+  editorEventRouter.registerShortcut({
+    id: 'duplicate_selected',
+    key: 'D',
+    ctrlKey: true,
+    description: 'Duplicate selected entity',
+    global: true,
+    handler: () => {
+      const sel = selectionSystem?.getSelectedEntity();
+      if (!sel) return false;
+      const pos = sel.getPosition();
+      gameBus.emit('EDITOR_SPAWN_PREFAB', {
+        prefabId: sel.type,
+        position: { x: pos.x + 1, y: pos.y, z: pos.z },
+        source: 'system',
+        timestamp: Engine.time.now(),
+      });
+      return true;
+    },
+  });
+
   Engine.bindEngineEditorStack({
     editorToolCoordinator,
     wallDraftingTool,
     splineDraftingTool,
+    editorEventRouter,
     editorPainterSystem,
     terrainPenTool,
     texturePaintTool,
@@ -274,27 +313,18 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
 
   // Constraint 6 — deterministic teardown.
   options.teardown.register(() => {
+    editorEventRouter.destroy();
     wallDraftingTool.disable();
     splineDraftingTool.disable();
-    // `disable()` only ended the stroke; `destroy()` is what removes the
-    // painter's indicator Line from the scene and releases its listeners, so
-    // a teardown that left the old call behind leaked an immortal white
-    // ring into every later world.
     editorPainterSystem?.disable();
     editorPainterSystem?.destroy();
     terrainPenTool?.setEnabled(false);
     texturePaintTool?.dispose();
     triggerVolumeTool?.destroy();
-    // Owns `gameBus.on('EDITOR_UPDATE_COMPONENT')` and two selection
-    // subscriptions; a teardown that leaves them is a second inspector writing
-    // into the next session's entities. Only ours to release if this stack
-    // constructed it — an inspector the engine already had belongs to whoever
-    // built it.
     if (ownsComponentInspector) componentInspector?.destroy();
   });
 
-  // Mode transitions (mirror EngineBootstrapper wiring): drafting tools are
-  // disabled while playing; overlays re-shown when returning to editor.
+  // Mode transitions.
   if (options.modeManager) {
     const unsubscribe = options.modeManager.registerListener({
       onEnterPlay: () => {
@@ -305,6 +335,7 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
         triggerVolumeTool?.disable();
         selectionSystem?.disable();
         gizmoSystem?.disable();
+        editorEventRouter?.disable();
       },
       onExitPlay: () => {
         wallDraftingTool.setOverlayVisible(true);
@@ -312,6 +343,7 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
         terrainPenTool?.setEnabled(true);
         selectionSystem?.enable();
         gizmoSystem?.enable();
+        editorEventRouter?.enable();
       },
     }) as (() => void) | void;
     if (typeof unsubscribe === 'function') {

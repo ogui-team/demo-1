@@ -76,6 +76,12 @@ export interface SimulationProfile {
   relevanceRadiusM?: number;
   /** The server's snapshot schema version. */
   snapshotSchemaVersion?: number;
+  /**
+   * World seed for procedural terrain generation. Mixed into every terrain
+   * noise call via `hash2`, so identical seeds produce identical terrain on
+   * every machine. Zero means "no seed" (legacy deterministic behaviour).
+   */
+  worldSeed?: number;
 }
 
 function readFiniteNumber(value: unknown): number | undefined {
@@ -141,6 +147,10 @@ export function readSimulationProfile(protocol: Record<string, unknown> | undefi
     const schemaVersion = readFiniteNumber(block['snapshotSchemaVersion']);
     if (schemaVersion !== undefined) {
       profile.snapshotSchemaVersion = schemaVersion;
+    }
+    const worldSeed = readFiniteNumber(block['worldSeed']);
+    if (worldSeed !== undefined) {
+      profile.worldSeed = worldSeed;
     }
   }
 

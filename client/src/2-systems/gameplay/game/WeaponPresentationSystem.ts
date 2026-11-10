@@ -442,6 +442,8 @@ export class WeaponPresentationSystem {
       scale: [1.05, 1.05, 0.82],
       offset: [0.30, -0.24, -0.42],
       rotation: [0.12, -0.18, 0.22],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     // The two straight blades. Both INHERIT the macuahuitl's chop through the
     // class fallback, and override only what their reach changes: a longer blade
@@ -474,6 +476,8 @@ export class WeaponPresentationSystem {
       scale: [1.0, 1.0, 0.88],
       offset: [0.30, -0.25, -0.46],
       rotation: [0.10, -0.16, 0.20],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     longsword: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -500,6 +504,8 @@ export class WeaponPresentationSystem {
       scale: [1.02, 1.02, 0.9],
       offset: [0.31, -0.26, -0.5],
       rotation: [0.12, -0.17, 0.21],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     // The tool, not a weapon. It inherits nothing and overrides almost nothing:
     // the only numbers that matter are a gentle, quick, wide-authority feel and a
@@ -1156,6 +1162,8 @@ export class WeaponPresentationSystem {
       bodyColor: 14212582,
       gripColor: 4864554,
       accentColor: 16765562,
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     bastardSword: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1174,6 +1182,8 @@ export class WeaponPresentationSystem {
       bodyColor: 12174028,
       gripColor: 3352090,
       accentColor: 15250524,
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     runicAxe: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1192,6 +1202,8 @@ export class WeaponPresentationSystem {
       bodyColor: 9078135,
       gripColor: 3022870,
       accentColor: 8048840,
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     halberdEclipse: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1210,6 +1222,8 @@ export class WeaponPresentationSystem {
       bodyColor: 10134445,
       gripColor: 2365970,
       accentColor: 13662928,
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     warHammer: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1228,6 +1242,8 @@ export class WeaponPresentationSystem {
       bodyColor: 7301728,
       gripColor: 2825490,
       accentColor: 13144128,
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     jadeDagger: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1246,6 +1262,8 @@ export class WeaponPresentationSystem {
       bodyColor: 5217912,
       gripColor: 1845794,
       accentColor: 15267032,
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     dagger: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1268,6 +1286,8 @@ export class WeaponPresentationSystem {
       scale: [0.92, 0.92, 0.84],
       offset: [0.30, -0.22, -0.38],
       rotation: [0.04, -0.20, 0.22],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     cenoteScythe: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1286,6 +1306,8 @@ export class WeaponPresentationSystem {
       bodyColor: 8367770,
       gripColor: 2437151,
       accentColor: 11067592,
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     sunDiscGlaive: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1304,6 +1326,8 @@ export class WeaponPresentationSystem {
       bodyColor: 13152368,
       gripColor: 3352079,
       accentColor: 16769162,
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     jungleCrossbow: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1434,6 +1458,8 @@ export class WeaponPresentationSystem {
       bodyColor: 6253170,
       gripColor: 2234902,
       accentColor: 10148095,
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     crownsword: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1454,6 +1480,8 @@ export class WeaponPresentationSystem {
       scale: [1.05, 1.05, 0.82],
       offset: [0.30, -0.24, -0.42],
       rotation: [0.12, -0.18, 0.22],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     wayfarer_reis: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1495,6 +1523,8 @@ export class WeaponPresentationSystem {
       scale: [1.15, 1.15, 0.9],
       offset: [0.34, -0.26, -0.46],
       rotation: [0.14, -0.2, 0.24],
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     warden_stave: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1515,6 +1545,8 @@ export class WeaponPresentationSystem {
       scale: [0.95, 0.95, 1.0],
       offset: [0.1, -0.12, -0.55],
       rotation: [0.03, -0.05, 0.08],
+      flashPreset: 'bluntImpact',
+      impactPreset: 'bluntImpact',
     },
     merchant_dagger: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1535,6 +1567,8 @@ export class WeaponPresentationSystem {
       scale: [0.85, 0.85, 0.75],
       offset: [0.22, -0.18, -0.38],
       rotation: [0.09, -0.13, 0.17],
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
     },
     torch: {
       ...DEFAULT_WEAPON_VISUAL,

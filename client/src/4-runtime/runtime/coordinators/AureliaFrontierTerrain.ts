@@ -29,6 +29,7 @@ export {
   AURELIA_WORLD_SIZE,
   AURELIA_WORLD_HALF,
   AURELIA_PLAYABLE_HALF,
+  AURELIA_ROADS,
 } from '@shared/contracts';
 
 // The terrain MATHEMATICS is headless and now lives in shared-contracts, which
@@ -58,7 +59,6 @@ export {
   AURELIA_TERRAIN_CONFIG,
   FLAT_ZONE_CITADEL,
   CITADEL_TERRACE,
-  AURELIA_ROADS,
   AURELIA_ISLANDS,
   getDeterministicSurfaceHeight,
   getAureliaSurfaceHeight,
@@ -71,6 +71,8 @@ export {
   isDeterministicOcean,
   isAureliaOceanAt,
   isAureliaRoadPosition,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
   type TerrainFormulaConfig,
   type AureliaFlatZone,
   type AureliaRoadSegment,
@@ -99,6 +101,7 @@ export {
 // re-exports above are already split around.
 import { AURELIA_ANCHORS, type AureliaAnchor } from '@shared/contracts';
 import {
+  AURELIA_ROADS,
   AURELIA_SEA_LEVEL,
   AURELIA_FOREST_EDGE,
   AURELIA_WORLD_HALF,
@@ -108,6 +111,8 @@ import {
   getAureliaWalkableSurfaceHeightAt,
   getDeterministicForestDensityAtAurelia,
   getAureliaFlatZoneList,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
   type AureliaFlatZone,
 } from '@shared/contracts';
 
@@ -192,6 +197,27 @@ export function beginHeightMemo(): () => void {
 let heightMemo: Map<string, number> | null = null;
 
 /**
+ * Install the world seed into the shared terrain config.
+ *
+ * Called once at world creation, before any terrain sampling happens. The seed
+ * is mixed into every `hash2` call inside `naturalHeight`, so the same seed
+ * produces identical terrain on every client and on the server. Zero means
+ * "no seed" â€” the legacy deterministic behaviour.
+ *
+ * Throws if the seed has already been installed, because changing it mid-build
+ * would make the terrain disagree with itself.
+ */
+export function setWorldSeed(seed: number): void {
+  if (AURELIA_TERRAIN_CONFIG.seed !== 0 && AURELIA_TERRAIN_CONFIG.seed !== seed) {
+    throw new Error(
+      `AureliaFrontierTerrain: world seed already installed as ${AURELIA_TERRAIN_CONFIG.seed}; `
+      + `refusing to overwrite with ${seed}.`,
+    );
+  }
+  AURELIA_TERRAIN_CONFIG.seed = seed;
+}
+
+/**
  * Cache granularity, in meters.
  *
  * Half a metre rather than a whole one: at 1 m the error reaches the height of a
@@ -221,7 +247,7 @@ export function getAureliaTerrainHeight(x: number, z: number): number {
     memo.set(key, computed);
     return computed;
   }
-  // Runtime cache (gameplay) — avoids recomputing fbm noise every frame.
+  // Runtime cache (gameplay) ï¿½ avoids recomputing fbm noise every frame.
   if (runtimeTerrainHeightCache !== null) {
     const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = runtimeTerrainHeightCache.get(key);
@@ -274,7 +300,7 @@ export function getAureliaForestDensity(x: number, z: number): number {
     memo.set(key, computed);
     return computed;
   }
-  // Runtime cache (gameplay) — avoids recomputing fbm noise every frame.
+  // Runtime cache (gameplay) ï¿½ avoids recomputing fbm noise every frame.
   if (runtimeForestDensityCache !== null) {
     const key = `d${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = runtimeForestDensityCache.get(key);
@@ -287,13 +313,28 @@ export function getAureliaForestDensity(x: number, z: number): number {
 }
 
 /**
+ * Distance from (x, z) to the nearest authored road centre line, minus half the
+ * road width. Same 18-segment loop as the builder's old `getRoadDistance`, but
+ * memoised on the build scope under an `r` key so every placement candidate that
+ * lands in the same 0.5 m cell reuses one computation instead of re-walking all
+ * 18 road segments.
+ *
+ * SHARED MEMO, SEPARATE KEY PREFIX ï¿½ `r` keeps road distance from colliding
+ * with the un-prefixed height keys and the `d` density keys.
+ */
+
+/**
  * The single source of truth for "may the player stand here?". Open ocean, the
  * impassable old-growth thicket, and everything beyond the level barrier are
  * rejected. Registered with the collision authority as the terrain walkability
  * gate so the player is turned back at the water, the thicket, and the edges.
+ *
+ * The Kemnader lake is deliberately NOT rejected here: it is enterable /
+ * swimmable (walkable surface at the lake bed until swimming ships ships).
  */
 export function isAureliaWalkable(x: number, z: number): boolean {
   if (isOutsideAureliaBounds(x, z, 1)) return false;
+  if (isAureliaKemnaderLake(x, z)) return true;
   if (isAureliaOcean(x, z)) return false;
   if (isAureliaDeepForest(x, z)) return false;
   return true;

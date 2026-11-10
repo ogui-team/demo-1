@@ -296,6 +296,14 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     hold: false,
   },
   {
+    id: 'character',
+    label: 'Character sheet',
+    group: 'interface',
+    description: 'Open and close your character stats screen (attack rating, stamina, resistances).',
+    defaults: [{ code: 'KeyC' }],
+    hold: false,
+  },
+  {
     id: 'editor_toggle',
     label: 'Toggle editor / play',
     group: 'interface',
@@ -318,6 +326,22 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     description: 'The in-game mode / roster panel.',
     defaults: [{ code: 'KeyO' }],
     hold: false,
+  },
+  {
+    id: 'fly_up',
+    label: 'Fly up',
+    group: 'movement',
+    description: 'Ascend while in fly mode.',
+    defaults: [{ code: 'KeyE' }],
+    hold: true,
+  },
+  {
+    id: 'fly_down',
+    label: 'Fly down',
+    group: 'movement',
+    description: 'Descend while in fly mode.',
+    defaults: [{ code: 'KeyQ' }],
+    hold: true,
   },
   {
     id: 'scoreboard',

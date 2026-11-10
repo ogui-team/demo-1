@@ -146,6 +146,7 @@ export class LobbyManager {
         : getDefaultSpawnPointsForMap(options.map ?? 'map_default'),
       stagedWorldObjects: new Map(),
       botCount: 0,
+      worldSeed: options.worldSeed ?? (Math.random() * 0xffffffff) >>> 0,
     };
     room.botCount = LobbyManager.resolveBotCount(room, options.botCount);
 

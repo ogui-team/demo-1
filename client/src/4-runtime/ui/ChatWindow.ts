@@ -31,6 +31,7 @@ const STYLE = {
     'font-family:Georgia,serif',
     'font-size:12px',
     'padding:10px',
+    'min-height:56px',
     'overflow-y:auto',
     'display:flex',
     'flex-direction:column-reverse',
@@ -127,6 +128,7 @@ export class ChatWindow {
   private root: HTMLDivElement | null = null;
   private panel: HTMLDivElement | null = null;
   private input: HTMLInputElement | null = null;
+  private emptyHint: HTMLDivElement | null = null;
   private visible = true;
   private focused = false;
   private channel: ChatChannel = 'global';
@@ -146,6 +148,10 @@ export class ChatWindow {
     this.panel = document.createElement('div');
     this.panel.className = 'chat-panel';
     this.panel.style.cssText = STYLE.panel;
+    this.emptyHint = document.createElement('div');
+    this.emptyHint.textContent = 'Press Enter to chat • messages appear here';
+    this.emptyHint.style.cssText = 'color:#8a7a5a;font-style:italic;font-size:11px;pointer-events:none;padding:2px 0;';
+    this.panel.appendChild(this.emptyHint);
 
     this.input = document.createElement('input');
     this.input.type = 'text';
@@ -215,6 +221,9 @@ export class ChatWindow {
   /** Append a message to the chat window. */
   appendMessage(message: ChatMessage): void {
     if (!this.panel) return;
+    if (this.emptyHint?.parentNode === this.panel) {
+      this.panel.removeChild(this.emptyHint);
+    }
     const el = document.createElement('div');
     el.className = 'chat-message';
     renderMessage(el, message);
@@ -258,5 +267,6 @@ export class ChatWindow {
     this.root = null;
     this.panel = null;
     this.input = null;
+    this.emptyHint = null;
   }
 }

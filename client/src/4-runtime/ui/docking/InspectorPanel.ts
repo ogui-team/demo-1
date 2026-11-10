@@ -176,6 +176,7 @@ export class InspectorPanel {
   constructor(private readonly options: InspectorPanelOptions) {
     this.root = document.createElement('div');
     this.root.dataset.uiInteractive = 'true';
+    this.root.className = 'studio-panel';
     this.root.style.cssText = [
       'height:100%',
       'display:flex',
@@ -184,16 +185,14 @@ export class InspectorPanel {
       'padding:10px',
       'box-sizing:border-box',
       'overflow:auto',
-      'font-size:12px',
-      'color:var(--suite-fg-0)',
     ].join(';');
 
     this.selectionLine = document.createElement('div');
-    this.selectionLine.style.cssText = 'font-size:12px;color:var(--suite-fg-1);';
+    this.selectionLine.style.cssText = 'font-size:12px;color:var(--studio-text-muted);';
     this.selectionLine.textContent = 'Selection: none';
 
     const toolSection = this.createSection('Tools');
-    this.selectToolButton = this.createActionButton('Select', () => this.options.requestTool('SELECT'));
+    this.selectToolButton = this.createActionButton('Select', () => this.options.requestTool('SELECT'), true);
     this.paintToolButton = this.createActionButton('Foliage Paint', () => this.options.requestTool('PAINT'));
     this.whiteboxToolButton = this.createActionButton('Whitebox', () => this.options.requestTool('WHITEBOX'));
     this.splineToolButton = this.createActionButton('Spline Draft', () => this.options.requestTool('SPLINE'));
@@ -311,37 +310,89 @@ export class InspectorPanel {
       'flex-direction:column',
       'gap:6px',
       'padding-top:4px',
-      'border-top:1px solid var(--suite-border-soft)',
+      'border-top:1px solid var(--studio-border)',
+    ].join(';');
+    section.className = 'studio-foldout';
+
+    const header = document.createElement('div');
+    header.className = 'studio-foldout__header';
+    header.style.cssText = [
+      'height:24px',
+      'padding:0 10px',
+      'display:flex',
+      'align-items:center',
+      'justify-content:space-between',
+      'background:var(--studio-foldout-bg)',
+      'cursor:pointer',
+      'user-select:none',
+      'font-size:11px',
+      'font-weight:600',
+      'color:var(--studio-text)',
     ].join(';');
 
-    const title = document.createElement('div');
+    const title = document.createElement('span');
     title.textContent = label;
-    title.style.cssText = [
-      'font-size:10px',
-      'letter-spacing:0.08em',
-      'text-transform:uppercase',
-      'color:var(--suite-fg-2)',
-    ].join(';');
+    title.style.cssText = 'color:var(--studio-text);';
 
-    section.appendChild(title);
+    const arrow = document.createElement('span');
+    arrow.className = 'studio-foldout__header__arrow studio-foldout__header__arrow--open';
+    arrow.textContent = '▼';
+
+    let open = true;
+    header.addEventListener('click', (event) => {
+      event.stopPropagation();
+      open = !open;
+      body.style.display = open ? '' : 'none';
+      arrow.classList.toggle('studio-foldout__header__arrow--open', open);
+      arrow.textContent = open ? '▼' : '▶';
+    });
+
+    const body = document.createElement('div');
+    body.className = 'studio-foldout__body';
+    body.style.cssText = 'padding:8px 10px;font-size:11px;';
+
+    header.appendChild(title);
+    header.appendChild(arrow);
+    section.appendChild(header);
+    section.appendChild(body);
+
+    // Expose body as a property so callers can append to it.
+    (section as HTMLDivElement & { _body?: HTMLDivElement })._body = body;
+
+    // Proxy appendChild/append to the foldout body so existing call sites
+    // that do `section.appendChild(child)` automatically land inside the
+    // collapsible body (under the header).
+    section.appendChild = (((child: Node): Node => body.appendChild(child)) as any);
+    section.append = (((...nodes: Array<Node | string>): void => {
+      for (const node of nodes) {
+        if (typeof node === 'string') {
+          body.appendChild(document.createTextNode(node));
+        } else {
+          body.appendChild(node);
+        }
+      }
+    }) as any);
+
     return section;
   }
 
-  private createActionButton(label: string, onClick: () => void): HTMLButtonElement {
+  private createActionButton(label: string, onClick: () => void, isPrimary = false): HTMLButtonElement {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
     button.setAttribute('aria-pressed', 'false');
     button.dataset.active = 'false';
+    button.className = 'studio-btn';
+    if (isPrimary) button.classList.add('studio-btn--primary');
     button.style.cssText = [
       'height:28px',
-      'border:1px solid var(--suite-border)',
-      'background:var(--suite-bg-2)',
-      'color:var(--suite-fg-0)',
+      'border:1px solid var(--studio-border)',
+      'background:var(--studio-surface-elev)',
+      'color:var(--studio-text)',
       'text-align:left',
       'padding:0 8px',
       'cursor:pointer',
-      'font-size:12px',
+      'font-size:11px',
     ].join(';');
     button.addEventListener('click', onClick);
     return button;
@@ -1744,7 +1795,8 @@ export class InspectorPanel {
     onChange: (value: number) => void;
   }): { container: HTMLDivElement; input: HTMLInputElement; slider: HTMLInputElement } {
     const container = document.createElement('div');
-    container.style.cssText = 'display:flex;flex-direction:column;gap:4px;position:relative;';
+    container.className = 'studio-numfield';
+    container.style.cssText = 'display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;position:relative;';
 
     // ── Drag slider (replaces the ▲/▼ arrow buttons) ──
     // A horizontal range input lets the user scrub the value quickly; the
@@ -1764,9 +1816,9 @@ export class InspectorPanel {
     }
     slider.step = options.step;
     slider.value = options.value;
-    slider.style.cssText = 'width:100%;height:6px;-webkit-appearance:none;background:var(--suite-border);border-radius:3px;outline:none;';
-    slider.style.cssText += '::-webkit-slider-thumb { -webkit-appearance:none; width:14px;height:14px;background:var(--suite-fg-1);border-radius:50%;cursor:pointer; }';
-    slider.style.cssText += '::-moz-range-thumb { width:14px;height:14px;background:var(--suite-fg-1);border-radius:50%;cursor:pointer; border:none; }';
+    slider.style.cssText = 'flex:1;height:6px;-webkit-appearance:none;background:var(--studio-border);border-radius:3px;outline:none;margin:0 4px;';
+    slider.style.cssText += '::-webkit-slider-thumb { -webkit-appearance:none; width:14px;height:14px;background:var(--studio-accent);border-radius:50%;cursor:pointer; }';
+    slider.style.cssText += '::-moz-range-thumb { width:14px;height:14px;background:var(--studio-accent);border-radius:50%;cursor:pointer; border:none; }';
 
     const input = document.createElement('input');
     input.type = 'number';
@@ -1774,7 +1826,7 @@ export class InspectorPanel {
     input.step = options.step;
     if (options.min !== undefined) input.min = options.min;
     if (options.max !== undefined) input.max = options.max;
-    input.style.cssText = 'width:100%;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 26px 0 4px;box-sizing:border-box;';
+    input.style.cssText = 'width:56px;height:100%;background:transparent;border:none;color:var(--studio-text);font-family:"JetBrains Mono","Fira Code",monospace;font-size:11px;font-variant-numeric:tabular-nums;text-align:right;padding:0 4px;outline:none;';
     input.dataset.uiInteractive = 'true';
 
     const clamp = (value: number): number => {
@@ -1823,12 +1875,14 @@ export class InspectorPanel {
     label.style.cssText = [
       'font-size:9px',
       'font-weight:600',
-      'color:var(--suite-fg-2)',
+      'color:var(--studio-text-muted)',
       'cursor:ew-resize',
       'user-select:none',
       'touch-action:none',
-      'padding:1px 2px',
-      'border-radius:2px',
+      'padding:1px 4px',
+      'border-radius:var(--studio-radius)',
+      'background:var(--studio-surface-input)',
+      'border:1px solid var(--studio-border)',
     ].join(';');
 
     let startX = 0;
@@ -2197,7 +2251,7 @@ export class InspectorPanel {
     };
     input.addEventListener('input', commit);
     row.append(label, input, value);
-    section.appendChild(row);
+    (section as any)._body.appendChild(row);
   }
 
   private appendTextInput(
@@ -2218,7 +2272,7 @@ export class InspectorPanel {
     input.dataset.uiInteractive = 'true';
     input.addEventListener('change', () => onCommit(input.value));
     row.append(label, input);
-    section.appendChild(row);
+    (section as any)._body.appendChild(row);
   }
 
   private appendSelectInput(
@@ -2249,7 +2303,7 @@ export class InspectorPanel {
     select.addEventListener('change', () => onCommit(select.value));
 
     row.append(label, select);
-    section.appendChild(row);
+    (section as any)._body.appendChild(row);
   }
 
   private appendColorInput(
@@ -2277,7 +2331,7 @@ export class InspectorPanel {
     });
 
     row.append(label, input);
-    section.appendChild(row);
+    (section as any)._body.appendChild(row);
   }
 
   private formatHexColor(value: number): string {
@@ -2312,27 +2366,15 @@ export class InspectorPanel {
     label.style.cssText = 'font-size:11px;color:var(--suite-fg-2);';
 
     row.append(input, label);
-    section.appendChild(row);
+    (section as any)._body.appendChild(row);
   }
 
   private updateToolButtons(): void {
     const setState = (button: HTMLButtonElement, active: boolean): void => {
-      // `--suite-bg-3`, not `--suite-bg-selected`.
-      //
-      // `ThemeManager` defines bg-0..bg-3 and nothing called "selected", so
-      // every active tool button resolved `var(--suite-bg-selected)` to an
-      // invalid value. The property then fell back to `initial`, which for
-      // `background` means transparent — the active tool lost its background
-      // entirely and the only remaining cue was the border colour. bg-3 is
-      // the lightest step in the scale, which is what "selected" was asking
-      // for in the first place.
-      button.style.background = active ? 'var(--suite-bg-3)' : 'var(--suite-bg-2)';
-      button.style.borderColor = active ? 'var(--suite-accent)' : 'var(--suite-border)';
-      button.style.color = 'var(--suite-fg-0)';
+      button.style.background = active ? 'var(--studio-accent-soft)' : 'var(--studio-surface-elev)';
+      button.style.borderColor = active ? 'var(--studio-accent)' : 'var(--studio-border)';
+      button.style.color = active ? '#0b1218' : 'var(--studio-text)';
       button.style.fontWeight = active ? 'bold' : 'normal';
-      // Expose the active tool to assistive tech and to the e2e/diagnostic
-      // hooks: without this there is no way to confirm from the DOM that a tool
-      // click actually committed its state transition.
       button.setAttribute('aria-pressed', active ? 'true' : 'false');
       button.dataset.active = active ? 'true' : 'false';
     };

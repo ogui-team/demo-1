@@ -32,6 +32,8 @@ import {
   FRONTIER_WAYPOINTS,
   nearestWaypoint,
   type FrontierWaypoint,
+  AURELIA_DUNGEON_PORTALS,
+  type DungeonPortalDefinition,
 } from '@shared/contracts';
 // Zone audio — ambient profile per region, crossfaded on region change only.
 import {
@@ -49,21 +51,7 @@ import { WORLD_REGIONS, WORLD_CONNECTIONS, type WorldRegionId } from '@shared/co
 import { isGateUnlocked, type WorldMapState } from '@shared/contracts';
 import { AureliaEconomyService } from '../runtime/coordinators/AureliaEconomyService';
 
-/**
- * The catalog id of the gold bag the frontier grants and the toolbar throws.
- *
- * Declared HERE and not in the contracts package, because the toolbar needs the
- * same string and a shared declaration would mean the contracts package knowing
- * about a frontier UI mechanic. `ToolbarSystem` carries its own copy beside the
- * cell handler that reads it; two literals in two files that must agree is worse
- * than one shared declaration, and a frontier-only mechanic reaching into the
- * shared vocabulary is a layer inversion that is not worth a string constant.
- *
- * `bindInventory` writes this id into the grid and `ToolbarSystem` matches on it
- * in the cell handler. If the two ever drift, the feature fails as "the bag
- * appears in a cell and clicking does nothing" — silent, and found only by hand.
- */
-const GOLD_BAG_ITEM_ID = 'gold_bag';
+// `GOLD_BAG_ITEM_ID` comes from `@shared/contracts` to prevent toolbar/runtime drift.
 import { applyAureliaSkillBonuses } from '../runtime/coordinators/AureliaSkillApplication';
 import { AURELIA_RESPAWN_ANCHORS, resolveAureliaAnchorPositions, type ResolvedAureliaAnchor } from '../runtime/coordinators/AureliaFrontierTerrain';
 // Read from its real home rather than through the terrain module: that module
@@ -99,7 +87,8 @@ import type { MountSystem } from '../../2-systems/gameplay/systems/frontier/Moun
 import { FrontierPackBridge, type FrontierPackDummySource } from '../../2-systems/gameplay/systems/frontier/FrontierPackBridge';
 import { FrontierPackSpawner, type FrontierPackSpawnResult, type FrontierPackSpawnPort } from '../../2-systems/gameplay/systems/frontier/FrontierPackSpawner';
 import { describePackTemplates, type PackTemplateDescriptor } from '../../2-systems/gameplay/systems/frontier/FrontierPackManifest';
-import { FrontierLootService, FRONTIER_REFINEMENT_ELIXIR_ID } from '../../2-systems/gameplay/systems/frontier/FrontierLootService';
+import { FrontierLootService } from '../../2-systems/gameplay/systems/frontier/FrontierLootService';
+import { FRONTIER_REFINEMENT_ELIXIR_ID, GOLD_BAG_ITEM_ID } from '@shared/contracts';
 import type { FrontierLootPending } from '../../2-systems/gameplay/systems/frontier/FrontierLootService';
 import { FrontierLootPanel } from './FrontierLootPanel';
 import type { FrontierLootPanelContents, FrontierLootPanelLine } from './FrontierLootPanel';
@@ -497,10 +486,22 @@ function resolveScene(config: { worldRuntime: ClientWorldRuntimeCoordinator }): 
  */
 const FRAME_DELTA = 1 / 60;
 
+/** Throttle for frontier HUD widgets (compass/minimap/vendor/job) — 15 Hz. */
+const HUD_UPDATE_INTERVAL_SECONDS = 1 / 15;
+
+/** Throttle for proximity/discovery checks — 10 Hz, plenty for 9 m interaction radii. */
+const PROXIMITY_UPDATE_INTERVAL_SECONDS = 0.1;
+
 /** The slice of the inventory grid the gold economy and the smith need. */
 export interface AureliaInventoryGridLike {
   countItem(itemId: string): number;
   addItemLocal(itemId: string, quantity?: number): number;
+  /** Grants a rolled, non-stacking per-instance item (marketable mob drop). */
+  addRolledItemLocal?(
+    itemId: string,
+    metadata: Record<string, unknown>,
+    quantity?: number,
+  ): { instanceId: string | null; remainder: number } | string | null;
   removeItemLocal(itemId: string, quantity?: number): boolean;
   /**
    * The grid item behind an instance id. The smith needs this to read and write
@@ -597,6 +598,19 @@ export class AureliaFrontierRuntimeDirector {
 
   /** Accumulator for the 10 Hz visibility sweep cadence. */
   private visibilityAccumulator = FRONTIER_VISIBILITY_INTERVAL_SECONDS;
+
+  /** Scratch position for stable crowd/pack resolver closures (avoids per-sweep allocation). */
+  private sweepPlayerX = 0;
+  private sweepPlayerY = 0;
+  private sweepPlayerZ = 0;
+  private sweepPlayerKnown = false;
+  private readonly sweepCrowdOriginResolver = (): { x: number; y: number; z: number } | null =>
+    this.sweepPlayerKnown ? { x: this.sweepPlayerX, y: this.sweepPlayerY, z: this.sweepPlayerZ } : null;
+  private readonly sweepPackPlayerResolver = (): { x: number; z: number } | null =>
+    this.sweepPlayerKnown ? { x: this.sweepPlayerX, z: this.sweepPlayerZ } : null;
+
+  private hudUpdateAccumulator = HUD_UPDATE_INTERVAL_SECONDS;
+  private proximityUpdateAccumulator = PROXIMITY_UPDATE_INTERVAL_SECONDS;
 
   /**
    * Pack + crowd sweep pipeline, built once both systems and the dummy source
@@ -750,6 +764,13 @@ export class AureliaFrontierRuntimeDirector {
    * `updateWaypointProximity`.
    */
   private currentWaypoint: FrontierWaypoint | null = null;
+
+  /** Dismissal latch for the nearest dungeon portal prompt. */
+  private dismissedDungeonPortalId: string | null = null;
+  /** Nearest dungeon portal in interaction range, or null. */
+  private currentDungeonPortal: DungeonPortalDefinition | null = null;
+  private dungeonPortalOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+  private dungeonPortalResultHandler: ((payload: any) => void) | null = null;
 
   /** Current zone the player is in, for zone audio crossfade (region change only). */
   private currentZoneId: WorldRegionId | null = null;
@@ -940,6 +961,9 @@ export class AureliaFrontierRuntimeDirector {
     inGame: boolean;
     sendWaypointDiscover(waypointId: string, x: number, z: number): void;
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
+    sendEnterDungeonPortal?(portalId: string): void;
+    on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
+    off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
   } | null;
   /**
    * Audio port for zone audio crossfade on region change.
@@ -1341,6 +1365,11 @@ export class AureliaFrontierRuntimeDirector {
     this.loot = new FrontierLootService({
       grantGold: (amount) => this.economy.grantGold(amount),
       addItem: (itemId, quantity) => this.config.inventoryGrid?.addItemLocal(itemId, quantity) ?? 0,
+      addRolledItem: (itemId, metadata, quantity) => {
+        const res = this.config.inventoryGrid?.addRolledItemLocal?.(itemId, metadata, quantity ?? 1);
+        if (res && typeof res === 'object' && 'instanceId' in res) return (res as { instanceId: string | null }).instanceId ?? null;
+        return typeof res === 'string' ? res : null;
+      },
       applyAffixes: (affixIds) => this.applyLootAffixes(affixIds),
       hasRoom: () => this.config.inventoryGrid !== null,
       // `ClientWorldRuntimeCoordinator` has no `showNotification`. Reaching for
@@ -1423,6 +1452,11 @@ export class AureliaFrontierRuntimeDirector {
       // rebuilt per play session, so it is read off `config` on every call rather
       // than captured where this port object is built.
       addItem: (itemId, quantity) => this.config.inventoryGrid?.addItemLocal(itemId, quantity) ?? 0,
+      addRolledItem: (itemId, metadata, quantity) => {
+        const res = this.config.inventoryGrid?.addRolledItemLocal?.(itemId, metadata, quantity ?? 1);
+        if (res && typeof res === 'object' && 'instanceId' in res) return (res as { instanceId: string | null }).instanceId ?? null;
+        return typeof res === 'string' ? res : null;
+      },
       resolveItemModel: (itemId) => {
         const rt = this.config.worldRuntime as unknown as { prefabSystem?: { listPrefabs?: () => string[]; getPrefab?: (name: string) => { assetKey?: string; pickup?: { itemId?: string }; interactable?: { itemId?: string } } | undefined } };
         const prefabSystem = rt?.prefabSystem;
@@ -1733,8 +1767,15 @@ export class AureliaFrontierRuntimeDirector {
     // to `maxStack`, so a second `bindInventory` on a mode switch leaves one bag
     // rather than two.
     const goldBagSlot = GOLD_BAG_ITEM_ID;
-    if ((grid.getInventory?.()?.items ?? []).some((item) => item.itemId === goldBagSlot)) return;
-    grid.addItemLocal(goldBagSlot, 1);
+    if (!(grid.getInventory?.()?.items ?? []).some((item) => item.itemId === goldBagSlot)) {
+      grid.addItemLocal(goldBagSlot, 1);
+    }
+
+    // The toolbar toss binding is independent of inventory state: it can fail
+    // silently when `init()` runs before the toolbar exists, which leaves the bag
+    // grantable/clickable in the UI but never wired to `throwGoldBag`. Rebinding
+    // here (and on activation) is idempotent and covers late toolbar registration.
+    this.bindGoldBagToolbar();
   }
 
   getEconomyService(): AureliaEconomyService {
@@ -1882,6 +1923,8 @@ export class AureliaFrontierRuntimeDirector {
    * moment the chest rotted underneath an open panel.
    */
   private lootPanelLabel: string | null = null;
+  /** Snapshot of the pending payload while open, for post-grant registration. */
+  private lootPanelPending: FrontierLootPending | null = null;
 
   /** Engine clock at the previous frame, for the drop system's own delta. */
   private lastDropTickTime: number | null = null;
@@ -2122,20 +2165,35 @@ export class AureliaFrontierRuntimeDirector {
       }
     }
 
-    this.compass.update();
-    this.minimapHud.update();
-    // Only redraws while open, so a session that never presses M pays nothing.
-    this.worldMap.update();
-    this.vendorHud.update();
-    this.jobHud.update();
+    // Frontier HUD widgets are throttled: canvas/DOM redraws every frame are
+    // expensive in dense multiplayer and 15 Hz is visually sufficient for
+    // compass/minimap/vendor/job state.
+    this.hudUpdateAccumulator += FRAME_DELTA;
+    if (this.hudUpdateAccumulator >= HUD_UPDATE_INTERVAL_SECONDS) {
+      this.hudUpdateAccumulator = 0;
+      this.compass.update();
+      this.minimapHud.update();
+      // Only redraws while open, so a session that never presses M pays nothing.
+      this.worldMap.update();
+      this.vendorHud.update();
+      this.jobHud.update();
+    }
     // Health bars are the one frontier overlay that must run at FULL rate.
     // Everything else in this file is 10 Hz because it is simulation, but a bar
     // is a readout of a number that changes the instant a shot lands; at 10 Hz
     // it would lag a shotgun blast by up to 100 ms, which is exactly long enough
     // for the player to think they missed. It is a pooled sprite walk with no
     // allocation, so per-frame is affordable.
-    if (this.active) {
+    //
+    // `presentServerPack()` must run whenever the engine is in play mode, not
+    // only while `this.active` is true. `this.active` is set from the
+    // `gameModeStarted` bus event, which in multiplayer frontier sessions may
+    // not fire before pack snapshots arrive. Without this, `FrontierPackPresenter.present()`
+    // is never called, mob meshes are never created, and bots are invisible.
+    if (this.active || Engine.isEngineInPlayMode()) {
       this.presentServerPack();
+    }
+    if (this.active) {
       this.supportPulses.update(FRAME_DELTA);
     }
 
@@ -2169,23 +2227,28 @@ export class AureliaFrontierRuntimeDirector {
     if (this.active || Engine.isEngineInPlayMode()) {
       this.healthBars.update();
     }
-    this.updateVendorProximity();
-    // Soulstone station proximity — same pattern as vendors, different table.
-    this.updateSoulstoneStationProximity();
-    // Waypoint proximity — same dismissal-latch pattern as soulstone stations.
-    this.updateWaypointProximity();
-    // Beside the vendor check deliberately: both are per-frame proximity tests,
-    // and both need the player's live position. Putting this inside
-    // `updateFrontierSystems()` would drop it behind that function's 10 Hz
-    // accumulator, whose early return would also skip it entirely.
-    this.updateNpcProximity();
-    this.updateZoneDiscovery();
-    // Zone audio crossfade on region change only — not per frame.
-    this.updateZoneAudio();
+    // Proximity/discovery checks are 10 Hz: interaction radii are metres-wide and
+    // a 100 ms response is imperceptible, while the per-frame position scans add
+    // up in multiplayer. updateDayNightLighting is already self-throttled.
+    this.proximityUpdateAccumulator += FRAME_DELTA;
+    if (this.proximityUpdateAccumulator >= PROXIMITY_UPDATE_INTERVAL_SECONDS) {
+      this.proximityUpdateAccumulator = 0;
+      this.updateVendorProximity();
+      // Soulstone station proximity — same pattern as vendors, different table.
+      this.updateSoulstoneStationProximity();
+      // Waypoint proximity — same dismissal-latch pattern as soulstone stations.
+      this.updateWaypointProximity();
+      // Dungeon portal proximity — explicit overworld -> instanced dungeon transition.
+      this.updateDungeonPortalProximity();
+      this.updateNpcProximity();
+      this.updateZoneDiscovery();
+      // Zone audio crossfade on region change only — not per frame.
+      this.updateZoneAudio();
+      // Gate hints on approach.
+      this.updateGateHints();
+    }
     // Day/night lighting once per second, not per frame.
     this.updateDayNightLighting();
-    // Gate hints on approach.
-    this.updateGateHints();
     this.updateFrontierSystems();
   }
 
@@ -2233,6 +2296,10 @@ export class AureliaFrontierRuntimeDirector {
     this.visibilityAccumulator += FRAME_DELTA;
     if (this.visibilityAccumulator < FRONTIER_VISIBILITY_INTERVAL_SECONDS) return;
     this.visibilityAccumulator = 0;
+    // Server-authoritative frontier: local mob simulation is stood down and the
+    // presenter draws server snapshots. Skipping local sim sweeps avoids
+    // iterating dummy/crowd/visibility state that is empty or irrelevant in MP.
+    if (this.packSpawner?.isSuppressed()) return;
     this.syncZoneOccupancy();
     if (frontierVisibility) {
       this.updateVisibility(frontierVisibility, playerId);
@@ -2264,16 +2331,20 @@ export class AureliaFrontierRuntimeDirector {
     // whole crowd grid to a dead coordinate.
     const player = this.config.worldRuntime.getLocalPlayerEntity();
     const playerPosition = player?.getPosition?.();
-    this.config.frontierCrowd?.setOriginResolver(() =>
-      playerPosition ? { x: playerPosition.x, y: playerPosition.y, z: playerPosition.z } : null,
-    );
+    if (playerPosition) {
+      this.sweepPlayerX = playerPosition.x;
+      this.sweepPlayerY = playerPosition.y;
+      this.sweepPlayerZ = playerPosition.z;
+      this.sweepPlayerKnown = true;
+    } else {
+      this.sweepPlayerKnown = false;
+    }
+    this.config.frontierCrowd?.setOriginResolver(this.sweepCrowdOriginResolver);
     // The pack state machine resolves the player through its OWN port, set here
     // rather than in the constructor. Without it `hasPlayer` is false on every
     // sweep and no sentinel can ever raise its alarm, so walking into a pack
     // would leave it completely inert.
-    this.config.frontierPack?.setPlayerResolver(() =>
-      playerPosition ? { x: playerPosition.x, z: playerPosition.z } : null,
-    );
+    this.config.frontierPack?.setPlayerResolver(this.sweepPackPlayerResolver);
 
     bridge.update(SWEEP_DELTA_SECONDS);
   }
@@ -2476,12 +2547,29 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
    * weapon registered then would be registering a weapon the player does not
    * have yet. A chest that held no weapon resolves nothing here and is ignored.
    */
-  private handleItemPicked(payload: { itemId?: string } | null | undefined): void {
+  private handleItemPicked(payload: { itemId?: string; metadata?: Record<string, unknown> } | null | undefined): void {
     if (!this.active) return;
     const itemId = typeof payload?.itemId === 'string' ? payload.itemId : null;
     if (itemId === null) return;
-    if (this.groundDrops.openChest(itemId)) {
-      this.registerLootedWeapon(itemId);
+    const taken = this.groundDrops.openChest(itemId);
+    if (taken) {
+      this.registerLootedWeapon(taken.itemId, taken);
+      return;
+    }
+    // Server-authoritative drop (not a local ground-drop chest): inventory was
+    // credited server-side. Use carried metadata only for client presentation/
+    // weapon registration + enhancement/glow sync — never grant inventory here.
+    const md = payload?.metadata;
+    if (md && typeof md === 'object' && typeof (md as { instanceId?: unknown }).instanceId === 'string') {
+      this.registerLootedWeapon(itemId, {
+        rolled: {
+          instanceId: (md as { instanceId: string }).instanceId,
+          enhancementLevel: typeof (md as { enhancementLevel?: unknown }).enhancementLevel === 'number'
+            ? (md as { enhancementLevel: number }).enhancementLevel
+            : 0,
+          isCorrupted: (md as { isCorrupted?: unknown }).isCorrupted === true,
+        },
+      } as unknown as FrontierLootPending);
     }
   }
 
@@ -2514,14 +2602,38 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
    * `bow` is not a preset and `quetzalBow` is. `WeaponSystem.toDefinitionKey`
    * owns that resolution now, for the vendor path, this path, the skill grant
    * and the console command at once.
+   *
+   * For rolled/marketable gear the grant is instance-aware: the inventory
+   * instance id (from rolled metadata) becomes the weapon instance id, and
+   * enhancement/corruption/glow are synced from the rolled metadata so the
+   * weapon system and viewmodel reflect the drop's plus level immediately.
    */
-  private registerLootedWeapon(itemId: string): void {
-    if (!itemId.startsWith('weapon_')) return;
+  private registerLootedWeapon(
+    itemId: string | null | undefined,
+    pending?: FrontierLootPending | null | { rolled?: { instanceId?: string; enhancementLevel?: number; isCorrupted?: boolean } | null },
+  ): void {
+    if (!itemId || !itemId.startsWith('weapon_')) return;
     const playerId = this.config.worldRuntime.getActiveRuntimePlayerId();
     if (!playerId) return;
     const weaponSystem = this.config.worldRuntime.getWeaponSystem();
     if (!weaponSystem) return;
-    weaponSystem.giveWeapon(playerId, itemId, -1);
+    const rolled = (pending as { rolled?: { instanceId?: string; enhancementLevel?: number; isCorrupted?: boolean } | null } | null | undefined)?.rolled ?? null;
+    const instanceId = rolled?.instanceId ?? undefined;
+    weaponSystem.giveWeapon(playerId, itemId, -1, instanceId);
+    if (rolled && instanceId) {
+      const level = Math.max(0, Math.min(MAX_ENHANCEMENT_LEVEL, Math.floor(rolled.enhancementLevel ?? 0)));
+      const corrupted = rolled.isCorrupted === true;
+      try {
+        weaponSystem.setEnhancement(playerId, instanceId, level, corrupted);
+      } catch {
+        // Enhancement sync is best-effort; the instance is still granted.
+      }
+      try {
+        this.config.frontierAlchemy?.setGlowTier(instanceId, level, corrupted);
+      } catch {
+        // Glow is cosmetic.
+      }
+    }
   }
 
   // ── Public job API (admin panel + future quest hooks) ─────────────────
@@ -3648,6 +3760,49 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
   }
 
   /**
+   * Nearest authored dungeon portal in interaction range.
+   * Explicit MMO topology: portals transition from the persistent overworld to a
+   * separate instanced dungeon session.
+   */
+  private findNearestDungeonPortal(x: number, z: number): DungeonPortalDefinition | null {
+    let nearest: DungeonPortalDefinition | null = null;
+    let bestDistSq = Infinity;
+    for (const portal of AURELIA_DUNGEON_PORTALS) {
+            const dx = x - portal.x;
+      const dz = z - portal.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= portal.interactRadius * portal.interactRadius && distSq < bestDistSq) {
+        bestDistSq = distSq;
+        nearest = portal;
+      }
+    }
+    return nearest;
+  }
+
+  /** Tracks the nearest dungeon portal the player is in range of. */
+  private updateDungeonPortalProximity(): void {
+    if (!this.active) return;
+    const player = getLocalPlayerXZ();
+    if (!player) return;
+    const next = this.findNearestDungeonPortal(player.x, player.z);
+    if (!next) {
+      this.currentDungeonPortal = null;
+      this.dismissedDungeonPortalId = null;
+      return;
+    }
+    if (this.currentDungeonPortal?.id !== next.id) {
+      this.currentDungeonPortal = next;
+      this.dismissedDungeonPortalId = null;
+      this.notifyPlayer(`Press E to enter ${next.label}`, 2);
+    }
+  }
+
+  dismissDungeonPortal(portalId: string): void {
+    this.dismissedDungeonPortalId = portalId;
+    this.currentDungeonPortal = null;
+  }
+
+  /**
    * The player closed a soulstone station panel, so stop re-opening it
    * until they leave the ring.
    */
@@ -3829,6 +3984,33 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         });
       };
       window.addEventListener('keydown', this.waypointOpenKeyHandler, true);
+      // Dungeon portal entry: explicit instanced-dungeon transition via portal.
+      this.dungeonPortalOpenKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!isActionBindingActive(event, 'interact')) return;
+        if (!this.currentDungeonPortal || this.dismissedDungeonPortalId === this.currentDungeonPortal.id) return;
+        const mpClient = this.config.multiplayerClient;
+        if (!mpClient?.connected || !mpClient?.inGame || typeof mpClient.sendEnterDungeonPortal !== 'function') {
+          this.notifyPlayer('Dungeon portals require an online session.', 2);
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.notifyPlayer(`Opening ${this.currentDungeonPortal.label}...`, 2);
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia dungeon portal requested (interact key)', {
+          portalId: this.currentDungeonPortal.id,
+          dungeonId: this.currentDungeonPortal.dungeonId,
+        });
+        mpClient.sendEnterDungeonPortal(this.currentDungeonPortal.id);
+      };
+      window.addEventListener('keydown', this.dungeonPortalOpenKeyHandler, true);
+      if (this.dungeonPortalResultHandler) this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+      this.dungeonPortalResultHandler = (payload: any) => {
+        if (!payload || payload.ok === true) return;
+        this.notifyPlayer(payload.message || 'Could not enter that dungeon.', 3);
+        if (typeof payload.portalId === 'string' && payload.portalId) this.dismissedDungeonPortalId = payload.portalId;
+      };
+      this.config.multiplayerClient?.on?.('dungeon_portal_result', this.dungeonPortalResultHandler);
     } else {
       if (this.vendorOpenKeyHandler) {
         window.removeEventListener('keydown', this.vendorOpenKeyHandler, true);
@@ -3842,6 +4024,14 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         window.removeEventListener('keydown', this.waypointOpenKeyHandler, true);
         this.waypointOpenKeyHandler = null;
       }
+      if (this.dungeonPortalOpenKeyHandler) {
+        window.removeEventListener('keydown', this.dungeonPortalOpenKeyHandler, true);
+        this.dungeonPortalOpenKeyHandler = null;
+      }
+      if (this.dungeonPortalResultHandler) {
+        this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+        this.dungeonPortalResultHandler = null;
+      }
     }
     // The quest tracker, same scope and same reason: it is mounted at boot so its
     // transport listeners are installed before the server's join push arrives,
@@ -3852,6 +4042,9 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // A fresh play session rebuilds the inventory grid, so re-resolve the
       // gold binding before the player can farm or spend anything.
       this.bindInventory();
+      // `bindInventory` also rebinds the toolbar toss, but bind again here so a
+      // mode activation with an already-ready grid still wires a late toolbar.
+      this.bindGoldBagToolbar();
       // AFTER `bindInventory()`: the voxel tool reads the grid off
       // `config.inventoryGrid`, and that field is only resolved by the call
       // above. Loading it first would hand the tool a permanently null grid, and
@@ -3875,6 +4068,12 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // Released with the mode: a dismissal must not survive into the next
       // session, or every shop would be suppressed on re-entry.
       this.dismissedVendorId = null;
+      this.dismissedDungeonPortalId = null;
+      this.currentDungeonPortal = null;
+      if (this.dungeonPortalResultHandler) {
+        this.config.multiplayerClient?.off?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+        this.dungeonPortalResultHandler = null;
+      }
       this.vendorHud.onCloseRequested = undefined;
       // Reset immersion state on mode exit.
       this.currentZoneId = null;
@@ -4130,13 +4329,17 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     // normally reach here while it is open. If it ever does, taking is the
     // answer that matches what the player just did twice.
     if (this.lootPanel?.isOpen()) {
+      const retakePending = this.lootPanelPending ?? pending;
       this.lootPanel.close();
       this.lootPanelLabel = null;
-      this.groundDrops.takeChestByLabel(label);
+      this.lootPanelPending = null;
+      const taken = this.groundDrops.takeChestByLabel(label);
+      if (taken) this.registerLootedWeapon(taken.itemId, taken);
       return true;
     }
 
     this.lootPanelLabel = label;
+    this.lootPanelPending = pending;
     this.ensureLootPanel().open(this.describeLoot(pending));
     return true;
   }
@@ -4148,8 +4351,11 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         const label = this.lootPanelLabel;
         this.lootPanel?.close();
         this.lootPanelLabel = null;
+        this.lootPanelPending = null;
         if (label === null) return;
-        if (this.groundDrops.takeChestByLabel(label)) {
+        const taken = this.groundDrops.takeChestByLabel(label);
+        if (taken) {
+          this.registerLootedWeapon(taken.itemId, taken);
           this.notifyPlayer('Taken.', 1.2);
         } else {
           // The chest rotted, or the player walked out of reach while reading.
@@ -4159,6 +4365,7 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       onLeave: () => {
         this.lootPanel?.close();
         this.lootPanelLabel = null;
+        this.lootPanelPending = null;
       },
     });
     return this.lootPanel;
@@ -4169,13 +4376,26 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     const grid = this.config.inventoryGrid;
     const labelOf = (itemId: string): string => grid?.getCatalogItem(itemId)?.label ?? itemId;
     const lines: FrontierLootPanelLine[] = [];
+    const rolled = pending.rolled ?? null;
 
     if (pending.itemId !== null) {
-      lines.push({ kind: 'item', text: labelOf(pending.itemId) });
+      const base = labelOf(pending.itemId);
+      const plus = rolled && rolled.enhancementLevel > 0 ? `+${rolled.enhancementLevel} ` : '';
+      const corrupt = rolled?.isCorrupted ? ' (Corrupted)' : '';
+      lines.push({ kind: 'item', text: `${plus}${base}${corrupt}` });
+    }
+    if (rolled) {
+      lines.push({ kind: 'affix', text: 'Rarity', value: rolled.rarity });
+      if (rolled.seed !== undefined) {
+        lines.push({ kind: 'affix', text: 'Imprint', value: `#${(rolled.seed >>> 0).toString(16).slice(-6).toUpperCase()}` });
+      }
+      for (const g of rolled.gasAffixes) {
+        lines.push({ kind: 'affix', text: g.templateId.replace(/^affix_/, ''), value: `T${g.tier} x${g.rollMultiplier.toFixed(2)}` });
+      }
     }
     for (const affixId of pending.affixIds) {
       const affix = FRONTIER_LOOT_AFFIXES[affixId];
-      lines.push({ kind: 'affix', text: affix.label, value: formatAffixStat(affix) });
+      if (affix) lines.push({ kind: 'affix', text: affix.label, value: formatAffixStat(affix) });
     }
     if (pending.consumableId !== null) {
       lines.push({ kind: 'consumable', text: labelOf(pending.consumableId) });

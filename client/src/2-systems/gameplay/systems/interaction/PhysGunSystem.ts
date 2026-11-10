@@ -469,8 +469,10 @@ export class PhysGunSystem implements RoutedInputHandler {
       return true;
     }
 
-    // Press R to drop grabbed object (only when physgun is active)
-    if (this._active && (e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    // Press R to drop grabbed object (only when physgun is active).
+    // The reload action owns KeyR in the keybinding store; rebinding reload
+    // rebinds this too, so the player never ends up with two disagreeing maps.
+    if (this._active && isActionBindingActive(e, 'reload')) {
       e.preventDefault();
       this._drop();
       return true;

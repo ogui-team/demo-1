@@ -97,14 +97,15 @@ describe('getAvailableFlights', () => {
     }
   })
 
-  it('excludes inactive paths', () => {
-    // flight_sunwell_crownspire is authored as active: false
-    const inactive = getFlightPath('flight_sunwell_crownspire')
-    expect(inactive).not.toBeNull()
-    expect(inactive!.active).toBe(false)
+  it('includes the activated sunwell crownspire path', () => {
+    // flight_sunwell_crownspire was activated (2026-11-09) so players can fly
+    // straight from Sunwell Meadow up to Crownspire Citadel.
+    const flight = getFlightPath('flight_sunwell_crownspire')
+    expect(flight).not.toBeNull()
+    expect(flight!.active).toBe(true)
 
     const sunwellFlights = getAvailableFlights('region_sunwell_meadow')
-    expect(sunwellFlights.map((f) => f.id)).not.toContain('flight_sunwell_crownspire')
+    expect(sunwellFlights.map((f) => f.id)).toContain('flight_sunwell_crownspire')
   })
 
   it('returns an empty array for a region with no departing flights', () => {

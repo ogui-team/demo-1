@@ -409,6 +409,8 @@ interface MobVisual {
    * the slot was recycled and this mesh is now standing in for a different mob.
    */
   generation: number;
+  /** Cached health-bar key (`pack:<index>:<generation>`) to avoid per-frame string allocs. */
+  barKey: string;
   archetypeId: string;
   assetKey?: string;
   isModelFallback: boolean;
@@ -612,6 +614,7 @@ export class FrontierPackPresenter {
   private readonly boxGeometry: THREE.BufferGeometry;
   private readonly baseColor: number;
   private readonly drawDistance: number;
+  private readonly drawDistanceSq: number;
   private readonly damageTintThreshold: number;
 
   private readonly interpolator = new PackSnapshotInterpolator();
@@ -629,6 +632,24 @@ export class FrontierPackPresenter {
   private readonly scratchDamage = new THREE.Color(0x6b0000);
   /** Reused by the per-build body measurement, so a spawn allocates nothing. */
   private readonly scratchSize = new THREE.Vector3();
+
+  /**
+   * Primitive-mob materials keyed by colour so mobs of the same archetype share
+   * one `MeshPhongMaterial` instead of each allocating a new shader key. Without
+   * this, every primitive fallback mob gets its own material object, burning the
+   * `maxMaterials` render budget on duplicates.
+   */
+  private readonly primitiveMaterialCache = new Map<string, THREE.MeshPhongMaterial>();
+
+  private sharedPrimitiveMaterial(color: number): THREE.MeshPhongMaterial {
+    const key = color.toString(16);
+    let material = this.primitiveMaterialCache.get(key);
+    if (!material) {
+      material = new THREE.MeshPhongMaterial({ color, flatShading: true });
+      this.primitiveMaterialCache.set(key, material);
+    }
+    return material;
+  }
 
   private lastPresentCount = 0;
   private lastReapedCount = 0;
@@ -654,11 +675,25 @@ export class FrontierPackPresenter {
    */
   private readonly reportedUnknownArchetypes = new Set<string>();
 
+  /** Reused per-frame so `reapMissing` does not allocate a Set/array every frame. */
+  private readonly reapLiveKeysScratch = new Set<number>();
+  private readonly reapDeleteScratch: number[] = [];
+  /** Reused per-frame by `forEachBarTarget` — the health-bar overlay reads synchronously. */
+  private readonly barTargetPosition: [number, number, number] = [0, 0, 0];
+  private readonly barTargetScratch: PackHealthBarTarget = {
+    visualEntityId: '',
+    position: this.barTargetPosition,
+    enemyType: 'default',
+    visualScale: 1,
+    level: undefined,
+  };
+
   constructor(options: FrontierPackPresenterOptions) {
     this.scene = options.scene;
     this.entityRoot = options.entityRoot ?? this.scene;
     this.baseColor = options.baseColor ?? 0x8b3a3a;
     this.drawDistance = options.drawDistance ?? 120;
+    this.drawDistanceSq = this.drawDistance * this.drawDistance;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
     this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);
 
@@ -814,7 +849,7 @@ export class FrontierPackPresenter {
       // than culled by the engine's frustum test, because a mob at 200 m still
       // belongs to the simulation and must be drawn again the moment the
       // player turns around.
-      visual.mesh.visible = camera.position.distanceTo(visual.mesh.position) <= this.drawDistance;
+      visual.mesh.visible = camera.position.distanceToSquared(visual.mesh.position) <= this.drawDistanceSq;
 
       // AFTER the distance check, so a mob beyond the draw distance costs
       // nothing. It is `visible = false`, not absent, so the first frame it comes
@@ -848,7 +883,7 @@ export class FrontierPackPresenter {
     // under the player on every partial update — mobs flickering out of
     // existence mid-fight. Membership is pruned only by a full snapshot, and
     // that is what decides a mesh's life.
-    this.reapMissing(this.interpolator.getLiveMobs());
+    this.reapMissing();
     return mobs;
   }
 
@@ -976,6 +1011,7 @@ export class FrontierPackPresenter {
         existing.mesh.scale.setScalar(1);
         existing.archetypeId = mob.archetypeId;
         existing.generation = mob.generation;
+        existing.barKey = `${PACK_BAR_KEY_PREFIX}${mob.index}:${mob.generation}`;
         existing.lastHealth = mob.health;
         existing.mesh.userData.mobGeneration = mob.generation;
         if (archetypeChanged) {
@@ -1008,6 +1044,7 @@ export class FrontierPackPresenter {
       motionParts: [],
       legParts: [],
       generation: mob.generation,
+      barKey: `${PACK_BAR_KEY_PREFIX}${mob.index}:${mob.generation}`,
       archetypeId: mob.archetypeId,
       assetKey: undefined,
       isModelFallback: false,
@@ -1068,7 +1105,7 @@ export class FrontierPackPresenter {
       }
       const mesh = new THREE.Mesh(
         this.boxGeometry,
-        new THREE.MeshPhongMaterial({ color: archetype?.renderData.color ?? this.baseColor, flatShading: true }),
+        this.sharedPrimitiveMaterial(archetype?.renderData.color ?? this.baseColor),
       );
       mesh.scale.set(halfExtents.x * 2, halfExtents.y * 2, halfExtents.z * 2);
       // SEAT THE BOX ON ITS FEET — the unit box is CENTRED on its own origin, so
@@ -1227,19 +1264,35 @@ private captureTintBases(visual: MobVisual): void {
    * mob (because its health was unchanged) cannot delete it. That is the whole
    * reason membership is not reconciled on every frame.
    */
-  private reapMissing(live: readonly InterpolatedMob[]): void {
-    if (live.length === 0 && this.visuals.size === 0) return;
+  private reapMissing(): void {
+    const liveCount = this.interpolator.getLiveCount();
+    if (liveCount === 0 && this.visuals.size === 0) return;
 
     // Slot + generation, matching `ensureVisual`. A slot that changed generation
     // is a different mob, and re-using the dead one's mesh for it would leave the
     // old material and health on screen for a frame the overlay is already
     // reading as the new mob.
-    const liveKeys = new Set<number>();
-    for (const mob of live) liveKeys.add(slotKey(mob.index, mob.generation));
+    //
+    // Scratch buffers are reused across frames: this runs every render frame and
+    // must not allocate per call in a dense multiplayer frontier.
+    const liveKeys = this.reapLiveKeysScratch;
+    liveKeys.clear();
+    this.interpolator.forEachLive((mob) => {
+      liveKeys.add(slotKey(mob.index, mob.generation));
+    });
+
+    const toDelete = this.reapDeleteScratch;
+    toDelete.length = 0;
+    for (const [index, visual] of this.visuals) {
+      if (liveKeys.has(slotKey(index, visual.generation))) continue;
+      toDelete.push(index);
+    }
 
     let reaped = 0;
-    for (const [index, visual] of [...this.visuals.entries()]) {
-      if (liveKeys.has(slotKey(index, visual.generation))) continue;
+    for (let i = 0; i < toDelete.length; i += 1) {
+      const index = toDelete[i];
+      const visual = this.visuals.get(index);
+      if (!visual) continue;
       this.releaseBody(visual);
       this.visuals.delete(index);
       reaped += 1;
@@ -1273,25 +1326,26 @@ private captureTintBases(visual: MobVisual): void {
   forEachBarTarget(
     visit: (target: PackHealthBarTarget, ratio: number) => void,
   ): void {
+    const scratch = this.barTargetScratch as { visualEntityId?: string | null; position: readonly [number, number, number]; enemyType: 'default' | 'flyingMask'; visualScale?: number; level?: number };
+    const pos = this.barTargetPosition;
     for (const [index, visual] of this.visuals) {
       if (!visual.mesh.visible) continue;
       const archetype = PACK_ARCHETYPES_BY_ID.get(visual.archetypeId);
       if (!archetype || archetype.maxHealth <= 0) continue;
 
-      visit(
-        {
-          visualEntityId: `${PACK_BAR_KEY_PREFIX}${index}:${visual.generation}`,
-          position: [visual.mesh.position.x, visual.mesh.position.y, visual.mesh.position.z],
-          enemyType: 'default',
-          // Bars scale with the body. From the measured body height rather than
-          // the root's scale: a model is drawn at its authored size with a scale
-          // of 1, so `scale.y` would make every model mob a 1x bar on a body that
-          // is not 1 m tall. See `MobVisual.bodyHeight`.
-          visualScale: visual.bodyHeight,
-          level: visual.level,
-        },
-        visual.lastHealth / archetype.maxHealth,
-      );
+      // The visitor reads synchronously and never stores the target, so one
+      // scratch object per frame avoids an allocation per visible mob.
+      scratch.visualEntityId = visual.barKey;
+      pos[0] = visual.mesh.position.x;
+      pos[1] = visual.mesh.position.y;
+      pos[2] = visual.mesh.position.z;
+      // Bars scale with the body. From the measured body height rather than
+      // the root's scale: a model is drawn at its authored size with a scale
+      // of 1, so `scale.y` would make every model mob a 1x bar on a body that
+      // is not 1 m tall. See `MobVisual.bodyHeight`.
+      scratch.visualScale = visual.bodyHeight;
+      scratch.level = visual.level;
+      visit(scratch, visual.lastHealth / archetype.maxHealth);
     }
   }
 

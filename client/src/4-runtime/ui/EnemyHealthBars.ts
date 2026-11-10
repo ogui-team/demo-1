@@ -255,7 +255,7 @@ export class EnemyHealthBars {
   private updateFrames = 0;
   private sceneResolvedLastFrame = false;
   private cameraResolvedLastFrame = false;
-  private tally = { offered: 0, noVisualId: 0, dormant: 0, deadRatio: 0, tooFar: 0, noSlot: 0 };
+  private readonly tally = { offered: 0, noVisualId: 0, dormant: 0, deadRatio: 0, tooFar: 0, noSlot: 0 };
   /**
    * Monotonic frame counter. Incremented once per `update()` and stamped onto
    * each slot the walk claims; anything not stamped this round is stale.
@@ -461,7 +461,9 @@ export class EnemyHealthBars {
     // Reset here, after the two early returns, so the tallies describe a frame
     // that actually walked the sources. A stale tally from an earlier frame is
     // worse than none: it reads as data.
-    this.tally = { offered: 0, noVisualId: 0, dormant: 0, deadRatio: 0, tooFar: 0, noSlot: 0 };
+    const tally = this.tally;
+    tally.offered = 0; tally.noVisualId = 0; tally.dormant = 0;
+    tally.deadRatio = 0; tally.tooFar = 0; tally.noSlot = 0;
 
     this.walkSource(this.forEachTarget, this.mobHeight);
     // Phase 3. Same frame, same pool, same generation counter — so a local
@@ -565,8 +567,11 @@ export class EnemyHealthBars {
       const level = target.level ?? 0;
       const chipMaterial = slot.level.material as THREE.SpriteMaterial;
       if (level > 0 && level <= MAX_DRAWN_LEVEL) {
-        chipMaterial.map = levelTexture(level);
-        chipMaterial.needsUpdate = true;
+        const tex = levelTexture(level);
+        if (chipMaterial.map !== tex) {
+          chipMaterial.map = tex;
+          chipMaterial.needsUpdate = true;
+        }
         const chipSize = height * LEVEL_CHIP_SCALE;
         const half = (width * BAR_PADDING) * 0.5 + LEVEL_CHIP_GAP + chipSize * 0.5;
         slot.level.position.set(
@@ -580,8 +585,10 @@ export class EnemyHealthBars {
         // Cleared, not just hidden: a slot is recycled, and leaving the previous
         // occupant's texture on it means the NEXT mob to borrow the slot shows
         // its predecessor's level for one frame before the map is reassigned.
-        chipMaterial.map = null;
-        chipMaterial.needsUpdate = true;
+        if (chipMaterial.map !== null) {
+          chipMaterial.map = null;
+          chipMaterial.needsUpdate = true;
+        }
         slot.level.visible = false;
       }
 

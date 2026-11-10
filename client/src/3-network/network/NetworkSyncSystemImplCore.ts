@@ -92,7 +92,7 @@ import {
 } from './NetworkSyncSystemAwaitReady';
 import { getDiagnostics as getDiagnosticsImpl } from './NetworkSyncDiagnostics';
 import { applyAuthoritativeMovementState as applyAuthoritativeMovementStateImpl } from './NetworkSyncMovementState';
-import { initializeNetworkSyncSystem, initNetworkSyncSystem } from './NetworkSyncSystemLifecycle';
+import { initializeNetworkSyncSystem, initNetworkSyncSystem, disposeNetworkSyncSystem } from './NetworkSyncSystemLifecycle';
 import { updateNetworkSyncSystem } from './NetworkSyncSystemRuntime';
 import {
   ensureLocalPlayerBinding,
@@ -884,5 +884,25 @@ export class NetworkSyncSystem implements NetworkSyncContext {
   // Error decays over 100ms window instead of snapping immediately
   private applyPositionErrorDecay(dt: number): void {
     applyPositionErrorDecayImpl(this, dt);
+  }
+
+  /**
+   * Tear down all tracked gameBus subscriptions (v0.1.4 Issue #1 fix).
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    disposeNetworkSyncSystem(this);
+    this.bindings.clear();
+    this.networkEntityIdsByPlayer.clear();
+    this.pendingInputs.clear();
+    this.liveInputs.clear();
+    this.authoritativeInputQueue.length = 0;
+    this.historyBuffer.length = 0;
+    this.lastProcessedInputSeq.clear();
+    this.movementState.clear();
+    this.pendingMovementIntent.clear();
+    this.statusMovementModifiers.clear();
+    this.derivedStatusMovementModifiers.clear();
+    this.debugStatusMovementModifiers.clear();
   }
 }

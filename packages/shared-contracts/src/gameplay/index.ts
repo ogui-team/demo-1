@@ -30,6 +30,9 @@ export * from './character-identity';
 // and the client's effect table cannot disagree about what an affix is. The effects
 // stay client-side. See the header for why the drop roll has to move.
 export * from './frontier-loot';
+// Shared rolled-gear data/helpers (GAS affix-pool map, seed/eligibility) so
+// server and client roll from one source of truth.
+export * from './frontier-rolled-gear-shared';
 // The grind item vocabulary — charms, enhancement materials, runes, and the
 // classifier that keeps the new families readable on both sides of the wire.
 // Identity and data live here; effects stay client-side, same split as the

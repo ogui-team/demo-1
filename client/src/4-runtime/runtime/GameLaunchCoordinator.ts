@@ -121,6 +121,7 @@ export type PlayExitPolicy = 'discard' | 'keep';
 export interface GameLaunchCoordinatorConfig {
   getAvailableScriptedLevels: () => ScriptedLevelListEntry[];
   getCurrentPlayerId: () => string | null;
+  getWorldSeed: () => number | undefined;
   setActiveMapCollisionLayout: (mapId: string, sessionId: string) => void;
   setPendingMatchResetMode: (mode: ResetPhase) => void;
   configureFeatures: (config: Record<string, boolean>) => void;
@@ -144,6 +145,7 @@ export interface GameLaunchCoordinatorConfig {
    */
   buildAureliaFrontierAsync?: (
     sessionId: string,
+    worldSeed?: number,
     reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
   ) => Promise<Group | null>;
   /**
@@ -1076,12 +1078,14 @@ export class GameLaunchCoordinator {
     // camera just flew over, rather than into a frame the fanfare still owns.
     // Skipped for the editor-resume path (camera is already placed) and degrades
     // to a plain spawn if the fly-through cannot start.
+    // Hide the loading screen before the fanfare so the drift overlay is
+    // visible. The player is synced right after the fanfare, so there is no
+    // {0,1,0} flash — the fanfare owns the full screen during the drift.
+    hideLoadingScreen();
     await showSpawnFanfare(archetypeId ?? null);
     this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
     this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     this.config.onSceneLoadComplete?.('aurelia_frontier');
-    // Delayed so the first rendered frame is not hidden behind a black flash.
-    hideLoadingScreenAfterDelay();
   }
 
   /**
@@ -1256,6 +1260,7 @@ export class GameLaunchCoordinator {
     // main thread and the overlay would never render at all.
     const levelGroup = await this.config.buildAureliaFrontierAsync?.(
       'aurelia_frontier',
+      this.config.getWorldSeed?.(),
       async (label, progress) => {
         setLoadingProgress({ label, progress });
         await yieldToFrame();
@@ -1368,6 +1373,7 @@ export class GameLaunchCoordinator {
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
       await showSpawnFanfare(character?.archetypeId ?? null);
+      // Delayed so the first rendered frame is not hidden behind a black flash.
       hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
     } catch (error) {
@@ -1832,6 +1838,12 @@ export class GameLaunchCoordinator {
 
     console.log('[GameLaunch] Transitioning state to play_in_editor');
     this.config.transitionState('play_in_editor', 'close_session_editor');
+
+    // Reset the floating origin so the editor starts from a clean identity.
+    const shift = OriginRebaseSystem.currentOriginShift();
+    if (shift) {
+      shift.rebaseTo(0, 0, 0);
+    }
   }
 
   onExitPlayMode(): void {
@@ -2067,6 +2079,7 @@ export class GameLaunchCoordinator {
       try {
         levelGroup = await this.config.buildAureliaFrontierAsync?.(
           data.sessionId,
+          undefined,
           async (label, progress) => {
             setLoadingProgress({ label, progress });
             await yieldToFrame();

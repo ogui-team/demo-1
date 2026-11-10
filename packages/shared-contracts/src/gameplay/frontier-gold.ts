@@ -97,3 +97,12 @@ const GOLD_ITEM_ID_SET: ReadonlySet<string> = new Set(GOLD_ITEM_IDS);
 export function isGoldItemId(itemId: string): boolean {
   return GOLD_ITEM_ID_SET.has(itemId);
 }
+
+/**
+ * The throwable gold-bag TOOL item id (not currency).
+ *
+ * Shared so toolbar/runtime wiring cannot drift from the catalog item id.
+ * Gold currency is `GOLD_ITEM_ID`/`GOLD_ITEM_IDS`; this is the inventory tool a
+ * player clicks/holds to throw gold from their balance.
+ */
+export const GOLD_BAG_ITEM_ID = 'gold_bag';

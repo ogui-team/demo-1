@@ -33,6 +33,16 @@
  * and a function with module state cannot be trusted to be a function.
  */
 
+// Kemnader authored terrain data (Part A of the Kemnader plan). Merged into
+// the Aurelia config arrays below — one height function, no parallel heightfield.
+import {
+  KEMNADER_FLAT_ZONES,
+  KEMNADER_LANDFORMS,
+  KEMNADER_ROADS,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
+} from './kemnader-terrain';
+
 /** Where the ocean starts taking over from the beach. */
 export const AURELIA_OCEAN_EDGE = -430;
 /** Where the deep forest starts. */
@@ -172,6 +182,11 @@ export interface AureliaLandform {
  * EVERY FIELD IS REQUIRED, deliberately. An optional field with a default is a
  * field whose default has to be Aurelia-shaped, and a heightfield generated with
  * the wrong sea level is a map where the shoreline is somewhere it should not be.
+ *
+ * The `seed` is what makes two servers (or a server and a client) generate the
+ * SAME world. Mix it into `hash2` so every noise call is keyed off it â€” the
+ * same seed yields identical terrain on every machine, which is the whole point
+ * of a shared-contracts heightfield.
  */
 export interface TerrainFormulaConfig {
   /** Half the world extent in meters. 512 for a 1024 m map. */
@@ -220,6 +235,12 @@ export interface TerrainFormulaConfig {
     readonly halfDepth: number;
     readonly topLift: number;
   };
+  /**
+   * World seed. Mixed into every noise call via `hash2`, so the same seed
+   * produces identical terrain on every client and on the server. Zero means
+   * "no seed" â€” the legacy deterministic behaviour.
+   */
+  seed: number;
 }
 
 /**
@@ -231,21 +252,24 @@ export interface TerrainFormulaConfig {
  * against it â€” its authored height cannot change without the courtyard
  * following it.
  */
-export const FLAT_ZONE_CITADEL: AureliaFlatZone = { x: 0, z: 0, radius: 78, feather: 54, height: 0 };
+export const FLAT_ZONE_CITADEL: AureliaFlatZone = { x: 0, z: 0, radius: 45, feather: 64, height: 10 };
+
+/** Lower town terrace around the citadel keep — houses at the middle level. */
+export const FLAT_ZONE_CITADEL_TOWN: AureliaFlatZone = { x: 0, z: 0, radius: 120, feather: 64, height: 6 };
 
 /**
- * The Crownspire courtyard slab.
+ * The Crownspire courtyard slab — just the keep courtyard, not the whole district.
  *
- * Here rather than in the world builder because the slab is the answer to "what
- * is the floor at (0, 0)" and the server needs it as much as the builder does.
- * One definition, so the visible floor and the walkable floor cannot drift.
+ * Inside this radius the terrain is the castle terrace (height 10), so the
+ * slab's lowest ground sample is at the keep level and the courtyard floor sits
+ * flush with it.
  */
 export const CITADEL_TERRACE = {
-  width: 56 * 2,
-  depth: 50 * 2,
-  halfWidth: 56,
-  halfDepth: 50,
-  topLift: 0.3,
+  width: 60,
+  depth: 60,
+  halfWidth: 30,
+  halfDepth: 30,
+  topLift: 0,
 } as const;
 
 /**
@@ -261,6 +285,9 @@ export const CITADEL_TERRACE = {
   // player reads as a wall around a village. Widened until each rim sits under
   // about 12%, which is a slope you walk up without noticing.
   const FLAT_ZONES: readonly AureliaFlatZone[] = [
+    // Lower town terrace first â€” covers the whole citadel district at height 6.
+    FLAT_ZONE_CITADEL_TOWN,
+    // Castle keep terrace on top â€” overrides the centre at height 14.
     FLAT_ZONE_CITADEL,
     { x: -318, z: 268, radius: 52, feather: 64, height: 1.4 },
     { x: 296, z: -262, radius: 52, feather: 66, height: 2.2 },
@@ -271,6 +298,7 @@ export const CITADEL_TERRACE = {
     { x: -142, z: -236, radius: 26, feather: 24, height: 3.4 },
     { x: 196, z: -104, radius: 26, feather: 50, height: 2.6 },
     { x: 22, z: -128, radius: 24, feather: 40, height: 1.1 },
+    ...KEMNADER_FLAT_ZONES,
   ];
 
 export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
@@ -330,6 +358,7 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
   // the monastery test requires a road ENDPOINT near the rock and keeps
   // every other landmark clear of corridors.
   { a: { x: 170, z: -3250 }, b: { x: 170, z: -3560 }, width: 7 },
+  ...KEMNADER_ROADS,
 ];
 /**
  * The two floating islands, placed by the same sweep as everything else: dry,
@@ -442,6 +471,7 @@ export const AURELIA_LANDFORMS: readonly AureliaLandform[] = [
   // Placed at (850, 600) to clear briar-hill (760, 330) by ~15 m outer-edge
   // to outer-edge, which the landforms overlap test enforces.
   { id: 'verdant-temple-hill', x: 850, z: 600, radius: 50, feather: 90, height: 20 },
+  ...KEMNADER_LANDFORMS,
 ];
 
 /**
@@ -484,6 +514,11 @@ export const AURELIA_RIVERS: readonly AureliaRiver[] = [
   },
 ];
 
+// Kemnader Ruhr channel is authored as standalone data in kemnader-terrain.ts.
+// It is not yet wired into riverCarve (the seaLevel + 0.5 clamp in naturalHeight
+// would truncate the cut inside the deep lake bowl). Wire it when the swimming
+// mechanic ships; the data is ready.
+
 /**
  * THE AURELIA CONFIG, as data.
  *
@@ -517,6 +552,7 @@ export const AURELIA_TERRAIN_CONFIG: TerrainFormulaConfig = {
     halfDepth: CITADEL_TERRACE.halfDepth,
     topLift: CITADEL_TERRACE.topLift,
   },
+  seed: 0,
 };
 
 // 10km map world boundaries (suffixed to avoid conflict with aurelia-zones)
@@ -545,34 +581,34 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function hash2(ix: number, iz: number): number {
-  let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263);
+function hash2(ix: number, iz: number, seed: number): number {
+  let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263) ^ (seed >>> 0);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
-function valueNoise(x: number, z: number): number {
+function valueNoise(x: number, z: number, seed: number): number {
   const x0 = Math.floor(x);
   const z0 = Math.floor(z);
   const fx = x - x0;
   const fz = z - z0;
   const u = fx * fx * (3 - 2 * fx);
   const v = fz * fz * (3 - 2 * fz);
-  const a = hash2(x0, z0);
-  const b = hash2(x0 + 1, z0);
-  const c = hash2(x0, z0 + 1);
-  const d = hash2(x0 + 1, z0 + 1);
+  const a = hash2(x0, z0, seed);
+  const b = hash2(x0 + 1, z0, seed);
+  const c = hash2(x0, z0 + 1, seed);
+  const d = hash2(x0 + 1, z0 + 1, seed);
   return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
 }
 
 /** Fractal Brownian motion in the range [-1, 1]. */
-function fbm(x: number, z: number, octaves: number): number {
+function fbm(x: number, z: number, octaves: number, seed: number): number {
   let amplitude = 1;
   let frequency = 1;
   let sum = 0;
   let norm = 0;
   for (let octave = 0; octave < octaves; octave += 1) {
-    sum += (valueNoise(x * frequency, z * frequency) * 2 - 1) * amplitude;
+    sum += (valueNoise(x * frequency, z * frequency, seed) * 2 - 1) * amplitude;
     norm += amplitude;
     amplitude *= 0.5;
     frequency *= 2.03;
@@ -581,13 +617,13 @@ function fbm(x: number, z: number, octaves: number): number {
 }
 
 /** Sharp ridged noise used for the mountain spine. */
-function ridge(x: number, z: number, octaves: number): number {
+function ridge(x: number, z: number, octaves: number, seed: number): number {
   let amplitude = 1;
   let frequency = 1;
   let sum = 0;
   let norm = 0;
   for (let octave = 0; octave < octaves; octave += 1) {
-    const n = 1 - Math.abs(valueNoise(x * frequency, z * frequency) * 2 - 1);
+    const n = 1 - Math.abs(valueNoise(x * frequency, z * frequency, seed) * 2 - 1);
     sum += n * n * amplitude;
     norm += amplitude;
     amplitude *= 0.5;
@@ -786,6 +822,7 @@ function islandHeightAt(
 function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): number {
   const nx = x / config.worldHalf;
   const nz = z / config.worldHalf;
+  const seed = config.seed;
 
   // Base landform â€” broader rolling hills for the 10 km map.
   //
@@ -798,8 +835,8 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
   // was a slab, and every hill in the world came from one of the four BANDS.
   // Lifting the base puts the whole relief band above the knee, so the guard
   // has nothing left to compress and the lowlands roll as authored.
-  let height = fbm(x * 0.0018, z * 0.0018, 4) * 8.0;
-  height += fbm(x * 0.0055, z * 0.0055, 3) * 2.1;
+  let height = fbm(x * 0.0018, z * 0.0018, 4, seed) * 8.0;
+  height += fbm(x * 0.0055, z * 0.0055, 3, seed) * 2.1;
 
   // Authored hills and hollows. First, so they are the ground truth and the
   // noise is the variation; and before every band, so a summit in the Downs
@@ -812,7 +849,7 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
   const spineBand = smoothstep(0.52, 0.9, -nz);
   if (spineBand > 0) {
     // Amplified ridge for massive mountains: 80m base, up to 520m peaks
-    const spine = ridge(x * 0.0025, z * 0.0025, 5);
+    const spine = ridge(x * 0.0025, z * 0.0025, 5, seed);
     height += spineBand * (80 + spine * 440);
   }
 
@@ -820,19 +857,19 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
   const shoulderBand = smoothstep(0.62, 0.95, -nz) * smoothstep(0.15, 0.72, -nx);
   if (shoulderBand > 0) {
     // Moderate ridges extending from the spine
-    height += shoulderBand * ridge(x * 0.004, z * 0.004, 3) * 34;
+    height += shoulderBand * ridge(x * 0.004, z * 0.004, 3, seed) * 34;
   }
 
   // Sunward Downs in the south - softer rolling hills
   const downsBand = smoothstep(0.6, 0.94, nz);
   if (downsBand > 0) {
-    height += downsBand * (7.0 + fbm(x * 0.003, z * 0.003, 3) * 11.0);
+    height += downsBand * (7.0 + fbm(x * 0.003, z * 0.003, 3, seed) * 11.0);
   }
 
   // Verdant Deep highlands in the east - rolling foothills
   const forestBand = smoothstep(0.42, 0.92, nx);
   if (forestBand > 0) {
-    height += forestBand * (9.0 + fbm(x * 0.004, z * 0.004, 3) * 15.0);
+    height += forestBand * (9.0 + fbm(x * 0.004, z * 0.004, 3, seed) * 15.0);
   }
 
   // Beach shelf and ocean basin in the west.
@@ -841,7 +878,7 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
   // `config.oceanEdge` is the WORLD coordinate where water begins.
   const oceanBand = smoothstep(-0.7, -0.88, nx);
   if (oceanBand > 0) {
-    const basin = -3.0 - oceanBand * 20 - fbm(x * 0.005, z * 0.005, 3) * 3.0;
+    const basin = -3.0 - oceanBand * 20 - fbm(x * 0.005, z * 0.005, 3, seed) * 3.0;
     height = lerp(height, basin, oceanBand);
   }
 
@@ -1117,7 +1154,7 @@ export function getDeterministicForestDensity(
 ): number {
   const nx = x / config.worldHalf;
   const base = smoothstep(-0.45, 0.85, nx);
-  const clumps = fbm(x * 0.0075, z * 0.0075, 3) * 0.5 + 0.5;
+  const clumps = fbm(x * 0.0075, z * 0.0075, 3, config.seed) * 0.5 + 0.5;
   let density = clamp01(base * (0.7 + clumps * 1.0));
 
   for (const zone of config.flatZones) {
@@ -1152,3 +1189,5 @@ export function getFlatZoneList(config: TerrainFormulaConfig): readonly AureliaF
 export function getAureliaFlatZoneList(): readonly AureliaFlatZone[] {
   return AURELIA_TERRAIN_CONFIG.flatZones;
 }
+
+export { isAureliaKemnaderLake, isAureliaSwimmable } from './kemnader-terrain';

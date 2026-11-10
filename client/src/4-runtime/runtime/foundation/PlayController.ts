@@ -121,6 +121,12 @@ export class PlayController {
   /** While true, `getMovementInput()` returns zeros — used to stand the player
    *  still during a skill cast (e.g. a 3 s fireball channel). */
   private movementInputLocked = false;
+  /**
+   * The stamina pool the sprint intent is gated by, when a world installed one
+   * (Aurelia hub / frontier). Null means "no gate" and every existing mode
+   * behaves exactly as before — editor, tests, minecraft slice.
+   */
+  private sprintGate: { update: (dt: number, input: { sprint: boolean; moving: boolean }) => void; isSprintBlocked: () => boolean } | null = null;
   /** Cast bar shown during a timed skill channel. */
   private castBarEl: HTMLDivElement | null = null;
   private isPlayActive: boolean = true;
@@ -870,8 +876,8 @@ export class PlayController {
     // Space and Control are the natural pair, but both are already used by the
     // normal jump/crouch path, and Q/E are free. Accept all of them so the mode
     // feels right whichever the player reaches for first.
-    const climbInput = (this.isActionActive('jump') || this.isActionPressed(['e', 'E'], ['KeyE']) ? 1 : 0)
-      - (this.isActionActive('crouch') || this.isActionPressed(['q', 'Q'], ['KeyQ']) ? 1 : 0);
+    const climbInput = (this.isActionActive('jump') || this.isActionActive('fly_up') ? 1 : 0)
+      - (this.isActionActive('crouch') || this.isActionActive('fly_down') ? 1 : 0);
 
     const forward = new THREE.Vector3();
     camera.getWorldDirection(forward);
@@ -1054,21 +1060,19 @@ export class PlayController {
     // BRIDGE: Emit movement input to gameBus so NetworkSyncSystem (in network domain) can receive it
     // This fixes the "Movement Silo" by making input available across domains via the global event bus
     const movementInput = this.getMovementInput();
-    
+
     // DEBUG: Log movement input every 10 frames
     if (this._updateLogCount % 10 === 0) {
       const hasMovement = movementInput.forward || movementInput.backward || movementInput.left || movementInput.right || movementInput.jump;
       infoPlayController(`[PlayController.update MOVEMENT] f=${movementInput.forward} b=${movementInput.backward} l=${movementInput.left} r=${movementInput.right} jump=${movementInput.jump} sprint=${movementInput.sprint} hasMovement=${hasMovement}`);
     }
     
-    // Fly mode takes over the camera entirely and never emits movement input.
-    // Noclip alone (gravity off, collider dropped) leaves the player drifting
-    // wherever the last velocity pointed with no way to climb or descend, which
-    // is useless for inspecting a map. Fly drives the camera transform directly
-    // and detaches it from the player so ordinary input cannot fight it.
+    // Fly mode drives the camera transform directly and detaches it from the
+    // player, but the movement input still needs to reach the server so it can
+    // see an admin_fly entity moving the view instead of a speedhacked body.
     if (this.flyMode) {
       this.updateFlyMode(deltaTime);
-      return;
+      // fall through: emit the movement input payload with the authority tag
     }
 
     const reconciliationActive = this.isReconciliationOverrideActive();
@@ -1085,14 +1089,16 @@ export class PlayController {
       movementIntent: movementInput.movementIntent,
       yaw: movementInput.yaw,
       pitch: movementInput.pitch,
+      authorityTag: this.getMovementAuthorityTag(),
       reconciliationActive,
       reconciliationPositionOverride,
       timestamp: Engine.time.now(),
     });
 
     // Jump consumed client-side so the MovementTechniqueSystem knows the player
-    // spent a jump this frame. The server re-validates independently.
-    if (movementInput.jump && this.boundEntityId) {
+    // spent a jump this frame. The server re-validates independently. In fly mode
+    // Space/Ctrl drive vertical flight, not a jump — do not consume the jump budget.
+    if (!this.flyMode && movementInput.jump && this.boundEntityId) {
       consumeJump(this.boundEntityId);
     }
 
@@ -1581,8 +1587,7 @@ export class PlayController {
     right: boolean;
     jump: boolean;
     sprint: boolean;
-    crouch: boolean;
-    /**
+    crouch: boolean;    /**
      * Analog speed scale, 0..1. Keyboard input is always 1 (a key has no
      * magnitude); the touch stick contributes its deadzone-remapped radial
      * magnitude. Consumed by the movement solvers on BOTH sides — client
@@ -1660,12 +1665,16 @@ export class PlayController {
     };
   }
 
-  isCrouching(): boolean {
-    return this.isActionActive('crouch');
+  /**
+   * Install (or clear) the stamina gate the sprint intent passes through.
+   * Kept for compatibility with phase5-ui bootstrap wiring.
+   */
+  setSprintGate(gate: { update: (dt: number, input: { sprint: boolean; moving: boolean }) => void; isSprintBlocked: () => boolean } | null): void {
+    this.sprintGate = gate ?? null;
   }
 
-  private isActionPressed(keys: string[], codes: string[] = []): boolean {
-    return keys.some((key) => this.keys.has(key)) || codes.some((code) => this.keyCodes.has(code));
+  isCrouching(): boolean {
+    return this.isActionActive('crouch');
   }
 
   isMouseLocked(): boolean {

@@ -92,12 +92,20 @@ export interface PrefabMetadata {
 }
 
 export interface CompositeMeshPart {
+  /** Optional stable name for runtime targeting/editor authoring (e.g. door panels). */
+  name?: string;
   type: 'box' | 'sphere' | 'cylinder' | 'cone';
   color: string;
   // readonly: composite parts are static data; allows `as const` / literal tuples
   scale: readonly [number, number, number];
   position: readonly [number, number, number];
   animation?: 'wiggle' | 'float' | 'none';
+  /** Optional generated surface pattern (SurfaceTextureLibrary family name). */
+  surfaceTexture?: string;
+  roughness?: number;
+  metalness?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
 }
 
 function normalizeTag(value: unknown): string | null {

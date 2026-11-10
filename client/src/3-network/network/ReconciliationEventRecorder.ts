@@ -58,6 +58,10 @@ export class ReconciliationEventRecorder {
   private activePlayerId: string | null = null;
   private reconciliationInProgress = false;
 
+  // Tracked unsub functions so the listener graph can be torn down
+  private readonly _unsubs: Array<() => void> = [];
+  private _disposed = false;
+
   constructor() {
     this.subscribeToReconciliationEvents();
   }
@@ -67,17 +71,22 @@ export class ReconciliationEventRecorder {
    * Zero-allocation listeners - reuse pre-allocated event buffers.
    */
   private subscribeToReconciliationEvents(): void {
-    gameBus.on('RECONCILIATION_BEGIN', (data: any) => {
-      this.handleReconciliationBegin(data);
-    });
-
-    gameBus.on('RECONCILIATION_END', (data: any) => {
-      this.handleReconciliationEnd(data);
-    });
-
-    gameBus.on('ENTITY_RECONCILED', (data: any) => {
-      this.handleEntityReconciled(data);
-    });
+    if (this._disposed) return;
+    this._unsubs.push(
+      gameBus.on('RECONCILIATION_BEGIN', (data: any) => {
+        this.handleReconciliationBegin(data);
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('RECONCILIATION_END', (data: any) => {
+        this.handleReconciliationEnd(data);
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('ENTITY_RECONCILED', (data: any) => {
+        this.handleEntityReconciled(data);
+      }),
+    );
   }
 
   /**
@@ -192,6 +201,23 @@ export class ReconciliationEventRecorder {
     this.reconciliationInProgress = false;
     this.activePlayerId = null;
     this.frameReconciliationData.fill(0);
+  }
+
+  /**
+   * Tear down all tracked gameBus subscriptions. Safe to call multiple times.
+   * Required to prevent listener leaks across mode transitions (v0.1.4 Issue #1).
+   */
+  dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    for (const unsub of this._unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Best-effort cleanup; one failing unsub must not stop the rest.
+      }
+    }
+    this._unsubs.length = 0;
   }
 
   /**

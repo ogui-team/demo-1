@@ -221,22 +221,41 @@ export class WorldBuildService {
   }
 
   async restoreEditorWorldFromBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
-    if (!this.activeWorldBuffer || !this.sceneSerializationSystem) {
+    if (!this.activeWorldBuffer || !this.saveLoadManager) {
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
     }
 
+    // The mounted scene-root snapshot contains meshes named `entity_<id>`. To
+    // avoid orphaned duplicates, restore must be ID-preserving so
+    // rebindSceneMeshes/syncEntity bind to those meshes instead of creating new
+    // ones for fresh IDs. SceneSerializationSystem.deserializeScene recreates
+    // entities with new IDs and runs placement/finalize flows that can re-apply
+    // pivot/ground normalization, which left snapshot meshes behind and could
+    // shift restored transforms. Reuse the runtime-world restore path instead.
     this.purgeRuntimeEntitiesForEditorRestore();
 
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
+      // CRITICAL: reset every top-level child's position to world origin BEFORE
+      // setSceneRoot clones them into the live scene. The captured scene root may
+      // carry the floating-origin offset (`-origin`) applied to `activeLevelGroup`
+      // during the last play frame. Without this reset, every level object —
+      // terrain, ground, props — is displaced by `origin.y` after play→editor,
+      // and placed entities read as floating at Y=270 above the ground.
+      // The editor's render loop never re-applies the offset
+      // (applyRenderOriginToLevelGroup only runs during play).
+      orderedRoot.traverse((child) => {
+        if (child.position) {
+          child.position.set(0, 0, 0);
+        }
+      });
       this.setSceneRoot(orderedRoot);
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
-    const result = this.sceneSerializationSystem.deserializeScene(this.activeWorldBuffer.scene, {
-      authority: 'local',
-      skipAuthoritySync: true,
-    });
+    const result = this.saveLoadManager.deserializeWorld(
+      this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld),
+    );
     // The editor restore has the SAME disposed-geometry problem as the play
     // restore: it re-mounts a captured scene root whose meshes share the
     // geometry `clearActiveLevel` released. Only the play path rebuilt the
@@ -246,7 +265,7 @@ export class WorldBuildService {
     // rather than a missing rebuild.
     this.restoreAuthoredGroundIfMissing();
     this.ensureEnvironmentEntities();
-    await this.waitForWorldStabilization(this.activeWorldBuffer.scene.entityCount);
+    await this.waitForWorldStabilization(this.activeWorldBuffer.runtimeWorld.entities.length);
     this.rebindWorldVisuals();
     this.onWorldApplied?.();
     // Persistent editor representations (player start marker) materialize
@@ -255,8 +274,8 @@ export class WorldBuildService {
     this.onEditorWorldRestored?.();
     return {
       success: true,
-      entitiesCreated: result.recreated,
-      settingsApplied: 0,
+      entitiesCreated: result.entitiesCreated,
+      settingsApplied: result.settingsApplied,
     };
   }
 
@@ -1040,21 +1059,15 @@ export class WorldBuildService {
       return;
     }
 
+    // The editor world is fully restored from the active world buffer immediately
+    // after this purge (setSceneRoot + deserializeScene), so every runtime entity
+    // created during the play session must go. Removing only player entities left
+    // non-player runtime entities (props, mobs, loot) orphaned in the ECS — their
+    // THREE.js objects were replaced by the buffer's scene root, but their ECS
+    // entries survived, producing ghost entities the gizmo could not select and
+    // the hierarchy could not delete.
     let removed = 0;
     for (const entity of entities) {
-      const typeLower = (entity.type ?? '').toLowerCase();
-      const isRuntimePlayerType = typeLower === 'localplayer'
-        || typeLower === 'player'
-        || typeLower === 'remoteplayer'
-        || typeLower === 'editorplayermarker'
-        || typeLower === 'staticcolliderdebug';
-      const hasRuntimeMarker = entity.hasComponent?.('localPlayer')
-        || entity.hasComponent?.('dodPlayerAvatar')
-        || entity.hasComponent?.('editorPlayerMarker');
-      if (!isRuntimePlayerType && !hasRuntimeMarker) {
-        continue;
-      }
-
       if (destroyEntity.call(this.entityManager, entity.id)) {
         removed += 1;
       }

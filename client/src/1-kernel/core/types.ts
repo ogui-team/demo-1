@@ -715,6 +715,8 @@ export interface GameEvents {
     entityId: EntityID;
     itemId:   string;
     quantity: number;
+    /** Optional server-rolled/instance metadata (v1/v2) for presentation/registration. */
+    metadata?: Record<string, unknown>;
   };
 
   /**
@@ -1410,6 +1412,7 @@ export interface GameEvents {
     };
     yaw: number;
     pitch: number;
+    authorityTag: 'normal' | 'admin_fly';
     reconciliationActive?: boolean;
     reconciliationPositionOverride?: { x: number; y: number; z: number };
     timestamp: number;

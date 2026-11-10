@@ -282,10 +282,12 @@ export class SceneSerializationSystem {
       if (placement?.serialize === true) return true;
       if (entity.hasComponent('triggerVolume')) return true;
       if (entity.hasComponent('light')) return true;
-      // Authored world-object settings (team assignment, effects) must survive
-      // a map save, otherwise every spawn marker loses its team on reload.
+      // Authored world-object settings (team assignment, effects, interactions)
+      // must survive a map save, otherwise every spawn marker loses its team and
+      // every placed interactable/door loses its behavior on reload.
       if (entity.hasComponent('spawnPoint')) return true;
       if (entity.hasComponent('objectBehavior')) return true;
+      if (entity.hasComponent('interactable')) return true;
       if (entity.hasComponent('health')) return true;
       return false;
     });

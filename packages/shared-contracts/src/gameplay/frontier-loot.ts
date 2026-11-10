@@ -161,14 +161,15 @@ export function rollFrontierAffixMask(next: () => number): number {
  *
  * It is a PREFIX test against the id convention, not a lookup in the item catalog — the catalog is
  * client-side (`DataRegistry.ts`) and importing it into the server or duplicating it into
- * shared-contracts would be worse than the convention it reads. Both authored tables agree today:
- * gear is `weapon_*` / `armor_*`, and currency, ammo, potions, runes and elixirs are none of those.
+ * shared-contracts would be worse than the convention it reads. Gear is `weapon_*` / `armor_*` /
+ * `tome_*` (tomes carry spell power/rolled identity and can bear affixes), and currency, ammo,
+ * potions, runes and elixirs are none of those.
  *
  * A wrong answer here is visible rather than silent in one direction only: a consumable that wrongly
  * counts as gear gets affixes nobody can read, and gear that wrongly does not is an elite that drops
  * plain. `test/server/FrontierLootTable.test.ts` pins it against the real table.
  */
-const AFFIXABLE_ITEM_PREFIXES = ['weapon_', 'armor_'] as const;
+const AFFIXABLE_ITEM_PREFIXES = ['weapon_', 'armor_', 'tome_'] as const;
 
 /**
  * The affixable prefixes, exported because the grind item classifier

@@ -84,6 +84,8 @@ export const DAILY_WEAPON_STEP_PRICE_GOLD = 1_500;
  * `Unknown item id` — the same silent failure fourteen loot ids suffered.
  */
 export const FRONTIER_REFINE_ELIXIR_ID = 'frontier_elixir';
+/** Compat alias used by loot/runtime code; same id as the refinement elixir. */
+export const FRONTIER_REFINEMENT_ELIXIR_ID = FRONTIER_REFINE_ELIXIR_ID;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // REWARD IDS AND COUNTS ARE CHECKED AGAINST THE REAL CATALOG
