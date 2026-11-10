@@ -820,7 +820,15 @@ export class GridSpawnLibrary {
 
     // Render preview thumbnail
     if (entry.previewRenderData) {
-      this.renderPreview(canvas, entry);
+      this.renderThumbnail(canvas, entry);
+      // Defer the 3D preview render so card creation doesn't block the main
+      // thread. The placeholder thumbnail shows immediately; the real preview
+      // paints on the next macrotask, letting the browser interleave work.
+      setTimeout(() => {
+        if (canvas.isConnected) {
+          this.renderPreview(canvas, entry);
+        }
+      }, 0);
     } else {
       this.renderThumbnail(canvas, entry);
     }

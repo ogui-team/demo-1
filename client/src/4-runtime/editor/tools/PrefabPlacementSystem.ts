@@ -12,6 +12,7 @@ import {
   type SystemContext,
   type Vector3,
 } from '@engine/1-kernel/core/public-api';
+import { getRaycastLayers } from '@engine/1-kernel/core/RaycastLayers';
 import { getCamera } from '../../../2-systems/render/Camera';
 import { resolveEntityRoot } from '../../../2-systems/render/world/EntityRootOriginOffset';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
@@ -633,6 +634,13 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   private isPlacementSurface(object: THREE.Object3D): boolean {
     if (object.userData?.editorTransient || object.userData?.isEditorHelper) return false;
 
+    // Non-interactive layers (skybox, backdrops, helper meshes) are never
+    // placement surfaces — even when they also carry 'world'. The static level
+    // ground is the only exception: it carries `isStaticLevelGround` and is
+    // what the editor places on.
+    const layers = getRaycastLayers(object);
+    if (layers.includes('noninteractive') && !this.isEditorGround(object)) return false;
+
     for (let current: THREE.Object3D | null = object; current; current = current.parent) {
       const name = current.name.toLowerCase();
       if (current.userData?.isEditorHelper || /(?:^|[-_\s])(skybox|sky[-_\s]?dome|sky)(?:$|[-_\s])/.test(name)) {
@@ -640,6 +648,19 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       }
     }
     return true;
+  }
+
+  /**
+   * The editor places on the static level ground only. Other 'world'-layered
+   * meshes (skybox, RTS ground, instanced props) are not placement targets.
+   */
+  private isEditorGround(object: THREE.Object3D): boolean {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      if (current.userData?.isStaticLevelGround) return true;
+      current = current.parent;
+    }
+    return false;
   }
 
   placePrefab(prefabIdOrEntityType: string, options: PlacePrefabOptions = {}): Entity | null {

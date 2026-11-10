@@ -919,6 +919,7 @@ export class EditorMenu {
   }
 
   private renderSpawnCatalog(filterText: string = ''): void {
+    const t0 = performance.now();
     const catalog = this.menuElement?.querySelector('#editor-spawn-catalog') as HTMLElement | null;
     const summary = this.menuElement?.querySelector('#editor-spawn-summary') as HTMLElement | null;
     if (!catalog || !summary) return;
@@ -979,7 +980,12 @@ export class EditorMenu {
       if (!entryId) return;
       const entry = entries.find((item) => item.id === entryId);
       if (!entry) return;
-      this.createPreviewRenderer(canvas as HTMLCanvasElement, entry);
+      // Defer preview renderer creation so catalog rendering doesn't block
+      // the main thread. The canvas shows its placeholder until the 3D
+      // preview paints on the next macrotask.
+      setTimeout(() => {
+        this.createPreviewRenderer(canvas as HTMLCanvasElement, entry);
+      }, 0);
     });
     this.startPreviewLoop();
 
@@ -1019,6 +1025,8 @@ export class EditorMenu {
         }
       });
     });
+    const t1 = performance.now();
+    editorInfo(`[EditorPerf] renderSpawnCatalog: ${(t1 - t0).toFixed(0)}ms`);
   }
 
   /**
@@ -1214,10 +1222,14 @@ export class EditorMenu {
         }
       }
 
-      // Keep the loop alive while the panel is open (scroll/hover can bring
-      // new previews into view at any time). The frame cost when idle is a
-      // single visibility check per visible-but-static entry.
-      this.previewAnimationHandle = requestAnimationFrame(loop);
+      // Only keep the loop alive while there is actually work to do: a hovered
+      // preview that animates, or unrendered previews still waiting their turn.
+      // When nothing needs rendering, the loop stops and the main thread is
+      // free. It is re-armed by createPreviewRenderer (new entry), mouseenter
+      // (hover starts), and scroll (new canvas enters viewport).
+      if (this.hoveredSpawnEntryId !== null || renderedThisTick > 0) {
+        this.previewAnimationHandle = requestAnimationFrame(loop);
+      }
     };
     this.previewAnimationHandle = requestAnimationFrame(loop);
   }
@@ -1242,6 +1254,9 @@ export class EditorMenu {
     scene.add(objectRoot);
 
     this.previewRenderers.set(entry.id, { scene, camera, objectRoot, canvas, hasRenderedOnce: false });
+    // Re-arm the preview loop so the new entry gets rendered even if the loop
+    // had already gone idle before this deferred renderer was created.
+    this.startPreviewLoop();
   }
 
   private ensureSharedPreviewRenderer(): boolean {
@@ -1319,9 +1334,14 @@ export class EditorMenu {
       .normalize()
       .multiplyScalar(5);
 
+    // Clamp the anchor Y so a high flycam inspection pose doesn't place objects
+    // up in the sky. Mirrors ItemSpawnService.resolvePlacementAnchorY.
+    const MAX_EDITOR_CAMERA_ANCHOR_Y = 40;
+    const anchorY = Math.min(Math.max(cameraPos.y, -20), MAX_EDITOR_CAMERA_ANCHOR_Y);
+
     return {
       x: cameraPos.x + forward.x,
-      y: cameraPos.y + forward.y,
+      y: anchorY,
       z: cameraPos.z + forward.z,
     };
   }

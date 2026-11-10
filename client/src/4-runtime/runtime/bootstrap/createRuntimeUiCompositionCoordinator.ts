@@ -74,6 +74,7 @@ interface CreateRuntimeUiCompositionCoordinatorOptions {
 export async function createRuntimeUiCompositionCoordinator(
   options: CreateRuntimeUiCompositionCoordinatorOptions,
 ): Promise<UICompositionCoordinator> {
+  const t0 = performance.now();
   const editorSyncBackListener = new EditorSyncBackListener(options.modeManager as any, options.gameLaunchCoordinator);
   const { UICompositionCoordinator } = await import('../../ui/UICompositionCoordinator');
   const themeManager = new ThemeManager();
@@ -1140,7 +1141,10 @@ metadata: {
       };
     }));
   };
-  syncInspectorSpawnLibrary();
+  // Defer spawn library population so it doesn't block editor open.
+  // The grid cards render Three.js previews for every entry — that work
+  // happens after the editor UI is painted, not during it.
+  setTimeout(() => syncInspectorSpawnLibrary(), 0);
   const spawnLibraryUpdatedHandler = ((event: Event) => {
     const detail = (event as CustomEvent<{ entries?: Array<{
       id: string;
@@ -2306,6 +2310,9 @@ metadata: {
       },
     },
   });
+
+  const t1 = performance.now();
+  console.info(`[EditorPerf] createRuntimeUiCompositionCoordinator: ${(t1 - t0).toFixed(0)}ms`);
 
   return uiCoordinator;
 }

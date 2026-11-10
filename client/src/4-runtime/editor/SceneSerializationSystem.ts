@@ -12,6 +12,16 @@ import { stripTransientAIControllerState, type AIControllerComponent } from '../
 
 type SceneEntityKind = 'prefab' | 'whitebox' | 'triggerVolume' | 'light' | 'entity';
 
+/**
+ * How many entities to deserialize per batch before yielding to the main
+ * thread. Keeps scene restore from freezing the editor for a frame.
+ */
+const DESERIALIZE_BATCH_SIZE = 64;
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 interface EntityManagerAdapter {
   getEntities(): Entity[];
   createEntity(type: string, transform?: Partial<Transform>): Entity;
@@ -191,16 +201,76 @@ export class SceneSerializationSystem {
         'Scene payload has no "entities" array. The current scene was left untouched.',
       );
     }
-
     const cleared = this.clearScene();
     let recreated = 0;
 
     for (const entry of entries) {
       const recreatedEntity = this.recreateSerializedEntity(entry, options);
+
       if (recreatedEntity) {
         recreated += 1;
       }
     }
+
+    gameBus.emit('persistenceLifecycle', {
+      action: 'deserialize',
+      success: true,
+      entitiesCreated: recreated,
+    });
+
+    this.log(`Deserialized scene with ${recreated} entities`);
+    return { cleared, recreated };
+  }
+
+  /**
+   * Async, batched variant of `deserializeScene` that yields to the main
+   * thread between entity batches so a large scene restore never freezes
+   * the editor for more than a frame at a time.
+   *
+   * Production callers (`WorldBuildService.restoreEditorWorldFromBuffer`,
+   * `runtimeContentSync`) use this instead of the synchronous `deserializeScene`.
+   * Tests continue to call the synchronous method directly.
+   */
+  async deserializeSceneBatched(
+    mapData: SerializedSceneMap | string,
+    options: DeserializeSceneOptions = {},
+  ): Promise<{ cleared: number; recreated: number }> {
+    const scene = typeof mapData === 'string'
+      ? JSON.parse(mapData) as SerializedSceneMap
+      : mapData;
+
+    const entries = Array.isArray(scene.entities) ? scene.entities : null;
+    if (!entries) {
+      gameBus.emit('persistenceLifecycle', {
+        action: 'deserialize',
+        success: false,
+        entitiesCreated: 0,
+        reason: 'payload has no entities array',
+      });
+      throw new Error(
+        'Scene payload has no "entities" array. The current scene was left untouched.',
+      );
+    }
+
+    const cleared = this.clearScene();
+    let recreated = 0;
+    const t0 = performance.now();
+
+    for (let i = 0; i < entries.length; i += DESERIALIZE_BATCH_SIZE) {
+      const batch = entries.slice(i, i + DESERIALIZE_BATCH_SIZE);
+      for (const entry of batch) {
+        const recreatedEntity = this.recreateSerializedEntity(entry, options);
+        if (recreatedEntity) {
+          recreated += 1;
+        }
+      }
+      if (i + DESERIALIZE_BATCH_SIZE < entries.length) {
+        await yieldToMain();
+      }
+    }
+
+    const t1 = performance.now();
+    editorInfo(`[EditorPerf] deserializeSceneBatched: ${(t1 - t0).toFixed(0)}ms (${recreated} entities)`);
 
     gameBus.emit('persistenceLifecycle', {
       action: 'deserialize',

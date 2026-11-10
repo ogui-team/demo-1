@@ -970,6 +970,7 @@ export class UICompositionCoordinator {
 
   public async openEditor(): Promise<void> {
     this.transitionGuard.arm(500);
+    const t0 = performance.now();
     try {
       // Coming from live gameplay, clear runtime session first so editor opens with a clean state.
       if (this.config.keyboard.isInGame()) {
@@ -979,26 +980,25 @@ export class UICompositionCoordinator {
       this.releaseDockRootPointerEvents();
       this.config.mainMenu.configureEditorFeatures();
       this.config.mainMenu.stopMusic();
-      // NOTE: clearActiveLevel() is deliberately NOT called here. It tears down
-      // the active level group (and its hierarchy markers) unconditionally,
-      // which destroyed the Aurelia world before it could ever be snapshotted
-      // or restored. The editor restore path below is what decides what the
-      // editor scene contains: it replays the active world buffer when one
-      // exists, and only falls back to the blank preview map when it does not.
+      const t1 = performance.now();
       const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
+      const t2 = performance.now();
       if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
         this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
       }
+      const t3 = performance.now();
       this.rebindSpawnLibraryDragDelegates();
       await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID);
+      const t4 = performance.now();
       // Show the dock/toolbar only after the scene root is rebound so the
       // toolbar does not pop in mid-transition while the world is still
       // restoring.
       this.config.dockLayout?.setEditorMode(true);
+      const t5 = performance.now();
 
       this.config.keyboard.setEngineMode('editor');
       this.config.mainMenu.setEngineMode('editor');
-      this.config.mainMenu.log('[App] Editor mode entered');
+      this.config.mainMenu.log(`[App] Editor mode entered in ${(t5 - t0).toFixed(0)}ms (prep=${(t1 - t0).toFixed(0)}ms, restore=${(t2 - t1).toFixed(0)}ms, preview=${(t3 - t2).toFixed(0)}ms, rebind=${(t4 - t3).toFixed(0)}ms, show=${(t5 - t4).toFixed(0)}ms)`);
     } finally {
       this.transitionGuard.releaseInputLock();
     }

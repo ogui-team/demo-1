@@ -7,7 +7,7 @@ export function wireInitialMapSync(
   titanContentPipeline: TitanContentPipeline | null,
   sceneSerializationSystem: SceneSerializationSystem | null,
 ): () => void {
-  const onInitialMapSync = ({ mapData }: { mapData: any }) => {
+    const onInitialMapSync = async ({ mapData }: { mapData: any }) => {
     if (!mapData || typeof mapData !== 'object') {
       console.error('[bootstrapClientRuntime] Ignoring invalid initial map sync payload', { mapData });
       return;
@@ -23,7 +23,7 @@ export function wireInitialMapSync(
       return;
     }
     try {
-      sceneSerializationSystem?.deserializeScene(mapData, {
+      await sceneSerializationSystem?.deserializeSceneBatched(mapData, {
         authority: 'replicated',
         skipAuthoritySync: true,
       });

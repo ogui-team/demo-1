@@ -233,7 +233,7 @@ export class WorldBuildService {
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
-    const result = this.sceneSerializationSystem.deserializeScene(this.activeWorldBuffer.scene, {
+    const result = await this.sceneSerializationSystem.deserializeSceneBatched(this.activeWorldBuffer.scene, {
       authority: 'local',
       skipAuthoritySync: true,
     });
