@@ -240,9 +240,10 @@ export class WorldBuildService {
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
-    const result = this.saveLoadManager.deserializeWorld(
-      this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld),
-    );
+    const result = await this.sceneSerializationSystem.deserializeSceneBatched(this.activeWorldBuffer.scene, {
+      authority: 'local',
+      skipAuthoritySync: true,
+    });
     // The editor restore has the SAME disposed-geometry problem as the play
     // restore: it re-mounts a captured scene root whose meshes share the
     // geometry `clearActiveLevel` released. Only the play path rebuilt the

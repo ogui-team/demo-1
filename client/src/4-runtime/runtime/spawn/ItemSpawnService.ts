@@ -100,17 +100,16 @@ export class ItemSpawnService {
    * click-placed objects appear far above the map and become unreachable.
    */
   private resolvePlacementAnchorY(playerPosition: { x: number; y: number; z: number } | null): number {
+    const MAX_EDITOR_CAMERA_ANCHOR_Y = 40;
+
     if (playerPosition && Number.isFinite(playerPosition.y)) {
-      return playerPosition.y;
+      return Math.min(Math.max(playerPosition.y, -20), MAX_EDITOR_CAMERA_ANCHOR_Y);
     }
 
     const cameraY = this.cameraPosition.y;
     if (!Number.isFinite(cameraY)) {
       return 0.5;
     }
-    // A camera far above the scene is a flycam inspection pose, not a placement
-    // target; clamp it so the object still lands near the ground plane.
-    const MAX_EDITOR_CAMERA_ANCHOR_Y = 40;
     return Math.min(Math.max(cameraY, -20), MAX_EDITOR_CAMERA_ANCHOR_Y);
   }
 
