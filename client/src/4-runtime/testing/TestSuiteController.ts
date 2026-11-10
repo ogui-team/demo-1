@@ -253,6 +253,10 @@ export class TestSuiteController {
   private readonly inventoryBridge: TestInventoryBridge;
   private readonly visibilityDebugger: VisibilityDebugger;
 
+  // Tracked unsub functions so the listener graph can be torn down
+  private readonly _unsubs: Array<() => void> = [];
+  private _disposed = false;
+
   constructor(config: TestSuiteControllerConfig) {
     this.prefabSystem = config.prefabSystem;
     this.getRuntimePlayerId = config.getRuntimePlayerId;
@@ -269,12 +273,31 @@ export class TestSuiteController {
 
     this.dummyAbilityInjector.initialize();
 
-    gameBus.on('prefabCreated', ({ prefabName, entityId }) => {
-      if (prefabName !== 'universal_dummy') return;
-      const entity = Engine.getEntityManager()?.getEntity(entityId);
-      if (!entity) return;
-      this.dummyAbilityInjector.inject(entity);
-    });
+    this._unsubs.push(
+      gameBus.on('prefabCreated', ({ prefabName, entityId }) => {
+        if (prefabName !== 'universal_dummy') return;
+        const entity = Engine.getEntityManager()?.getEntity(entityId);
+        if (!entity) return;
+        this.dummyAbilityInjector.inject(entity);
+      }),
+    );
+  }
+
+  /**
+   * Tear down all tracked gameBus subscriptions. Safe to call multiple times.
+   * Required to prevent listener leaks across test runs.
+   */
+  dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    for (const unsub of this._unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    this._unsubs.length = 0;
   }
 
   async runEngineStartSmokeTest(): Promise<boolean> {

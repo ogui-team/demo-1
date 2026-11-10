@@ -75,6 +75,15 @@ export interface MovementRuntimeConfig {
    * live in `playerValidationRuntime` and read `PLAYER_EYE_HEIGHT` directly.
    */
   playerStandingHalfHeight: number;
+  /**
+   * Maximum distance the server may move a player in a single movement step,
+   * in world units. Bounds the correction distance so a desync spiral cannot
+   * grow: if collision resolution or ground snapping would displace the player
+   * farther than this, the step is clamped and a warning is emitted. Default
+   * 2.0 m — generous against a 50 ms tick at 5 m/s (0.25 m per step), but far
+   * below the distance that would tear a player from the ground they stand on.
+   */
+  maxCorrectionDistance: number;
 }
 
 interface SanitizePlayerInputOptions {
@@ -288,6 +297,27 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
     config.playerCollisionRadius,
     crouchRequested ? config.playerCrouchHalfHeight : config.playerStandingHalfHeight,
   );
+
+  // Bound the correction distance so a desync spiral cannot grow. If collision
+  // resolution or ground snapping would displace the player farther than the
+  // configured max in a single step, clamp the displacement to the bound and
+  // emit a warning so the desync is observable rather than silently compounding.
+  const correctionDx = resolvedPosition.x - player.position.x;
+  const correctionDy = resolvedPosition.y - player.position.y;
+  const correctionDz = resolvedPosition.z - player.position.z;
+  const correctionDistance = Math.sqrt(correctionDx * correctionDx + correctionDy * correctionDy + correctionDz * correctionDz);
+  const maxCorrection = config.maxCorrectionDistance;
+  if (correctionDistance > maxCorrection && maxCorrection > 0) {
+    const scale = maxCorrection / correctionDistance;
+    resolvedPosition.x = player.position.x + correctionDx * scale;
+    resolvedPosition.y = player.position.y + correctionDy * scale;
+    resolvedPosition.z = player.position.z + correctionDz * scale;
+    console.warn('[MovementResolve] correction distance clamped', {
+      playerId: player.id,
+      correctionDistance,
+      maxCorrectionDistance: maxCorrection,
+    });
+  }
 
   // Terrain, sampled at the RESOLVED position and BEFORE the clamp: the
   // clamp below must decide against the ground the player just walked onto,

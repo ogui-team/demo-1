@@ -15,6 +15,16 @@
     return adapter.requestDevice()
   }
 
+  /**
+   * Wrap a device's `lost` promise so callers can react to context loss.
+   * Resolves with a `GPUDeviceLostInfo` when the device is lost; never rejects.
+   * Callers should treat any resolution as "the GPU context is gone" and fall
+   * back to WebGL or re-create the device.
+   */
+  static deviceLost(device: GPUDevice): Promise<GPUDeviceLostInfo> {
+    return device.lost.catch((info) => info as GPUDeviceLostInfo)
+  }
+
   static isSupported(): boolean {
     return typeof navigator !== 'undefined' && !!navigator.gpu
   }

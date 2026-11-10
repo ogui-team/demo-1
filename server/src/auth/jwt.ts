@@ -105,6 +105,8 @@ export function signGameApiJwt(snapshot: IdentitySnapshot, secret: string, ttlSe
  * not be able to learn whether it would have been accepted, so nothing about the payload
  * is interpreted until the HMAC has verified.
  */
+export type GameApiJwtSecret = string | readonly string[];
+
 export type GameApiJwtFailure =
   | 'malformed'
   | 'bad_signature'
@@ -117,7 +119,30 @@ export type GameApiJwtInspection =
   | { ok: true; snapshot: IdentitySnapshot; expiresAtSeconds: number }
   | { ok: false; failure: GameApiJwtFailure };
 
-export function inspectGameApiJwt(token: string, secret: string): GameApiJwtInspection {
+export function inspectGameApiJwt(token: string, secrets: GameApiJwtSecret): GameApiJwtInspection {
+  const secretList = Array.isArray(secrets) ? secrets : [secrets];
+
+  // Try each secret in order; the first one that verifies the signature wins.
+  // This supports secret rotation: a token signed with the previous secret is
+  // still accepted during the rollover window, while new tokens are signed with
+  // the current (first) secret only. Time- and structure-level failures are
+  // reported from the secret that verified the signature, so `expired` keeps its
+  // meaning even when an old secret could not.
+  for (const secret of secretList) {
+    const result = inspectGameApiJwtWithSecret(token, secret);
+    if (result.ok || result.failure === 'expired' || result.failure === 'not_yet_valid' || result.failure === 'malformed_payload') {
+      return result;
+    }
+    // `bad_signature` / `unsupported_algorithm` / `malformed` on this secret:
+    // try the next secret before giving up.
+  }
+
+  // All secrets failed — report the failure from the first (current) secret,
+  // which is the most meaningful one for the caller.
+  return inspectGameApiJwtWithSecret(token, secretList[0]);
+}
+
+function inspectGameApiJwtWithSecret(token: string, secret: string): GameApiJwtInspection {
   const parts = token.split('.');
   if (parts.length !== 3) {
     return { ok: false, failure: 'malformed' };
@@ -189,7 +214,7 @@ function signaturesMatch(provided: string, expected: string): boolean {
  * able to disagree about what a valid token is, and a caller that got the lenient one
  * would authenticate something the strict one rejected.
  */
-export function verifyGameApiJwt(token: string, secret: string): IdentitySnapshot | null {
-  const inspected = inspectGameApiJwt(token, secret);
+export function verifyGameApiJwt(token: string, secrets: GameApiJwtSecret): IdentitySnapshot | null {
+  const inspected = inspectGameApiJwt(token, secrets);
   return inspected.ok ? inspected.snapshot : null;
 }

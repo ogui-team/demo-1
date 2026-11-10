@@ -261,6 +261,7 @@ const PLAYER_COLLISION_RADIUS = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS;
 const PLAYER_EYE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT;
   const PLAYER_CROUCH_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT;
   const PLAYER_STANDING_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+const PLAYER_MAX_CORRECTION_DISTANCE = PHYSICS_CONSTANTS.PLAYER_MAX_CORRECTION_DISTANCE;
 const PLAYER_JUMP_IMPULSE = PHYSICS_CONSTANTS.PLAYER_JUMP_IMPULSE;
 const PLAYER_GRAVITY = PHYSICS_CONSTANTS.PLAYER_GRAVITY;
 const PLAYER_JUMP_BUFFER_SECONDS = PHYSICS_CONSTANTS.PLAYER_JUMP_BUFFER_SECONDS;
@@ -1788,6 +1789,7 @@ export class GameSession {
           // here is what pinned every player on the arena maps: see
           // `MovementRuntimeConfig.playerStandingHalfHeight`.
           playerStandingHalfHeight: PLAYER_STANDING_HALF_HEIGHT,
+          maxCorrectionDistance: PLAYER_MAX_CORRECTION_DISTANCE,
         },
         resolveMovement: (playerId: string, position: Vec3, desiredMovement: Vec3, radius: number, playerHalfHeight: number) => CollisionHelpers.resolveMovement(playerId, position, desiredMovement, radius, this.collisionAuthority, playerHalfHeight),
         // The terrain floor, per tick. `player.groundHeight` was written only

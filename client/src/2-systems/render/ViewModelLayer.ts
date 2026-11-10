@@ -161,6 +161,29 @@ let lightsReady = false;
 let firstPersonViewActive = false;
 let contextWatchInstalled = false;
 
+// Tracked unsub functions so the listener graph can be torn down
+const _unsubs: Array<() => void> = [];
+let _disposed = false;
+
+/**
+ * Tear down all tracked subscriptions. Safe to call multiple times.
+ * Required to prevent listener leaks across mode transitions.
+ */
+export function disposeViewModelLayer(): void {
+  if (_disposed) return;
+  _disposed = true;
+  for (const unsub of _unsubs) {
+    try {
+      unsub();
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+  _unsubs.length = 0;
+  firstPersonViewActive = false;
+  contextWatchInstalled = false;
+}
+
 /**
  * The ONE context in which a first-person weapon may be drawn.
  *
@@ -173,13 +196,18 @@ function isFirstPersonContext(context: InputContext): boolean {
 
 function installContextWatch(): void {
   if (contextWatchInstalled) return;
+  if (_disposed) return;
   contextWatchInstalled = true;
-  onContextChange((next) => {
-    firstPersonViewActive = isFirstPersonContext(next);
-  });
-  gameBus.on('gameModeStarted', () => {
-    firstPersonViewActive = true;
-  });
+  _unsubs.push(
+    onContextChange((next) => {
+      firstPersonViewActive = isFirstPersonContext(next);
+    }),
+  );
+  _unsubs.push(
+    gameBus.on('gameModeStarted', () => {
+      firstPersonViewActive = true;
+    }),
+  );
   // The transition that already happened: the menu is up at bootstrap, long
   // before anything subscribed.
   firstPersonViewActive = isFirstPersonContext(getContext());

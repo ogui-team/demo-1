@@ -487,6 +487,7 @@ export interface ServerNetcodeRelayOptions {
   host?: string;
   maxPayloadBytes?: number;
   tickRateHz?: number;
+  allowedOrigins?: string[];
   onClientAuthenticated?: (clientId: string, entityId: string) => void;
   onClientDisconnected?: (clientId: string) => void;
 }
@@ -512,6 +513,7 @@ export class ServerNetcodeRelay {
       host: options.host ?? '0.0.0.0',
       maxPayloadBytes: options.maxPayloadBytes ?? 65536,
       tickRateHz: options.tickRateHz ?? SERVER_TICK_RATE_HZ,
+      allowedOrigins: options.allowedOrigins ?? [],
       onClientAuthenticated: options.onClientAuthenticated ?? (() => {}),
       onClientDisconnected: options.onClientDisconnected ?? (() => {}),
     };
@@ -692,6 +694,19 @@ export class ServerNetcodeRelay {
   }
 
   private onConnection(ws: WebSocket, _req: any): void {
+    // Origin validation: reject cross-origin WebSocket upgrades so a hostile
+    // page on another origin cannot open a socket to this server and inject
+    // messages. When `allowedOrigins` is empty (default) the check is skipped
+    // to preserve local/dev behaviour; production should pin its origins.
+    const allowedOrigins = this.options.allowedOrigins;
+    if (allowedOrigins.length > 0) {
+      const origin = _req?.headers?.origin;
+      if (!origin || !allowedOrigins.includes(origin)) {
+        ws.close(1008, 'origin_not_allowed');
+        return;
+      }
+    }
+
     optimizeSocket(ws);
 
     const clientId = `client_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

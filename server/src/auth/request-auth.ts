@@ -5,6 +5,12 @@ import type { IdentitySnapshot, RequestAuthContext } from './types';
 
 export const SESSION_COOKIE_NAME = process.env.AUTH_SESSION_COOKIE_NAME ?? 'game_session';
 export const JWT_SECRET = process.env.GAME_API_JWT_SECRET ?? 'dev-insecure-secret-change-me';
+export const JWT_SECRET_PREVIOUS = process.env.GAME_API_JWT_SECRET_PREVIOUS ?? undefined;
+export const JWT_SECRETS = (() => {
+  const secrets = [JWT_SECRET];
+  if (JWT_SECRET_PREVIOUS) secrets.push(JWT_SECRET_PREVIOUS);
+  return secrets;
+})();
 export const JWT_TTL_SECONDS = Number(process.env.GAME_API_JWT_TTL_SECONDS ?? 900);
 export const SESSION_TTL_MS = Number(process.env.AUTH_SESSION_TTL_MS ?? 1000 * 60 * 60 * 24 * 7);
 
@@ -233,7 +239,7 @@ export function resolveAuthFromRequest(request: RequestLike): AuthResolutionResu
   const authHeader = readHeader(request, 'authorization');
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice('Bearer '.length).trim();
-    const inspected = inspectGameApiJwt(token, JWT_SECRET);
+    const inspected = inspectGameApiJwt(token, JWT_SECRETS);
     if (inspected.ok) {
       return {
         snapshot: inspected.snapshot,
@@ -255,7 +261,7 @@ export function resolveAuthFromRequest(request: RequestLike): AuthResolutionResu
 
   const queryToken = readQueryToken(request.url);
   if (queryToken) {
-    const inspected = inspectGameApiJwt(queryToken, JWT_SECRET);
+    const inspected = inspectGameApiJwt(queryToken, JWT_SECRETS);
     if (inspected.ok) {
       return {
         snapshot: inspected.snapshot,

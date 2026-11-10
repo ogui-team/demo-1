@@ -650,6 +650,10 @@ export class MultiplayerClient {
   private readonly _maxReconnectAttempts = 5;
   private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _pingInterval: ReturnType<typeof setInterval> | null = null;
+  private _pongTimeout: ReturnType<typeof setTimeout> | null = null;
+  private _lastPongAt = 0;
+  private readonly _pongTimeoutMs = 15_000;
+  private readonly _pingIntervalMs = 2000;
   private _collisionAuthoritySystem: CollisionAuthorityAdapter | null = null;
   private _reconnectSuspended = false;
   private systemContext: SystemContext | null = null;
@@ -2818,6 +2822,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
       case 'PONG': {
         const rtt = Engine.time.now() - Number(msg.clientTs ?? this._lastPingTs);
         this._rtt = rtt;
+        this._lastPongAt = Engine.time.now();
         this.emit('pong', { rtt });
         break;
       }
@@ -3407,7 +3412,13 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
   private _tryReconnect(): void {
     if (this._reconnectAttempts >= this._maxReconnectAttempts) return;
     this._reconnectAttempts += 1;
-    const delay = Math.min(1000 * Math.pow(2, this._reconnectAttempts - 1), 10000);
+    // Exponential backoff WITH jitter: a pure power-of-two backoff makes every
+    // client that disconnected at the same time (e.g. after a server restart)
+    // hammer the server in lockstep. Jitter spreads the attempts so the server
+    // is not thundering-herded back to death.
+    const baseDelay = Math.min(1000 * Math.pow(2, this._reconnectAttempts - 1), 10000);
+    const jitter = Math.floor(Math.random() * baseDelay * 0.25); // up to ±25%
+    const delay = baseDelay + jitter;
     this._reconnectTimer = Engine.timer.setTimeout(() => {
       gameBus.emit('networkLifecycle', {
         source: 'MultiplayerClient',
@@ -3447,6 +3458,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
 
   private _startPing(): void {
     this._stopPing();
+    this._lastPongAt = Engine.time.now();
     this._pingInterval = Engine.timer.setInterval(() => {
       this._lastPingTs = Engine.time.now();
       // `ts` is in THIS client's clock domain — and that domain is not stable:
@@ -3457,13 +3469,36 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
       // WE measured from the last PONG echo — a same-domain subtraction — sent
       // along as a number the server does not have to interpret.
       this._send({ type: 'PING', ts: this._lastPingTs, rtt: this._rtt });
-    }, 2000);
+      this._schedulePongTimeout();
+    }, this._pingIntervalMs);
+    this._schedulePongTimeout();
+  }
+
+  private _schedulePongTimeout(): void {
+    if (this._pongTimeout) {
+      Engine.timer.clearTimeout(this._pongTimeout);
+      this._pongTimeout = null;
+    }
+    this._pongTimeout = Engine.timer.setTimeout(() => {
+      const silentMs = Engine.time.now() - this._lastPongAt;
+      if (silentMs >= this._pongTimeoutMs) {
+        // Half-open socket: we are sending pings but no pong comes back. Tear
+        // the connection down so `_onClose` can schedule a reconnect instead of
+        // leaking a dead session forever.
+        logEvent('network', 'Pong timeout — closing dead socket', { silentMs });
+        this.ws?.close();
+      }
+    }, this._pongTimeoutMs);
   }
 
   private _stopPing(): void {
     if (this._pingInterval) {
       Engine.timer.clearInterval(this._pingInterval);
       this._pingInterval = null;
+    }
+    if (this._pongTimeout) {
+      Engine.timer.clearTimeout(this._pongTimeout);
+      this._pongTimeout = null;
     }
   }
 

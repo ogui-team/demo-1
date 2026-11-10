@@ -129,31 +129,7 @@ const EMPTY = new Uint8Array(0);
  * Every entity key the binary format can carry. An entity with a key
  * outside this set makes the encoder fall back to JSON — see the header.
  */
-const ENCODABLE_ENTITY_KEYS: ReadonlySet<string> = new Set([
-  'id',
-  'position',
-  'type',
-  'name',
-  'velocity',
-  'rotation',
-  'health',
-  'maxHealth',
-  'shield',
-  'maxShield',
-  'mana',
-  'maxMana',
-  'state',
-  'kills',
-  'deaths',
-  'level',
-  'exp',
-  'skillCredits',
-  'skills',
-  'dead',
-  'isCrouching',
-  'isAirborne',
-  'isGrounded',
-]);
+import { ENCODABLE_ENTITY_KEYS } from './SnapshotSchema';
 
 /** The message the server puts on the wire. JSON and binary share it. */
 export interface SnapshotBinaryMessage {

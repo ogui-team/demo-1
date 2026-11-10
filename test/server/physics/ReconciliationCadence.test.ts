@@ -54,6 +54,7 @@ const makeConfig = (overrides: Partial<MovementRuntimeConfig> = {}): MovementRun
   playerCollisionRadius: 0.4,
   playerCrouchHalfHeight: 0.9,
   playerStandingHalfHeight: 1,
+  maxCorrectionDistance: 2.0,
   ...overrides,
 })
 
@@ -116,6 +117,37 @@ describe('applyPlayerMovementStep is deterministic and bounded', () => {
 
     expect(player.isCrouching).toBe(true)
     expect(player.position.z).toBeLessThan(0)
+  })
+
+  it('bounds correction distance so a desync spiral cannot grow', () => {
+    const player = makePlayer({
+      position: { x: 0, y: 1, z: 0 },
+      currentInput: createIdleInputState(),
+    })
+    const config = makeConfig({ maxCorrectionDistance: 0.1 })
+    // resolveMovement would teleport the player 10 m; the clamp limits it to 0.1 m.
+    const resolveMovement = (_id: string, position: Vec3, desiredMovement: Vec3) => ({
+      x: position.x + desiredMovement.x + 10,
+      y: position.y + desiredMovement.y,
+      z: position.z + desiredMovement.z,
+    })
+
+    applyPlayerMovementStep({
+      player,
+      step: 1 / 20,
+      now: 0,
+      tick: 1,
+      config,
+      resolveMovement,
+      sampleGroundHeight: () => 1,
+      refreshPlayerStatusMovementModifier: () => undefined,
+      syncPlayerEntity: () => undefined,
+    })
+
+    // Moved forward by input, but the teleport is clamped to maxCorrectionDistance.
+    const moved = Math.hypot(player.position.x, player.position.z)
+    expect(moved).toBeGreaterThan(0)
+    expect(moved).toBeLessThanOrEqual(config.maxCorrectionDistance + 0.01)
   })
 
   it('a standing desync (half-height ≠ eye height) cannot pass: crouch half-height differs from standing', () => {

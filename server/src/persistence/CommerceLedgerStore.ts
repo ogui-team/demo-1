@@ -156,13 +156,28 @@ export function migrateCommerceLedger(database: Database.Database): void {
 
     if ((current.version ?? 0) < 2) {
       database.exec(`
-        CREATE TABLE cosmetic_loadouts (
-          owner_user_id TEXT PRIMARY KEY,
-          product_id TEXT,
-          updated_at INTEGER NOT NULL
-        );
+      CREATE TABLE cosmetic_loadouts (
+        owner_user_id TEXT PRIMARY KEY,
+        product_id TEXT,
+        updated_at INTEGER NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1
+      );
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(2, Date.now());
+    }
+
+    if ((current.version ?? 0) < 3) {
+      database.exec(`
+        CREATE TABLE commerce_reconciliation_drift (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          owner_user_id TEXT NOT NULL,
+          product_id TEXT NOT NULL,
+          ledger_state TEXT NOT NULL CHECK (ledger_state IN ('owned', 'revoked', 'missing_capture')),
+          entitlement_state TEXT NOT NULL CHECK (entitlement_state IN ('owned', 'revoked', 'none')),
+          detected_at INTEGER NOT NULL
+        );
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(3, Date.now());
     }
   });
   migration.immediate();
@@ -471,6 +486,114 @@ export class CommerceLedgerStore {
       WHERE provider = ? AND order_id = ?
     `).get(provider, orderId) as CheckoutOrder | undefined;
     return row ?? null;
+  }
+
+  /**
+   * Detect drift between ledger captures and cosmetic entitlements.
+   *
+   * Every capture should grant an entitlement (unless reversed by refund or
+   * chargeback), and every entitlement should trace to a capture. Any mismatch
+   * is recorded in `commerce_reconciliation_drift` so an operator can repair
+   * it. Returns the number of drift rows detected.
+   */
+  reconcile(): number {
+    const drift = this.database.transaction((): number => {
+      let count = 0;
+
+      // Every capture should have an entitlement unless fully reversed.
+      const captures = this.database.prepare(`
+        SELECT DISTINCT owner_user_id AS ownerUserId, product_id AS productId,
+               provider, provider_payment_id AS paymentId
+        FROM financial_ledger_entries
+        WHERE entry_kind = 'capture'
+      `).all() as Array<{ ownerUserId: string; productId: string; provider: PaymentProvider; paymentId: string }>;
+
+      for (const capture of captures) {
+        const reversed = this.getReversedAmount(capture.provider, capture.paymentId);
+        const captureRow = this.getCapture(capture.provider, capture.paymentId);
+        const amount = captureRow?.amountMinor ?? 0;
+
+        const entitlement = this.database.prepare(`
+          SELECT 1 FROM cosmetic_entitlements
+          WHERE owner_user_id = ? AND product_id = ? AND provider = ?
+            AND provider_payment_id = ? AND revoked_at IS NULL
+          LIMIT 1
+        `).get(capture.ownerUserId, capture.productId, capture.provider, capture.paymentId);
+
+        if (reversed >= amount) continue; // fully reversed, entitlement may be revoked
+        if (!entitlement) {
+          this.database.prepare(`
+            INSERT INTO commerce_reconciliation_drift
+              (owner_user_id, product_id, ledger_state, entitlement_state, detected_at)
+            VALUES (?, ?, 'owned', 'none', ?)
+          `).run(capture.ownerUserId, capture.productId, Date.now());
+          count += 1;
+        }
+      }
+
+      // Every entitlement should trace to a capture.
+      const entitlements = this.database.prepare(`
+        SELECT owner_user_id AS ownerUserId, product_id AS productId,
+               provider, provider_payment_id AS paymentId
+        FROM cosmetic_entitlements
+        WHERE revoked_at IS NULL
+      `).all() as Array<{ ownerUserId: string; productId: string; provider: PaymentProvider; paymentId: string }>;
+
+      for (const entitlement of entitlements) {
+        const capture = this.getCapture(entitlement.provider, entitlement.paymentId);
+        if (!capture) {
+          this.database.prepare(`
+            INSERT INTO commerce_reconciliation_drift
+              (owner_user_id, product_id, ledger_state, entitlement_state, detected_at)
+            VALUES (?, ?, 'missing_capture', 'owned', ?)
+          `).run(entitlement.ownerUserId, entitlement.productId, Date.now());
+          count += 1;
+        }
+      }
+
+      return count;
+    });
+    return drift.immediate();
+  }
+
+  /**
+   * Optimistic-locked equip: only succeeds if the loadout's stored `version`
+   * matches `expectedVersion`. Prevents lost updates when two clients race to
+   * equip different cosmetics on the same slot.
+   */
+  setEquippedCosmeticVersioned(
+    ownerUserId: string,
+    productId: string | null,
+    expectedVersion: number,
+  ): { ok: boolean; version: number } {
+    assertText(ownerUserId, 'ownerUserId');
+    if (productId !== null) assertText(productId, 'productId');
+
+    const result = this.database.transaction((): { ok: boolean; version: number } => {
+      if (productId !== null && !this.hasCosmetic(ownerUserId, productId)) {
+        return { ok: false, version: 0 };
+      }
+
+      const row = this.database.prepare(`
+        SELECT version FROM cosmetic_loadouts WHERE owner_user_id = ?
+      `).get(ownerUserId) as { version: number } | undefined;
+      const currentVersion = row?.version ?? 0;
+
+      if (currentVersion !== expectedVersion) {
+        return { ok: false, version: currentVersion };
+      }
+      const nextVersion = currentVersion + 1;
+      this.database.prepare(`
+        INSERT INTO cosmetic_loadouts (owner_user_id, product_id, updated_at, version)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(owner_user_id) DO UPDATE SET
+          product_id = excluded.product_id,
+          updated_at = excluded.updated_at,
+          version = excluded.version
+      `).run(ownerUserId, productId, Date.now(), nextVersion);
+      return { ok: true, version: nextVersion };
+    });
+    return result.immediate();
   }
 
   private getCapture(provider: PaymentProvider, paymentId: string): {

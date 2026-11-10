@@ -15,6 +15,16 @@ export interface SessionRecord {
 
 export class InMemorySessionStore implements SessionRepository {
   protected readonly sessions = new Map<string, SessionRecord>();
+  /**
+   * Session ids that have already been used to rotate a token.
+   *
+   * Refresh-token reuse detection: once a session has been presented to mint a
+   * new access token, it is consumed. Presenting it again — whether by the
+   * legitimate client after rotation, or by an attacker who captured the cookie
+   * — is rejected. This is what stops a stolen session cookie from being
+   * replayed indefinitely to keep minting tokens.
+   */
+  protected readonly consumedSessionIds = new Set<string>();
 
   create(input: {
     userId: string;
@@ -61,6 +71,15 @@ export class InMemorySessionStore implements SessionRepository {
 
   delete(sessionId: string): void {
     this.sessions.delete(sessionId);
+    this.consumedSessionIds.delete(sessionId);
+  }
+
+  isConsumed(sessionId: string): boolean {
+    return this.consumedSessionIds.has(sessionId);
+  }
+
+  consume(sessionId: string): void {
+    this.consumedSessionIds.add(sessionId);
   }
 
   refresh(sessionId: string, ttlMs: number): SessionRecord | null {
@@ -68,6 +87,10 @@ export class InMemorySessionStore implements SessionRepository {
     if (!record) {
       return null;
     }
+    if (this.consumedSessionIds.has(sessionId)) {
+      return null;
+    }
+    this.consumedSessionIds.add(sessionId);
     const updated: SessionRecord = {
       ...record,
       expiresAt: Date.now() + Math.max(60_000, ttlMs),

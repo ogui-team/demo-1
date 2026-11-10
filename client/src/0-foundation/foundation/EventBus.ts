@@ -165,4 +165,11 @@ export class EventBus<T extends Record<string, any>> {
   listenerCount(event: keyof T): number {
     return this._listeners.get(event)?.size ?? 0;
   }
+
+  /** Full teardown: remove every listener for every event. Idempotent. Called
+   *  on level teardown / P-toggle so a re-init starts from a clean bus —
+   *  re-registering the same listener cannot accumulate across cycles. */
+  dispose(): void {
+    this.clear();
+  }
 }

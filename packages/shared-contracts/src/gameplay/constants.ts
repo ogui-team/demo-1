@@ -59,6 +59,15 @@ export const PHYSICS_CONSTANTS = {
    */
   PLAYER_STANDING_HALF_HEIGHT: 1, // units - standing capsule half-height (centre convention)
 
+  // ─ BOUNDING ─
+  /**
+   * Maximum correction distance the server may apply to a player in one tick.
+   * Prevents a desync spiral: if collision resolution or ground snapping would
+   * displace the player farther than this, the step is clamped instead.
+   * Default 2.0 m — generous against a 50 ms tick at 6 m/s (0.3 m per step).
+   */
+  PLAYER_MAX_CORRECTION_DISTANCE: 2.0,
+
   // ─ AIR CONTROL ─
   PLAYER_AIR_CONTROL_FACTOR: 0.45, // 45% movement control while airborne
   

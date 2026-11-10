@@ -39,98 +39,127 @@ export class InventorySystem implements BufferSystem {
   private activeCount = 0;
   private isPlayActive = true;
 
+  // Tracked unsub functions so the listener graph can be torn down
+  private readonly _unsubs: Array<() => void> = [];
+  private _disposed = false;
+
   constructor(config: InventorySystemConfig) {
     this.entityRegistry = config.entityRegistry;
     this.inventoryStorage = config.inventoryStorage;
     this.resolveHandleByPlayerId = config.resolveHandleByPlayerId;
     this.isReady = config.isReady;
 
-    gameBus.on('FULL_SYNC_DATA', ({ playerId }) => {
-      if (!playerId) {
-        return;
-      }
-
-      this.inventoryStorage.getAmmoBuffer().fill(0);
-      this.inventoryStorage.getItemIdBuffer().fill(0);
-
-      const handle = this.resolveHandleByPlayerId?.(playerId) ?? null;
-      if (handle == null) {
-        this.flushPendingSnapshotData(playerId);
-        console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle missing for playerId=${playerId})`);
-        return;
-      }
-
-      const dense = this.entityRegistry.getDenseIndex(handle);
-      if (dense < 0) {
-        console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (invalid dense index for handle=${handle})`);
-        return;
-      }
-
-      if (this.inventoryStorage.getAmmo(dense) === 0) {
-        console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle=${handle}, dense=${dense})`);
-      }
-
-      this.forceUpdateBuffer(playerId);
-      gameBus.emit('GLOBAL_STATE_REFRESH', {
-        source: 'InventorySystem.FULL_SYNC_DATA',
-        playerId,
-        timestamp: Engine.time.now(),
-      });
-    });
-
-    gameBus.on('networkInventorySyncReceived', ({ inventory }) => {
-      for (const [netId, data] of Object.entries(inventory ?? {})) {
-        if (!data || typeof data !== 'object') {
-          continue;
+    this._unsubs.push(
+      gameBus.on('FULL_SYNC_DATA', ({ playerId }) => {
+        if (!playerId) {
+          return;
         }
 
-        const raw = data as Record<string, unknown>;
-        const ammo = this.extractNumeric(raw, ['ammo', 'currentAmmo', 'current']);
-        const itemId = this.extractNumeric(raw, ['itemId', 'activeItemId']);
-
-        if (ammo == null && itemId == null) {
-          continue;
-        }
-
-        this.queueSnapshotData(netId, {
-          ammo: ammo ?? undefined,
-          itemId: itemId ?? undefined,
-          source: 'networkInventorySyncReceived',
-          timestamp: Engine.time.now(),
-        });
-      }
-    });
-
-    gameBus.on('ammoStateSyncBridge', ({ playerId, currentAmmo }) => {
-      this.queueSnapshotData(playerId, {
-        ammo: typeof currentAmmo === 'number' && Number.isFinite(currentAmmo) ? currentAmmo : undefined,
-        source: 'ammoStateSyncBridge',
-        timestamp: Engine.time.now(),
-      });
-    });
-
-    gameBus.on('HUD_AMMO_SYNC', ({ playerId, current }) => {
-      if (playerId && typeof current === 'number' && Number.isFinite(current)) {
-        this.latestHudAmmoByPlayerId.set(playerId, current);
-      }
-    });
-
-    gameBus.on('NETWORK_ENTITY_HANDLE_MAPPED', ({ playerId, networkEntityId }) => {
-      this.flushPendingSnapshotData(playerId);
-      this.flushPendingSnapshotData(String(networkEntityId));
-    });
-
-    gameBus.on('LIFECYCLE_CHANGED', ({ to }) => {
-      this.isPlayActive = to === 'PLAY_ACTIVE';
-      if (!this.isPlayActive) {
         this.inventoryStorage.getAmmoBuffer().fill(0);
         this.inventoryStorage.getItemIdBuffer().fill(0);
-      }
-    });
 
-    gameBus.on('LIFECYCLE_PLAY_ACTIVE', () => {
-      this.isPlayActive = true;
-    });
+        const handle = this.resolveHandleByPlayerId?.(playerId) ?? null;
+        if (handle == null) {
+          this.flushPendingSnapshotData(playerId);
+          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle missing for playerId=${playerId})`);
+          return;
+        }
+
+        const dense = this.entityRegistry.getDenseIndex(handle);
+        if (dense < 0) {
+          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (invalid dense index for handle=${handle})`);
+          return;
+        }
+
+        if (this.inventoryStorage.getAmmo(dense) === 0) {
+          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle=${handle}, dense=${dense})`);
+        }
+
+        this.forceUpdateBuffer(playerId);
+        gameBus.emit('GLOBAL_STATE_REFRESH', {
+          source: 'InventorySystem.FULL_SYNC_DATA',
+          playerId,
+          timestamp: Engine.time.now(),
+        });
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('networkInventorySyncReceived', ({ inventory }) => {
+        for (const [netId, data] of Object.entries(inventory ?? {})) {
+          if (!data || typeof data !== 'object') {
+            continue;
+          }
+
+          const raw = data as Record<string, unknown>;
+          const ammo = this.extractNumeric(raw, ['ammo', 'currentAmmo', 'current']);
+          const itemId = this.extractNumeric(raw, ['itemId', 'activeItemId']);
+
+          if (ammo == null && itemId == null) {
+            continue;
+          }
+
+          this.queueSnapshotData(netId, {
+            ammo: ammo ?? undefined,
+            itemId: itemId ?? undefined,
+            source: 'networkInventorySyncReceived',
+            timestamp: Engine.time.now(),
+          });
+        }
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('ammoStateSyncBridge', ({ playerId, currentAmmo }) => {
+        this.queueSnapshotData(playerId, {
+          ammo: typeof currentAmmo === 'number' && Number.isFinite(currentAmmo) ? currentAmmo : undefined,
+          source: 'ammoStateSyncBridge',
+          timestamp: Engine.time.now(),
+        });
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('HUD_AMMO_SYNC', ({ playerId, current }) => {
+        if (playerId && typeof current === 'number' && Number.isFinite(current)) {
+          this.latestHudAmmoByPlayerId.set(playerId, current);
+        }
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('NETWORK_ENTITY_HANDLE_MAPPED', ({ playerId, networkEntityId }) => {
+        this.flushPendingSnapshotData(playerId);
+        this.flushPendingSnapshotData(String(networkEntityId));
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('LIFECYCLE_CHANGED', ({ to }) => {
+        this.isPlayActive = to === 'PLAY_ACTIVE';
+        if (!this.isPlayActive) {
+          this.inventoryStorage.getAmmoBuffer().fill(0);
+          this.inventoryStorage.getItemIdBuffer().fill(0);
+        }
+      }),
+    );
+    this._unsubs.push(
+      gameBus.on('LIFECYCLE_PLAY_ACTIVE', () => {
+        this.isPlayActive = true;
+      }),
+    );
+  }
+
+  /**
+   * Tear down all tracked gameBus subscriptions. Safe to call multiple times.
+   * Required to prevent listener leaks across mode transitions (v0.1.4 Issue #1).
+   */
+  dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    for (const unsub of this._unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Best-effort cleanup; one failing unsub must not stop the rest.
+      }
+    }
+    this._unsubs.length = 0;
   }
 
   readonly consumeCommand: KernelCommandConsumer = (
