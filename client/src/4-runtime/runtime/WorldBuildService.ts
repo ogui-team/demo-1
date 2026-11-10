@@ -221,7 +221,7 @@ export class WorldBuildService {
   }
 
   async restoreEditorWorldFromBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
-    if (!this.activeWorldBuffer || !this.saveLoadManager) {
+    if (!this.activeWorldBuffer || !this.saveLoadManager || !this.sceneSerializationSystem) {
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
     }
 
@@ -240,7 +240,8 @@ export class WorldBuildService {
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
-    const result = await this.sceneSerializationSystem.deserializeSceneBatched(this.activeWorldBuffer.scene, {
+    const buffer = this.activeWorldBuffer;
+    const result = await this.sceneSerializationSystem.deserializeSceneBatched(buffer.scene, {
       authority: 'local',
       skipAuthoritySync: true,
     });
@@ -262,8 +263,8 @@ export class WorldBuildService {
     this.onEditorWorldRestored?.();
     return {
       success: true,
-      entitiesCreated: result.entitiesCreated,
-      settingsApplied: result.settingsApplied,
+      entitiesCreated: result.recreated,
+      settingsApplied: result.cleared,
     };
   }
 
