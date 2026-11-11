@@ -2288,15 +2288,53 @@ export class InspectorPanel {
       this.appendNumberInput(section, 'Slide Distance', Number(door.slideDistance ?? 1.5), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'slideDistance'], value);
       }, { step: 0.1 });
+      this.appendNumberInput(section, 'Speed', Number(door.speed ?? 6), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'speed'], value);
+      }, { step: 0.1, min: 0.1 });
+      this.appendCheckbox(section, 'Toggle Collision', door.toggleCollision === true, (checked) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'toggleCollision'], checked);
+      });
       this.appendTextInput(section, 'Panel Name', String(door.panelName ?? ''), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'panelName'], value || undefined);
+      });
+      this.appendTextInput(section, 'Panel Parts (csv)', Array.isArray(door.panelParts) ? door.panelParts.join(', ') : '', (value) => {
+        const parts = value.split(',').map((v) => v.trim()).filter(Boolean);
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'panelParts'], parts.length ? parts : undefined);
       });
       this.appendTextInput(section, 'Left Panel', String(door.leftPanelName ?? ''), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'leftPanelName'], value || undefined);
       });
+      this.appendTextInput(section, 'Left Parts (csv)', Array.isArray(door.leftParts) ? door.leftParts.join(', ') : '', (value) => {
+        const parts = value.split(',').map((v) => v.trim()).filter(Boolean);
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'leftParts'], parts.length ? parts : undefined);
+      });
       this.appendTextInput(section, 'Right Panel', String(door.rightPanelName ?? ''), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'rightPanelName'], value || undefined);
       });
+      this.appendTextInput(section, 'Right Parts (csv)', Array.isArray(door.rightParts) ? door.rightParts.join(', ') : '', (value) => {
+        const parts = value.split(',').map((v) => v.trim()).filter(Boolean);
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'rightParts'], parts.length ? parts : undefined);
+      });
+      const hinge = (door.hinge && typeof door.hinge === 'object') ? door.hinge as Record<string, unknown> : undefined;
+      this.appendNumberInput(section, 'Hinge X', Number(hinge?.x ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hinge', 'x'], value);
+      }, { step: 0.05 });
+      this.appendNumberInput(section, 'Hinge Y', Number(hinge?.y ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hinge', 'y'], value);
+      }, { step: 0.05 });
+      this.appendNumberInput(section, 'Hinge Z', Number(hinge?.z ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hinge', 'z'], value);
+      }, { step: 0.05 });
+      const hingeRight = (door.hingeRight && typeof door.hingeRight === 'object') ? door.hingeRight as Record<string, unknown> : undefined;
+      this.appendNumberInput(section, 'Hinge R X', Number(hingeRight?.x ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hingeRight', 'x'], value);
+      }, { step: 0.05 });
+      this.appendNumberInput(section, 'Hinge R Y', Number(hingeRight?.y ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hingeRight', 'y'], value);
+      }, { step: 0.05 });
+      this.appendNumberInput(section, 'Hinge R Z', Number(hingeRight?.z ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'hingeRight', 'z'], value);
+      }, { step: 0.05 });
       this.appendTextInput(section, 'Prompt (Closed)', String(door.promptClosed ?? ''), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'promptClosed'], value || undefined);
       });

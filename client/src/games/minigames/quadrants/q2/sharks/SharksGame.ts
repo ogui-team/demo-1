@@ -78,23 +78,17 @@ export class SharksGame implements Minigame {
     this.player.position.y = 0.5 + bob(this.time, 3, 0.1);
     spin(this.player, dt, 1);
 
+    const speed = 4 + Math.min(this.score * 0.15, 4);
     for (const shark of this.sharks) {
-      shark.position.z -= 4 * dt;
+      shark.position.z -= speed * dt;
       if (shark.position.z < SHARK_EXIT_Z) {
         shark.position.z = this.randomEntryZ();
         shark.position.x = this.randomLane();
         this.score++;
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          shark.position.x,
-          shark.position.y,
-          shark.position.z,
-          PALETTE.neonRed,
-          6,
-        );
+        const { meshes, geo } = spawnBurst(ctx.scene, shark.position.x, shark.position.y, shark.position.z, PALETTE.neonCyan, 6);
         this.burstEntries.push({ meshes, geo });
       }
-      spin(shark, dt, 1);
+      spin(shark, dt, 1.2);
 
       const dx = shark.position.x - this.player.position.x;
       const dz = shark.position.z - this.player.position.z;
@@ -104,7 +98,10 @@ export class SharksGame implements Minigame {
         this.gameOver = true;
         if (shark.material instanceof THREE.MeshPhongMaterial) {
           shark.material.color.setHex(PALETTE.neonYellow);
+          shark.material.emissive.setHex(PALETTE.neonYellow);
         }
+        const { meshes, geo } = spawnBurst(ctx.scene, this.player.position.x, this.player.position.y, this.player.position.z, PALETTE.neonRed, 12);
+        this.burstEntries.push({ meshes, geo });
       }
     }
 

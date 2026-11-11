@@ -24,10 +24,16 @@ private scene: THREE.Group | null = null;
   private tiles: THREE.Object3D[] = [];
   private painted = 0;
   private time = 0;
+  private complete = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.tiles = [];
+    this.painted = 0;
+    this.time = 0;
+    this.complete = false;
+    this.burstEntries = [];
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -120,25 +126,26 @@ private scene: THREE.Group | null = null;
 
     const pbox = new THREE.Box3().setFromObject(this.painter!);
     for (const t of this.tiles) {
-      if (!(t.userData as { painted: boolean }).painted &&
+      if (!this.complete && !(t.userData as { painted: boolean }).painted &&
           pbox.intersectsBox(new THREE.Box3().setFromObject(t))) {
         (t.userData as { painted: boolean }).painted = true;
         t.traverse((child) => {
           if (child instanceof THREE.Mesh) {
-            (child.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonYellow);
+            const m = child.material as THREE.MeshLambertMaterial & { emissive?: THREE.Color };
+            m.color?.setHex?.(PALETTE.neonYellow);
+            if (m.emissive) m.emissive.setHex(PALETTE.neonYellow);
           }
         });
         this.painted++;
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          t.position.x,
-          t.position.y,
-          t.position.z,
-          PALETTE.neonYellow,
-          6,
-        );
+        const { meshes, geo } = spawnBurst(ctx.scene, t.position.x, t.position.y, t.position.z, PALETTE.neonYellow, 6);
         this.burstEntries.push({ meshes, geo });
+        if (this.painted >= this.tiles.length) {
+          this.complete = true;
+          if (this.painter) {
+            const { meshes: m2, geo: g2 } = spawnBurst(ctx.scene, this.painter.position.x, this.painter.position.y, this.painter.position.z, PALETTE.neonPink, 14);
+            this.burstEntries.push({ meshes: m2, geo: g2 });
+          }
+        }
       }
     }
 

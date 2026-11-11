@@ -27,7 +27,6 @@ export class EvilEmpireGame implements Minigame {
   private gameOver = false;
   private prevFire = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
-  private turretAim: TurretAim | null = null;
   private env: THREE.Object3D[] = [];
 
   setup(ctx: MinigameContext): void {
@@ -81,7 +80,6 @@ export class EvilEmpireGame implements Minigame {
       ctx.registerTeardown(bMat);
     }
 
-    this.turretAim = new TurretAim();
     for (let i = 0; i < 7; i++) this.spawnShip(ctx, -8 - i * 1.8);
   }
 
@@ -131,8 +129,8 @@ export class EvilEmpireGame implements Minigame {
       }
       this.base.position.y = 0.4 + bob(this.time, 2, 0.05);
 
-      // TurretAim: rotate base to face nearest ship
-      if (this.ships.length > 0 && this.turretAim) {
+      // Rotate base to face nearest ship
+      if (this.ships.length > 0) {
         let best: THREE.Object3D | null = null;
         let bestD = Infinity;
         for (const s of this.ships) {
@@ -140,9 +138,7 @@ export class EvilEmpireGame implements Minigame {
           if (d < bestD) { bestD = d; best = s; }
         }
         if (best) {
-          const angle = this.turretAim.getAngle(this.base.position, best.position);
-          if (typeof angle === 'number' && Number.isFinite(angle)) this.base.rotation.y = angle;
-          else this.base.lookAt(best.position.x, this.base.position.y, best.position.z);
+          this.base.lookAt(best.position.x, this.base.position.y, best.position.z);
         }
       }
     }
