@@ -149,8 +149,11 @@ describe('FrontierPackRuntime terrain seating', () => {
    * pad is authored at 2.9 m, so every spawned mob was buried ~3 m down —
    * alive and chasable, but under the terrain. Only its health bar drew on
    * screen, because those sprites are `depthTest: false`.
+   *
+   * Collision validation is center-based, but the runtime stores/re-seats mob
+   * positions on the walkable surface.
    */
-  it('proposes spawn positions seated on the walkable surface', () => {
+  it('validates spawn placement at center height and stores the mob seated on the walkable surface', () => {
     // Captured through `isPositionUsable`, which sees the candidate BEFORE
     // the first tick's re-seat runs — the spawn path in isolation, so the
     // per-tick snap cannot mask a regression here.
@@ -167,7 +170,11 @@ describe('FrontierPackRuntime terrain seating', () => {
     runtime.tick(TICK)
 
     expect(proposedYs.length).toBeGreaterThan(0)
-    expect(proposedYs[0]).toBe(2.9)
+    expect(proposedYs[0]).toBeGreaterThan(2.9)
+
+    const mob = runtime.listMobs()[0]
+    expect(mob).toBeDefined()
+    expect(mob!.position.y).toBe(2.9)
   })
 
   it('re-seats a walking mob on the terrain under its current x/z', () => {

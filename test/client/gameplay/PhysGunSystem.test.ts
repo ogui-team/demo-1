@@ -134,7 +134,7 @@ function buildHarness(
     requestWorldObjectGrab: vi.fn(() => true),
     requestWorldObjectRelease: vi.fn(() => true),
     syncAuthorityTransformForEntity: vi.fn(),
-    isServerDropEntity: vi.fn(() => false),
+    isServerDropEntity: vi.fn((id: string) => id !== 'crate'),
     getHolderPlayerId: vi.fn(() => null),
     getLocalPlayerId: vi.fn(() => 'local'),
   };
