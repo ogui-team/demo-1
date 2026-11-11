@@ -29,6 +29,9 @@ export class LaserLeagueGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.lasers = [];
+    this.score = 0;
+    this.time = 0;
     this.score = 0;
     this.time = 0;
     this.survived = 0;

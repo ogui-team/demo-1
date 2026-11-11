@@ -348,6 +348,7 @@ describe('PhysGunSystem — grab / release flow', () => {
     h.pg.handlePointerDown(pointerDown(0));
     expect(h.pg.isHolding()).toBe(true);
 
+    h.pg.update(0.016);
     const releasedBefore = h.worldObjectAuthority.requestWorldObjectRelease.mock.calls.length;
     const result = h.pg.handlePointerDown(pointerDown(0));
     expect(result).toBe(true);

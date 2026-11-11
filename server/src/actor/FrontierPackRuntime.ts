@@ -433,6 +433,10 @@ export class FrontierPackRuntime {
   private lastTickRemoved = 0;
   private lastTickDamageEvents = 0;
   private lastDropsSpawned = 0;
+  private spawnPlacementFailures = 0;
+  private spawnPlacementFailureBreaks = 0;
+  private lastSpawnPlacementFailure: Record<string, unknown> | null = null;
+  private lastSpawnFailureLogAt = 0;
 
   constructor(ports: FrontierPackRuntimePorts) {
     this.ports = ports;
@@ -746,7 +750,12 @@ export class FrontierPackRuntime {
       for (let index = settled; index < target; index += 1) {
         if (this.mobs.size >= MAX_FRONTIER_PACK_ACTORS) break;
         const mob = this.spawnMob(zone);
-        if (!mob) break;
+        if (!mob) {
+          // Placement/capacity failed for this zone slot; stop filling this zone
+          // this tick but keep diagnostics so "empty world" is observable.
+          this.spawnPlacementFailureBreaks += 1;
+          break;
+        }
         spawned += 1;
       }
     }
@@ -988,20 +997,41 @@ export class FrontierPackRuntime {
       const effectiveRadius = zone.spawnerCount > 0 ? zone.spawnRadius : zone.radius;
       const candidateX = originX + Math.cos(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
       const candidateZ = originZ + Math.sin(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
-      // SEATED ON THE WALKABLE SURFACE, not on the zone's zero plane.
-      //
-      // `y: zone.center.y` was `y: 0` in everything but name, and Aurelia's
-      // ground is not at 0 — the meadow pad is authored at 2.9 m, so every
-      // mob spawned ~3 m BURIED. The height is a QUERY of the same formula
-      // the terrain mesh and the player spawn anchors derive from, so mesh,
-      // floor and mob agree by construction rather than by agreement.
-      const candidate: Vec3 = {
+      // Runtime mob position is stored at feet/surface level, but collision
+      // validation is center-based. Validate the center, return/store the feet
+      // position so `snapToWalkableSurface` and persistence stay consistent.
+      const surfaceY = this.ports.getWalkableSurfaceHeightAt(candidateX, candidateZ);
+      const feetCandidate: Vec3 = {
         x: candidateX,
-        y: this.ports.getWalkableSurfaceHeightAt(candidateX, candidateZ),
+        y: surfaceY,
         z: candidateZ,
       };
-      if (this.ports.isPositionUsable(candidate, radius)) return candidate;
+      const centerCandidate: Vec3 = {
+        x: candidateX,
+        y: surfaceY + archetype.halfExtents.y,
+        z: candidateZ,
+      };
+      if (this.ports.isPositionUsable(centerCandidate, radius)) return feetCandidate;
     }
+
+    this.spawnPlacementFailures += 1;
+    this.lastSpawnPlacementFailure = {
+      zoneId: zone.id,
+      archetypeId: archetype.id,
+      attempts: 12,
+      zoneCenter: { ...zone.center },
+      zoneRadius: zone.radius,
+      spawnRadius: zone.spawnRadius,
+      spawnerCount: zone.spawnerCount,
+      collisionRadius: radius,
+      halfHeightY: archetype.halfExtents.y,
+    };
+    const now = Date.now();
+    if (now - this.lastSpawnFailureLogAt >= 5000) {
+      this.lastSpawnFailureLogAt = now;
+      console.warn('[FrontierPackRuntime] Spawn placement failed', this.lastSpawnPlacementFailure);
+    }
+
     return null;
   }
 
@@ -1864,6 +1894,9 @@ export class FrontierPackRuntime {
       // The measurement the plan asked for instead of an assumption: how many
       // mobs are actually live, against the cap the client's crowd system uses.
       occupancyRatio: this.mobs.size / MAX_FRONTIER_PACK_ACTORS,
+      spawnPlacementFailures: this.spawnPlacementFailures,
+      spawnPlacementFailureBreaks: this.spawnPlacementFailureBreaks,
+      lastSpawnPlacementFailure: this.lastSpawnPlacementFailure,
     };
   }
 

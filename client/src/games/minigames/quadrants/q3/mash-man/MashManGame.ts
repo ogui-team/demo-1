@@ -81,21 +81,18 @@ export class MashManGame implements Minigame {
       this.cursor.position.y = 0.4 + bob(this.time, 3, 0.05);
     }
 
-    this.litTimer += dt;
-    if (this.litTimer > 1) {
-      this.litTimer = 0;
-      const changed = this.timedTarget?.step(dt);
-      if (changed) {
-        this.litIndex = this.timedTarget!.getActiveTarget();
-      }
-      for (let i = 0; i < this.buttons.length; i++) {
-        if (i === this.litIndex) {
-          (this.buttons[i].material as THREE.MeshLambertMaterial).color.setHex(PALETTE.neonGreen);
-          (this.buttons[i].material as THREE.MeshLambertMaterial).emissive = new THREE.Color(PALETTE.neonGreen);
-        } else {
-          (this.buttons[i].material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
-          (this.buttons[i].material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
-        }
+    this.timedTarget?.step(dt);
+    this.litIndex = this.timedTarget?.getActiveTarget() ?? -1;
+    for (let i = 0; i < this.buttons.length; i++) {
+      const matB = this.buttons[i].material as THREE.MeshLambertMaterial & { emissive?: THREE.Color; emissiveIntensity?: number };
+      if (i === this.litIndex) {
+        matB.color?.setHex?.(PALETTE.neonGreen);
+        if (matB.emissive) matB.emissive.setHex(PALETTE.neonGreen);
+        if ('emissiveIntensity' in matB) (matB as any).emissiveIntensity = 1.2;
+      } else {
+        matB.color?.setHex?.(PALETTE.slateGray);
+        if (matB.emissive) matB.emissive.setHex(0x000000);
+        if ('emissiveIntensity' in matB) (matB as any).emissiveIntensity = 0;
       }
     }
 
@@ -105,9 +102,9 @@ export class MashManGame implements Minigame {
         const btn = this.buttons[this.litIndex];
         if (cbox.intersectsBox(new THREE.Box3().setFromObject(btn))) {
           this.score++;
-          this.litIndex = -1;
-          (btn.material as THREE.MeshLambertMaterial).color.setHex(PALETTE.slateGray);
-          (btn.material as THREE.MeshLambertMaterial).emissive = new THREE.Color(0);
+          // force a new target by consuming remaining time via large step in a controlled way: reset interval window
+          this.timedTarget?.step(10);
+          this.litIndex = this.timedTarget?.getActiveTarget() ?? -1;
         }
       }
       spin(this.cursor, dt, 2);

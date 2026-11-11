@@ -23,7 +23,7 @@
       "open": false,
       "promptClosed": "Open Grand Doors",
       "promptOpen": "Close Grand Doors",
-      "toggleCollision": false
+      "toggleCollision": true
     }
   },
   "compositeMesh": [

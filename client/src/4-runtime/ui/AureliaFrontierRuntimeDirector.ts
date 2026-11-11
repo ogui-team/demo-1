@@ -3768,6 +3768,7 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     let nearest: DungeonPortalDefinition | null = null;
     let bestDistSq = Infinity;
     for (const portal of AURELIA_DUNGEON_PORTALS) {
+      if (portal.sourceMap && portal.sourceMap !== 'aurelia_frontier') continue;
             const dx = x - portal.x;
       const dz = z - portal.z;
       const distSq = dx * dx + dz * dz;
