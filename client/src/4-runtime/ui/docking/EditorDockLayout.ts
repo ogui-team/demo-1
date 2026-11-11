@@ -287,6 +287,27 @@ export class EditorDockLayout {
     return { width: rect.width, height: rect.height };
   }
 
+  /**
+   * Mount the viewport canvas into the center slot and make it clickable.
+   *
+   * The center slot has `pointer-events: none` so that layout interactions
+   * pass through to the canvas. The canvas itself must declare
+   * `pointer-events: auto` to receive viewport clicks (drag placement,
+   * selection raycasts, etc.).
+   */
+  mountViewport(canvas: HTMLElement): void {
+    const centerSlot = this.slotMap.center;
+    centerSlot.replaceChildren(canvas);
+    canvas.style.position = 'absolute';
+    canvas.style.inset = '0';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    canvas.style.zIndex = '1';
+    canvas.style.pointerEvents = 'auto';
+    canvas.dataset.uiInteractive = 'true';
+  }
+
   setPanel(slot: Exclude<DockSlotId, 'center' | 'topbar'>, title: string, content: HTMLElement): void {
     const target = this.slotMap[slot];
     target.replaceChildren(createPanel(title, content));

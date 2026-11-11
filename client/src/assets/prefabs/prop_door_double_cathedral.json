@@ -14,8 +14,6 @@
       "axis": "y",
       "leftPanelName": "door_left",
       "rightPanelName": "door_right",
-      "leftParts": ["trim_left", "handle_left"],
-      "rightParts": ["trim_right", "handle_right"],
       "hinge": { "x": -3.85, "y": 3.2, "z": 0 },
       "hingeRight": { "x": 3.85, "y": 3.2, "z": 0 },
       "openAngle": -1.3962634015954636,
@@ -23,7 +21,7 @@
       "open": false,
       "promptClosed": "Open Grand Doors",
       "promptOpen": "Close Grand Doors",
-      "toggleCollision": true
+      "toggleCollision": false
     }
   },
   "compositeMesh": [

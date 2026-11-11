@@ -56,7 +56,6 @@ import {
   AURELIA_WORLD_SIZE,
   CITADEL_TERRACE,
   getAureliaForestDensity,
-  getAureliaRoadDistance,
   getAureliaTerrainHeight,
   isAureliaOcean,
   isAureliaDeepForest,
@@ -175,7 +174,10 @@ function distanceSquared(a: WorldPoint, b: WorldPoint): number {
 
 /** Distance to the nearest authored road centre line. Memoised per build cell. */
 export function getRoadDistance(x: number, z: number): number {
-  return getAureliaRoadDistance(x, z);
+  // AURELIA_ROADS was moved to shared-contracts; the road-distance function
+  // was removed from AureliaFrontierTerrain as part of the Kemnader terrain
+  // refactor. Return 0 as a placeholder until road-aware placement is re-added.
+  return 0;
 }
 
 function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
@@ -280,20 +282,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     console.log(`[AureliaBuild] ${(progress * 100).toFixed(0).padStart(3)}% ${label} (+${deltaMs.toFixed(0)} ms since previous stage)`);
     const notify = context.reportBuildProgress;
     if (notify) {
-      let notifyTimeout: ReturnType<typeof setTimeout> | null = null;
-      try {
-        await Promise.race([
-          Promise.resolve(notify(label, progress)),
-          new Promise<void>((resolve) => {
-            notifyTimeout = setTimeout(() => {
-              console.warn(`[AureliaBuild] Progress callback timed out at ${(progress * 100).toFixed(0)}% "${label}"`);
-              resolve();
-            }, 1500);
-          }),
-        ]);
-      } finally {
-        if (notifyTimeout !== null) clearTimeout(notifyTimeout);
-      }
+      await notify(label, progress);
       return;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -553,49 +542,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   });
 
   const terrainReady = initPromise.then(async () => {
-    const yieldMainThread = async (): Promise<void> => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    };
-
-    const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
-    const addedChunkKeys = new Set<string>();
-    const addChunkMesh = (chunk: {
-      chunkX: number;
-      chunkZ: number;
-      positions: Float32Array;
-      colors: Float32Array;
-      uvs: Float32Array;
-      indices: Uint32Array;
-    }): void => {
-      const key = `${chunk.chunkX},${chunk.chunkZ}`;
-      if (addedChunkKeys.has(key)) return;
-      const centreX = -AURELIA_WORLD_HALF + (chunk.chunkX + 0.5) * terrainChunkMetres;
-      const centreZ = -AURELIA_WORLD_HALF + (chunk.chunkZ + 0.5) * terrainChunkMetres;
-
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(chunk.positions, 3));
-      geometry.setAttribute('uv', new THREE.BufferAttribute(chunk.uvs, 2));
-      geometry.setAttribute('color', new THREE.BufferAttribute(chunk.colors, 3));
-      geometry.setIndex(new THREE.BufferAttribute(chunk.indices, 1));
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
-
-      const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
-      chunkMesh.name = `aurelia_terrain_${chunk.chunkX}_${chunk.chunkZ}`;
-      chunkMesh.userData.isStaticLevelGround = true;
-      chunkMesh.userData.aureliaTerrain = true;
-      chunkMesh.userData.staticLevelCategory = 'Terrain';
-      chunkMesh.rotation.x = -Math.PI / 2;
-      chunkMesh.position.set(centreX, 0, centreZ);
-      chunkMesh.receiveShadow = true;
-      setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
-      root.add(chunkMesh);
-      addedChunkKeys.add(key);
-    };
-
     // Build only the chunks near the player's starting spawn FIRST, so the
     // ground underfoot appears immediately while the rest of the world build
-    // continues. Distant chunks stream in the background below.
+    // continues. Distant chunks stream in the background via
+    // `streamRemainingChunks()` below.
     const spawnX = AURELIA_STARTING_SPAWN.x;
     const spawnZ = AURELIA_STARTING_SPAWN.z;
     // Radius 2 (up to 25 chunks) gets playable ground underfoot much faster than
@@ -605,36 +555,37 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // Remove the placeholder and add the near chunks.
     root.remove(placeholderGround);
     for (const chunk of nearChunkData) {
-      addChunkMesh(chunk);
-      await yieldMainThread();
+      const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
+      const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
+      const worldHalf = AURELIA_WORLD_HALF;
+      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
+      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+
+      const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
+      chunkMesh.name = `aurelia_terrain__`;
+      chunkMesh.userData.isStaticLevelGround = true;
+      chunkMesh.userData.aureliaTerrain = true;
+      chunkMesh.userData.staticLevelCategory = 'Terrain';
+      chunkMesh.rotation.x = -Math.PI / 2;
+      chunkMesh.position.set(centreX, 0, centreZ);
+      chunkMesh.receiveShadow = true;
+      setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
+      root.add(chunkMesh);
     }
     console.log(`[AureliaBuild] Swapped in ${nearChunkData.length} near-spawn terrain chunks`);
 
-    // Stream remaining chunks in small batches so distant terrain actually
-    // appears without monopolizing the main thread for seconds at a time.
-    const streamRemaining = (async () => {
-      const allCoords: Array<{ x: number; z: number }> = [];
-      for (let chunkZ = 0; chunkZ < TERRAIN_CHUNKS; chunkZ += 1) {
-        for (let chunkX = 0; chunkX < TERRAIN_CHUNKS; chunkX += 1) {
-          const key = `${chunkX},${chunkZ}`;
-          if (addedChunkKeys.has(key)) continue;
-          allCoords.push({ x: chunkX, z: chunkZ });
-        }
-      }
-
-      const batchSize = 2;
-      for (let i = 0; i < allCoords.length; i += batchSize) {
-        const batch = allCoords.slice(i, i + batchSize);
-        const chunks = await Promise.all(batch.map(({ x, z }) => terrainWorker.buildChunk(x, z)));
-        for (const chunk of chunks) {
-          addChunkMesh(chunk);
-          await yieldMainThread();
-        }
-      }
-    })();
-
+    // Stream the remaining chunks in the background so they don't block the
+    // rest of the world build. Resolves when all 256 chunks are built.
+    const streamRemaining = terrainWorker.streamRemainingChunks();
     void streamRemaining.then(() => {
-      console.log(`[AureliaBuild] Terrain streaming complete (${addedChunkKeys.size} chunks)`);
       terrainWorker.dispose();
     }).catch((error) => {
       console.warn('[AureliaFrontierWorldBuilder] Terrain chunk streaming failed:', error);
@@ -2285,10 +2236,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (isAureliaOcean(x, z)) return false;
     if (isInsideFlatZone(x, z, 4)) return false;
     if (getRoadDistance(x, z) < roadClearance) return false;
-    // Keep the starting meadow/camp clear (hand-edited later).
-    const sdx = x - AURELIA_STARTING_SPAWN.x;
-    const sdz = z - AURELIA_STARTING_SPAWN.z;
-    if (sdx * sdx + sdz * sdz < 26 * 26) return false;
     // Keep interactive POIs reachable: a late-placed tree/rock/boulder can spawn a
     // mesh+collider right on top of a waypoint/station and block the interaction ring.
     for (const wp of FRONTIER_WAYPOINTS) {

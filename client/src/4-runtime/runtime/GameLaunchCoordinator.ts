@@ -1410,6 +1410,8 @@ export class GameLaunchCoordinator {
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
       await showSpawnFanfare(character?.archetypeId ?? null);
+      // Delayed so the first rendered frame is not hidden behind a black flash.
+      hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
     } catch (error) {
       hideLoadingScreen();
@@ -1873,6 +1875,12 @@ export class GameLaunchCoordinator {
 
     console.log('[GameLaunch] Transitioning state to play_in_editor');
     this.config.transitionState('play_in_editor', 'close_session_editor');
+
+    // Reset the floating origin so the editor starts from a clean identity.
+    const shift = OriginRebaseSystem.currentOriginShift();
+    if (shift) {
+      shift.rebaseTo(0, 0, 0);
+    }
   }
 
   onExitPlayMode(): void {

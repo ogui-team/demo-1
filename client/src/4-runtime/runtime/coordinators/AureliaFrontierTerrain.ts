@@ -29,6 +29,7 @@ export {
   AURELIA_WORLD_SIZE,
   AURELIA_WORLD_HALF,
   AURELIA_PLAYABLE_HALF,
+  AURELIA_ROADS,
 } from '@shared/contracts';
 
 // The terrain MATHEMATICS is headless and now lives in shared-contracts, which
@@ -58,7 +59,6 @@ export {
   AURELIA_TERRAIN_CONFIG,
   FLAT_ZONE_CITADEL,
   CITADEL_TERRACE,
-  AURELIA_ROADS,
   AURELIA_ISLANDS,
   getDeterministicSurfaceHeight,
   getAureliaSurfaceHeight,
@@ -71,6 +71,8 @@ export {
   isDeterministicOcean,
   isAureliaOceanAt,
   isAureliaRoadPosition,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
   type TerrainFormulaConfig,
   type AureliaFlatZone,
   type AureliaRoadSegment,
@@ -109,6 +111,8 @@ import {
   getAureliaWalkableSurfaceHeightAt,
   getDeterministicForestDensityAtAurelia,
   getAureliaFlatZoneList,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
   type AureliaFlatZone,
 } from '@shared/contracts';
 
@@ -318,50 +322,19 @@ export function getAureliaForestDensity(x: number, z: number): number {
  * SHARED MEMO, SEPARATE KEY PREFIX � `r` keeps road distance from colliding
  * with the un-prefixed height keys and the `d` density keys.
  */
-function pointSegmentDistance(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): number {
-  const abx = bx - ax;
-  const abz = bz - az;
-  const denominator = abx * abx + abz * abz;
-  if (denominator === 0) return Math.hypot(px - ax, pz - az);
-  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / denominator));
-  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
-}
-
-export function getAureliaRoadDistance(x: number, z: number): number {
-  const memo = heightMemo;
-  if (memo !== null) {
-    const key = `r${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
-    const hit = memo.get(key);
-    if (hit !== undefined) return hit;
-  }
-  let nearest = Number.POSITIVE_INFINITY;
-  for (const road of AURELIA_ROADS) {
-    nearest = Math.min(
-      nearest,
-      pointSegmentDistance(x, z, road.a.x, road.a.z, road.b.x, road.b.z) - road.width * 0.5,
-    );
-  }
-  if (memo !== null) {
-    memo.set(`r${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`, nearest);
-  }
-  return nearest;
-}
 
 /**
  * The single source of truth for "may the player stand here?". Open ocean, the
  * impassable old-growth thicket, and everything beyond the level barrier are
  * rejected. Registered with the collision authority as the terrain walkability
  * gate so the player is turned back at the water, the thicket, and the edges.
+ *
+ * The Kemnader lake is deliberately NOT rejected here: it is enterable /
+ * swimmable (walkable surface at the lake bed until swimming ships ships).
  */
 export function isAureliaWalkable(x: number, z: number): boolean {
   if (isOutsideAureliaBounds(x, z, 1)) return false;
+  if (isAureliaKemnaderLake(x, z)) return true;
   if (isAureliaOcean(x, z)) return false;
   if (isAureliaDeepForest(x, z)) return false;
   return true;

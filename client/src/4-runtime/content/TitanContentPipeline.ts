@@ -133,7 +133,10 @@ export class TitanContentPipeline {
     });
 
     this.productionRuntime.registerBundle(BUILTIN_MODULAR_CONTENT_BUNDLE);
-    this.refreshAssetRegistry();
+    // Frame-budgeted, non-blocking registration so editor launch doesn't
+    // freeze the main thread. Fire-and-forget: critical paths (serializeWorld)
+    // use refreshAssetRegistry() (sync) for immediate completion.
+    void this.refreshAssetRegistryAsync();
     config.editorMenu?.setSpawnLibrary(this.buildEditorSpawnLibrary());
   }
 
@@ -398,15 +401,107 @@ export class TitanContentPipeline {
     return this.streamingSystem?.getQueueSize() ?? 0;
   }
 
+  // Public sync registration - used by serializeWorld and other critical
+  // paths that need assets registered immediately before proceeding.
   refreshAssetRegistry(): void {
+    this.refreshAssetRegistrySync();
+  }
+
+  /**
+   * Frame-budgeted async asset registration (Task E.1).
+   *
+   * Registers prefab assets in micro-batches, yielding to the browser via
+   * `requestAnimationFrame` whenever a frame budget (default 8ms) is
+   * consumed. This keeps the main thread responsive during editor launch
+   * instead of blocking the event loop while every prefab is registered.
+   *
+   * Safe to call multiple times: `registeredAssets` de-duplicates, and
+   * `registerAsset` is idempotent for matching type/id.
+   */
+  async refreshAssetRegistryAsync(frameBudgetMs = 8): Promise<void> {
+    const savedAt = Engine.time.now();
+    let skippedAlreadyRegistered = 0;
+    const prefabNames = this.config.prefabSystem.listPrefabs();
+
+    const processOne = (prefabName: string): void => {
+      if (this.registeredAssets.has(prefabName)) {
+        skippedAlreadyRegistered += 1;
+        return;
+      }
+
+      const definition = this.config.prefabSystem.getPrefab(prefabName);
+      if (!definition) {
+        skippedAlreadyRegistered += 1;
+        return;
+      }
+
+      const existing = getAssetRecord(prefabName);
+      if (existing) {
+        this.registeredAssets.add(prefabName);
+        skippedAlreadyRegistered += 1;
+        return;
+      }
+
+      const runtimeMetadata = definition.metadata?.runtimeMetadata ?? {};
+      const asset: TitanPrefabAsset = {
+        format: TITAN_PREFAB_FORMAT,
+        version: 1,
+        id: prefabName,
+        savedAt,
+        source: prefabName in BUILTIN_PREFABS ? 'builtin' : 'runtime',
+        definition,
+      };
+
+      try {
+        registerAsset({
+          id: prefabName,
+          type: 'prefab',
+          path: `/assets/prefabs/${prefabName}.prefab`,
+          data: asset,
+          metadata: {
+            entityType: definition.entityType,
+            assetKey: definition.assetKey ?? null,
+            category: derivePrefabCategory(definition),
+            builtin: prefabName in BUILTIN_PREFABS,
+            affinities: runtimeMetadata.affinities ?? null,
+            surfaceType: runtimeMetadata.audioSurfaceType ?? null,
+            streamingCost: runtimeMetadata.streamingCost ?? null,
+            gpuInstancing: runtimeMetadata.gpuInstancing ?? null,
+            buildMetadata: definition.metadata ?? {},
+          },
+        });
+        this.registeredAssets.add(prefabName);
+      } catch (error) {
+        this.registeredAssets.add(prefabName);
+        console.warn('[TitanContentPipeline] Skipping runtime asset registration for', prefabName, error);
+      }
+    };
+
+    let index = 0;
+    let frameStart = performance.now();
+
+    while (index < prefabNames.length) {
+      processOne(prefabNames[index]);
+      index += 1;
+
+      if (performance.now() - frameStart >= frameBudgetMs) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        frameStart = performance.now();
+      }
+    }
+
+    if (skippedAlreadyRegistered > 0) {
+      console.log(`[TitanContentPipeline] Skipped ${skippedAlreadyRegistered} already-registered assets`);
+    }
+  }
+
+  private refreshAssetRegistrySync(): void {
     const savedAt = Engine.time.now();
     let skippedAlreadyRegistered = 0;
     for (const prefabName of this.config.prefabSystem.listPrefabs()) {
       const definition = this.config.prefabSystem.getPrefab(prefabName);
       if (!definition) continue;
 
-      // Skip assets already registered in this session â€” prevents duplicate
-      // warnings when refreshAssetRegistry runs more than once.
       if (this.registeredAssets.has(prefabName)) {
         skippedAlreadyRegistered += 1;
         continue;
@@ -422,9 +517,6 @@ export class TitanContentPipeline {
         definition,
       };
 
-      // Idempotency: if this asset key is already registered (under any type),
-      // the registration is a clean no-op — do not re-register and do not warn.
-      // The asset is already available under its original type.
       const existing = getAssetRecord(prefabName);
       if (existing) {
         this.registeredAssets.add(prefabName);
@@ -452,11 +544,6 @@ export class TitanContentPipeline {
         });
         this.registeredAssets.add(prefabName);
       } catch (error) {
-        // A prefab whose name collides with an already-registered asset (e.g. a
-        // model prop prefab named after its asset key) must not abort the whole
-        // world save. The asset is already available under its original type.
-        // Skip silently — re-registering an already-registered asset is not an
-        // error worth flooding the console about.
         this.registeredAssets.add(prefabName);
         skippedAlreadyRegistered += 1;
       }

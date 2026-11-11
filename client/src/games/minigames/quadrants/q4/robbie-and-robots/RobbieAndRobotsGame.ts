@@ -34,7 +34,7 @@ export class RobbieAndRobotsGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
+      const radius = 22 + Engine.random.next() * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -44,7 +44,7 @@ export class RobbieAndRobotsGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
+        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -54,8 +54,8 @@ export class RobbieAndRobotsGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
-        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
+        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -89,14 +89,14 @@ export class RobbieAndRobotsGame implements Minigame {
       speed: 2.0,
       waypointJitter: 0.5,
       loop: true,
-      random: () => ((globalThis as any).Engine?.random?.next?.() ?? Math.random()),
+      random: () => Engine.random.next(),
     });
 
     // ── Batteries: tiki witchdoctor models ──
     for (let i = 0; i < 8; i++) {
       const battery = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (battery) {
-        battery.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+        battery.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
         battery.scale.setScalar(0.3);
         ctx.scene.add(battery);
         ctx.registerTeardown(() => ctx.scene?.remove(battery));
@@ -105,7 +105,7 @@ export class RobbieAndRobotsGame implements Minigame {
         const bGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.5, 8);
         const bMat = glowMaterial(PALETTE.neonYellow, 1);
         const battery = new THREE.Mesh(bGeo, bMat);
-        battery.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+        battery.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
         ctx.scene.add(battery);
         ctx.registerTeardown(bGeo);
         ctx.registerTeardown(bMat);
@@ -116,7 +116,7 @@ export class RobbieAndRobotsGame implements Minigame {
     for (let i = 0; i < 5; i++) {
       const robot = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (robot) {
-        robot.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.5, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+        robot.position.set(-8 + Engine.random.next() * 16, 0.5, -8 + Engine.random.next() * 16);
         robot.scale.setScalar(0.6);
         ctx.scene.add(robot);
         ctx.registerTeardown(() => ctx.scene?.remove(robot));
@@ -125,7 +125,7 @@ export class RobbieAndRobotsGame implements Minigame {
         const roGeo = new THREE.BoxGeometry(0.5, 0.8, 0.5);
         const roMat = mat(PALETTE.neonRed);
         const robot = new THREE.Mesh(roGeo, roMat);
-        robot.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.5, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+        robot.position.set(-8 + Engine.random.next() * 16, 0.5, -8 + Engine.random.next() * 16);
         ctx.scene.add(robot);
         ctx.registerTeardown(roGeo);
         ctx.registerTeardown(roMat);
@@ -173,7 +173,7 @@ export class RobbieAndRobotsGame implements Minigame {
 
         const nb = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (nb) {
-          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+          nb.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
           nb.scale.setScalar(0.3);
           ctx.scene.add(nb);
           ctx.registerTeardown(() => ctx.scene?.remove(nb));
@@ -182,7 +182,7 @@ export class RobbieAndRobotsGame implements Minigame {
           const bGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.5, 8);
           const bMat = glowMaterial(PALETTE.neonYellow, 1);
           const nb = new THREE.Mesh(bGeo, bMat);
-          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+          nb.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
           ctx.scene.add(nb);
           ctx.registerTeardown(bGeo);
           ctx.registerTeardown(bMat);
@@ -196,11 +196,11 @@ export class RobbieAndRobotsGame implements Minigame {
       if (patrolPos) {
         ro.position.set(patrolPos.x, 0.5, patrolPos.z);
       }
-      ro.position.x += (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * dt;
-      ro.position.z += (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * dt;
+      ro.position.x += (Engine.random.next() - 0.5) * dt;
+      ro.position.z += (Engine.random.next() - 0.5) * dt;
       if (rbox.intersectsBox(new THREE.Box3().setFromObject(ro))) {
         this.score = Math.max(0, this.score - 1);
-        ro.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.5, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
+        ro.position.set(-8 + Engine.random.next() * 16, 0.5, -8 + Engine.random.next() * 16);
       }
     }
 

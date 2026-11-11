@@ -157,6 +157,13 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
     return;
   }
 
+  // Fly mode drives the camera transform directly (PlayController.updateFlyMode);
+  // the sync-back to the player entity must not fight it, or the camera snaps
+  // back to the player every frame while flying. Reuse the existing inFlyMode
+  // read (also used below for the lean roll) as the guard.
+  const inFlyMode = Engine.getPlayController()?.isFlyModeEnabled() === true;
+  if (inFlyMode) return;
+
   const localTransform = context.networkSyncSystem.getLocalPlayerTransform();
   const localEntity = context.getLocalPlayerEntity();
   const cameraAdapter = getCameraStateAdapter();
@@ -210,7 +217,6 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
     : 0;
   if (nowSeconds > 0) lastCameraLeanAt = nowSeconds;
 
-  const inFlyMode = Engine.getPlayController()?.isFlyModeEnabled() === true;
   const leanRoll = inFlyMode ? 0 : advanceCameraLean(localTransform?.rotation?.y ?? viewRotation.y, leanDt);
   const leanedRotation = leanRoll === 0
     ? viewRotation

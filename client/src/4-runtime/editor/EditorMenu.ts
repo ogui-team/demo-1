@@ -974,21 +974,9 @@ export class EditorMenu {
     `;
 
     summary.textContent = `${entries.length} item${entries.length === 1 ? '' : 's'} in ${this.selectedSpawnCategory}`;
+    const t0 = performance.now();
 
-    catalog.querySelectorAll('canvas[data-spawn-preview]').forEach((canvas) => {
-      const entryId = (canvas as HTMLCanvasElement).dataset.spawnPreview;
-      if (!entryId) return;
-      const entry = entries.find((item) => item.id === entryId);
-      if (!entry) return;
-      // Defer preview renderer creation so catalog rendering doesn't block
-      // the main thread. The canvas shows its placeholder until the 3D
-      // preview paints on the next macrotask.
-      setTimeout(() => {
-        this.createPreviewRenderer(canvas as HTMLCanvasElement, entry);
-      }, 0);
-    });
-    this.startPreviewLoop();
-
+    // Wire up click/drag/hover listeners synchronously (fast DOM work).
     catalog.querySelectorAll('.editor-spawn-btn').forEach((buttonEl) => {
       const button = buttonEl as HTMLElement;
       button.addEventListener('click', () => {
@@ -1008,15 +996,35 @@ export class EditorMenu {
       button.addEventListener('dragend', () => {
         (button as HTMLElement).style.opacity = '1';
       });
-      // Hover-animated previews: only the hovered entry keeps spinning.
+      // Hover-animated previews: LAZY-create the Three.js preview only when
+      // the user hovers, and dispose it when they leave. Creating previews
+      // for all entries upfront loads every GLTF model at once and OOMs the
+      // tab.
       button.addEventListener('mouseenter', () => {
         const type = button.getAttribute('data-type');
-        const preview = this.previewRenderers.get(type ?? '');
+        if (!type) return;
+        const canvas = button.querySelector<HTMLCanvasElement>(
+          `canvas[data-spawn-preview="${type}"]`
+        );
+        if (!canvas) return;
+        const entry = entries.find((e) => e.id === type);
+        if (!entry) return;
+        const preview = this.previewRenderers.get(type);
         if (preview) {
-          preview.hasRenderedOnce = false; // re-render while hovered
+          // Already created — just re-activate.
+          preview.hasRenderedOnce = false;
           this.hoveredSpawnEntryId = type ?? null;
           this.startPreviewLoop();
+          return;
         }
+        // Defer preview renderer creation so catalog rendering doesn't block
+        // the main thread. The canvas shows its placeholder until the 3D
+        // preview paints on the next macrotask.
+        setTimeout(() => {
+          this.createPreviewRenderer(canvas, entry);
+        }, 0);
+        this.hoveredSpawnEntryId = type ?? null;
+        this.startPreviewLoop();
       });
       button.addEventListener('mouseleave', () => {
         const type = button.getAttribute('data-type');
@@ -1025,6 +1033,9 @@ export class EditorMenu {
         }
       });
     });
+
+    // Do NOT pre-create all preview renderers — that loads every GLTF model
+    // at once and OOMs the tab. Previews are created lazily on hover instead.
     const t1 = performance.now();
     editorInfo(`[EditorPerf] renderSpawnCatalog: ${(t1 - t0).toFixed(0)}ms`);
   }

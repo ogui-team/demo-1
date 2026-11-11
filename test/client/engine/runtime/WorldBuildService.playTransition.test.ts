@@ -36,7 +36,6 @@ function buildService(overrides: Record<string, unknown> = {}) {
         { sourceEntityId: 'runtime', kind: 'entity', entityType: 'EditorObject_Cube', authority: 'local', transform: runtimeEntity.transform, components: {} },
       ] })),
       deserializeScene: vi.fn(() => ({ cleared: 0, recreated: 0 })),
-      deserializeSceneBatched: vi.fn(async () => ({ cleared: 0, recreated: 0 })),
     } as never,
     saveLoadManager: {
       serializeWorld: vi.fn(() => ({ version: '2.0', entities: [baseEntity], hierarchy: {}, settings: {}, engineState: {}, systemData: {} })),
@@ -114,7 +113,7 @@ describe('WorldBuildService play-to-editor commit', () => {
     expect(service.getActiveWorldBuffer()?.runtimeWorld.entities.some((entry: { id: string }) => entry.id === 'runtime')).toBe(false)
   })
 
-  it('restores the editor world from the active buffer via batched scene deserialization', async () => {
+  it('restores the editor world from the runtime buffer without ID-changing scene deserialization', async () => {
     const makeRoot = (name: string): any => ({
       name,
       children: [] as any[],
@@ -124,7 +123,6 @@ describe('WorldBuildService play-to-editor commit', () => {
     })
     const sceneRoot = makeRoot('snapshot-root')
     const deserializeScene = vi.fn(() => ({ cleared: 1, recreated: 99 }))
-    const deserializeSceneBatched = vi.fn(async () => ({ cleared: 1, recreated: 2 }))
     const deserializeWorld = vi.fn(() => ({ entitiesCreated: 2, settingsApplied: 3 }))
     const entityRenderer = { syncEntity: vi.fn(), rebindSceneMeshes: vi.fn() }
     const onWorldApplied = vi.fn()
@@ -135,7 +133,6 @@ describe('WorldBuildService play-to-editor commit', () => {
           { sourceEntityId: 'base', kind: 'entity', entityType: 'EditorObject_Cube', authority: 'local', transform: baseEntity.transform, components: {} },
         ] })),
         deserializeScene,
-        deserializeSceneBatched,
       },
       saveLoadManager: {
         serializeWorld: vi.fn(() => ({ version: '2.0', entities: [baseEntity], hierarchy: {}, settings: {}, engineState: {}, systemData: {} })),
@@ -151,12 +148,9 @@ describe('WorldBuildService play-to-editor commit', () => {
     await service.buildActiveWorldBuffer('editor-snapshot')
     const result = await service.restoreEditorWorldFromBuffer()
 
-    expect(result).toEqual({ success: true, entitiesCreated: 2, settingsApplied: 1 })
-    expect(deserializeSceneBatched).toHaveBeenCalledTimes(1)
-    expect(deserializeSceneBatched).toHaveBeenCalledWith(service.getActiveWorldBuffer()?.scene, {
-      authority: 'local',
-      skipAuthoritySync: true,
-    })
+    expect(result).toEqual({ success: true, entitiesCreated: 2, settingsApplied: 3 })
+    expect(deserializeWorld).toHaveBeenCalledTimes(1)
+    expect(deserializeWorld).toHaveBeenCalledWith(service.getActiveWorldBuffer()?.runtimeWorld)
     expect(deserializeScene).not.toHaveBeenCalled()
     expect(onWorldApplied).toHaveBeenCalledTimes(1)
     expect(onEditorWorldRestored).toHaveBeenCalledTimes(1)

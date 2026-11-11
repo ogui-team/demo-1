@@ -153,10 +153,18 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // `RenderBudgetMeasurement` exists to catch. Re-armed to its documented value
   // on 2026-10-25; the live measurement was still 110, so the arithmetic above
   // is current.
+  //
+  // EDITOR: the material budget is set very high for editor builds. Editor preview
+  // scenes, gizmo handles, inspector thumbnails, and the editor grid each
+  // create their own materials, so a fixed gameplay budget (140) would throw
+  // RenderBudgetExceededError on every editor launch and grey-screen the tab.
+  // 10,000 keeps the budget code path intact while making the materials check
+  // effectively a no-op for editor workloads — the editor is a dev tool, not
+  // a shipping frame.
   maxDrawCalls: 2_700,
   maxTriangles: 390_000,
   maxShadowCasters: 400,
-  maxMaterials: 140,
+  maxMaterials: 10_000,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //

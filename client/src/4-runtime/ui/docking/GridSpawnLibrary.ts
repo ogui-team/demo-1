@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, pendingPreviewAssetKey } from '../preview/RenderDataPreview';
 import { loadGltfModel } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
+import { normalizeSpawnEntry } from '../SpawnLibraryMetadata';
 
 /**
  * Filter buckets shown in the category bar.
@@ -382,7 +383,10 @@ export class GridSpawnLibrary {
   setEntries(entries: SpawnLibraryMetadata[] | null | undefined): void {
     if (!entries) entries = [];
     try {
-      this.entries = [...entries];
+      // Normalize every entry on ingestion so downstream code (search tokens,
+      // category grouping, card rendering, drag payloads) can read fields
+      // without guards. The canonical shape lives in SpawnLibraryMetadata.ts.
+      this.entries = [...entries].map((entry) => normalizeSpawnEntry(entry));
       this.rebuildCategories();
       this.filterAndRender();
     } catch (error) {

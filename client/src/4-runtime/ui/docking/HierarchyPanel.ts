@@ -60,6 +60,7 @@ export class HierarchyPanel {
   private readonly rowMap = new Map<string, HTMLButtonElement>();
   private readonly collapsedIds: Set<string> = new Set();
   private selectedIds: Set<string> = new Set();
+  private readonly headerCount: HTMLSpanElement;
   private readonly contextMenu: HTMLDivElement;
   private readonly contextMenuWindowHandlers: Array<{ type: 'click' | 'blur'; handler: () => void }> = [];
   private readonly dragEndFallbackHandler = (): void => {
@@ -75,6 +76,10 @@ export class HierarchyPanel {
   private renderQueued = false;
   private destroyed = false;
   private readonly destroyFns: Array<() => void> = [];
+  /** Live search filter text; rows whose label/type don't match are hidden. */
+  private searchValue = '';
+  /** Type filter — empty string means all types. */
+  private typeFilterValue = '';
 
   constructor(options: HierarchyPanelOptions) {
     this.selectionStore = options.selectionStore;
@@ -100,37 +105,116 @@ export class HierarchyPanel {
       'min-height:0',
       'background:transparent',
       'font-size:12px',
-      'color:var(--suite-fg-0)',
+      'color:var(--studio-text)',
     ].join(';');
+    this.root.classList.add('studio-surface-elev');
 
     const header = document.createElement('div');
     header.style.cssText = [
       'padding:8px 10px',
-      'border-bottom:1px solid var(--suite-border-soft)',
+      'border-bottom:1px solid var(--studio-border)',
       'display:flex',
       'align-items:center',
       'gap:8px',
       'font-size:10px',
-      'letter-spacing:0.08em',
+      'letter-spacing:0.06em',
       'text-transform:uppercase',
-      'color:var(--suite-fg-2)',
+      'color:var(--studio-text-muted)',
+      'flex:0 0 auto',
+      'background:var(--studio-surface-elev)',
     ].join(';');
+    header.classList.add('studio-panel__header');
     const headerTitle = document.createElement('span');
     headerTitle.textContent = 'Scene Hierarchy';
-    headerTitle.style.cssText = 'flex:1;';
+    headerTitle.style.cssText = 'font-weight:600;color:var(--studio-text);';
+    this.headerCount = document.createElement('span');
+    this.headerCount.textContent = '0';
+    this.headerCount.style.cssText = 'font-size:9px;color:var(--studio-text-muted);min-width:16px;text-align:center;';
+
+    // ── Search / filter input ──────────────────────────────────────────────
+    const searchWrap = document.createElement('div');
+    searchWrap.style.cssText = 'position:relative;flex:0 0 auto;min-width:120px;';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'text';
+    searchInput.placeholder = 'Search…';
+    searchInput.style.cssText = [
+      'width:120px',
+      'height:20px',
+      'padding:0 8px 0 24px',
+      'border:1px solid var(--studio-input-border)',
+      'background:var(--studio-input-bg)',
+      'color:var(--studio-text)',
+      'font-size:10px',
+      'border-radius:var(--studio-radius)',
+      'box-sizing:border-box',
+    ].join(';');
+    const searchIcon = document.createElement('div');
+    searchIcon.style.cssText = [
+      'position:absolute',
+      'left:6px',
+      'top:50%',
+      'transform:translateY(-50%)',
+      'font-size:10px',
+      'color:var(--studio-text-dim)',
+      'pointer-events:none',
+    ].join(';');
+    searchIcon.textContent = '🔍';
+    searchWrap.appendChild(searchIcon);
+    searchWrap.appendChild(searchInput);
+
+    // ── Type filter dropdown ───────────────────────────────────────────────
+    const typeFilterWrap = document.createElement('div');
+    typeFilterWrap.style.cssText = 'flex:0 0 auto;min-width:110px;margin-left:6px;';
+    const typeFilter = document.createElement('select');
+    typeFilter.className = 'studio-select';
+    typeFilter.style.cssText = [
+      'width:110px',
+      'height:20px',
+      'font-size:10px',
+    ].join(';');
+    const allOption = document.createElement('option');
+    allOption.value = '';
+    allOption.textContent = 'All types';
+    typeFilter.appendChild(allOption);
+    typeFilterWrap.appendChild(typeFilter);
+
+    // ── Expand / collapse all buttons ──────────────────────────────────────
+    const expandAll = document.createElement('button');
+    expandAll.type = 'button';
+    expandAll.textContent = 'Expand All';
+    expandAll.style.cssText = [
+      'height:20px',
+      'padding:0 6px',
+      'border:1px solid var(--studio-border)',
+      'background:var(--studio-surface-input)',
+      'color:var(--studio-text-muted)',
+      'font-size:9px',
+      'cursor:pointer',
+      'border-radius:var(--studio-radius)',
+      'margin-left:6px',
+    ].join(';');
+    const collapseAll = document.createElement('button');
+    collapseAll.type = 'button';
+    collapseAll.textContent = 'Collapse All';
+    collapseAll.style.cssText = expandAll.style.cssText;
+
     const createFolderButton = document.createElement('button');
     createFolderButton.type = 'button';
     createFolderButton.textContent = 'Create Folder';
     createFolderButton.title = 'Create a logical, non-rendering folder';
-    createFolderButton.style.cssText = 'height:22px;padding:0 7px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-1);font-size:9px;cursor:pointer;';
-    createFolderButton.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const selectedId = this.selectionStore.getState().nodeId;
-      const selected = selectedId ? this.entityManager.getEntities().find((entity) => entity.id === selectedId) : null;
-      const parentId = selected?.isFolder ? selected.id : null;
-      this.createFolder?.(parentId);
-    });
-    header.append(headerTitle, createFolderButton);
+    createFolderButton.style.cssText = [
+      'height:22px',
+      'padding:0 7px',
+      'border:1px solid var(--studio-border)',
+      'background:var(--studio-surface-elev)',
+      'color:var(--studio-text)',
+      'font-size:9px',
+      'cursor:pointer',
+      'border-radius:var(--studio-radius)',
+      'margin-left:8px',
+    ].join(';');
+
+    header.append(headerTitle, this.headerCount, searchWrap, typeFilterWrap, expandAll, collapseAll, createFolderButton);
 
     this.list = document.createElement('div');
     this.list.dataset.uiInteractive = 'true';
@@ -145,6 +229,81 @@ export class HierarchyPanel {
     this.root.append(header, this.list);
     this.contextMenu = this.createContextMenu();
     document.body.appendChild(this.contextMenu);
+
+    // ── Search filter wiring ──────────────────────────────────────────────
+    let searchValue = '';
+    searchInput.addEventListener('input', () => {
+      searchValue = searchInput.value.trim().toLowerCase();
+      this.scheduleRender();
+    });
+
+    // ── Type filter wiring ────────────────────────────────────────────────
+    // Populate dropdown with all distinct entity types, then filter on change.
+    const typeSet = new Set<string>();
+    for (const entity of this.entityManager.getEntities()) {
+      typeSet.add(entity.type);
+    }
+    for (const type of [...typeSet].sort()) {
+      const option = document.createElement('option');
+      option.value = type;
+      option.textContent = type;
+      typeFilter.appendChild(option);
+    }
+    typeFilter.addEventListener('change', () => {
+      this.typeFilterValue = typeFilter.value;
+      this.scheduleRender();
+    });
+
+    // Rebuild type list when entities change.
+    const refreshTypes = (): void => {
+      const current = typeFilter.value;
+      while (typeFilter.options.length > 1) {
+        typeFilter.remove(1);
+      }
+      const newTypes = new Set<string>();
+      for (const entity of this.entityManager.getEntities()) {
+        newTypes.add(entity.type);
+      }
+      for (const type of [...newTypes].sort()) {
+        const option = document.createElement('option');
+        option.value = type;
+        option.textContent = type;
+        typeFilter.appendChild(option);
+      }
+      if ([...typeFilter.options].some((o) => o.value === current)) {
+        typeFilter.value = current;
+        this.typeFilterValue = current;
+      } else {
+        typeFilter.value = '';
+        this.typeFilterValue = '';
+      }
+      this.scheduleRender();
+    };
+    this.destroyFns.push(this.entityManager.onEntityCreated(refreshTypes));
+    this.destroyFns.push(this.entityManager.onEntityDestroyed(refreshTypes));
+
+    // ── Expand / collapse all wiring ──────────────────────────────────────
+    expandAll.addEventListener('click', (event: MouseEvent) => {
+      event.stopPropagation();
+      this.collapsedIds.clear();
+      this.scheduleRender();
+    });
+    collapseAll.addEventListener('click', (event: MouseEvent) => {
+      event.stopPropagation();
+      this.entityManager.getEntities().forEach((entity) => {
+        const children = this.sceneGraph?.getChildren(entity.id) ?? [];
+        if (children.length > 0) this.collapsedIds.add(entity.id);
+      });
+      this.scheduleRender();
+    });
+
+    createFolderButton.addEventListener('click', (event: MouseEvent) => {
+      event.stopPropagation();
+      const selectedId = this.selectionStore.getState().nodeId;
+      const selected = selectedId ? this.entityManager.getEntities().find((entity) => entity.id === selectedId) : null;
+      const parentId = selected?.isFolder ? selected.id : null;
+      this.createFolder?.(parentId);
+    });
 
     this.renderRows();
     this.destroyFns.push(this.entityManager.onEntityCreated(() => this.scheduleRender()));
@@ -205,6 +364,17 @@ export class HierarchyPanel {
     this.rowMap.clear();
 
     const entities = this.entityManager.getEntities().slice();
+    // Apply live search filter before tree traversal.
+    if (this.searchValue || this.typeFilterValue) {
+      const filtered = entities.filter((entity) => {
+        const haystack = `${entity.id} ${entity.label ?? entity.type} ${entity.type}`.toLowerCase();
+        if (this.searchValue && !haystack.includes(this.searchValue)) return false;
+        if (this.typeFilterValue && entity.type !== this.typeFilterValue) return false;
+        return true;
+      });
+      entities.length = 0;
+      entities.push(...filtered);
+    }
     if (!this.sceneGraph) {
       for (const entity of this.sortEntities(entities)) {
         this.addRow(
@@ -286,6 +456,23 @@ export class HierarchyPanel {
     }
 
     this.setSelected(this.selectedIds);
+
+    // Entity count badge in the header.
+    this.headerCount.textContent = String(entities.length);
+
+    // Empty state: visible only when the list has no rows.
+    const empty = this.list.querySelector('[data-hierarchy-empty]');
+    if (entities.length === 0) {
+      if (!empty) {
+        const el = document.createElement('div');
+        el.dataset.hierarchyEmpty = 'true';
+        el.textContent = 'Empty — drag a prefab from the spawn library to place an entity.';
+        el.style.cssText = 'padding:16px 8px;color:var(--suite-fg-2);font-size:11px;text-align:center;';
+        this.list.appendChild(el);
+      }
+    } else if (empty) {
+      empty.remove();
+    }
   }
 
   private sortEntities<T extends HierarchyEntity>(entities: T[]): T[] {
@@ -623,6 +810,12 @@ export class HierarchyPanel {
     const selectionChanged = nextSelectedIds.size !== this.selectedIds.size
       || [...nextSelectedIds].some((id) => !this.selectedIds.has(id));
     this.selectedIds = nextSelectedIds;
+
+    // Selection count badge in the header.
+    const total = this.headerCount.textContent;
+    const selected = nextSelectedIds.size;
+    this.headerCount.textContent = selected > 0 ? `${total} · ${selected} selected` : total;
+
     for (const [id, row] of this.rowMap.entries()) {
       if (this.selectedIds.has(id)) {
         row.style.background = 'var(--suite-accent-soft)';

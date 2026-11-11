@@ -73,15 +73,13 @@ export function burst(
 ): { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry } {
   const meshes: THREE.Mesh[] = [];
   const geo = new THREE.SphereGeometry(0.12, 6, 6);
-  const rand = (globalThis as unknown as { Engine?: { random?: { next?: () => number } } }).Engine?.random?.next;
-  const next = typeof rand === 'function' ? () => rand.call((globalThis as any).Engine.random) : () => Math.random();
   for (let i = 0; i < count; i++) {
     const m = new THREE.Mesh(geo, mat(color));
     m.position.set(cx, cy, cz);
     m.userData = {
-      vx: (next() - 0.5) * 4,
-      vy: (next() - 0.5) * 4,
-      vz: (next() - 0.5) * 4,
+      vx: (Engine.random.next() - 0.5) * 4,
+      vy: (Engine.random.next() - 0.5) * 4,
+      vz: (Engine.random.next() - 0.5) * 4,
       life: 1,
     };
     meshes.push(m);

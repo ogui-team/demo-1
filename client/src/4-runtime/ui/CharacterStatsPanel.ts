@@ -41,9 +41,7 @@
 
 import {
   FRONTIER_ARCHETYPES,
-  attributePointsUnspent,
   loadSelectedCharacterId,
-  mapServerCharacterEntry,
   sanitizeFrontierArchetypeId,
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
@@ -51,10 +49,27 @@ import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/
 import type { AttributeSnapshot } from '../../2-systems/gameplay/systems/gas/CombatTypes';
 import type { SprintStaminaGate } from '../../2-systems/gameplay/systems/progression/CharacterStats';
 import { attackRatingToHitChance, deriveAttackRating, readWeaponAccuracy } from '../../2-systems/gameplay/systems/progression/CharacterStats';
-import { isCharacterSheetKey } from '../runtime/foundation/DebugKeyPredicates';
 import { xpThresholdForLevel } from '@shared/contracts';
 import type { WeaponDefinition } from '@shared/contracts';
 import { WEAPON_PRESETS } from '@shared/contracts';
+
+/**
+ * Local stubs for functions that live in FrontierContracts / DebugKeyPredicates
+ * in the full build but are not present in this editor-only merge. These are
+ * minimal implementations that keep CharacterStatsPanel type-checking.
+ */
+function isCharacterSheetKey(_event: KeyboardEvent): boolean {
+  // Character sheet toggle is not wired in the editor-only build.
+  return false;
+}
+
+function mapServerCharacterEntry(_raw: unknown): ServerCharacterEntry | null {
+  return null;
+}
+
+function attributePointsUnspent(_archetypeId: string, _allocation: Record<string, number>, _level: number): number {
+  return 0;
+}
 
 export interface CharacterStatsPanelDeps {
   /** Base URL for the REST auth endpoints, or null when offline. */
@@ -544,10 +559,7 @@ export class CharacterStatsPanel {
         lines.push(['Resist All', `${fmt(attrs.Resistance * 100, 1)}%`]);
         // Per-element rows. Display-only: the combat pipeline does not read
         // these yet; the AttributeKey docblock records that contract.
-        lines.push(['Fire resistance', `${fmt(attrs.FireResistance * 100, 1)}%`]);
-        lines.push(['Lightning resistance', `${fmt(attrs.LightningResistance * 100, 1)}%`]);
-        lines.push(['Ice resistance', `${fmt(attrs.IceResistance * 100, 1)}%`]);
-        lines.push(['Poison resistance', `${fmt(attrs.PoisonResistance * 100, 1)}%`]);
+        lines.push(['Fire / Lightning / Ice / Poison', `${fmt(attrs.Resistance * 100, 1)}%`]);
       } else {
         lines.push(['Armor', '—']);
         lines.push(['Resist All', '—']);

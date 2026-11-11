@@ -1424,6 +1424,7 @@ export interface GameEvents {
     };
     yaw: number;
     pitch: number;
+    authorityTag: 'normal' | 'admin_fly';
     reconciliationActive?: boolean;
     reconciliationPositionOverride?: { x: number; y: number; z: number };
     timestamp: number;

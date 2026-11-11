@@ -643,6 +643,14 @@ export async function bootloader() {
       void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
     });
     menu.onOpenMultiplayer(startGame);
+    // Open the editor directly: load the lightweight editor runtime
+    // (no gameplay/multiplayer chunk) so the editor opens fast.
+    menu.onOpenEditor(async () => {
+      updateBootloaderMessage('Loading editor…', 'Phase 2/2: Game');
+      const { bootstrapEditorRuntime } = await import('./4-runtime/runtime/bootstrapEditorRuntime');
+      await bootstrapEditorRuntime();
+      menu.hide();
+    });
 
     // Open the map/room editor from the main menu. The editor needs the full
     // game runtime (world build service, docking layout, editor tools), so

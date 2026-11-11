@@ -24,3 +24,37 @@ export interface SpawnLibraryMetadata {
   /** Legacy menu ids superseded by this canonical prefab entry. */
   aliases?: string[];
 }
+
+/**
+ * Normalize a raw entry into a guaranteed-safe `SpawnLibraryMetadata`.
+ *
+ * Every field that a consumer might read without a guard is given a safe
+ * default. Producers pass whatever they have; this function guarantees the
+ * shape downstream code can rely on:
+ *
+ * - `label` falls back to `id`
+ * - `category` falls back to `'props'`
+ * - `prefabId` falls back to `id`
+ * - `aliases` falls back to `[id]`
+ * - `tags` falls back to `[]`
+ *
+ * Backward-compatible: entries that already carry valid values are returned
+ * unchanged (shallow clone, preserving object identity for the fields that
+ * matter).
+ */
+export function normalizeSpawnEntry(entry: Partial<SpawnLibraryMetadata>): SpawnLibraryMetadata {
+  return {
+    id: entry.id ?? '',
+    label: entry.label ?? entry.id ?? '',
+    category: entry.category ?? 'props',
+    description: entry.description,
+    glyph: entry.glyph,
+    accentColor: entry.accentColor,
+    previewRenderData: entry.previewRenderData,
+    prefabId: entry.prefabId ?? entry.id ?? '',
+    entityType: entry.entityType,
+    assetUrl: entry.assetUrl ?? null,
+    tags: entry.tags ?? [],
+    aliases: entry.aliases ?? [entry.id ?? ''],
+  };
+}

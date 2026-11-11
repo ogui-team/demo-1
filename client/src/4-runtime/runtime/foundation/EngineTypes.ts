@@ -7,6 +7,7 @@ import type { NetworkSyncSystem } from '@engine/3-network/network/NetworkSyncSys
 import type { ReplicationSystem } from '@engine/3-network/network/ReplicationSystem';
 import type { ComponentInspector } from '../../editor/ComponentInspector';
 import type { EditorToolCoordinator } from '../../editor/tools/EditorToolCoordinator';
+import type { EditorEventRouter } from '../../editor/EditorEventRouter';
 import type { PrefabPlacementSystem } from '../../editor/tools/PrefabPlacementSystem';
 import type { EditorPainterSystem } from '../../editor/tools/EditorPainterSystem';
 import type { TriggerVolumeTool } from '../../editor/tools/TriggerVolumeTool';
@@ -86,6 +87,7 @@ export interface EngineInternalContext {
   gizmoSystem: GizmoSystem | null;
   componentInspector: ComponentInspector | null;
   editorToolCoordinator: EditorToolCoordinator | null;
+  editorEventRouter: EditorEventRouter | null;
   prefabPlacementSystem: PrefabPlacementSystem | null;
   prefabSystem: PrefabSystem | null;
   editorPainterSystem: EditorPainterSystem | null;

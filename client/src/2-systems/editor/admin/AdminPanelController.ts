@@ -624,6 +624,8 @@ export interface AdminPanelDependencies {
 const BASE_WALK_SPEED = 6.2;
 const BASE_GRAVITY_Y = -24;
 const MAX_LOG_ENTRIES = 300;
+/** localStorage key under which the admin cheat state is persisted. */
+const CHEAT_STATE_STORAGE_KEY = 'editor.adminCheatState';
 /** Spatial grid cell size in metres — matches the Aurelia nav grid's 2 m cells. */
 const MONITOR_CELL_SIZE = 64;
 
@@ -814,6 +816,48 @@ export class AdminPanelController {
     this.atmosphere = deps.atmosphere ?? getAtmosphericSkyControl();
     this.simulation.fogDensity = deps.getFogDensity() ?? this.simulation.fogDensity;
     this.attachConsoleBridge();
+    this.loadCheatState();
+  }
+
+  /** Persisted cheat-state shape, written to localStorage on every toggle. */
+  private static readonly CHEAT_STATE_STORAGE_KEY = 'editor.adminCheatState';
+
+  /**
+   * Load the persisted admin cheat state from localStorage and merge it into
+   * `this.player`. Corrupt or missing storage is not fatal — the panel starts
+   * with defaults instead.
+   */
+  private loadCheatState(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const raw = window.localStorage.getItem(AdminPanelController.CHEAT_STATE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        this.player = { ...this.player, ...parsed } as PlayerCheatState;
+      }
+    } catch {
+      // corrupt cheat state is not fatal — start fresh
+    }
+  }
+
+  /**
+   * Persist the current cheat state (plus live flyMode from the play
+   * controller) to localStorage. Called on every toggle and on session restart
+   * so the state survives a page reload.
+   */
+  private saveCheatState(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const playController = this.deps.getPlayController();
+      const payload = {
+        ...this.player,
+        flyMode: playController?.isFlyModeEnabled?.() === true,
+      };
+      window.localStorage.setItem(AdminPanelController.CHEAT_STATE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // storage full or disabled — not fatal
+    }
   }
 
   /** Per-frame visualizer upkeep; called from the engine render loop. */
@@ -1008,6 +1052,7 @@ export class AdminPanelController {
     const next = enabled ?? !this.player.noclip;
     this.player.noclip = next;
     this.applyNoclip();
+    this.saveCheatState();
     this.appendLog(`Noclip ${next ? 'ENABLED' : 'disabled'}`, 'info');
     this.emitStateChanged();
   }
@@ -1047,6 +1092,7 @@ export class AdminPanelController {
   toggleFreeCam(enabled?: boolean): void {
     const next = enabled ?? !this.player.freeCam;
     this.player.freeCam = next;
+    this.saveCheatState();
     if (!next) {
       // Leaving free-cam must also drop noclip, otherwise the player floats.
       if (this.player.noclip) this.toggleNoclip(false);
@@ -1058,6 +1104,7 @@ export class AdminPanelController {
   toggleGodMode(enabled?: boolean): void {
     const next = enabled ?? !this.player.godMode;
     this.player.godMode = next;
+    this.saveCheatState();
     this.appendLog(`God mode ${next ? 'ENABLED' : 'disabled'}`, 'info');
     this.emitStateChanged();
   }
@@ -1090,6 +1137,7 @@ export class AdminPanelController {
   toggleInfiniteResources(enabled?: boolean): void {
     const next = enabled ?? !this.player.infiniteResources;
     this.player.infiniteResources = next;
+    this.saveCheatState();
     this.appendLog(`Infinite resources ${next ? 'ENABLED' : 'disabled'}`, 'info');
     this.emitStateChanged();
   }
@@ -1097,6 +1145,7 @@ export class AdminPanelController {
   setWalkSpeedMultiplier(value: number): void {
     const next = clamp(value, 0.5, 5);
     this.player.walkSpeedMultiplier = next;
+    this.saveCheatState();
     const playController = this.deps.getPlayController();
     playController?.setMoveSpeed(BASE_WALK_SPEED * next);
     this.appendLog(`Walk speed multiplier → ${next.toFixed(2)}x`, 'info');
@@ -1106,6 +1155,7 @@ export class AdminPanelController {
   setJumpMultiplier(value: number): void {
     const next = clamp(value, 0.25, 4);
     this.player.jumpMultiplier = next;
+    this.saveCheatState();
     this.appendLog(`Jump multiplier → ${next.toFixed(2)}x`, 'info');
     this.emitStateChanged();
   }
@@ -1113,6 +1163,7 @@ export class AdminPanelController {
   setGravityScale(value: number): void {
     const next = clamp(value, 0, 3);
     this.player.gravityScale = next;
+    this.saveCheatState();
     const physics = this.physicsSystem();
     physics?.setGravityY(BASE_GRAVITY_Y * next);
     this.appendLog(`Gravity scale → ${next.toFixed(2)}`, 'info');
@@ -2836,6 +2887,7 @@ export class AdminPanelController {
       return { ok: false, reason: 'panel disposed' };
     }
     this.appendLog('SESSION RESTART REQUESTED — reloading page', 'warn');
+    this.saveCheatState();
     this.emitStateChanged();
     return { ok: true, reason: 'reload' };
   }

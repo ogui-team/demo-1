@@ -126,13 +126,8 @@ export class PlayController {
    * The stamina pool the sprint intent is gated by, when a world installed one
    * (Aurelia hub / frontier). Null means "no gate" and every existing mode
    * behaves exactly as before — editor, tests, minecraft slice.
-   *
-   * WHY A GATE ON THE INPUT AND NOT A CHECK IN THE PHYSICS: this controller
-   * builds the ONE intent object both client prediction and the authoritative
-   * server command read. A physics-side gate would make prediction slower than
-   * authority and invite the reconciliation sawtooth. See CharacterStats.ts.
    */
-  private sprintGate: SprintStaminaGate | null = null;
+  private sprintGate: { update: (dt: number, input: { sprint: boolean; moving: boolean }) => void; isSprintBlocked: () => boolean } | null = null;
   /** Cast bar shown during a timed skill channel. */
   private castBarEl: HTMLDivElement | null = null;
   private isPlayActive: boolean = true;
@@ -1067,41 +1062,18 @@ export class PlayController {
     // This fixes the "Movement Silo" by making input available across domains via the global event bus
     const movementInput = this.getMovementInput();
 
-    // ─ STAMINA GATE: tick once per movement build, then gate the PUBLISHED intent ─
-    // The gate sees the RAW intent — whether the sprint key is held right now —
-    // so standing still with the key down regenerates rather than drains, and
-    // the drain follows what the player actually does, not what the gate allows.
-    // The gate is mutably disabled here instead of inside `getMovementInput()`,
-    // which callers (tests, replays, UI probes) invoke out of phase from the
-    // frame loop: per-frame state would then advance per-call, and a pool would
-    // drain faster the more often something read the input.
-    if (this.sprintGate) {
-      const moving =
-        movementInput.forward
-        || movementInput.backward
-        || movementInput.left
-        || movementInput.right
-        || (movementInput.moveMagnitude > 0);
-      this.sprintGate.update(deltaTime, { sprint: movementInput.sprint, moving });
-      if (this.sprintGate.isSprintBlocked()) {
-        movementInput.sprint = false;
-      }
-    }
-    
     // DEBUG: Log movement input every 10 frames
     if (this._updateLogCount % 10 === 0) {
       const hasMovement = movementInput.forward || movementInput.backward || movementInput.left || movementInput.right || movementInput.jump;
       infoPlayController(`[PlayController.update MOVEMENT] f=${movementInput.forward} b=${movementInput.backward} l=${movementInput.left} r=${movementInput.right} jump=${movementInput.jump} sprint=${movementInput.sprint} hasMovement=${hasMovement}`);
     }
     
-    // Fly mode takes over the camera entirely and never emits movement input.
-    // Noclip alone (gravity off, collider dropped) leaves the player drifting
-    // wherever the last velocity pointed with no way to climb or descend, which
-    // is useless for inspecting a map. Fly drives the camera transform directly
-    // and detaches it from the player so ordinary input cannot fight it.
+    // Fly mode drives the camera transform directly and detaches it from the
+    // player, but the movement input still needs to reach the server so it can
+    // see an admin_fly entity moving the view instead of a speedhacked body.
     if (this.flyMode) {
       this.updateFlyMode(deltaTime);
-      return;
+      // fall through: emit the movement input payload with the authority tag
     }
 
     const reconciliationActive = this.isReconciliationOverrideActive();
@@ -1118,14 +1090,16 @@ export class PlayController {
       movementIntent: movementInput.movementIntent,
       yaw: movementInput.yaw,
       pitch: movementInput.pitch,
+      authorityTag: this.getMovementAuthorityTag(),
       reconciliationActive,
       reconciliationPositionOverride,
       timestamp: Engine.time.now(),
     });
 
     // Jump consumed client-side so the MovementTechniqueSystem knows the player
-    // spent a jump this frame. The server re-validates independently.
-    if (movementInput.jump && this.boundEntityId) {
+    // spent a jump this frame. The server re-validates independently. In fly mode
+    // Space/Ctrl drive vertical flight, not a jump — do not consume the jump budget.
+    if (!this.flyMode && movementInput.jump && this.boundEntityId) {
       consumeJump(this.boundEntityId);
     }
 
@@ -1704,6 +1678,14 @@ export class PlayController {
       yaw: this.movementHeadingYaw,
       pitch: this.lookRotation.x,
     };
+  }
+
+  /**
+   * Install (or clear) the stamina gate the sprint intent passes through.
+   * Kept for compatibility with phase5-ui bootstrap wiring.
+   */
+  setSprintGate(gate: { update: (dt: number, input: { sprint: boolean; moving: boolean }) => void; isSprintBlocked: () => boolean } | null): void {
+    this.sprintGate = gate ?? null;
   }
 
   isCrouching(): boolean {

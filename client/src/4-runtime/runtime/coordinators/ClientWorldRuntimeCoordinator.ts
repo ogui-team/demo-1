@@ -999,8 +999,32 @@ export class ClientWorldRuntimeCoordinator {
     // suppress the first application. -1 is not a reachable revision. The offset goes
     // back to zero with it, because this group's cull centres are baked in build-time
     // world coordinates and have had no delta applied yet.
+    const previous = this.levelGroupOrigin;
     this.levelGroupOriginRevision = -1;
     this.levelGroupOrigin = { x: 0, y: 0, z: 0 };
+    // CRITICAL: reset the group's actual position AND undo the cullCenter shifts
+    // accumulated during the previous play session. `applyRenderOriginToLevelGroup`
+    // walked every object and shifted `userData.cullCenter` by `-origin`; without
+    // undoing that here, centres remain at (world - origin) after play→editor.
+    // CullingSystem then renders bounding spheres at wrong positions, causing
+    // objects to appear displaced (e.g. at Y=270 above the ground) and making
+    // them unselectable because the selection raycast misses the wrong bounds.
+    if (group) {
+      group.position.set(0, 0, 0);
+      const dx = -previous.x;
+      const dy = -previous.y;
+      const dz = -previous.z;
+      if (dx !== 0 || dy !== 0 || dz !== 0) {
+        group.traverse((object) => {
+          const centre = object.userData?.cullCenter;
+          if (centre && typeof centre.x === 'number' && typeof centre.y === 'number' && typeof centre.z === 'number') {
+            centre.x += dx;
+            centre.y += dy;
+            centre.z += dz;
+          }
+        });
+      }
+    }
     this.activeLevelGroup = group;
     // Ensure the level group is mounted to the engine scene so it renders
     if (engineScene && group) {
@@ -2132,13 +2156,6 @@ export class ClientWorldRuntimeCoordinator {
    * stages. Resolves with the mounted level group.
    */
   async buildAureliaFrontierAsync(sessionId: string, worldSeed?: number, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
-    // Install the world seed BEFORE any terrain sampling happens, so every
-    // height/density call during the build resolves against the same seed.
-    // The server generated this seed once and sent it in the handshake; the
-    // client installs it here so all clients render identical terrain.
-    if (typeof worldSeed === 'number' && Number.isFinite(worldSeed)) {
-      setWorldSeed(worldSeed);
-    }
     // THE BUILD MEMO LIVES HERE, in a try/finally, rather than inside the
     // builder.
     //
@@ -2161,6 +2178,9 @@ export class ClientWorldRuntimeCoordinator {
     let level: THREE.Group;
     this.markLaunchStep('aurelia:build:start');
     try {
+      if (worldSeed !== undefined && worldSeed !== 0) {
+        setWorldSeed(worldSeed);
+      }
       level = await buildAureliaFrontierWorld({
         ...this.getLevelBuilderContext(),
         tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),

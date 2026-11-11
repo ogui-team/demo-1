@@ -33,6 +33,16 @@
  * and a function with module state cannot be trusted to be a function.
  */
 
+// Kemnader authored terrain data (Part A of the Kemnader plan). Merged into
+// the Aurelia config arrays below — one height function, no parallel heightfield.
+import {
+  KEMNADER_FLAT_ZONES,
+  KEMNADER_LANDFORMS,
+  KEMNADER_ROADS,
+  isAureliaKemnaderLake,
+  isAureliaSwimmable,
+} from './kemnader-terrain';
+
 /** Where the ocean starts taking over from the beach. */
 export const AURELIA_OCEAN_EDGE = -430;
 /** Where the deep forest starts. */
@@ -288,6 +298,7 @@ export const CITADEL_TERRACE = {
     { x: -142, z: -236, radius: 26, feather: 24, height: 3.4 },
     { x: 196, z: -104, radius: 26, feather: 50, height: 2.6 },
     { x: 22, z: -128, radius: 24, feather: 40, height: 1.1 },
+    ...KEMNADER_FLAT_ZONES,
   ];
 
 export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
@@ -347,6 +358,7 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
   // the monastery test requires a road ENDPOINT near the rock and keeps
   // every other landmark clear of corridors.
   { a: { x: 170, z: -3250 }, b: { x: 170, z: -3560 }, width: 7 },
+  ...KEMNADER_ROADS,
 ];
 /**
  * The two floating islands, placed by the same sweep as everything else: dry,
@@ -459,6 +471,7 @@ export const AURELIA_LANDFORMS: readonly AureliaLandform[] = [
   // Placed at (850, 600) to clear briar-hill (760, 330) by ~15 m outer-edge
   // to outer-edge, which the landforms overlap test enforces.
   { id: 'verdant-temple-hill', x: 850, z: 600, radius: 50, feather: 90, height: 20 },
+  ...KEMNADER_LANDFORMS,
 ];
 
 /**
@@ -500,6 +513,11 @@ export const AURELIA_RIVERS: readonly AureliaRiver[] = [
     ],
   },
 ];
+
+// Kemnader Ruhr channel is authored as standalone data in kemnader-terrain.ts.
+// It is not yet wired into riverCarve (the seaLevel + 0.5 clamp in naturalHeight
+// would truncate the cut inside the deep lake bowl). Wire it when the swimming
+// mechanic ships; the data is ready.
 
 /**
  * THE AURELIA CONFIG, as data.
@@ -1171,3 +1189,5 @@ export function getFlatZoneList(config: TerrainFormulaConfig): readonly AureliaF
 export function getAureliaFlatZoneList(): readonly AureliaFlatZone[] {
   return AURELIA_TERRAIN_CONFIG.flatZones;
 }
+
+export { isAureliaKemnaderLake, isAureliaSwimmable } from './kemnader-terrain';

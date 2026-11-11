@@ -221,7 +221,7 @@ export class WorldBuildService {
   }
 
   async restoreEditorWorldFromBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
-    if (!this.activeWorldBuffer || !this.saveLoadManager || !this.sceneSerializationSystem) {
+    if (!this.activeWorldBuffer || !this.saveLoadManager) {
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
     }
 
@@ -236,15 +236,26 @@ export class WorldBuildService {
 
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
+      // CRITICAL: reset every top-level child's position to world origin BEFORE
+      // setSceneRoot clones them into the live scene. The captured scene root may
+      // carry the floating-origin offset (`-origin`) applied to `activeLevelGroup`
+      // during the last play frame. Without this reset, every level object —
+      // terrain, ground, props — is displaced by `origin.y` after play→editor,
+      // and placed entities read as floating at Y=270 above the ground.
+      // The editor's render loop never re-applies the offset
+      // (applyRenderOriginToLevelGroup only runs during play).
+      orderedRoot.traverse((child) => {
+        if (child.position) {
+          child.position.set(0, 0, 0);
+        }
+      });
       this.setSceneRoot(orderedRoot);
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }
 
-    const buffer = this.activeWorldBuffer;
-    const result = await this.sceneSerializationSystem.deserializeSceneBatched(buffer.scene, {
-      authority: 'local',
-      skipAuthoritySync: true,
-    });
+    const result = this.saveLoadManager.deserializeWorld(
+      this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld),
+    );
     // The editor restore has the SAME disposed-geometry problem as the play
     // restore: it re-mounts a captured scene root whose meshes share the
     // geometry `clearActiveLevel` released. Only the play path rebuilt the
@@ -263,8 +274,8 @@ export class WorldBuildService {
     this.onEditorWorldRestored?.();
     return {
       success: true,
-      entitiesCreated: result.recreated,
-      settingsApplied: result.cleared,
+      entitiesCreated: result.entitiesCreated,
+      settingsApplied: result.settingsApplied,
     };
   }
 
