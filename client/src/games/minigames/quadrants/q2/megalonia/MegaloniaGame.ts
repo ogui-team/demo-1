@@ -3,64 +3,63 @@
  * Game 16 — Megalonia. Battle monsters in a fantasy arena. Move: arrows/WASD.
  * Touch monsters to defeat them.
  *
- * Upgraded: actual models, environment props, hit feedback.
- * MinigameStage provides camera, lights, floor and sky — this game builds
- * content only.
+ * Exercises contact-hit-flash by flashing the player on each contact and
+ * applying a brief contact cooldown to avoid per-frame multi-hits.
  */
-
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
+import { PALETTE, mat, glowMaterial, bob, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 import { HitFlash } from '../../../../../2-systems/gameplay/systems/feel/HitFlash';
+
+type Monster = { obj: THREE.Object3D; vx: number; vz: number; cooldown: number };
 
 export class MegaloniaGame implements Minigame {
   readonly id = minigameId('q2_megalonia');
 
   private scene: THREE.Group | null = null;
   private player: THREE.Object3D | null = null;
-  private monsters: THREE.Object3D[] = [];
+  private monsters: Monster[] = [];
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private hitFlash: HitFlash | null = null;
 
+  private random(): number {
+    return (globalThis as any).Engine?.random?.next?.() ?? Math.random();
+  }
+
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.player = null;
+    this.monsters = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.hitFlash = null;
 
-    // ── Environment: trees around the arena ──
-    const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
-      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
-    }
-    for (let i = 0; i < treePositions.length; i++) {
-      const [x, z] = treePositions[i];
-      const tree = i % 2 === 0
-        ? createBestAvailableInstance('model_tree_pine')
-        : createBestAvailableInstance('model_tree_dead');
+      const radius = 22 + this.random() * 4;
+      const tree = i % 2 === 0 ? createBestAvailableInstance('model_tree_pine') : createBestAvailableInstance('model_tree_dead');
       if (tree) {
-        tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.position.set(Math.cos(angle) * radius, 0.2, Math.sin(angle) * radius);
+        tree.scale.setScalar(0.6 + this.random() * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
     }
-
-    // ── Rocks ──
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((this.random() - 0.5) * 28, 0.2, (this.random() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + this.random() * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
     }
 
-    // ── Player: player avatar model ──
     const playerModel = createBestAvailableInstance('model_player_avatar');
     if (playerModel) {
       playerModel.position.set(0, 0.8, 0);
@@ -79,47 +78,46 @@ export class MegaloniaGame implements Minigame {
 
     this.hitFlash = new HitFlash(
       { resolve: () => this.player },
-      {
-        duration: 0.08,
-        peakIntensity: 3.2,
-        color: 0xffffff,
-        setEmissiveColor: true,
-      },
+      { duration: 0.08, peakIntensity: 3.2, color: 0xffffff, setEmissiveColor: true },
     );
 
-    // ── Monsters: tiki witchdoctor models ──
-    for (let i = 0; i < 8; i++) {
-      const monster = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-      if (monster) {
-        monster.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 14);
-        monster.scale.setScalar(0.6);
-        ctx.scene.add(monster);
-        ctx.registerTeardown(() => ctx.scene?.remove(monster));
-        this.monsters.push(monster);
-      } else {
-        const mGeo = new THREE.IcosahedronGeometry(0.5, 1);
-        const mMat = mat(PALETTE.neonPink);
-        const monster = new THREE.Mesh(mGeo, mMat);
-        monster.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 14);
-        ctx.scene.add(monster);
-        ctx.registerTeardown(mGeo);
-        ctx.registerTeardown(mMat);
-        this.monsters.push(monster);
-      }
-    }
+    for (let i = 0; i < 8; i++) this.monsters.push(this.spawnMonster(ctx));
   }
 
-  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  private spawnMonster(ctx: MinigameContext): Monster {
+    const model = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+    let obj: THREE.Object3D;
+    if (model) {
+      model.scale.setScalar(0.6);
+      obj = model;
+    } else {
+      const mGeo = new THREE.IcosahedronGeometry(0.5, 1);
+      const mMat = mat(PALETTE.neonPink);
+      obj = new THREE.Mesh(mGeo, mMat);
+      ctx.registerTeardown(mGeo);
+      ctx.registerTeardown(mMat);
+    }
+    obj.position.set((this.random() - 0.5) * 14, 0.5, (this.random() - 0.5) * 14);
+    ctx.scene.add(obj);
+    ctx.registerTeardown(() => ctx.scene?.remove(obj));
+    return { obj, vx: (this.random() - 0.5) * 2, vz: (this.random() - 0.5) * 2, cooldown: 0 };
+  }
+
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
     this.time += dt;
-    const keys = input?.keys ?? new Set<string>();
+    const keys = input.keys;
+    const before = this.burstEntries.slice();
+    updateBursts(this.scene, this.burstEntries, dt);
+    this.disposeFinishedBursts(before);
+    this.hitFlash?.update(dt);
 
     if (this.player) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
       const right = keys.has('ArrowRight') || keys.has('KeyD');
       const up = keys.has('ArrowUp') || keys.has('KeyW');
       const down = keys.has('ArrowDown') || keys.has('KeyS');
-      this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
-      this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5.5 * dt;
+      this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5.5 * dt;
       this.player.position.x = Math.min(Math.max(this.player.position.x, -7), 7);
       this.player.position.z = Math.min(Math.max(this.player.position.z, -7), 7);
       this.player.position.y = 0.8 + bob(this.time, 2, 0.08);
@@ -129,58 +127,48 @@ export class MegaloniaGame implements Minigame {
     const pbox = new THREE.Box3().setFromObject(this.player!);
     for (let i = this.monsters.length - 1; i >= 0; i--) {
       const monster = this.monsters[i];
-      spin(monster, dt, 1);
-      monster.position.x += (Engine.random.next() - 0.5) * 2 * dt;
-      monster.position.z += (Engine.random.next() - 0.5) * 2 * dt;
-      if (pbox.intersectsBox(new THREE.Box3().setFromObject(monster))) {
-        this.scene?.remove(monster);
+      monster.cooldown = Math.max(0, monster.cooldown - dt);
+      monster.obj.position.x += monster.vx * dt;
+      monster.obj.position.z += monster.vz * dt;
+      if (Math.abs(monster.obj.position.x) > 7) monster.vx *= -1;
+      if (Math.abs(monster.obj.position.z) > 7) monster.vz *= -1;
+      spin(monster.obj, dt, 1);
+      if (monster.cooldown <= 0 && pbox.intersectsBox(new THREE.Box3().setFromObject(monster.obj))) {
+        ctx.scene?.remove(monster.obj);
         this.monsters.splice(i, 1);
         this.score++;
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          monster.position.x,
-          monster.position.y,
-          monster.position.z,
-          PALETTE.neonPink,
-          10,
-        );
+        this.hitFlash?.trigger();
+        const { meshes, geo } = spawnBurst(ctx.scene, monster.obj.position.x, monster.obj.position.y, monster.obj.position.z, PALETTE.neonPink, 10);
         this.burstEntries.push({ meshes, geo });
-
-        const nm = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-        if (nm) {
-          nm.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 14);
-          nm.scale.setScalar(0.6);
-          ctx.scene.add(nm);
-          ctx.registerTeardown(() => ctx.scene?.remove(nm));
-          this.monsters.push(nm);
-        } else {
-          const mGeo = new THREE.IcosahedronGeometry(0.5, 1);
-          const mMat = mat(PALETTE.neonPink);
-          const nm = new THREE.Mesh(mGeo, mMat);
-          nm.position.set((Engine.random.next() - 0.5) * 14, 0.5, (Engine.random.next() - 0.5) * 14);
-          ctx.scene.add(nm);
-          ctx.registerTeardown(mGeo);
-          ctx.registerTeardown(mMat);
-          this.monsters.push(nm);
-        }
+        this.monsters.push(this.spawnMonster(ctx));
       }
     }
-
-    // Particle burst updates.
-    updateBursts(this.scene, this.burstEntries, dt);
   }
 
-  
+  private disposeFinishedBursts(before: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[]): void {
+    for (const entry of before) {
+      if (this.burstEntries.includes(entry)) continue;
+      entry.geo.dispose();
+      for (const mesh of entry.meshes) (mesh.material as THREE.Material).dispose();
+    }
+  }
+
   /** Score earned in the current session. */
   getScore(): number {
     return this.score;
   }
+
   teardown(ctx: MinigameContext): void {
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const m of this.monsters) ctx.scene?.remove(m);
+    for (const m of this.monsters) ctx.scene?.remove(m.obj);
     this.monsters = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      ctx.scene?.remove(...e.meshes);
+      e.geo.dispose();
+      for (const mesh of e.meshes) (mesh.material as THREE.Material).dispose();
+    }
     this.burstEntries = [];
+    this.hitFlash = null;
+    this.scene = null;
   }
 }

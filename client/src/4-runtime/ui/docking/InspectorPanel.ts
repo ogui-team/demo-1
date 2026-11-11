@@ -21,6 +21,10 @@ import {
 import { isAuthoredModelBody } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 import { FOG_DEFAULTS, FOG_DENSITY_MAX } from '../../../2-systems/render/fogDefaults';
 import {
+  SURFACE_TEXTURE_FAMILIES,
+  type SurfaceTextureFamily,
+} from '../../../2-systems/render/textures/SurfaceTextureLibrary';
+import {
   NEUTRAL_PROP_VARIATION,
   randomPropVariation,
   variationFromTransform,
@@ -42,9 +46,13 @@ const FIELD_DECIMALS: Record<string, number> = { position: 2, scale: 2, rotation
 interface InspectorRenderData {
   meshType?: string;
   color?: number;
+  emissive?: number;
+  emissiveIntensity?: number;
   geometry?: InspectorGeometry;
   compositeParts?: unknown[];
   textureMode?: string;
+  surfaceTexture?: string;
+  surfaceRepeat?: { x: number; y: number };
   roughness?: number;
   metalness?: number;
   wireframe?: boolean;
@@ -239,8 +247,10 @@ export class InspectorPanel {
         // viewport path never published one at all. Reading the entity here is
         // what actually closes the loop.
         this.showEntity(state.nodeId);
+        this.resumePullLoop();
       } else if (state.type === 'entities') {
         this.renderMultiSelectionSummary(state.selectedIds ?? []);
+        this.resumePullLoop();
       } else if (state.type === 'none') {
         this.lastEntitySelectionPayload = null;
         this.renderWorldSettings();
@@ -260,6 +270,7 @@ export class InspectorPanel {
       const selectionState = this.options.selectionStore.getState();
       if (selectionState.type === 'entity' && selectionState.nodeId === payload.entityId) {
         this.renderComponents(payload);
+        this.resumePullLoop();
       }
     }));
     this.destroyFns.push(gameBus.on('EDITOR_ENTITY_DESELECTED', () => {
@@ -351,29 +362,36 @@ export class InspectorPanel {
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
       return;
     }
+    if (this.selectionPullFrame !== null) return; // already running
 
     const tick = () => {
-      // Skipped entirely while the panel is hidden — see `isPanelVisible`.
-      // The frame is still re-requested, so the loop resumes on its own the
-      // moment the panel is shown again; nothing has to restart it.
-      if (this.isPanelVisible()) {
-        // The runtime SelectionSystem is the authoritative source; the global
-        // snapshot store is only a cache that a legacy publisher may or may not
-        // have filled. Polling the runtime first keeps the panel correct either
-        // way, and costs one Set read per frame.
-        this.syncSelectionFromRuntime();
-
-        const snapshot = getGlobalSelectionStore().getSnapshot();
-        if (snapshot.version !== this.lastSelectionVersion) {
-          this.lastSelectionVersion = snapshot.version;
-          this.pullSelectionSnapshot({ ...snapshot, payload: snapshot.payload as EditorEntitySelectionPayload | null });
-        }
-        this.syncLiveTransformFields();
+      this.selectionPullFrame = null;
+      if (!this.isPanelVisible()) {
+        // Panel hidden: stop requesting frames. Resumed by resumePullLoop()
+        // when the selection store or dock shows the panel again.
+        return;
       }
+      this.syncSelectionFromRuntime();
+
+      const snapshot = getGlobalSelectionStore().getSnapshot();
+      if (snapshot.version !== this.lastSelectionVersion) {
+        this.lastSelectionVersion = snapshot.version;
+        this.pullSelectionSnapshot({ ...snapshot, payload: snapshot.payload as EditorEntitySelectionPayload | null });
+      }
+      this.syncLiveTransformFields();
+
+      // Re-request only while visible — hidden panels cost zero frames.
       this.selectionPullFrame = window.requestAnimationFrame(tick);
     };
 
     this.selectionPullFrame = window.requestAnimationFrame(tick);
+  }
+
+  /** Restart the rAF pull loop (called when the panel becomes visible again). */
+  resumePullLoop(): void {
+    if (this.selectionPullFrame === null) {
+      this.startSelectionPullLoop();
+    }
   }
 
   /**
@@ -1453,38 +1471,31 @@ export class InspectorPanel {
   private renderMaterialSection(entityId: string, data: InspectorRenderData): HTMLElement {
     const section = this.createSection('Material');
 
-    // A composite's colour lives PER PART, in the prefab JSON, and
-    // `applyMaterialSettings` deliberately skips composite subtrees so those
-    // authored values survive. Offering a single top-level swatch here would be
-    // a control that silently does nothing — worse than not offering it, because
-    // it looks like the colours are editable and they are not.
+    // Composite prefabs: colour lives PER PART, and each part is editable here.
+    // The top-level swatch is only the library chip; it must not stamp over the
+    // parts (that was the composite-colour collapse). Offering per-part controls
+    // is what makes changing a composite prefab's colour actually work.
     if (data?.meshType === 'composite' || Array.isArray(data?.compositeParts)) {
-      const partCount = Array.isArray(data?.compositeParts) ? data.compositeParts.length : 0;
-      const info = document.createElement('div');
-      info.textContent = `Per-part colours (${partCount} parts) — authored in the prefab.`;
-      info.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;';
-      section.appendChild(info);
+      this.renderCompositePartSection(section, entityId, data);
       return section;
     }
 
-    // An authored `.glb` is the other case where a single swatch is a lie, and
-    // for a stronger reason than a composite's: the renderer must not repaint
-    // those materials at all (see `applyMaterialSettings`), because the pack's
-    // props carry 1–6 authored materials each. Offering the swatch would be a
-    // control that visibly changes nothing.
-    //
-    // Surface Finish goes too: it names a generated surface pattern, and an
-    // authored body has no generated material to apply it to.
+    // An authored `.glb` owns its materials: the pack's props carry 1–6 authored
+    // materials each, so a single top-level swatch would repaint them all to one
+    // colour. Roughness, metalness, wireframe and emissive still apply as
+    // inspector-level overlays on top of the artwork.
     const authoredKey = data?.geometry?.assetKey ?? data?.authoredAssetKey;
     if (isAuthoredModelBody(authoredKey)) {
       const info = document.createElement('div');
-      info.textContent = `Authored model (${authoredKey}) — colours and maps come from the .glb. Roughness, metalness and wireframe still apply.`;
+      info.textContent = `Authored model (${authoredKey}) — colours and maps come from the .glb. Roughness, metalness, emissive and wireframe still apply.`;
       info.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;line-height:1.35;';
       section.appendChild(info);
     } else {
       this.appendColorInput(section, 'Color', Number(data?.color ?? 0xffffff), (value) => {
         this.emitComponentUpdate(entityId, 'render', ['color'], value);
       });
+      this.appendEmissiveControls(section, entityId, data);
+      this.appendSurfaceTextureControls(section, entityId, data);
       // Surface finish: the texture-mode select is the per-object counterpart to
       // the Texture Paint tool, which brushes the flag onto whatever is under the
       // cursor. Picking it here re-projects the object so the user can see which
@@ -1507,6 +1518,134 @@ export class InspectorPanel {
       this.emitComponentUpdate(entityId, 'render', ['wireframe'], checked);
     });
     return section;
+  }
+
+  /**
+   * Per-part colour editor for a composite prefab. Each part gets its own
+   * colour chip plus surface texture, roughness and metalness, because a
+   * composite's appearance is the sum of its parts and there is no single
+   * colour that represents it.
+   */
+  private renderCompositePartSection(section: HTMLElement, entityId: string, data: InspectorRenderData): void {
+    const parts = Array.isArray(data?.compositeParts) ? data.compositeParts : [];
+    const hint = document.createElement('div');
+    hint.textContent = `${parts.length} part(s) — edit each part's colour below. The prefab's top-level swatch is only the library chip.`;
+    hint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:8px;line-height:1.35;';
+    section.appendChild(hint);
+
+    parts.forEach((part, index) => {
+      const p = part as Record<string, unknown>;
+      const name = typeof p.name === 'string' && p.name.trim().length > 0 ? String(p.name) : `Part ${index + 1}`;
+
+      const block = document.createElement('div');
+      block.style.cssText =
+        'display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px solid var(--suite-border-soft);border-radius:4px;background:var(--suite-bg-0);margin-bottom:7px;';
+
+      const title = document.createElement('div');
+      title.textContent = name;
+      title.style.cssText = 'font-size:11px;font-weight:600;color:var(--suite-fg-0);';
+      block.appendChild(title);
+
+      // Colour.
+      const colorRow = document.createElement('div');
+      colorRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:3px;';
+      const colorLabel = document.createElement('span');
+      colorLabel.textContent = 'Color';
+      colorLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-2);width:110px;';
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.value = this.formatPartColor(p.color);
+      colorInput.style.cssText = 'width:70px;height:28px;border:1px solid var(--suite-border);padding:0;cursor:pointer;';
+      colorInput.addEventListener('change', () => {
+        const next = this.parsePartColor(colorInput.value);
+        if (next !== null) {
+          this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'color'], next);
+        }
+      });
+      colorRow.append(colorLabel, colorInput);
+      block.appendChild(colorRow);
+
+      // Surface texture (generated pattern, shared with primitive bodies).
+      const textureRow = document.createElement('div');
+      textureRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:3px;';
+      const textureLabel = document.createElement('span');
+      textureLabel.textContent = 'Surface';
+      textureLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-2);width:110px;';
+      const textureSelect = document.createElement('select');
+      textureSelect.style.cssText = 'flex:1;height:28px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 8px;';
+      const noneOption = document.createElement('option');
+      noneOption.value = 'none';
+      noneOption.textContent = 'Default';
+      textureSelect.appendChild(noneOption);
+      for (const family of SURFACE_TEXTURE_FAMILIES) {
+        const option = document.createElement('option');
+        option.value = family;
+        option.textContent = family;
+        textureSelect.appendChild(option);
+      }
+      textureSelect.value = (p.surfaceTexture ?? 'none') as string;
+      textureSelect.addEventListener('change', () => {
+        this.emitComponentUpdate(
+          entityId,
+          'render',
+          ['compositeParts', index, 'surfaceTexture'],
+          textureSelect.value === 'none' ? undefined : textureSelect.value,
+        );
+      });
+      textureRow.append(textureLabel, textureSelect);
+      block.appendChild(textureRow);
+
+      this.appendSliderInput(block, 'Roughness', Number(p.roughness ?? 0.82), 0, 1, 0.01, (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'roughness'], value);
+      });
+      this.appendSliderInput(block, 'Metalness', Number(p.metalness ?? 0.04), 0, 1, 0.01, (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'metalness'], value);
+      });
+
+      section.appendChild(block);
+    });
+  }
+
+  private appendEmissiveControls(
+    section: HTMLElement,
+    entityId: string,
+    data: InspectorRenderData,
+  ): void {
+    this.appendColorInput(section, 'Emissive', Number(data?.emissive ?? 0), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['emissive'], value);
+    });
+    this.appendSliderInput(section, 'Emissive Intensity', Number(data?.emissiveIntensity ?? 0), 0, 8, 0.1, (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['emissiveIntensity'], value);
+    });
+  }
+
+  private appendSurfaceTextureControls(
+    section: HTMLElement,
+    entityId: string,
+    data: InspectorRenderData,
+  ): void {
+    this.appendSelectInput(section, 'Surface Texture', String(data?.surfaceTexture ?? 'none'), [
+      { value: 'none', label: 'Default (flat colour)' },
+      ...SURFACE_TEXTURE_FAMILIES.map((family) => ({ value: family, label: family })),
+    ], (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['surfaceTexture'], value === 'none' ? undefined : value);
+    });
+    this.appendNumberInput(section, 'Texture Tiles', Number(data?.surfaceRepeat?.x ?? 1), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['surfaceRepeat'], { x: value, y: value });
+    }, { step: 1, min: 1, max: 64 });
+  }
+
+  private formatPartColor(value: unknown): string {
+    if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) return value;
+    if (typeof value === 'number') {
+      return `#${Math.max(0, value).toString(16).padStart(6, '0').slice(-6)}`;
+    }
+    return '#ffffff';
+  }
+
+  private parsePartColor(value: string): string | null {
+    if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return null;
+    return value;
   }
 
   /**

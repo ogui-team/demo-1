@@ -33,7 +33,7 @@ export class HambosAdventuresGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +43,7 @@ export class HambosAdventuresGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +53,8 @@ export class HambosAdventuresGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -82,7 +82,7 @@ export class HambosAdventuresGame implements Minigame {
     for (let i = 0; i < 10; i++) {
       const banana = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (banana) {
-        banana.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        banana.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         banana.scale.setScalar(0.3);
         ctx.scene.add(banana);
         ctx.registerTeardown(() => ctx.scene?.remove(banana));
@@ -91,7 +91,7 @@ export class HambosAdventuresGame implements Minigame {
         const bGeo = new THREE.SphereGeometry(0.2, 8, 8);
         const bMat = glowMaterial(PALETTE.neonYellow, 1);
         const banana = new THREE.Mesh(bGeo, bMat);
-        banana.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        banana.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(banana);
         ctx.registerTeardown(bGeo);
         ctx.registerTeardown(bMat);
@@ -139,7 +139,7 @@ export class HambosAdventuresGame implements Minigame {
 
         const nb = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (nb) {
-          nb.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           nb.scale.setScalar(0.3);
           ctx.scene.add(nb);
           ctx.registerTeardown(() => ctx.scene?.remove(nb));
@@ -148,7 +148,7 @@ export class HambosAdventuresGame implements Minigame {
           const bGeo = new THREE.SphereGeometry(0.2, 8, 8);
           const bMat = glowMaterial(PALETTE.neonYellow, 1);
           const nb = new THREE.Mesh(bGeo, bMat);
-          nb.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ctx.scene.add(nb);
           ctx.registerTeardown(bGeo);
           ctx.registerTeardown(bMat);

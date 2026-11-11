@@ -118,6 +118,12 @@ export interface InteractableComponent {
     leftPanelName?: string;
     /** Right panel name for double doors. */
     rightPanelName?: string;
+    /** Additional named parts that move rigidly with the primary panel/leaf. */
+    panelParts?: string[];
+    /** Additional named parts that move rigidly with the left leaf (double doors). */
+    leftParts?: string[];
+    /** Additional named parts that move rigidly with the right leaf (double doors). */
+    rightParts?: string[];
     /** Optional local pivot point for swing rotation (mesh-local offset from panel origin). */
     hinge?: { x: number; y: number; z: number };
     /** Optional local pivot point for right/double-swing leaf. */

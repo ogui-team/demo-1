@@ -33,7 +33,7 @@ export class CityOfDoomGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +43,7 @@ export class CityOfDoomGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +53,8 @@ export class CityOfDoomGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -86,7 +86,7 @@ export class CityOfDoomGame implements Minigame {
     for (let i = 0; i < 10; i++) {
       const obj = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (obj) {
-        obj.position.set((Engine.random.next() - 0.5) * 10, 6 + i * 1.5, -4);
+        obj.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 6 + i * 1.5, -4);
         obj.scale.setScalar(0.4);
         ctx.scene.add(obj);
         ctx.registerTeardown(() => ctx.scene?.remove(obj));
@@ -95,7 +95,7 @@ export class CityOfDoomGame implements Minigame {
         const oGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
         const oMat = glowMaterial(PALETTE.neonRed, 1);
         const obj = new THREE.Mesh(oGeo, oMat);
-        obj.position.set((Engine.random.next() - 0.5) * 10, 6 + i * 1.5, -4);
+        obj.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 6 + i * 1.5, -4);
         ctx.scene.add(obj);
         ctx.registerTeardown(oGeo);
         ctx.registerTeardown(oMat);
@@ -116,7 +116,7 @@ export class CityOfDoomGame implements Minigame {
       spin(obj, dt, 2);
       if (obj.position.y < -2) {
         obj.position.y = 10;
-        obj.position.x = (Engine.random.next() - 0.5) * 10;
+        obj.position.x = (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10;
       }
       if ((keys.has('Space') || input?.pointerDown === true) && cbox.intersectsBox(new THREE.Box3().setFromObject(obj))) {
         this.scene?.remove(obj);
@@ -135,7 +135,7 @@ export class CityOfDoomGame implements Minigame {
 
         const no = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (no) {
-          no.position.set((Engine.random.next() - 0.5) * 10, 10, -4);
+          no.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 10, -4);
           no.scale.setScalar(0.4);
           ctx.scene.add(no);
           ctx.registerTeardown(() => ctx.scene?.remove(no));
@@ -144,7 +144,7 @@ export class CityOfDoomGame implements Minigame {
           const oGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
           const oMat = glowMaterial(PALETTE.neonRed, 1);
           const no = new THREE.Mesh(oGeo, oMat);
-          no.position.set((Engine.random.next() - 0.5) * 10, 10, -4);
+          no.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 10, -4);
           ctx.scene.add(no);
           ctx.registerTeardown(oGeo);
           ctx.registerTeardown(oMat);

@@ -145,37 +145,17 @@ export class PhysGunSystem implements RoutedInputHandler {
   // ── Raycast (used only for grab action + hover detection) ─────────────────
   private _raycaster = new THREE.Raycaster();
 
-  /**
-   * Reusable forward vector.
-   *
-   * THREE separate sites used to do `new THREE.Vector3()` inside a per-frame
-   * function: the grab ray, the held-object follow, and the hover ray. That is
-   * three allocations PER FRAME while the physgun is active, on a code path that
-   * this repo otherwise keeps at zero — and a GC pause in the middle of dragging
-   * a crate is visible as the crate stuttering.
-   */
+  /** Reusable forward vector (shared scratch, never allocated per frame). */
   private readonly _forward = new THREE.Vector3();
 
-  /**
-   * Reusable grab-target list, refilled in place.
-   *
-   * `_collectEntityMeshes` used to allocate a fresh array of every grabbable
-   * mesh on every call, and the hover ray called it once per frame. So holding
-   * the physgun up cost one array allocation plus N mesh lookups per frame,
-   * immediately garbage. The array is now a field; only the mesh LOOKUPS remain
-   * per-call, and those are cheap.
-   */
+  /** Reusable grab-target list, refilled in place (see _collectEntityMeshes). */
   private readonly _meshScratch: THREE.Object3D[] = [];
 
-  /**
-   * Seconds until the grab-target list is refilled.
-   *
-   * The hover highlight does not need a fresh candidate set every frame, and a
-   * full entity walk does: at 4 Hz a highlight reads as instant while the walk
-   * costs a quarter of what it did. Refilled IMMEDIATELY on activation, so
-   * picking the tool up never shows a stale list.
-   */
+  /** Seconds until the grab-target list is refilled. */
   private _meshRefreshTimer = 0;
+
+  /** Holds the world-object authority service once injected via init() or setter. */
+  private _worldObjectAuthoritySet = false;
 
   /**
    * Whether the current game mode allows the physgun.
@@ -271,6 +251,7 @@ export class PhysGunSystem implements RoutedInputHandler {
     // and having the highlight lag a quarter second behind the crosshair is the
     // difference between "responsive" and "broken".
     this._meshRefreshTimer = 0;
+    this._collectEntityMeshes();
     this._setActive(true);
   }
 
@@ -316,11 +297,12 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   init(ctx: SystemContext): void {
     this.systemContext = ctx;
-    if (!this.interactionManager) {
-      this.interactionManager = ctx.systems.interactionManager as InteractionManagerAdapter | null;
+    const sys = ctx.systems ?? null;
+    if (!this.interactionManager && sys) {
+      this.interactionManager = sys.interactionManager as InteractionManagerAdapter | null;
     }
-    if (!this.worldObjectAuthority) {
-      this.worldObjectAuthority = ctx.systems.worldObjectAuthorityService as WorldObjectAuthorityAdapter | null;
+    if (!this.worldObjectAuthority && sys) {
+      this.worldObjectAuthority = sys.worldObjectAuthorityService as WorldObjectAuthorityAdapter | null;
     }
   }
 
@@ -355,6 +337,7 @@ export class PhysGunSystem implements RoutedInputHandler {
         hasCamera: this.camera !== null,
         grabTargets: this._meshScratch.length,
         hasInteractionManager: this.interactionManager !== null,
+        hasWorldObjectAuthority: this._worldObjectAuthoritySet && this.worldObjectAuthority !== null,
         hasSystemContext: this.systemContext !== null,
       },
     };
@@ -366,6 +349,25 @@ export class PhysGunSystem implements RoutedInputHandler {
    */
   setInteractionManager(im: InteractionManagerAdapter): void {
     this.interactionManager = im;
+  }
+
+  /**
+   * Inject or replace the WorldObjectAuthority dependency after construction.
+   * Optional: when absent the physgun behaves exactly as before authority
+   * (offline path, local grabs only).
+   */
+  setWorldObjectAuthority(authority: WorldObjectAuthorityAdapter): void {
+    this.worldObjectAuthority = authority;
+    this._worldObjectAuthoritySet = true;
+  }
+
+  hasWorldObjectAuthority(): boolean {
+    return this._worldObjectAuthoritySet && this.worldObjectAuthority !== null;
+  }
+
+  /** Current hold distance in metres (clamped to HOLD_DIST_MIN..HOLD_DIST_MAX). */
+  getHoldDistance(): number {
+    return this._holdDist;
   }
 
   // ── Per-frame update ──────────────────────────────────────────────────────
@@ -453,6 +455,10 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   isHolding(): boolean {
     return this._heldId !== null;
+  }
+
+  isEnabled(): boolean {
+    return this._enabled;
   }
 
   // ── Input routing ─────────────────────────────────────────────────────────

@@ -1,19 +1,18 @@
 /**
  * 2-systems/minigames/quadrants/q3/crazy-shuffle/CrazyShuffleGame.ts
  * Game 30 — Crazy Shuffle. Match colors as the wheel rotates.
- * Move selector: arrows/WASD. Lock color: Space/pointer.
+ * Move selector: arrows/WASD. Lock match: Space/pointer.
  *
- * Upgraded: actual models, environment props, hit feedback.
- * MinigameStage provides camera, lights, floor and sky — this game builds
- * content only.
+ * Feature: polar-rotation-selector (PolarSelector drives selector angle/index).
  */
-
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
+import { PALETTE, glowMaterial, mat, bob, pulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 import { PolarSelector } from '../../../../../2-systems/gameplay/systems/selection/PolarSelector';
+
+const rnd = (): number => (globalThis as any).Engine?.random?.next?.() ?? Math.random();
 
 export class CrazyShuffleGame implements Minigame {
   readonly id = minigameId('q3_crazy_shuffle');
@@ -21,167 +20,240 @@ export class CrazyShuffleGame implements Minigame {
   private scene: THREE.Group | null = null;
   private wheel: THREE.Group | null = null;
   private segments: THREE.Object3D[] = [];
+  private segmentColors: number[] = [];
   private selector: THREE.Object3D | null = null;
+  private targetBeacon: THREE.Mesh | null = null;
   private selAngle = 0;
   private score = 0;
+  private misses = 0;
   private time = 0;
   private wheelAngle = 0;
+  private wheelSpeed = 0.9;
+  private targetIndex = 0;
+  private cooldown = 0;
+  private prevAction = false;
+  private gameOver = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private polarSelector: PolarSelector | null = null;
+  private env: THREE.Object3D[] = [];
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.score = 0;
+    this.misses = 0;
+    this.time = 0;
+    this.wheelAngle = 0;
+    this.wheelSpeed = 0.9;
+    this.selAngle = 0;
+    this.cooldown = 0;
+    this.prevAction = false;
+    this.gameOver = false;
+    this.burstEntries = [];
+    this.segments = [];
+    this.segmentColors = [];
+    this.env = [];
+    this.wheel = null;
+    this.selector = null;
+    this.targetBeacon = null;
 
-    // ── Environment: trees around the arena ──
-    const treePositions: [number, number][] = [];
-    for (let i = 0; i < 16; i++) {
-      const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
-      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
-    }
-    for (let i = 0; i < treePositions.length; i++) {
-      const [x, z] = treePositions[i];
-      const tree = i % 2 === 0
-        ? createBestAvailableInstance('model_tree_pine')
-        : createBestAvailableInstance('model_tree_dead');
+    // ── Environment ──
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const radius = 22 + rnd() * 4;
+      const tree = createBestAvailableInstance(i % 2 === 0 ? 'model_tree_pine' : 'model_tree_dead');
       if (tree) {
-        tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.position.set(Math.cos(angle) * radius, 0.2, Math.sin(angle) * radius);
+        tree.scale.setScalar(0.6 + rnd() * 0.4);
         ctx.scene.add(tree);
-        ctx.registerTeardown(() => ctx.scene?.remove(tree));
+        this.env.push(tree);
       }
     }
-
-    // ── Rocks ──
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((rnd() - 0.5) * 24, 0.2, (rnd() - 0.5) * 24);
+        rock.scale.setScalar(0.45 + rnd() * 0.5);
         ctx.scene.add(rock);
-        ctx.registerTeardown(() => ctx.scene?.remove(rock));
+        this.env.push(rock);
       }
     }
 
     this.wheel = new THREE.Group();
-    const colors = [PALETTE.neonRed, PALETTE.neonGreen, PALETTE.neonCyan, PALETTE.neonYellow];
-    for (let i = 0; i < 4; i++) {
-      const seg = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-      if (seg) {
-        seg.position.set(1.4, 0, 0);
-        seg.rotation.y = (i * Math.PI) / 2;
-        seg.scale.setScalar(0.4);
-        this.wheel!.add(seg);
-        ctx.scene.add(seg);
-        ctx.registerTeardown(() => ctx.scene?.remove(seg));
-        this.segments.push(seg);
-      } else {
-        const geo = new THREE.CylinderGeometry(0.7, 0.7, 0.2, 12);
-        const mat = glowMaterial(colors[i], 1);
-        const seg = new THREE.Mesh(geo, mat);
-        seg.position.set(0, 0, 0);
-        seg.rotation.y = (i * Math.PI) / 2;
-        seg.position.x = 1.4;
-        this.wheel!.add(seg);
-        ctx.scene.add(seg);
-        ctx.registerTeardown(geo);
-        ctx.registerTeardown(mat);
-        this.segments.push(seg);
-      }
-    }
     ctx.scene.add(this.wheel);
 
-    // ── Selector: player avatar model ──
+    const colors = [PALETTE.neonRed, PALETTE.neonGreen, PALETTE.neonCyan, PALETTE.neonYellow];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const color = colors[i];
+      let seg: THREE.Object3D;
+      const model = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+      if (model) {
+        model.scale.setScalar(0.35);
+        model.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.material) {
+            const m = child.material as THREE.MeshStandardMaterial | THREE.MeshPhongMaterial;
+            if ('emissive' in m) {
+              m.emissive = new THREE.Color(color);
+              m.emissiveIntensity = 0.35;
+            }
+          }
+        });
+        seg = model;
+      } else {
+        const geo = new THREE.CylinderGeometry(0.55, 0.55, 0.25, 12);
+        const material = glowMaterial(color, 0.8);
+        seg = new THREE.Mesh(geo, material);
+        ctx.registerTeardown(geo);
+        ctx.registerTeardown(material);
+      }
+      seg.position.set(Math.cos(a) * 1.8, 0.35, Math.sin(a) * 1.8);
+      seg.rotation.y = -a + Math.PI / 2;
+      this.wheel.add(seg);
+      this.segments.push(seg);
+      this.segmentColors.push(color);
+    }
+
+    // Selector indicator driven by PolarSelector
     const selectorModel = createBestAvailableInstance('model_player_avatar');
     if (selectorModel) {
-      selectorModel.position.set(1.6, 0.3, 0);
-      selectorModel.scale.setScalar(0.4);
-      selectorModel.rotation.x = -Math.PI / 2;
+      selectorModel.scale.setScalar(0.35);
       this.selector = selectorModel;
-      ctx.scene.add(this.selector);
-      ctx.registerTeardown(() => ctx.scene?.remove(this.selector!));
     } else {
-      const sGeo = new THREE.ConeGeometry(0.15, 0.5, 4);
-      const sMat = mat(PALETTE.neonCyan);
+      const sGeo = new THREE.ConeGeometry(0.18, 0.55, 4);
+      const sMat = glowMaterial(PALETTE.neonCyan, 1.2);
       this.selector = new THREE.Mesh(sGeo, sMat);
-      this.selector.position.set(1.6, 0.3, 0);
-      this.selector.rotation.x = -Math.PI / 2;
-      ctx.scene.add(this.selector);
       ctx.registerTeardown(sGeo);
       ctx.registerTeardown(sMat);
     }
+    this.selector.rotation.x = -Math.PI / 2;
+    ctx.scene.add(this.selector);
 
-    this.polarSelector = new PolarSelector({
-      optionCount: 4,
-      radius: 1.6,
-      startAngle: 0,
-    });
+    // Target color beacon above center
+    const bGeo = new THREE.SphereGeometry(0.22, 12, 12);
+    const bMat = glowMaterial(colors[0], 1.4);
+    this.targetBeacon = new THREE.Mesh(bGeo, bMat);
+    this.targetBeacon.position.set(0, 1.6, 0);
+    ctx.scene.add(this.targetBeacon);
+    ctx.registerTeardown(bGeo);
+    ctx.registerTeardown(bMat);
+
+    this.polarSelector = new PolarSelector({ optionCount: 4, radius: 2.5, startAngle: 0 });
+    this.targetIndex = Math.floor(rnd() * 4);
+    this.updateTargetBeacon();
   }
 
-  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
-    this.time += dt;
-    const keys = input?.keys ?? new Set<string>();
+  private updateTargetBeacon(): void {
+    if (!this.targetBeacon) return;
+    const m = this.targetBeacon.material as THREE.MeshPhongMaterial;
+    m.color.setHex(this.segmentColors[this.targetIndex] ?? PALETTE.neonCyan);
+    m.emissive.setHex(this.segmentColors[this.targetIndex] ?? PALETTE.neonCyan);
+  }
 
-    const left = keys.has('ArrowLeft') || keys.has('KeyA');
-    const right = keys.has('ArrowRight') || keys.has('KeyD');
-    if (left) this.selAngle -= dt * 3;
-    if (right) this.selAngle += dt * 3;
+  private disposeBurstEntry(scene: THREE.Group | null, e: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }): void {
+    scene?.remove(...e.meshes);
+    for (const m of e.meshes) {
+      if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+      else (m.material as THREE.Material)?.dispose();
+    }
+    e.geo.dispose();
+  }
+
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
+    this.time += dt;
+    const keys = input.keys;
+    this.cooldown = Math.max(0, this.cooldown - dt);
+
+    const left = keys.has('ArrowLeft') || keys.has('KeyA') || keys.has('a');
+    const right = keys.has('ArrowRight') || keys.has('KeyD') || keys.has('d');
+    const action = keys.has('Space') || keys.has(' ') || input.pointerDown === true;
+    const actionPressed = action && !this.prevAction;
+    this.prevAction = action;
+
+    if (!this.gameOver) {
+      if (left) this.selAngle -= dt * 3.2;
+      if (right) this.selAngle += dt * 3.2;
+      this.wheelAngle += dt * this.wheelSpeed;
+      this.wheelSpeed = 0.9 + Math.min(1.4, this.score * 0.04);
+    }
+
+    if (this.wheel) this.wheel.rotation.y = this.wheelAngle;
 
     this.polarSelector?.setAngle(this.selAngle);
     const selection = this.polarSelector?.select();
     if (selection && this.selector) {
-      this.selector.position.set(selection.position.x, 0.3, selection.position.z);
-      this.selector.lookAt(0, 0.3, 0);
+      this.selector.position.set(selection.position.x, 0.45, selection.position.z);
+      this.selector.lookAt(0, 0.45, 0);
     }
 
-    this.wheelAngle += dt * 0.8;
-    if (this.wheel) this.wheel.rotation.y = this.wheelAngle;
+    if (this.targetBeacon) {
+      this.targetBeacon.position.y = 1.6 + bob(this.time, 3, 0.1);
+      this.targetBeacon.scale.setScalar(pulse(this.time, 4, 0.9, 1.15));
+    }
 
-    if ((keys.has('Space') || input?.pointerDown === true) && this.selector) {
-      // Check if selector points at matching color segment
-      const selection = this.polarSelector?.select();
-      const segIndex = selection?.selectedIndex ?? 0;
-      const seg = this.segments[segIndex];
+    if (!this.gameOver && actionPressed && this.cooldown <= 0 && selection) {
+      this.cooldown = 0.22;
+      // Segment under selector: compare selector angle to wheel-rotated segment angles
+      const sel = ((this.selAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      let chosen = 0;
+      let best = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const a = (((i / 4) * Math.PI * 2 + this.wheelAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+        let diff = Math.abs(a - sel);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (diff < best) { best = diff; chosen = i; }
+      }
+      const hit = chosen === this.targetIndex;
+      const seg = this.segments[chosen];
       if (seg) {
-        seg.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            (child.material as THREE.MeshPhongMaterial).emissiveIntensity = 3;
-          }
-        });
-        this.score++;
-        // Hit feedback: particle burst
         const { meshes, geo } = spawnBurst(
           ctx.scene,
-          seg.position.x,
-          seg.position.y,
-          seg.position.z,
-          PALETTE.neonCyan,
-          8,
+          seg.getWorldPosition(new THREE.Vector3()).x,
+          0.5,
+          seg.getWorldPosition(new THREE.Vector3()).z,
+          hit ? this.segmentColors[chosen] : PALETTE.slateGray,
+          hit ? 10 : 4,
         );
         this.burstEntries.push({ meshes, geo });
-        setTimeout(() => seg.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            (child.material as THREE.MeshPhongMaterial).emissiveIntensity = 1;
-          }
-        }), 200);
+      }
+      if (hit) {
+        this.score += 1;
+        this.targetIndex = Math.floor(rnd() * 4);
+        this.updateTargetBeacon();
+      } else {
+        this.misses += 1;
+        if (this.misses >= 5) this.gameOver = true;
       }
     }
 
-    // Particle burst updates.
+    // Dim wheel when over
+    if (this.gameOver && this.wheel) {
+      this.wheel.rotation.y += dt * 0.2;
+    }
+
     updateBursts(this.scene, this.burstEntries, dt);
+    // dispose fully-dead burst entries geos/materials
+    for (let i = this.burstEntries.length - 1; i >= 0; i--) {
+      if (this.burstEntries[i].meshes.length === 0) {
+        this.disposeBurstEntry(this.scene, this.burstEntries[i]);
+        this.burstEntries.splice(i, 1);
+      }
+    }
   }
 
-  
-  /** Score earned in the current session. */
   getScore(): number {
     return this.score;
   }
+
   teardown(ctx: MinigameContext): void {
     if (this.wheel) ctx.scene?.remove(this.wheel);
     if (this.selector) { ctx.scene?.remove(this.selector); this.selector = null; }
-    for (const s of this.segments) ctx.scene?.remove(s);
+    if (this.targetBeacon) { ctx.scene?.remove(this.targetBeacon); this.targetBeacon = null; }
+    for (const e of this.env) ctx.scene?.remove(e);
+    this.env = [];
     this.segments = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) this.disposeBurstEntry(ctx.scene, e);
     this.burstEntries = [];
+    this.wheel = null;
+    this.scene = null;
   }
 }

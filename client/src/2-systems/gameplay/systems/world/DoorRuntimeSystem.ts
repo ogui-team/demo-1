@@ -26,6 +26,12 @@ interface PhysicsSystemAdapter {
 
 type DoorMode = 'swing' | 'slide' | 'double_swing';
 
+interface DoorPartBinding {
+  obj: THREE.Object3D;
+  basePos: THREE.Vector3;
+  baseQuat: THREE.Quaternion;
+}
+
 interface DoorRuntimeRecord {
   entityId: string;
   mode: DoorMode;
@@ -39,12 +45,12 @@ interface DoorRuntimeRecord {
   basePanelPos?: THREE.Vector3;
   baseLeftPos?: THREE.Vector3;
   baseRightPos?: THREE.Vector3;
-  basePanelRot?: THREE.Euler;
-  baseLeftRot?: THREE.Euler;
-  baseRightRot?: THREE.Euler;
   basePanelQuat?: THREE.Quaternion;
   baseLeftQuat?: THREE.Quaternion;
   baseRightQuat?: THREE.Quaternion;
+  panelParts: DoorPartBinding[];
+  leftParts: DoorPartBinding[];
+  rightParts: DoorPartBinding[];
   slideDistance: number;
   openAngle: number;
   openAngleRight: number;
@@ -54,6 +60,11 @@ interface DoorRuntimeRecord {
   resolvedPanelNames: string;
   hinge?: THREE.Vector3;
   hingeRight?: THREE.Vector3;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === 'string' && v.length > 0);
 }
 
 function readDoorConfig(ic: InteractableComponent) {
@@ -75,6 +86,9 @@ function readDoorConfig(ic: InteractableComponent) {
     panelName: door.panelName,
     leftPanelName: door.leftPanelName,
     rightPanelName: door.rightPanelName,
+    panelParts: readStringArray(door.panelParts),
+    leftParts: readStringArray(door.leftParts),
+    rightParts: readStringArray(door.rightParts),
     hinge,
     hingeRight,
     openAngle: typeof door.openAngle === 'number' ? door.openAngle : (mode === 'swing' || mode === 'double_swing' ? Math.PI / 2 : 0),
@@ -156,7 +170,7 @@ export class DoorRuntimeSystem {
       const cfg = readDoorConfig(ic);
       normalizeDoorState(ic, cfg);
 
-      const resolvedNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
+      const resolvedNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.panelParts.join(',')}|${cfg.leftParts.join(',')}|${cfg.rightParts.join(',')}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
       record.open = cfg.open;
       record.target = cfg.open ? 1 : 0;
       record.mode = cfg.mode;
@@ -248,13 +262,16 @@ export class DoorRuntimeSystem {
         speed: cfg.speed,
         toggleCollision: cfg.toggleCollision,
         colliderBlocked: null,
-        resolvedPanelNames: `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`,
+        resolvedPanelNames: `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.panelParts.join(',')}|${cfg.leftParts.join(',')}|${cfg.rightParts.join(',')}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`,
         hinge: cfg.hinge?.clone(),
         hingeRight: cfg.hingeRight?.clone(),
+        panelParts: [],
+        leftParts: [],
+        rightParts: [],
       };
       this.records.set(entity.id, record);
     } else {
-      record.resolvedPanelNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
+      record.resolvedPanelNames = `${cfg.mode}|${cfg.panelName ?? ''}|${cfg.leftPanelName ?? ''}|${cfg.rightPanelName ?? ''}|${cfg.panelParts.join(',')}|${cfg.leftParts.join(',')}|${cfg.rightParts.join(',')}|${cfg.hinge ? `${cfg.hinge.x},${cfg.hinge.y},${cfg.hinge.z}` : ''}|${cfg.hingeRight ? `${cfg.hingeRight.x},${cfg.hingeRight.y},${cfg.hingeRight.z}` : ''}`;
       record.hinge = cfg.hinge?.clone();
       record.hingeRight = cfg.hingeRight?.clone();
     }
@@ -268,21 +285,34 @@ export class DoorRuntimeSystem {
     const root = this.entityRenderer.getMeshForEntity?.(entityId) ?? null;
     if (!root) return;
 
+    const resolvePartBindings = (names: string[], exclude?: THREE.Object3D | null): DoorPartBinding[] => {
+      const bindings: DoorPartBinding[] = [];
+      const seen = new Set<THREE.Object3D>();
+      if (exclude) seen.add(exclude);
+      for (const name of names) {
+        const obj = findNamed(root, name);
+        if (!obj || seen.has(obj)) continue;
+        seen.add(obj);
+        bindings.push({ obj, basePos: obj.position.clone(), baseQuat: obj.quaternion.clone() });
+      }
+      return bindings;
+    };
+
     if (cfg.mode === 'double_swing') {
       const left = findNamed(root, cfg.leftPanelName) ?? findNamed(root, 'door_left') ?? findNamed(root, 'left_panel');
       const right = findNamed(root, cfg.rightPanelName) ?? findNamed(root, 'door_right') ?? findNamed(root, 'right_panel');
       if (left && (force || !record.leftPanel || record.leftPanel !== left)) {
         record.leftPanel = left;
         record.baseLeftPos = left.position.clone();
-        record.baseLeftRot = left.rotation.clone();
         record.baseLeftQuat = left.quaternion.clone();
       }
       if (right && (force || !record.rightPanel || record.rightPanel !== right)) {
         record.rightPanel = right;
         record.baseRightPos = right.position.clone();
-        record.baseRightRot = right.rotation.clone();
         record.baseRightQuat = right.quaternion.clone();
       }
+      record.leftParts = resolvePartBindings(cfg.leftParts, left);
+      record.rightParts = resolvePartBindings(cfg.rightParts, right);
       return;
     }
 
@@ -290,9 +320,9 @@ export class DoorRuntimeSystem {
     if (panel && (force || !record.panel || record.panel !== panel)) {
       record.panel = panel;
       record.basePanelPos = panel.position.clone();
-      record.basePanelRot = panel.rotation.clone();
       record.basePanelQuat = panel.quaternion.clone();
     }
+    record.panelParts = resolvePartBindings(cfg.panelParts, panel);
   }
 
   private syncCollision(entity: Entity, open: boolean, toggleCollision: boolean, record: DoorRuntimeRecord): void {
@@ -322,29 +352,50 @@ export class DoorRuntimeSystem {
       record.axis === 'z' ? 1 : 0,
     );
     if (record.mode === 'double_swing') {
-      if (record.leftPanel && record.baseLeftRot && record.baseLeftPos && record.baseLeftQuat) {
+      if (record.leftPanel && record.baseLeftPos && record.baseLeftQuat) {
         this.applySwing(record.leftPanel, record.baseLeftPos, record.baseLeftQuat, axis, record.openAngle * t, record.hinge);
       }
-      if (record.rightPanel && record.baseRightRot && record.baseRightPos && record.baseRightQuat) {
+      for (const part of record.leftParts) {
+        this.applySwing(part.obj, part.basePos, part.baseQuat, axis, record.openAngle * t, record.hinge);
+      }
+      if (record.rightPanel && record.baseRightPos && record.baseRightQuat) {
         this.applySwing(record.rightPanel, record.baseRightPos, record.baseRightQuat, axis, record.openAngleRight * t, record.hingeRight ?? record.hinge);
+      }
+      for (const part of record.rightParts) {
+        this.applySwing(part.obj, part.basePos, part.baseQuat, axis, record.openAngleRight * t, record.hingeRight ?? record.hinge);
       }
       return;
     }
 
     if (!record.panel) return;
     if (record.mode === 'slide') {
-      if (!record.basePanelPos) return;
-      const p = record.basePanelPos.clone();
-      (p as any)[record.axis] = (p as any)[record.axis] + record.slideDistance * t;
-      record.panel.position.copy(p);
-      if (record.basePanelQuat) record.panel.quaternion.copy(record.basePanelQuat);
-      else if (record.basePanelRot) record.panel.rotation.copy(record.basePanelRot);
+      if (!record.basePanelPos || !record.basePanelQuat) return;
+      this.applySlide(record.panel, record.basePanelPos, record.basePanelQuat, record.axis, record.slideDistance * t);
+      for (const part of record.panelParts) {
+        this.applySlide(part.obj, part.basePos, part.baseQuat, record.axis, record.slideDistance * t);
+      }
       return;
     }
 
     // swing
-    if (!record.basePanelRot || !record.basePanelPos || !record.basePanelQuat) return;
+    if (!record.basePanelPos || !record.basePanelQuat) return;
     this.applySwing(record.panel, record.basePanelPos, record.basePanelQuat, axis, record.openAngle * t, record.hinge);
+    for (const part of record.panelParts) {
+      this.applySwing(part.obj, part.basePos, part.baseQuat, axis, record.openAngle * t, record.hinge);
+    }
+  }
+
+  private applySlide(
+    obj: THREE.Object3D,
+    basePos: THREE.Vector3,
+    baseQuat: THREE.Quaternion,
+    axis: 'x' | 'y' | 'z',
+    delta: number,
+  ): void {
+    const p = basePos.clone();
+    (p as any)[axis] = (p as any)[axis] + delta;
+    obj.position.copy(p);
+    obj.quaternion.copy(baseQuat);
   }
 
   private applySwing(
@@ -359,9 +410,8 @@ export class DoorRuntimeSystem {
     panel.quaternion.copy(baseQuat).premultiply(q);
     if (hinge) {
       // Rotate base position around hinge point in panel local space (relative to parent).
-      const offset = basePos.clone().sub(hinge);
-      offset.applyQuaternion(q); // doctrine-allow: offset is a fresh clone (basePos.clone().sub(hinge)), consumed immediately, no aliasing risk
-      panel.position.copy(hinge.clone().add(offset));
+      const rotatedOffset = basePos.clone().sub(hinge).applyQuaternion(q);
+      panel.position.copy(hinge).add(rotatedOffset);
     } else {
       panel.position.copy(basePos);
     }

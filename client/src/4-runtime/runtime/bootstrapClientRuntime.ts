@@ -98,6 +98,7 @@ import { runTerrainResidencyPolicySelfTest } from '../../2-systems/render/world/
 import { LoginVista, getLoginVista } from './login/LoginVista';
 import type { FoliageEntityBridgeSystem } from '../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import { EditorCommandHistory } from '../../4-runtime/editor/commands/EditorCommandHistory';
+import { PhysGunSystem } from '../../2-systems/gameplay/systems/interaction/PhysGunSystem';
 import { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import { ReplaySystem } from '../../1-kernel/core/ReplaySystem';
@@ -633,6 +634,62 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // on the never-called full path. Constructing them here is what makes that
   // lookup resolve; the reverse order would keep the warning and the dead press.
   bootstrapGameplayInteractionStack({ teardown: runtimeTeardownRegistry });
+
+  // ─ GAMEPLAY PHYSGUN SYSTEM (Hazard C topology) ─
+  // PhysGunSystem existed as a class but was never constructed anywhere in
+  // client/src: `getPhysGunSystem()` always returned null, the input router
+  // received `undefined`, and the tool was unreachable. Construct it here,
+  // after the interaction stack so `Engine.getInteractionManager()` resolves,
+  // and before the input stack so `inputRouter.setPhysGun()` finds it.
+  // `bindEnginePhysGunSystem` writes both the module-level variable and
+  // `currentContext.physGunSystem`, so `EngineLifecycleManager` can enable
+  // and disable it across play transitions.
+  {
+    const scene = Engine.getEngineScene();
+    const camera = Engine.getEngineCamera();
+    const entityManager = Engine.getEntityManager();
+    const entityRenderer = Engine.getEntityRenderer();
+    const interactionManager = Engine.getInteractionManager();
+
+    if (scene && camera && entityManager && entityRenderer && interactionManager) {
+      const physGunSystem = new PhysGunSystem({
+        camera,
+        scene,
+        entityManager: {
+          getEntity: (id: string) => entityManager.getEntity(id),
+          getEntities: () => entityManager.getEntities(),
+        },
+        entityRenderer: {
+          getMeshForEntity: (id: string) => entityRenderer.getMeshForEntity(id) ?? null,
+        },
+        stateManager: {
+          set: (path: string, value: unknown) => stateManager.set(path, value),
+        },
+        interactionManager,
+        getCamera: () => Engine.getEngineCamera(),
+      });
+      physGunSystem.init({
+        eventBus: gameBus,
+        entityManager,
+        network: null as any,
+        replication: null as any,
+        resources: null as any,
+        systems: null as any,
+        resolveSystem: (name: string) => null,
+      } as any);
+      Engine.bindEnginePhysGunSystem(physGunSystem);
+      runtimeTeardownRegistry.register(() => physGunSystem.destroy());
+      console.log(
+        '[PhysGunSystem] Bound (camera, scene, entityManager, entityRenderer, ' +
+          'interactionManager, worldObjectAuthority via system context)',
+      );
+    } else {
+      console.error(
+        '[PhysGunSystem] Kernel not ready (scene/camera/entityManager/entityRenderer missing). ' +
+          'The physgun tool will not be available this session.',
+      );
+    }
+  }
 
   // ─ GAMEPLAY INVENTORY STACK (Hazard C topology) ─
   // InventoryGridManager/UI/Toolbar were only constructed on the never-called

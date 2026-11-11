@@ -33,7 +33,7 @@ export class DedantGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +43,7 @@ export class DedantGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +53,8 @@ export class DedantGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -88,7 +88,7 @@ export class DedantGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const sugar = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (sugar) {
-        sugar.position.set(-8 + Engine.random.next() * 16, 0.25, -8 + Engine.random.next() * 16);
+        sugar.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.25, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         sugar.scale.setScalar(0.3);
         ctx.scene.add(sugar);
         ctx.registerTeardown(() => ctx.scene?.remove(sugar));
@@ -97,7 +97,7 @@ export class DedantGame implements Minigame {
         const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
         const sMat = glowMaterial(PALETTE.neonYellow, 1);
         const sugar = new THREE.Mesh(sGeo, sMat);
-        sugar.position.set(-8 + Engine.random.next() * 16, 0.25, -8 + Engine.random.next() * 16);
+        sugar.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.25, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(sugar);
         ctx.registerTeardown(sGeo);
         ctx.registerTeardown(sMat);
@@ -145,7 +145,7 @@ export class DedantGame implements Minigame {
 
         const ns = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (ns) {
-          ns.position.set(-8 + Engine.random.next() * 16, 0.25, -8 + Engine.random.next() * 16);
+          ns.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.25, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ns.scale.setScalar(0.3);
           ctx.scene.add(ns);
           ctx.registerTeardown(() => ctx.scene?.remove(ns));
@@ -154,7 +154,7 @@ export class DedantGame implements Minigame {
           const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
           const sMat = glowMaterial(PALETTE.neonYellow, 1);
           const ns = new THREE.Mesh(sGeo, sMat);
-          ns.position.set(-8 + Engine.random.next() * 16, 0.25, -8 + Engine.random.next() * 16);
+          ns.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.25, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ctx.scene.add(ns);
           ctx.registerTeardown(sGeo);
           ctx.registerTeardown(sMat);

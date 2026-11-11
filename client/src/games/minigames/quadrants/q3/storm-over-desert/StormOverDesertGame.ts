@@ -47,7 +47,7 @@ export class StormOverDesertGame implements Minigame {
       const lGeo = new THREE.BoxGeometry(0.2, 3, 0.2);
       const lMat = glowMaterial(PALETTE.neonYellow, 1);
       const bolt = new THREE.Mesh(lGeo, lMat);
-      bolt.position.set(-8 + Engine.random.next() * 16, 3, -8 + Engine.random.next() * 16);
+      bolt.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
       ctx.scene.add(bolt);
       ctx.registerTeardown(lGeo);
       ctx.registerTeardown(lMat);
@@ -78,15 +78,15 @@ export class StormOverDesertGame implements Minigame {
         b.position.y -= 4 * dt;
         if (b.position.y < -1) {
           b.position.y = 6;
-          b.position.x = -8 + Engine.random.next() * 16;
-          b.position.z = -8 + Engine.random.next() * 16;
+          b.position.x = -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16;
+          b.position.z = -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16;
           this.score++;
         }
         spin(b, dt, 1);
         if (pbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
           this.score = Math.max(0, this.score - 2);
           b.position.y = 6;
-          b.position.x = -8 + Engine.random.next() * 16;
+          b.position.x = -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16;
         }
       }
     }

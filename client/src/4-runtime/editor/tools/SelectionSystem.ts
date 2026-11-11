@@ -97,6 +97,12 @@ export class SelectionSystem {
   // Active state
   private enabled: boolean = false;
 
+  // Outline dirty flag: set when selection or transforms change, cleared after
+  // each refresh. The per-frame `update()` fallback skips the work when clean,
+  // so animated/physics-driven entities still get outlines but static scenes
+  // don't pay the per-frame traversal cost.
+  private _outlineDirty = false;
+
   // SceneGraph for subtree selection (injected from Engine)
   private sceneGraph: SceneGraph | null = null;
   private lifecycleDisposers: Array<() => void> = [];
@@ -227,6 +233,20 @@ export class SelectionSystem {
   refreshSelectionOutlines(): void {
     if (!this.enabled) return;
     this.updateSelectionOutlines();
+  }
+
+  private updateSelectionOutlines(): void {
+    this._outlineDirty = false;
+
+    for (const [entityId, helper] of this.outlineHelpers.entries()) {
+      if (this.selectedEntityIds.has(entityId)) continue;
+      helper.removeFromParent();
+      this.outlineHelpers.delete(entityId);
+    }
+
+    for (const entityId of this.selectedEntityIds) {
+      this.updateOutlineForEntity(entityId);
+    }
   }
 
   getCapabilities(): SystemCapabilities {
@@ -581,18 +601,6 @@ export class SelectionSystem {
     this.updateSelectionOutlines();
   }
 
-  private updateSelectionOutlines(): void {
-    for (const [entityId, helper] of this.outlineHelpers.entries()) {
-      if (this.selectedEntityIds.has(entityId)) continue;
-      helper.removeFromParent();
-      this.outlineHelpers.delete(entityId);
-    }
-
-    for (const entityId of this.selectedEntityIds) {
-      this.updateOutlineForEntity(entityId);
-    }
-  }
-
 /**
  * Rewrite a box helper's line geometry to enclose `box`.
  *
@@ -671,7 +679,9 @@ private updateOutlineForEntity(entityId: string): void {
 
   update(_dt: number): void {
     // Frame fallback for animated, physics, tween, and script-driven transforms.
-    this.refreshSelectionOutlines();
+    // Skips the traversal when nothing changed since the last refresh.
+    if (!this._outlineDirty) return;
+    this.updateSelectionOutlines();
   }
 
   private updateObjectBounds(object: THREE.Object3D, target: THREE.Box3): void {

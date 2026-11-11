@@ -34,7 +34,7 @@ export class LollipopsGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -44,7 +44,7 @@ export class LollipopsGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -54,8 +54,8 @@ export class LollipopsGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -90,7 +90,7 @@ export class LollipopsGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const lollipop = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (lollipop) {
-        lollipop.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        lollipop.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         lollipop.scale.setScalar(0.4);
         ctx.scene.add(lollipop);
         ctx.registerTeardown(() => ctx.scene?.remove(lollipop));
@@ -99,7 +99,7 @@ export class LollipopsGame implements Minigame {
         const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
         const lMat = glowMaterial(PALETTE.neonPink, 1);
         const lollipop = new THREE.Mesh(lGeo, lMat);
-        lollipop.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        lollipop.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         ctx.scene.add(lollipop);
         ctx.registerTeardown(lGeo);
         ctx.registerTeardown(lMat);
@@ -110,7 +110,7 @@ export class LollipopsGame implements Minigame {
     for (let i = 0; i < 6; i++) {
       const broc = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (broc) {
-        broc.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        broc.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         broc.scale.setScalar(0.5);
         ctx.scene.add(broc);
         ctx.registerTeardown(() => ctx.scene?.remove(broc));
@@ -119,7 +119,7 @@ export class LollipopsGame implements Minigame {
         const bGeo = new THREE.ConeGeometry(0.4, 0.8, 4);
         const bMat = mat(PALETTE.neonGreen);
         const broc = new THREE.Mesh(bGeo, bMat);
-        broc.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+        broc.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         ctx.scene.add(broc);
         ctx.registerTeardown(bGeo);
         ctx.registerTeardown(bMat);
@@ -168,7 +168,7 @@ export class LollipopsGame implements Minigame {
 
           const nl = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
           if (nl) {
-            nl.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+            nl.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
             nl.scale.setScalar(0.4);
             ctx.scene.add(nl);
             ctx.registerTeardown(() => ctx.scene?.remove(nl));
@@ -177,7 +177,7 @@ export class LollipopsGame implements Minigame {
             const lGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.6, 8);
             const lMat = glowMaterial(PALETTE.neonPink, 1);
             const nl = new THREE.Mesh(lGeo, lMat);
-            nl.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+            nl.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
             ctx.scene.add(nl);
             ctx.registerTeardown(lGeo);
             ctx.registerTeardown(lMat);
@@ -188,8 +188,9 @@ export class LollipopsGame implements Minigame {
       for (const b of this.broccoli) {
         spin(b, dt, 0.8);
         if (kbox.intersectsBox(new THREE.Box3().setFromObject(b))) {
-          this.score = Math.max(0, this.score - 1);
-          b.position.set(-7 + Engine.random.next() * 14, 0.5, -7 + Engine.random.next() * 14);
+          this.riskRewardScore?.penalty(1);
+          this.score = this.riskRewardScore?.getScore() ?? Math.max(0, this.score - 1);
+          b.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 0.5, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         }
       }
     }

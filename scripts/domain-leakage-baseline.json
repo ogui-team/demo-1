@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1187,
+  "total": 1184,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 26,
@@ -71,7 +71,7 @@
     "client/src/4-runtime/runtime/coordinators/AureliaEconomyService.ts": 46,
     "client/src/4-runtime/runtime/coordinators/AureliaEnvironmentController.ts": 25,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain.ts": 56,
-    "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts": 147,
+    "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts": 145,
     "client/src/4-runtime/runtime/coordinators/AureliaInstancedProps.ts": 10,
     "client/src/4-runtime/runtime/coordinators/AureliaMapProjection.ts": 44,
     "client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts": 9,
@@ -109,7 +109,7 @@
     "client/src/4-runtime/ui/HitFeedback.ts": 1,
     "client/src/4-runtime/ui/MainMenu.ts": 20,
     "client/src/4-runtime/ui/ServerBrowser.ts": 13,
-    "client/src/4-runtime/ui/UICompositionCoordinator.ts": 10,
+    "client/src/4-runtime/ui/UICompositionCoordinator.ts": 9,
     "client/src/games/aurelia_voxel/AureliaVoxelItems.ts": 3,
     "client/src/games/aurelia_voxel/AureliaVoxelLayer.ts": 28,
     "client/src/games/aurelia_voxel/AureliaVoxelTool.ts": 25,

@@ -25,6 +25,13 @@ function yieldToMain(): Promise<void> {
 interface EntityManagerAdapter {
   getEntities(): Entity[];
   createEntity(type: string, transform?: Partial<Transform>): Entity;
+  createEntityFromData?(data: {
+    id: string;
+    type: string;
+    active: boolean;
+    transform: Transform;
+    components: Record<string, Component>;
+  }, preferredId?: string): Entity;
   destroyEntity(idOrEntity: string | Entity): boolean;
 }
 
@@ -388,9 +395,6 @@ export class SceneSerializationSystem {
     const components: Record<string, Record<string, unknown>> = {};
 
     for (const component of entity.getComponents()) {
-      if (component.name === 'prefab') {
-        continue;
-      }
       if (component.name === 'aiController') {
         components[component.name] = stripTransientAIControllerState(component.data as AIControllerComponent);
         continue;
@@ -455,6 +459,42 @@ export class SceneSerializationSystem {
       editorWarn(`[SceneSerialization] Entity "${entry.sourceEntityId}" is marked kind "prefab" but has no prefabId; falling back to a plain entity`);
     }
 
+    // Preserve source entity IDs for non-prefab recreations when possible so
+    // editor restores/scene reloads keep stable identity and avoid unnecessary
+    // mesh rebinding churn.
+    if (entry.sourceEntityId && typeof this.entityManager.createEntityFromData === 'function') {
+      const components: Record<string, Component> = {};
+      for (const [name, data] of Object.entries(entry.components ?? {})) {
+        components[name] = { name, data: cloneData(data) as Record<string, unknown> };
+      }
+      try {
+        const entity = this.entityManager.createEntityFromData({
+          id: entry.sourceEntityId,
+          type: entry.entityType,
+          active: true,
+          transform: { position, rotation, scale },
+          components,
+        }, entry.sourceEntityId);
+        entity.setPosition(position);
+        entity.setRotation(rotation);
+        entity.setScale(scale);
+        this.warnIfMissingRequiredComponents(entry);
+        this.entityRenderer.syncEntity(entity);
+        this.prefabPlacementSystem.finalizePlacedEntity(entity, {
+          entityType: entry.entityType,
+          authority: resolvedAuthority,
+          skipAuthoritySync,
+        });
+        this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
+        return entity;
+      } catch (error) {
+        editorWarn(`[SceneSerialization] Failed to recreate entity "${entry.sourceEntityId}" with preserved id; falling back to fresh id`, {
+          error: error instanceof Error ? error.message : String(error),
+          entityType: entry.entityType,
+        });
+      }
+    }
+
     const entity = this.entityManager.createEntity(entry.entityType, { position, rotation, scale });
     entity.setPosition(position);
     entity.setRotation(rotation);
@@ -478,6 +518,8 @@ export class SceneSerializationSystem {
 
   private warnIfMissingRequiredComponents(entry: SerializedSceneEntity): void {
     if (entry.kind === 'triggerVolume' || entry.kind === 'light') return;
+    // Group/folder entities own no mesh or collider — that is their purpose.
+    if (entry.kind === 'entity' && entry.entityType === 'EditorObject_Group') return;
     const hasCollider = Boolean(entry.components?.collider);
     const hasRenderMesh = Boolean(entry.components?.render || entry.components?.renderMesh);
     if (!hasCollider && !hasRenderMesh) {

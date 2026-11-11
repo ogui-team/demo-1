@@ -39,8 +39,8 @@ export class StarEvilGame implements Minigame {
     for (let i = 0; i < 12; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set(-10 + Engine.random.next() * 20, 0.5, -10 + Engine.random.next() * 20);
-        rock.scale.setScalar(0.4 + Engine.random.next() * 0.6);
+        rock.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.5, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
+        rock.scale.setScalar(0.4 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
         this.asteroids.push(rock);
@@ -48,7 +48,7 @@ export class StarEvilGame implements Minigame {
         const aGeo = new THREE.IcosahedronGeometry(0.5, 1);
         const aMat = mat(PALETTE.slateGray);
         const rock = new THREE.Mesh(aGeo, aMat);
-        rock.position.set(-10 + Engine.random.next() * 20, 0.5, -10 + Engine.random.next() * 20);
+        rock.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.5, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
         ctx.scene.add(rock);
         ctx.registerTeardown(aGeo);
         ctx.registerTeardown(aMat);
@@ -135,7 +135,7 @@ export class StarEvilGame implements Minigame {
       for (let j = this.asteroids.length - 1; j >= 0; j--) {
         const rock = this.asteroids[j];
         if (shotBox.intersectsBox(new THREE.Box3().setFromObject(rock))) {
-          rock.position.set(-10 + Engine.random.next() * 20, 0.5, -10 + Engine.random.next() * 20);
+          rock.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.5, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
           this.score++;
           // Hit feedback: particle burst
           const { meshes, geo } = spawnBurst(

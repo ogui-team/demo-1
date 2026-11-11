@@ -22,6 +22,7 @@ export class OperationFullMoonGame implements Minigame {
 private scene: THREE.Group | null = null;
   private module: THREE.Object3D | null = null;
   private pads: THREE.Object3D[] = [];
+  private landedPads = new Set<THREE.Object3D>();
   private landed = 0;
   private time = 0;
   private vy = 0;
@@ -29,12 +30,18 @@ private scene: THREE.Group | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.pads = [];
+    this.landedPads = new Set();
+    this.landed = 0;
+    this.time = 0;
+    this.vy = 0;
+    this.burstEntries = [];
 
     // ── Environment: trees around the landing zone ──
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -44,7 +51,7 @@ private scene: THREE.Group | null = null;
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -54,8 +61,8 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -83,7 +90,7 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 5; i++) {
       const pad = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (pad) {
-        pad.position.set(-8 + Engine.random.next() * 16, 0.05, -8 + Engine.random.next() * 16);
+        pad.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.05, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         pad.scale.setScalar(0.4);
         ctx.scene.add(pad);
         ctx.registerTeardown(() => ctx.scene?.remove(pad));
@@ -93,7 +100,7 @@ private scene: THREE.Group | null = null;
         const pMat = glowMaterial(PALETTE.neonGreen, 1);
         const pad = new THREE.Mesh(pGeo, pMat);
         pad.rotation.x = -Math.PI / 2;
-        pad.position.set(-8 + Engine.random.next() * 16, 0.05, -8 + Engine.random.next() * 16);
+        pad.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.05, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(pad);
         ctx.registerTeardown(pGeo);
         ctx.registerTeardown(pMat);
@@ -123,20 +130,28 @@ private scene: THREE.Group | null = null;
 
       if (this.module.position.y < 0.6) {
         this.module.position.y = 0.6;
+        const softLanding = Math.abs(this.vy) < 8;
         this.vy = 0;
         for (const pad of this.pads) {
-          if (this.module.position.distanceTo(pad.position) < 1.2) {
-            // Hit feedback: particle burst at pad
+          if (!this.landedPads.has(pad) && this.module.position.distanceTo(pad.position) < 1.2) {
             const { meshes, geo } = spawnBurst(
               ctx.scene,
               pad.position.x,
               pad.position.y,
               pad.position.z,
-              PALETTE.neonGreen,
+              softLanding ? PALETTE.neonGreen : PALETTE.neonYellow,
               10,
             );
             this.burstEntries.push({ meshes, geo });
-            this.landed++;
+            this.landedPads.add(pad);
+            this.landed += softLanding ? 1 : 1;
+            pad.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                const m = child.material as THREE.MeshLambertMaterial & { emissive?: THREE.Color; emissiveIntensity?: number };
+                m.color?.setHex?.(PALETTE.neonCyan);
+                if (m.emissive) { m.emissive.setHex(PALETTE.neonCyan); if ('emissiveIntensity' in m) (m as any).emissiveIntensity = 1.5; }
+              }
+            });
           }
         }
       }
@@ -155,12 +170,13 @@ private scene: THREE.Group | null = null;
   
   /** Score earned in the current session. */
   getScore(): number {
-    return 0;
+    return this.landed;
   }
   teardown(ctx: MinigameContext): void {
     if (this.module) { ctx.scene?.remove(this.module); this.module = null; }
     for (const p of this.pads) ctx.scene?.remove(p);
     this.pads = [];
+    this.landedPads.clear();
     for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
     this.burstEntries = [];
   }

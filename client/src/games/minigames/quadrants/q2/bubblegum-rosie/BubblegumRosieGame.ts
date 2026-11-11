@@ -1,16 +1,18 @@
 /**
  * 2-systems/minigames/quadrants/q2/bubblegum-rosie/BubblegumRosieGame.ts
- * Game 23 — Bubblegum Rosie. Blow bubbles, pop them before they hit the ceiling.
+ * Game 23 — Bubblegum Rosie. Blow bubbles and pop them before they hit the ceiling.
  * Move: arrows/WASD. Blow: Space/pointer.
- * Hero visual: bubble trail behind Rosie + hit flash on pop.
+ *
+ * Exercises buoyancy-rise with a rising bubble velocity profile and pop/escape states.
  */
-
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../../../types';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
 import { PALETTE, mat, glowMaterial, ghostMat, bob, spin } from '../../../visuals';
 import { TrailEffect } from '../../../../../2-systems/render/effects/TrailEffect';
 import { HitFlashEffect } from '../../../../../2-systems/render/effects/HitFlashEffect';
 import { Buoyancy } from '../../../../../2-systems/gameplay/systems/physics/Buoyancy';
+
+type Bubble = { mesh: THREE.Mesh; vy: number };
 
 export class BubblegumRosieGame implements Minigame {
   readonly id = minigameId('q2_bubblegum_rosie');
@@ -19,15 +21,32 @@ export class BubblegumRosieGame implements Minigame {
   private rosie: THREE.Mesh | null = null;
   private rosieTrail: TrailEffect | null = null;
   private floor: THREE.Mesh | null = null;
-  private bubbles: THREE.Mesh[] = [];
+  private bubbles: Bubble[] = [];
   private blowTimer = 0;
   private score = 0;
+  private escaped = 0;
   private time = 0;
   private hitFlash: HitFlashEffect | null = null;
   private buoyancy: Buoyancy | null = null;
+  private gameOver = false;
+
+  private random(): number {
+    return (globalThis as any).Engine?.random?.next?.() ?? Math.random();
+  }
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.rosie = null;
+    this.rosieTrail = null;
+    this.floor = null;
+    this.bubbles = [];
+    this.blowTimer = 0;
+    this.score = 0;
+    this.escaped = 0;
+    this.time = 0;
+    this.hitFlash = null;
+    this.buoyancy = new Buoyancy({ buoyancy: 3.2, gravity: 9.81, surfaceY: 0.6 });
+    this.gameOver = false;
 
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);
@@ -47,29 +66,17 @@ export class BubblegumRosieGame implements Minigame {
     ctx.registerTeardown(rMat);
 
     this.rosieTrail = new TrailEffect(ctx.scene, {
-      color: PALETTE.neonPink,
-      countPerFrame: 2,
-      maxLife: 0.4,
-      speed: 1,
-      size: 0.12,
-      spread: 0.15,
+      color: PALETTE.neonPink, countPerFrame: 2, maxLife: 0.4, speed: 1, size: 0.12, spread: 0.15,
     });
     this.hitFlash = new HitFlashEffect(rMat as THREE.MeshPhongMaterial, {
-      color: PALETTE.neonPink,
-      intensity: 3,
-      duration: 0.15,
-      fadeSpeed: 8,
-    });
-    this.buoyancy = new Buoyancy({
-      buoyancy: 3.0,
-      gravity: 9.81,
-      surfaceY: 0.6,
+      color: PALETTE.neonPink, intensity: 3, duration: 0.15, fadeSpeed: 8,
     });
   }
 
-  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
+    if (this.gameOver) return;
     this.time += dt;
-    const keys = input?.keys ?? new Set<string>();
+    const keys = input.keys;
 
     if (this.rosie) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
@@ -90,49 +97,56 @@ export class BubblegumRosieGame implements Minigame {
     }
 
     this.blowTimer += dt;
-    if ((keys.has('Space') || input?.pointerDown === true) && this.blowTimer > 0.3 && this.rosie) {
+    if ((keys.has('Space') || input.pointerDown) && this.blowTimer > 0.28 && this.rosie && this.bubbles.length < 14) {
       this.blowTimer = 0;
       const bGeo = new THREE.SphereGeometry(0.25, 8, 8);
       const bMat = mat(PALETTE.neonPink);
       const bubble = new THREE.Mesh(bGeo, bMat);
       bubble.position.copy(this.rosie.position);
-      bubble.position.y = 0.6;
-      (bubble.userData as { vy: number }).vy = 1.5 + Math.random();
+      bubble.position.y = 0.7;
       ctx.scene.add(bubble);
       ctx.registerTeardown(bGeo);
       ctx.registerTeardown(bMat);
-      this.bubbles.push(bubble);
+      this.bubbles.push({ mesh: bubble, vy: 0.8 + this.random() * 0.6 });
     }
 
     for (let i = this.bubbles.length - 1; i >= 0; i--) {
       const b = this.bubbles[i];
-      b.position.y += (b.userData as { vy: number }).vy * dt;
-      b.position.x += Math.sin(this.time + i) * dt * 0.5;
-      spin(b, dt, 2);
-      if (b.position.y > 4) {
-        ctx.scene?.remove(b);
-        this.bubbles.splice(i, 1);
-      }
-      if (this.rosie && b.position.distanceTo(this.rosie.position) < 0.5 && b.position.y < this.rosie.position.y + 1) {
-        ctx.scene?.remove(b);
+      b.vy += (this.buoyancy ? 1.6 : 1.2) * dt;
+      b.mesh.position.y += b.vy * dt;
+      b.mesh.position.x += Math.sin(this.time * 1.8 + i) * dt * 0.4;
+      spin(b.mesh, dt, 2);
+
+      if (this.rosie && b.mesh.position.distanceTo(this.rosie.position) < 0.55) {
+        ctx.scene?.remove(b.mesh);
         this.bubbles.splice(i, 1);
         this.score++;
-        if (this.hitFlash) this.hitFlash.trigger();
+        this.hitFlash?.trigger();
+        continue;
+      }
+
+      if (b.mesh.position.y > 4.1) {
+        ctx.scene?.remove(b.mesh);
+        this.bubbles.splice(i, 1);
+        this.escaped++;
+        if (this.escaped >= 5) this.gameOver = true;
       }
     }
   }
 
-  
   /** Score earned in the current session. */
   getScore(): number {
     return this.score;
   }
+
   teardown(ctx: MinigameContext): void {
-    if (this.rosieTrail) { this.rosieTrail.destroy(); this.rosieTrail = null; }
-    if (this.hitFlash) { this.hitFlash.destroy(); this.hitFlash = null; }
+    this.rosieTrail?.destroy(); this.rosieTrail = null;
+    this.hitFlash?.destroy(); this.hitFlash = null;
     if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.rosie) { ctx.scene?.remove(this.rosie); this.rosie = null; }
-    for (const b of this.bubbles) ctx.scene?.remove(b);
+    for (const b of this.bubbles) ctx.scene?.remove(b.mesh);
     this.bubbles = [];
+    this.buoyancy = null;
+    this.scene = null;
   }
 }

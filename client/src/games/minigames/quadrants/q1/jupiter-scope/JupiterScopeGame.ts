@@ -33,7 +33,7 @@ private scene: THREE.Group | null = null;
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +43,7 @@ private scene: THREE.Group | null = null;
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +53,8 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -83,7 +83,7 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 6; i++) {
       const planet = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (planet) {
-        planet.position.set(-10 + Engine.random.next() * 20, 0.6, -10 + Engine.random.next() * 20);
+        planet.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.6, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
         planet.scale.setScalar(0.5);
         ctx.scene.add(planet);
         ctx.registerTeardown(() => ctx.scene?.remove(planet));
@@ -92,7 +92,7 @@ private scene: THREE.Group | null = null;
         const pGeo = new THREE.SphereGeometry(0.5, 12, 12);
         const pMat = mat(colors[i % colors.length]);
         const planet = new THREE.Mesh(pGeo, pMat);
-        planet.position.set(-10 + Engine.random.next() * 20, 0.6, -10 + Engine.random.next() * 20);
+        planet.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.6, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
         ctx.scene.add(planet);
         ctx.registerTeardown(pGeo);
         ctx.registerTeardown(pMat);
@@ -139,7 +139,7 @@ private scene: THREE.Group | null = null;
 
           const np = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
           if (np) {
-            np.position.set(-10 + Engine.random.next() * 20, 0.6, -10 + Engine.random.next() * 20);
+            np.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.6, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
             np.scale.setScalar(0.5);
             ctx.scene.add(np);
             ctx.registerTeardown(() => ctx.scene?.remove(np));
@@ -148,7 +148,7 @@ private scene: THREE.Group | null = null;
             const pGeo = new THREE.SphereGeometry(0.5, 12, 12);
             const pMat = mat(PALETTE.neonOrange);
             const np = new THREE.Mesh(pGeo, pMat);
-            np.position.set(-10 + Engine.random.next() * 20, 0.6, -10 + Engine.random.next() * 20);
+            np.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.6, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
             ctx.scene.add(np);
             ctx.registerTeardown(pGeo);
             ctx.registerTeardown(pMat);

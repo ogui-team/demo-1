@@ -96,11 +96,11 @@ export class SpaceDreamsGame implements Minigame {
 
     for (let i = 0; i < STAR_COUNT; i++) {
       const angle = (i / STAR_COUNT) * Math.PI * 2;
-      const radius = STAR_RADIUS + Engine.random.next() * 1.2;
+      const radius = STAR_RADIUS + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 1.2;
       const star = this.createStar();
       star.position.set(
         Math.cos(angle) * radius,
-        1.15 + Engine.random.next() * 1.1,
+        1.15 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 1.1,
         Math.sin(angle) * radius,
       );
       ctx.scene.add(star);
@@ -113,13 +113,13 @@ export class SpaceDreamsGame implements Minigame {
       asteroid.name = 'space_dreams_asteroid';
       asteroid.position.set(
         Math.cos(angle) * ASTEROID_RADIUS,
-        0.75 + Engine.random.next() * 1.4,
+        0.75 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 1.4,
         Math.sin(angle) * ASTEROID_RADIUS,
       );
       asteroid.scale.set(
-        0.75 + Engine.random.next() * 0.35,
-        0.65 + Engine.random.next() * 0.35,
-        0.75 + Engine.random.next() * 0.35,
+        0.75 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.35,
+        0.65 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.35,
+        0.75 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.35,
       );
       ctx.scene.add(asteroid);
       this.asteroids.push(asteroid);
@@ -225,11 +225,11 @@ export class SpaceDreamsGame implements Minigame {
 
   private spawnStar(ctx: MinigameContext): void {
     const star = this.createStar();
-    const angle = Engine.random.next() * Math.PI * 2;
-    const radius = 4 + Engine.random.next() * (STAR_RADIUS + 1);
+    const angle = ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * Math.PI * 2;
+    const radius = 4 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * (STAR_RADIUS + 1);
     star.position.set(
       Math.cos(angle) * radius,
-      1.15 + Engine.random.next() * 1.1,
+      1.15 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 1.1,
       Math.sin(angle) * radius,
     );
     ctx.scene.add(star);

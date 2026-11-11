@@ -34,7 +34,7 @@ private scene: THREE.Group | null = null;
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -44,7 +44,7 @@ private scene: THREE.Group | null = null;
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -54,8 +54,8 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -82,7 +82,7 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 6; i++) {
       const ghost = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (ghost) {
-        ghost.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+        ghost.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.6, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ghost.scale.setScalar(0.6);
         ctx.scene.add(ghost);
         ctx.registerTeardown(() => ctx.scene?.remove(ghost));
@@ -91,7 +91,7 @@ private scene: THREE.Group | null = null;
         const gGeo = new THREE.SphereGeometry(0.4, 10, 10);
         const gMat = glowMaterial(PALETTE.neonGreen, 1);
         const ghost = new THREE.Mesh(gGeo, gMat);
-        ghost.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+        ghost.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.6, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(ghost);
         ctx.registerTeardown(gGeo);
         ctx.registerTeardown(gMat);
@@ -103,7 +103,7 @@ private scene: THREE.Group | null = null;
     for (let i = 0; i < 8; i++) {
       const soul = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (soul) {
-        soul.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        soul.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         soul.scale.setScalar(0.3);
         ctx.scene.add(soul);
         ctx.registerTeardown(() => ctx.scene?.remove(soul));
@@ -112,7 +112,7 @@ private scene: THREE.Group | null = null;
         const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
         const sMat = glowMaterial(PALETTE.neonYellow, 1);
         const soul = new THREE.Mesh(sGeo, sMat);
-        soul.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        soul.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(soul);
         ctx.registerTeardown(sGeo);
         ctx.registerTeardown(sMat);
@@ -144,7 +144,7 @@ private scene: THREE.Group | null = null;
       g.position.z += Math.cos(this.time + g.position.x) * dt * 0.6;
       if (pbox.intersectsBox(new THREE.Box3().setFromObject(g))) {
         this.score = Math.max(0, this.score - 1);
-        g.position.set(-8 + Engine.random.next() * 16, 0.6, -8 + Engine.random.next() * 16);
+        g.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.6, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         // Hit feedback: particle burst
         const { meshes, geo } = spawnBurst(
           ctx.scene,
@@ -178,7 +178,7 @@ private scene: THREE.Group | null = null;
 
         const ns = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (ns) {
-          ns.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          ns.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ns.scale.setScalar(0.3);
           ctx.scene.add(ns);
           ctx.registerTeardown(() => ctx.scene?.remove(ns));
@@ -187,7 +187,7 @@ private scene: THREE.Group | null = null;
           const sGeo = new THREE.SphereGeometry(0.2, 8, 8);
           const sMat = glowMaterial(PALETTE.neonYellow, 1);
           const ns = new THREE.Mesh(sGeo, sMat);
-          ns.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          ns.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ctx.scene.add(ns);
           ctx.registerTeardown(sGeo);
           ctx.registerTeardown(sMat);

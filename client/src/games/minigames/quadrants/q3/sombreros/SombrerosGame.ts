@@ -33,7 +33,7 @@ export class SombrerosGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +43,7 @@ export class SombrerosGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +53,8 @@ export class SombrerosGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -86,7 +86,7 @@ export class SombrerosGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const hat = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (hat) {
-        hat.position.set(-7 + Engine.random.next() * 14, 6, -7 + Engine.random.next() * 14);
+        hat.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 6, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         hat.scale.setScalar(0.4);
         ctx.scene.add(hat);
         ctx.registerTeardown(() => ctx.scene?.remove(hat));
@@ -95,7 +95,7 @@ export class SombrerosGame implements Minigame {
         const hGeo = new THREE.ConeGeometry(0.5, 0.4, 8);
         const hMat = mat(PALETTE.neonRed);
         const hat = new THREE.Mesh(hGeo, hMat);
-        hat.position.set(-7 + Engine.random.next() * 14, 6, -7 + Engine.random.next() * 14);
+        hat.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 6, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
         ctx.scene.add(hat);
         ctx.registerTeardown(hGeo);
         ctx.registerTeardown(hMat);
@@ -129,7 +129,7 @@ export class SombrerosGame implements Minigame {
         spin(h, dt, 2);
         if (h.position.y < 0.4) {
           h.position.y = 6;
-          h.position.x = -7 + Engine.random.next() * 14;
+          h.position.x = -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14;
         }
         if (dbox.intersectsBox(new THREE.Box3().setFromObject(h))) {
           this.scene?.remove(h);
@@ -148,7 +148,7 @@ export class SombrerosGame implements Minigame {
 
           const nh = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
           if (nh) {
-            nh.position.set(-7 + Engine.random.next() * 14, 6, -7 + Engine.random.next() * 14);
+            nh.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 6, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
             nh.scale.setScalar(0.4);
             ctx.scene.add(nh);
             ctx.registerTeardown(() => ctx.scene?.remove(nh));
@@ -157,7 +157,7 @@ export class SombrerosGame implements Minigame {
             const hGeo = new THREE.ConeGeometry(0.5, 0.4, 8);
             const hMat = mat(PALETTE.neonRed);
             const nh = new THREE.Mesh(hGeo, hMat);
-            nh.position.set(-7 + Engine.random.next() * 14, 6, -7 + Engine.random.next() * 14);
+            nh.position.set(-7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14, 6, -7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 14);
             ctx.scene.add(nh);
             ctx.registerTeardown(hGeo);
             ctx.registerTeardown(hMat);

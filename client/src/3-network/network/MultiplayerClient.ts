@@ -2309,7 +2309,12 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
           break;
         }
         this._applyIdentitySnapshot(msg.identitySnapshot);
-        this._playerId = msg.playerId;
+        // The id this connection plays under in the room/session. Prefer the
+        // session-scoped id when the server provides one (collision/late-join
+        // safe) so local bindings, snapshots and entity ownership agree.
+        this._playerId = (typeof msg.sessionPlayerId === 'string' && msg.sessionPlayerId.length > 0)
+          ? msg.sessionPlayerId
+          : msg.playerId;
         this._roomId = msg.roomId;
         this._pendingJoinRoomId = msg.roomId;
         if (!this._connected) {
@@ -2338,7 +2343,8 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
         if (!msg.late) {
           const gameSessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
           const expectedSessionId = this._roomId || this._pendingJoinRoomId || '';
-          if (!expectedSessionId || gameSessionId !== expectedSessionId) {
+          const hasDungeonTransfer = !!msg.dungeon || (typeof msg.sessionPlayerId === 'string' && msg.sessionPlayerId.length > 0 && !!expectedSessionId && gameSessionId !== '' && gameSessionId !== expectedSessionId);
+          if ((!expectedSessionId || gameSessionId !== expectedSessionId) && !hasDungeonTransfer) {
             console.warn('[MultiplayerClient] Ignoring GAME_START due to session mismatch', {
               expectedSessionId,
               receivedSessionId: gameSessionId,
@@ -2351,13 +2357,36 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
             });
             break;
           }
-          if (!this._playerId) {
+          if (!this._playerId && !hasDungeonTransfer) {
             console.warn('[MultiplayerClient] Ignoring GAME_START because local player identity is not bound yet');
             this.emit('error', {
               message: 'Ignored GAME_START before JOIN_ACK identity binding completed',
               code: 'GAME_START_BEFORE_JOIN_ACK',
             });
             break;
+          }
+          // Explicit server-authorized instance transfer (e.g. overworld -> dungeon).
+          // Adopt the new room/session and session-scoped player identity before sync/launch.
+          if (hasDungeonTransfer) {
+            const transferSessionPlayerId =
+              (typeof msg.sessionPlayerId === 'string' && msg.sessionPlayerId.length > 0)
+                ? msg.sessionPlayerId
+                : (typeof msg.playerId === 'string' && msg.playerId.length > 0 ? msg.playerId : this._playerId);
+            if (transferSessionPlayerId) this._playerId = transferSessionPlayerId;
+            if (gameSessionId) {
+              this._roomId = gameSessionId;
+              this._pendingJoinRoomId = gameSessionId;
+            }
+            if (!this._connected) {
+              this._connected = true;
+              gameBus.emit('networkLifecycle', {
+                source: 'MultiplayerClient',
+                state: 'connected',
+                playerId: this._playerId,
+                roomId: this._roomId,
+              });
+            }
+            this.emit('connected', { playerId: this._playerId, roomId: this._roomId, hosted: false });
           }
         }
         this._applyIdentitySnapshot(msg.identitySnapshot);
@@ -2374,15 +2403,29 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
           sessionId: msg.sessionId,
           late: !!msg.late,
           playerId: msg.playerId,
+          sessionPlayerId: msg.sessionPlayerId,
           identitySnapshot: msg.identitySnapshot,
           protocol: msg.protocol,
+          dungeon: msg.dungeon,
         });
-        // Late join: server sends playerId + roomId directly in GAME_START
+        // Late join: server sends identity + room/session directly in GAME_START.
         if (msg.late) {
-          this._playerId = msg.playerId ?? this._playerId;
-          this._roomId   = msg.sessionId;
-          this._pendingJoinRoomId = msg.sessionId;
-          this._connected = true;
+          const lateSessionPlayerId =
+            (typeof msg.sessionPlayerId === 'string' && msg.sessionPlayerId.length > 0)
+              ? msg.sessionPlayerId
+              : (typeof msg.playerId === 'string' && msg.playerId.length > 0 ? msg.playerId : this._playerId);
+          this._playerId = lateSessionPlayerId;
+          this._roomId = typeof msg.sessionId === 'string' ? msg.sessionId : this._roomId;
+          this._pendingJoinRoomId = this._roomId;
+          if (!this._connected) {
+            this._connected = true;
+            gameBus.emit('networkLifecycle', {
+              source: 'MultiplayerClient',
+              state: 'connected',
+              playerId: this._playerId,
+              roomId: this._roomId,
+            });
+          }
           this.emit('connected', { playerId: this._playerId, roomId: this._roomId, hosted: false });
         }
         this.emit('sync_required', { map: msg.map, mode: msg.mode, sessionId: msg.sessionId, late: !!msg.late });

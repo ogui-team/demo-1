@@ -574,6 +574,30 @@ export function bindEngineInteractionStack(stack: {
 }
 
 /**
+ * Bind the constructed PhysGunSystem into the engine context and module state.
+ *
+ * `getPhysGunSystem()` reads the module-level variable, and
+ * `EngineLifecycleManager.enablePlayRuntimeLifecycle` reads
+ * `context.physGunSystem` — both must be set, or the system stays constructed
+ * but permanently unreachable (the "constructed is not wired" defect).
+ *
+ * No-ops when passed null (e.g. a mode that does not offer the physgun).
+ */
+export function bindEnginePhysGunSystem(system: PhysGunSystem | null): void {
+  if (system) {
+    physGunSystem = system;
+    if (currentContext) {
+      currentContext.physGunSystem = system;
+    }
+    gameBus.emit('stateMutation', {
+      source: 'EngineRuntimeApi',
+      path: 'engine.physGunSystem.bound',
+      changedCount: 1,
+    });
+  }
+}
+
+/**
  * The live pickup grant policy, or null before the inventory stack is bound.
  *
  * Null means "no inventory exists", not "pickup is disabled": `PickupSystem` in

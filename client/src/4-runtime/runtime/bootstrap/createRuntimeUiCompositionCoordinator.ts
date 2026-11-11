@@ -611,11 +611,35 @@ export async function createRuntimeUiCompositionCoordinator(
   const sceneGraph = Engine.getSceneGraph();
   const groupSelected = (entityIds: string[]): string | null => {
     if (!sceneGraph || !entityManager || entityIds.length < 2) return null;
+
+    // Capture original parents before reparenting, for undo.
+    const originalParents = new Map<string, string | null>();
+    for (const entityId of entityIds) {
+      originalParents.set(entityId, sceneGraph.getParent(entityId) ?? null);
+    }
+
     const group = entityManager.createEntity('EditorObject_Group', IDENTITY_TRANSFORM);
     group.addComponent({ name: 'editorPlacement', data: { serialize: true, kind: 'group', label: 'Folder' } });
     group.addComponent({ name: 'editorProperties', data: { visible: true } });
     for (const entityId of entityIds) sceneGraph.reparent(entityId, group.id);
     gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { groupId: group.id });
+
+    options.undoRedoSystem.execute({
+      label: 'Group selected',
+      undo(): void {
+        for (const entityId of entityIds) {
+          const originalParent = originalParents.get(entityId);
+          sceneGraph.reparent(entityId, originalParent ?? undefined);
+        }
+        entityManager.destroyEntity(group.id);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { groupId: group.id });
+      },
+      redo(): void {
+        for (const entityId of entityIds) sceneGraph.reparent(entityId, group.id);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { groupId: group.id });
+      },
+    });
+
     return group.id;
   };
   const createFolder = (parentId: string | null): string | null => {
@@ -675,24 +699,71 @@ export async function createRuntimeUiCompositionCoordinator(
     return true;
   };
   const renameHierarchyEntity = (entityId: string, newName: string): boolean => {
+    const entity = entityManager?.getEntity(entityId);
+    const oldName = entity?.getComponent('editorPlacement')?.data?.label as string | undefined;
+    if (oldName === newName) return true;
+
     gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName, timestamp: Date.now() });
+
+    options.undoRedoSystem.execute({
+      label: 'Rename entity',
+      undo(): void {
+        gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName: oldName ?? entityId, timestamp: Date.now() });
+      },
+      redo(): void {
+        gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName, timestamp: Date.now() });
+      },
+    });
+
     return true;
   };
   const reparentEntity = (entityId: string, parentId: string | null): boolean => {
     if (!sceneGraph) return false;
+    const oldParent = sceneGraph.getParent(entityId) ?? null;
     sceneGraph.reparent(entityId, parentId ?? undefined);
     gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId, parentId });
+
+    options.undoRedoSystem.execute({
+      label: 'Reparent entity',
+      undo(): void {
+        sceneGraph.reparent(entityId, oldParent ?? undefined);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId, parentId: oldParent });
+      },
+      redo(): void {
+        sceneGraph.reparent(entityId, parentId ?? undefined);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId, parentId });
+      },
+    });
+
     return true;
   };
   const ungroupEntity = (entityId: string): boolean => {
     if (!sceneGraph || !entityManager) return false;
     const group = entityManager.getEntity(entityId);
     if (!group || group.type !== 'EditorObject_Group') return false;
-    for (const childId of [...sceneGraph.getChildren(entityId)]) {
+    const children = [...sceneGraph.getChildren(entityId)];
+    for (const childId of children) {
       sceneGraph.reparent(childId, undefined);
     }
     entityManager.destroyEntity(entityId);
     gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId });
+
+    options.undoRedoSystem.execute({
+      label: 'Ungroup entity',
+      undo(): void {
+        const restored = entityManager.createEntity('EditorObject_Group', IDENTITY_TRANSFORM);
+        restored.addComponent({ name: 'editorPlacement', data: { serialize: true, kind: 'group', label: 'Folder' } });
+        restored.addComponent({ name: 'editorProperties', data: { visible: true } });
+        for (const childId of children) sceneGraph.reparent(childId, restored.id);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId: restored.id });
+      },
+      redo(): void {
+        for (const childId of children) sceneGraph.reparent(childId, undefined);
+        entityManager.destroyEntity(entityId);
+        gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId });
+      },
+    });
+
     return true;
   };
 
@@ -2275,6 +2346,16 @@ metadata: {
           wsUrl,
           httpUrl,
           backendFingerprint,
+        }).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error('[RuntimeUI] Failed to start Aurelia online session', {
+            error,
+            wsUrl,
+            httpUrl,
+            message,
+          });
+          options.mpClient.disconnect();
+          options.multiplayerRuntime.transitionEngineState('menu', 'play_online_failed');
         });
       },
     },

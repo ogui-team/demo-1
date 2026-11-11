@@ -25,15 +25,50 @@ export class BillyBobGame implements Minigame {
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private proximityLasso: ProximityLasso | null = null;
+  private lassoCooldown = 0;
+
+  private disposeBurstEntry(entry: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }): void {
+    this.scene?.remove(...entry.meshes);
+    for (const mesh of entry.meshes) {
+      const material = mesh.material;
+      if (Array.isArray(material)) for (const m of material) m.dispose(); else material.dispose();
+    }
+    entry.geo.dispose();
+  }
+
+  private spawnTarget(ctx: MinigameContext): void {
+    const target = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
+    if (target) {
+      target.position.set(2 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12, 0.4, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10);
+      target.scale.setScalar(0.45 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.15);
+      ctx.scene.add(target);
+      ctx.registerTeardown(() => ctx.scene?.remove(target));
+      this.targets.push(target);
+    } else {
+      const tGeo = new THREE.SphereGeometry(0.35, 12, 12);
+      const tMat = glowMaterial(PALETTE.neonCyan, 1);
+      const target = new THREE.Mesh(tGeo, tMat);
+      target.position.set(2 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12, 0.4, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10);
+      ctx.scene.add(target);
+      ctx.registerTeardown(tGeo);
+      ctx.registerTeardown(tMat);
+      this.targets.push(target);
+    }
+  }
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.targets = [];
+    this.score = 0;
+    this.time = 0;
+    this.lassoCooldown = 0;
+    this.burstEntries = [];
 
     // ── Environment: trees around the frontier ──
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +78,7 @@ export class BillyBobGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +88,8 @@ export class BillyBobGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -79,132 +114,84 @@ export class BillyBobGame implements Minigame {
     }
 
     this.proximityLasso = new ProximityLasso({
-      radius: 2.0,
+      radius: 2.4,
     });
 
     // ── Targets: tiki witchdoctor models ──
-    for (let i = 0; i < 6; i++) {
-      const target = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-      if (target) {
-        target.position.set(2 + i * 3, 0.4, (Engine.random.next() - 0.5) * 6);
-        target.scale.setScalar(0.5);
-        ctx.scene.add(target);
-        ctx.registerTeardown(() => ctx.scene?.remove(target));
-        this.targets.push(target);
-      } else {
-        const tGeo = new THREE.SphereGeometry(0.35, 12, 12);
-        const tMat = glowMaterial(PALETTE.neonCyan, 1);
-        const target = new THREE.Mesh(tGeo, tMat);
-        target.position.set(2 + i * 3, 0.4, (Engine.random.next() - 0.5) * 6);
-        ctx.scene.add(target);
-        ctx.registerTeardown(tGeo);
-        ctx.registerTeardown(tMat);
-        this.targets.push(target);
-      }
-    }
+    for (let i = 0; i < 6; i++) this.spawnTarget(ctx);
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
+    const action = keys.has('Space') || input?.pointerDown === true;
+    if (this.lassoCooldown > 0) this.lassoCooldown -= dt;
 
     if (this.cowboy) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
       const right = keys.has('ArrowRight') || keys.has('KeyD');
       const up = keys.has('ArrowUp') || keys.has('KeyW');
       const down = keys.has('ArrowDown') || keys.has('KeyS');
-      this.cowboy.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
-      this.cowboy.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
-      this.cowboy.position.x = Math.min(Math.max(this.cowboy.position.x, -8), 8);
-      this.cowboy.position.z = Math.min(Math.max(this.cowboy.position.z, -8), 8);
-      this.cowboy.position.y = 0.6 + bob(this.time, 2, 0.08);
-      spin(this.cowboy, dt, 1);
+      this.cowboy.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5.5 * dt;
+      this.cowboy.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5.5 * dt;
+      this.cowboy.position.x = THREE.MathUtils.clamp(this.cowboy.position.x, -8, 8);
+      this.cowboy.position.z = THREE.MathUtils.clamp(this.cowboy.position.z, -8, 8);
+      this.cowboy.position.y = 0.6 + bob(this.time, 2.2, 0.08);
+      spin(this.cowboy, dt, 0.8);
     }
 
-    const cbox = new THREE.Box3().setFromObject(this.cowboy!);
+    const cbox = this.cowboy ? new THREE.Box3().setFromObject(this.cowboy) : null;
     for (let i = this.targets.length - 1; i >= 0; i--) {
       const t = this.targets[i];
       spin(t, dt, 2);
-      t.position.y = 0.4 + Math.sin(this.time + i) * 0.1;
-      
-      // Proximity lasso interaction
-      const lassoResult = this.proximityLasso?.update(
-        this.cowboy!.position,
-        t.position,
-        keys.has('Space') || input?.pointerDown === true,
-      );
-      if (lassoResult?.lassoed) {
-        this.scene?.remove(t);
-        this.targets.splice(i, 1);
-        this.score++;
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          t.position.x,
-          t.position.y,
-          t.position.z,
-          PALETTE.neonCyan,
-          8,
-        );
-        this.burstEntries.push({ meshes, geo });
+      t.position.y = 0.4 + Math.sin(this.time * 1.4 + i) * 0.12;
+      t.position.x += Math.sin(this.time * 0.8 + i) * dt * 0.4;
 
-        const nt = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-        if (nt) {
-          nt.position.set(2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
-          nt.scale.setScalar(0.5);
-          ctx.scene.add(nt);
-          ctx.registerTeardown(() => ctx.scene?.remove(nt));
-          this.targets.push(nt);
-        } else {
-          const tGeo = new THREE.SphereGeometry(0.35, 12, 12);
-          const tMat = glowMaterial(PALETTE.neonCyan, 1);
-          const nt = new THREE.Mesh(tGeo, tMat);
-          nt.position.set(2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
-          ctx.scene.add(nt);
-          ctx.registerTeardown(tGeo);
-          ctx.registerTeardown(tMat);
-          this.targets.push(nt);
+      let captured = false;
+      let points = 0;
+      let burstColor = PALETTE.neonCyan;
+      let burstCount = 8;
+
+      // Primary mechanic: lasso a nearby target with action input.
+      if (this.cowboy && action && this.lassoCooldown <= 0) {
+        const lassoResult = this.proximityLasso?.update(this.cowboy.position, t.position, true);
+        if (lassoResult?.lassoed) {
+          captured = true;
+          points = 3;
+          burstColor = PALETTE.neonYellow;
+          burstCount = 12;
+          this.lassoCooldown = 0.18;
         }
-        continue;
       }
-      
-      if (cbox.intersectsBox(new THREE.Box3().setFromObject(t))) {
+
+      // Secondary: bump capture is possible but worth less.
+      if (!captured && cbox?.intersectsBox(new THREE.Box3().setFromObject(t))) {
+        captured = true;
+        points = 1;
+      }
+
+      if (captured) {
         this.scene?.remove(t);
         this.targets.splice(i, 1);
-        this.score++;
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          t.position.x,
-          t.position.y,
-          t.position.z,
-          PALETTE.neonCyan,
-          8,
-        );
+        this.score += points;
+        const { meshes, geo } = spawnBurst(ctx.scene, t.position.x, t.position.y, t.position.z, burstColor, burstCount);
         this.burstEntries.push({ meshes, geo });
-
-        const nt = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
-        if (nt) {
-          nt.position.set(2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
-          nt.scale.setScalar(0.5);
-          ctx.scene.add(nt);
-          ctx.registerTeardown(() => ctx.scene?.remove(nt));
-          this.targets.push(nt);
-        } else {
-          const tGeo = new THREE.SphereGeometry(0.35, 12, 12);
-          const tMat = glowMaterial(PALETTE.neonCyan, 1);
-          const nt = new THREE.Mesh(tGeo, tMat);
-          nt.position.set(2 + Engine.random.next() * 12, 0.4, (Engine.random.next() - 0.5) * 6);
-          ctx.scene.add(nt);
-          ctx.registerTeardown(tGeo);
-          ctx.registerTeardown(tMat);
-          this.targets.push(nt);
-        }
+        this.spawnTarget(ctx);
       }
     }
 
-    // Particle burst updates.
-    updateBursts(this.scene, this.burstEntries, dt);
+    // Keep lasso state responsive when action is released.
+    if (!action && this.cowboy && this.targets[0]) {
+      this.proximityLasso?.update(this.cowboy.position, this.targets[0].position, false);
+    }
+
+    for (let i = this.burstEntries.length - 1; i >= 0; i--) {
+      const entry = this.burstEntries[i];
+      if (!updateBursts(this.scene, [entry], dt)) {
+        this.disposeBurstEntry(entry);
+        this.burstEntries.splice(i, 1);
+      }
+    }
   }
 
   
@@ -216,7 +203,9 @@ export class BillyBobGame implements Minigame {
     if (this.cowboy) { ctx.scene?.remove(this.cowboy); this.cowboy = null; }
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) this.disposeBurstEntry(e);
     this.burstEntries = [];
+    this.proximityLasso = null;
+    this.scene = null;
   }
 }

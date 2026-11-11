@@ -559,7 +559,12 @@ export class HierarchyPanel {
     const submitRename = (): void => {
       const newName = input.value.trim();
       if (newName && newName !== currentLabel) {
-        const callbackAccepted = this.renameEntity?.(entityId, newName) ?? false;
+        let callbackAccepted = false;
+        try {
+          callbackAccepted = this.renameEntity?.(entityId, newName) ?? false;
+        } catch (error) {
+          editorError('[HierarchyPanel] Rename callback threw', error);
+        }
         if (!callbackAccepted) {
           this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName });
         }

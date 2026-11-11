@@ -695,22 +695,71 @@ export class MultiplayerRuntimeCoordinator {
       this.logLobbyAttempt('join', SHARED_FRONTIER_MAP, SHARED_FRONTIER_NAME, wsUrl);
       this.transitionEngineState('lobby', 'play_online');
 
+      const connectedPromise = new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          this.mpClient.off('connected', onConnected);
+          this.mpClient.off('error', onError);
+          this.mpClient.off('disconnected', onDisconnected);
+          clearTimeout(timeoutId);
+        };
+        const fail = (message: string, code?: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          this.pendingAutoReady = false;
+          const error = new Error(message) as Error & { code?: string };
+          if (code) error.code = code;
+          reject(error);
+        };
+        const onConnected = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        const onError = (data: any) => {
+          const code = typeof data?.code === 'string' ? data.code : undefined;
+          const message = typeof data?.message === 'string' ? data.message : 'Failed to join Aurelia online session';
+          // A socket failure before identity/session bind means play_online cannot
+          // complete; fail fast instead of falling through to a local/offline path.
+          fail(message, code);
+        };
+        const onDisconnected = (data: any) => {
+          if (settled) return;
+          const reason = typeof data?.reason === 'string' ? data.reason : 'disconnected';
+          fail(`Disconnected before Aurelia online session started (${reason})`, 'PLAY_ONLINE_DISCONNECTED');
+        };
+        const timeoutId = setTimeout(() => {
+          fail(`Timed out joining Aurelia online session at ${wsUrl}`, 'PLAY_ONLINE_TIMEOUT');
+        }, 15000);
+
+        this.mpClient.on('connected', onConnected);
+        this.mpClient.on('error', onError);
+        this.mpClient.on('disconnected', onDisconnected);
+
+        if (this.mpClient.connected && this.mpClient.playerId) {
+          onConnected();
+        }
+      });
+
+      // Discover the shared persistent frontier. fetchServers returns [] on
+      // transport/shape errors; only host when the endpoint answered cleanly and
+      // no shared room exists. Otherwise retry a direct join by asking the
+      // server for a waiting/in_game room is not possible without id, so fail
+      // explicitly and let the UI report the backend problem.
       const servers = await this.mpClient.fetchServers(httpUrl);
-      const shared = servers.find(
-        (server) => server.id !== 'auto' && server.map === SHARED_FRONTIER_MAP,
-      );
+      const fetchLooksValid = Array.isArray(servers);
+      const shared = fetchLooksValid
+        ? servers.find((server) => server.id !== 'auto' && server.map === SHARED_FRONTIER_MAP)
+        : undefined;
+
       if (shared) {
-        // Late-join allowed: the shared room is persistent and usually already
-        // running, which is the whole point of a shared world. Auto-ready on
-        // JOIN_ACK so the player isn't stranded in a hidden lobby/browser flow
-        // (same intent as the host branch below).
+        // Late-join allowed: the shared room may already be in_game.
         this.pendingAutoReady = true;
         this.mpClient.joinRoom(wsUrl, config.playerName, shared.id, true);
-      } else {
-        // Nobody has opened the world yet — this player hosts the one everyone
-        // else will join. The browser is constructed by the caller (the same
-        // "constructing is not showing" rule `onHostCharacter` follows), so
-        // JOIN_ACK has a UI consumer without the room list ever flashing.
+      } else if (fetchLooksValid) {
+        // No shared world yet — host the persistent frontier everyone joins.
         this.pendingAutoReady = true;
         this.mpClient.hostRoom(wsUrl, config.playerName, {
           name: SHARED_FRONTIER_NAME,
@@ -722,29 +771,12 @@ export class MultiplayerRuntimeCoordinator {
           botCount: 0,
           persistent: true,
         });
+      } else {
+        this.pendingAutoReady = false;
+        throw new Error(`Could not query Aurelia server list at ${httpUrl}`);
       }
 
-      // Wait for JOIN_ACK to land before returning. The player id is only set
-      // when the server acknowledges the join, and the launch coordinator needs
-      // it to spawn the player under the right identity instead of falling back
-      // to local_freeplay_player.
-      return new Promise<void>((resolve) => {
-        const onConnected = () => {
-          this.mpClient.off('connected', onConnected);
-          resolve();
-        };
-        // Already connected? Resolve immediately.
-        if (this.mpClient.connected) {
-          resolve();
-          return;
-        }
-        this.mpClient.on('connected', onConnected);
-        // Safety timeout so a dead connection can't block the launch forever.
-        setTimeout(() => {
-          this.mpClient.off('connected', onConnected);
-          resolve();
-        }, 10000);
-      });
+      await connectedPromise;
     });
   }
 

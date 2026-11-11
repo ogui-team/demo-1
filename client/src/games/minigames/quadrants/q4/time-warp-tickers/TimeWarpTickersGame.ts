@@ -27,12 +27,16 @@ export class TimeWarpTickersGame implements Minigame {
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.speed = 1;
+    this.score = 0;
+    this.time = 0;
+    globalTimeScale.reset();
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -42,7 +46,7 @@ export class TimeWarpTickersGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -52,8 +56,8 @@ export class TimeWarpTickersGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -81,7 +85,7 @@ export class TimeWarpTickersGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const clock = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (clock) {
-        clock.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        clock.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         clock.scale.setScalar(0.4);
         ctx.scene.add(clock);
         ctx.registerTeardown(() => ctx.scene?.remove(clock));
@@ -90,7 +94,7 @@ export class TimeWarpTickersGame implements Minigame {
         const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
         const cMat = glowMaterial(PALETTE.neonOrange, 1);
         const clock = new THREE.Mesh(cGeo, cMat);
-        clock.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+        clock.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(clock);
         ctx.registerTeardown(cGeo);
         ctx.registerTeardown(cMat);
@@ -139,7 +143,7 @@ export class TimeWarpTickersGame implements Minigame {
 
         const nc = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (nc) {
-          nc.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          nc.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           nc.scale.setScalar(0.4);
           ctx.scene.add(nc);
           ctx.registerTeardown(() => ctx.scene?.remove(nc));
@@ -148,7 +152,7 @@ export class TimeWarpTickersGame implements Minigame {
           const cGeo = new THREE.TorusGeometry(0.3, 0.1, 8, 12);
           const cMat = glowMaterial(PALETTE.neonOrange, 1);
           const nc = new THREE.Mesh(cGeo, cMat);
-          nc.position.set(-8 + Engine.random.next() * 16, 0.4, -8 + Engine.random.next() * 16);
+          nc.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ctx.scene.add(nc);
           ctx.registerTeardown(cGeo);
           ctx.registerTeardown(cMat);
@@ -167,6 +171,7 @@ export class TimeWarpTickersGame implements Minigame {
     return this.score;
   }
   teardown(ctx: MinigameContext): void {
+    globalTimeScale.reset();
     if (this.traveller) { ctx.scene?.remove(this.traveller); this.traveller = null; }
     for (const c of this.clocks) ctx.scene?.remove(c);
     this.clocks = [];

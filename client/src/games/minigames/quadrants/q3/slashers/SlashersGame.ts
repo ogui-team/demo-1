@@ -32,7 +32,7 @@ export class SlashersGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -42,7 +42,7 @@ export class SlashersGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -52,8 +52,8 @@ export class SlashersGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -86,7 +86,7 @@ export class SlashersGame implements Minigame {
     for (let i = 0; i < 10; i++) {
       const enemy = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (enemy) {
-        enemy.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+        enemy.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.6, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
         enemy.scale.setScalar(0.6);
         ctx.scene.add(enemy);
         ctx.registerTeardown(() => ctx.scene?.remove(enemy));
@@ -95,7 +95,7 @@ export class SlashersGame implements Minigame {
         const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
         const eMat = mat(PALETTE.neonRed);
         const enemy = new THREE.Mesh(eGeo, eMat);
-        enemy.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+        enemy.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.6, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
         ctx.scene.add(enemy);
         ctx.registerTeardown(eGeo);
         ctx.registerTeardown(eMat);
@@ -126,8 +126,8 @@ export class SlashersGame implements Minigame {
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const enemy = this.enemies[i];
         spin(enemy, dt, 1);
-        enemy.position.x += (Engine.random.next() - 0.5) * dt;
-        enemy.position.z += (Engine.random.next() - 0.5) * dt;
+        enemy.position.x += (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * dt;
+        enemy.position.z += (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * dt;
         
         // Use melee sweep for hit detection
         const sweepResult = this.meleeSweep?.test(
@@ -152,7 +152,7 @@ export class SlashersGame implements Minigame {
 
           const ne = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
           if (ne) {
-            ne.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+            ne.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.6, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
             ne.scale.setScalar(0.6);
             ctx.scene.add(ne);
             ctx.registerTeardown(() => ctx.scene?.remove(ne));
@@ -161,7 +161,7 @@ export class SlashersGame implements Minigame {
             const eGeo = new THREE.IcosahedronGeometry(0.5, 1);
             const eMat = mat(PALETTE.neonRed);
             const ne = new THREE.Mesh(eGeo, eMat);
-            ne.position.set((Engine.random.next() - 0.5) * 14, 0.6, (Engine.random.next() - 0.5) * 14);
+            ne.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.6, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
             ctx.scene.add(ne);
             ctx.registerTeardown(eGeo);
             ctx.registerTeardown(eMat);

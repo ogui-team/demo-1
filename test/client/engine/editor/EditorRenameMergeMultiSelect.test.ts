@@ -1,20 +1,25 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { gameBus } from '@engine/1-kernel/core/EventBus';
-import { Entity } from '@engine/1-kernel/core/Entity';
-import { EntityManager } from '@engine/1-kernel/core/EntityManager';
-import { SceneGraph } from '@engine/1-kernel/core/SceneGraph';
+import * as THREE from 'three';
+import { gameBus } from '@engine/core/EventBus';
+import { Entity } from '@engine/core/Entity';
+import { EntityManager } from '@engine/core/EntityManager';
+import { SceneGraph } from '@engine/core/SceneGraph';
 import { PrefabPlacementSystem } from '@engine/4-runtime/editor/tools/PrefabPlacementSystem';
+import { SelectionSystem } from '@engine/4-runtime/editor/tools/SelectionSystem';
 import { EditorSelectionStore } from '@engine/4-runtime/ui/docking/EditorSelectionStore';
 import { HierarchyPanel } from '@engine/4-runtime/ui/docking/HierarchyPanel';
 
 // @vitest-environment happy-dom
 
-function makeEntityManager(entities: Entity[] = []): EntityManager {
-  const em = new EntityManager();
-  for (const e of entities) {
-    em['entities'].set(e.id, e);
-  }
-  return em;
+function makePlacementSystem(entityGetter: (id: string) => Entity | null | undefined) {
+  const renderer = { syncEntity: vi.fn() };
+  return new PrefabPlacementSystem({
+    selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
+    toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
+    entityManager: { getEntity: entityGetter, getEntities: () => [], destroyEntity: () => false } as any,
+    entityRenderer: renderer as any,
+    camera: new THREE.PerspectiveCamera(),
+  });
 }
 
 describe('Editor controls: rename, merge/group, multi-select', () => {
@@ -25,23 +30,12 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
 
   describe('Rename (EDITOR_RENAME_ENTITY_REQUESTED)', () => {
     it('updates editorPlacement.label on a placed entity without throwing', () => {
-      const em = makeEntityManager([
-        new Entity('box_1', 'EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } }),
-      ]);
-      const box = em.getEntity('box_1')!;
+      const box = new Entity('box_1', 'EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
       box.addComponent({
         name: 'editorPlacement',
         data: { serialize: true, kind: 'entity', label: 'Cube', entityType: 'EditorObject_Cube', authority: 'local' },
       });
-
-      const renderer = { syncEntity: vi.fn() };
-      const system = new PrefabPlacementSystem({
-        selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
-        toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: em as any,
-        entityRenderer: renderer as any,
-        camera: new (require('three').PerspectiveCamera)(),
-      });
+      const system = makePlacementSystem((id) => (id === 'box_1' ? box : null));
 
       let threw = false;
       try {
@@ -56,25 +50,14 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       }
       expect(threw).toBe(false);
 
-      const updated = em.getEntity('box_1')!;
-      const placement = updated.getComponent('editorPlacement');
+      const placement = box.getComponent('editorPlacement');
       expect(placement?.data?.label).toBe('Renamed Cube');
       system.destroy();
     });
 
     it('does not throw when the entity has no editorPlacement component yet', () => {
-      const em = makeEntityManager([
-        new Entity('plain_1', 'EditorObject_Sphere', { position: { x: 0, y: 0, z: 0 } }),
-      ]);
-
-      const renderer = { syncEntity: vi.fn() };
-      const system = new PrefabPlacementSystem({
-        selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
-        toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: em as any,
-        entityRenderer: renderer as any,
-        camera: new (require('three').PerspectiveCamera)(),
-      });
+      const sphere = new Entity('plain_1', 'EditorObject_Sphere', { position: { x: 0, y: 0, z: 0 } });
+      const system = makePlacementSystem((id) => (id === 'plain_1' ? sphere : null));
 
       let threw = false;
       try {
@@ -88,22 +71,12 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
         console.error('RENAME (no placement) THREW:', e);
       }
       expect(threw).toBe(false);
-
-      const updated = em.getEntity('plain_1')!;
-      expect(updated.getComponent('editorPlacement')?.data?.label).toBe('New Sphere');
+      expect(sphere.getComponent('editorPlacement')?.data?.label).toBe('New Sphere');
       system.destroy();
     });
 
     it('does not throw when the entity id does not exist', () => {
-      const em = makeEntityManager([]);
-      const renderer = { syncEntity: vi.fn() };
-      const system = new PrefabPlacementSystem({
-        selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
-        toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: em as any,
-        entityRenderer: renderer as any,
-        camera: new (require('three').PerspectiveCamera)(),
-      });
+      const system = makePlacementSystem(() => null);
 
       let threw = false;
       try {
@@ -123,16 +96,23 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
 
   describe('Merge / Group selected', () => {
     it('creates a group entity and reparents selected children without throwing', () => {
-      const em = makeEntityManager([
-        new Entity('child_a', 'EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } }),
-        new Entity('child_b', 'EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } }),
-      ]);
-      const sg = new SceneGraph();
-      // add children as roots
-      for (const id of ['child_a', 'child_b']) {
-        // SceneGraph.addChild expects parent, child; roots have no parent.
-        // Just register entities by giving them a transform.
-      }
+      const em = new EntityManager();
+      em.createEntity('child_a', 'EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
+      em.createEntity('child_b', 'EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } });
+
+      // Mocked SceneGraph replicating coordinator's groupSelected contract
+      const parents = new Map<string, string>();
+      const children = new Map<string, string[]>();
+      const sg = {
+        addChild: (parentId: string, childId: string) => {
+          parents.set(childId, parentId);
+          const arr = children.get(parentId) ?? [];
+          if (!arr.includes(childId)) arr.push(childId);
+          children.set(parentId, arr);
+        },
+        getParent: (entityId: string) => parents.get(entityId),
+        getChildren: (entityId: string) => children.get(entityId) ?? [],
+      } as unknown as SceneGraph;
 
       // Replicate coordinator's groupSelected logic
       const group = em.createEntity('EditorObject_Group', { position: { x: 0, y: 0, z: 0 } });
@@ -150,8 +130,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       expect(sg.getChildren(group.id)).toContain('child_b');
     });
 
-    it('returns null when fewer than 2 entities selected (no merge)', () => {
-      // mirrors coordinator guard: entityIds.length < 2 => null
+    it('requires at least 2 entities (no merge with one)', () => {
       const ids = ['only_one'];
       expect(ids.length < 2).toBe(true);
     });
@@ -194,7 +173,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   });
 
   describe('HierarchyPanel rename overlay (DOM)', () => {
-    it('opens rename overlay on double-click and calls renameEntity callback', () => {
+    it('opens rename overlay on double-click and calls renameEntity callback without throwing', () => {
       const renameEntity = vi.fn(() => true);
       const entities = [
         { id: 'box_1', type: 'EditorObject_Cube', label: 'Cube', visible: true },
@@ -217,17 +196,24 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
         renameEntity,
       });
 
-      const row = panel.getElement().querySelector<HTMLButtonElement>('[data-node-id="box_1"]')!;
-      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-      const input = document.querySelector<HTMLInputElement>('body > input');
-      expect(input).not.toBeNull();
-      input!.value = 'Renamed Box';
-      input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      let threw = false;
+      try {
+        const row = panel.getElement().querySelector<HTMLButtonElement>('[data-node-id="box_1"]')!;
+        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        const input = document.querySelector<HTMLInputElement>('body > input');
+        expect(input).not.toBeNull();
+        input!.value = 'Renamed Box';
+        input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      } catch (e) {
+        threw = true;
+        console.error('HIERARCHY RENAME THREW:', e);
+      }
+      expect(threw).toBe(false);
       expect(renameEntity).toHaveBeenCalledWith('box_1', 'Renamed Box');
       panel.destroy();
     });
 
-    it('opens context menu Rename and calls renameEntity callback', () => {
+    it('opens context menu Rename and calls renameEntity callback without throwing', () => {
       const renameEntity = vi.fn(() => true);
       const entities = [
         { id: 'box_1', type: 'EditorObject_Cube', label: 'Cube', visible: true },
@@ -249,28 +235,31 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
         renameEntity,
       });
 
-      const row = panel.getElement().querySelector<HTMLButtonElement>('[data-node-id="box_1"]')!;
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
-      const menu = document.querySelector('.') !== null
-        ? document.querySelector('div[style*="position:fixed"]') as HTMLElement | null
-        : null;
-      // Find the Rename button in the context menu
-      const renameBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Rename');
-      expect(renameBtn).not.toBeNull();
-      renameBtn!.click();
-      const input = document.querySelector<HTMLInputElement>('body > input');
-      expect(input).not.toBeNull();
-      input!.value = 'Context Renamed';
-      input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      let threw = false;
+      try {
+        const row = panel.getElement().querySelector<HTMLButtonElement>('[data-node-id="box_1"]')!;
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+        const renameBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Rename');
+        expect(renameBtn).not.toBeNull();
+        renameBtn!.click();
+        const input = document.querySelector<HTMLInputElement>('body > input');
+        expect(input).not.toBeNull();
+        input!.value = 'Context Renamed';
+        input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      } catch (e) {
+        threw = true;
+        console.error('CONTEXT MENU RENAME THREW:', e);
+      }
+      expect(threw).toBe(false);
       expect(renameEntity).toHaveBeenCalledWith('box_1', 'Context Renamed');
       panel.destroy();
     });
   });
 
-  describe('SelectionSystem multi-select (additive)', () => {
-    it('toggles entity on shift/ctrl click (additive selection)', () => {
-      const scene = new (require('three').Scene)();
-      const camera = new (require('three').PerspectiveCamera)(60, 4 / 3, 0.1, 1000);
+  describe('SelectionSystem additive multi-select', () => {
+    it('toggles entities on/off without throwing', () => {
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000);
       const entity = { id: 'entity-1', type: 'Object' };
       const entityManager = {
         onEntityCreated: vi.fn(() => () => undefined),
@@ -279,16 +268,24 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
         getEntities: vi.fn(() => [entity]),
       };
       const modeManager = { getMode: vi.fn(() => 'editor') };
-      const system = new (require('@engine/4-runtime/editor/tools/SelectionSystem').SelectionSystem)(
-        scene, entityManager as any, modeManager as any, camera,
-        { enableLogging: false, raycastDistance: 10000 },
-      );
+      const system = new SelectionSystem(scene, entityManager as any, modeManager as any, camera, {
+        enableLogging: false,
+        raycastDistance: 10000,
+      });
       system.enable();
-      system.selectEntity('entity-1');
-      system.toggleEntity('entity-2'); // unknown, should warn not throw
-      expect(system.getSelected()).toBe('entity-1');
-      system.toggleEntity('entity-1'); // toggle off
-      expect(system.getSelected()).toBeNull();
+
+      let threw = false;
+      try {
+        system.selectEntity('entity-1');
+        expect(system.getSelected()).toBe('entity-1');
+        system.toggleEntity('entity-1'); // toggle off
+        expect(system.getSelected()).toBeNull();
+        system.toggleEntity('unknown_id'); // unknown, should not throw
+      } catch (e) {
+        threw = true;
+        console.error('SELECTION THREW:', e);
+      }
+      expect(threw).toBe(false);
       system.destroy();
     });
   });

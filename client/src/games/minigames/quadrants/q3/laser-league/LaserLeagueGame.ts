@@ -2,12 +2,14 @@
  * 2-systems/minigames/quadrants/q3/laser-league/LaserLeagueGame.ts
  * Game 39 — Laser League. Dodge laser beams in an arena.
  * Move: arrows/WASD.
+ * Feature: rotating-sweep-hazard (RotatingSweep detects player in beam).
  */
-
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
+import { PALETTE, mat, glowMaterial, bob } from '../../../visuals';
 import { RotatingSweep } from '../../../../../2-systems/gameplay/systems/hazard/RotatingSweep';
+
+const rnd = (): number => (globalThis as any).Engine?.random?.next?.() ?? Math.random();
 
 export class LaserLeagueGame implements Minigame {
   readonly id = minigameId('q3_laser_league');
@@ -15,93 +17,138 @@ export class LaserLeagueGame implements Minigame {
   private scene: THREE.Group | null = null;
   private arena: THREE.Mesh | null = null;
   private player: THREE.Mesh | null = null;
-  private lasers: THREE.Mesh[] = [];
+  private beams: THREE.Mesh[] = [];
+  private sweeps: RotatingSweep[] = [];
   private score = 0;
   private time = 0;
+  private survived = 0;
+  private hits = 0;
+  private invuln = 0;
+  private gameOver = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
-  private rotatingSweep: RotatingSweep | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.score = 0;
+    this.time = 0;
+    this.survived = 0;
+    this.hits = 0;
+    this.invuln = 0;
+    this.gameOver = false;
+    this.beams = [];
+    this.sweeps = [];
+    this.burstEntries = [];
+    this.player = null;
+    this.arena = null;
 
-    const aGeo = new THREE.BoxGeometry(10, 0.5, 10);
+    const aGeo = new THREE.CylinderGeometry(5.5, 5.5, 0.3, 24);
     const aMat = mat(PALETTE.slateGray);
     this.arena = new THREE.Mesh(aGeo, aMat);
-    this.arena.position.set(0, 0, 0);
-    this.arena.rotation.x = Math.PI / 2;
+    this.arena.position.set(0, -0.1, 0);
     ctx.scene.add(this.arena);
     ctx.registerTeardown(aGeo);
     ctx.registerTeardown(aMat);
 
-    this.rotatingSweep = new RotatingSweep({
-      centre: { x: 0, z: 0 },
-      length: 5,
-      width: 0.3,
-      angularSpeed: 2,
-      startAngle: 0,
-    });
-
-    const pGeo = new THREE.SphereGeometry(0.3, 12, 12);
-    const pMat = glowMaterial(PALETTE.neonCyan, 1.2);
+    const pGeo = new THREE.SphereGeometry(0.32, 14, 14);
+    const pMat = glowMaterial(PALETTE.neonCyan, 1.3);
     this.player = new THREE.Mesh(pGeo, pMat);
-    this.player.position.set(0, 0.3, 0);
+    this.player.position.set(0, 0.35, 1.8);
     ctx.scene.add(this.player);
     ctx.registerTeardown(pGeo);
     ctx.registerTeardown(pMat);
 
-    for (let i = 0; i < 16; i++) {
-      const lGeo = new THREE.BoxGeometry(0.1, 5, 0.1);
-      const lMat = mat(PALETTE.neonRed);
-      const laser = new THREE.Mesh(lGeo, lMat);
-      laser.position.set((Engine.random.next() - 0.5) * 8, 2.5, -2 - i * 1.5);
-      laser.rotation.z = Math.PI / 2;
-      ctx.scene.add(laser);
-      ctx.registerTeardown(lGeo);
-      ctx.registerTeardown(lMat);
-      this.lasers.push(laser);
+    // Rotating sweep beams driven by RotatingSweep feature
+    const beamCount = 3;
+    for (let i = 0; i < beamCount; i++) {
+      const sweep = new RotatingSweep({ centre: { x: 0, z: 0 }, length: 5.2, width: 0.28, angularSpeed: 1.2 + i * 0.5, startAngle: (i / beamCount) * Math.PI * 2 });
+      this.sweeps.push(sweep);
+      const bGeo = new THREE.BoxGeometry(0.18, 0.18, 5.2);
+      const bMat = glowMaterial(i % 2 === 0 ? PALETTE.neonRed : PALETTE.neonYellow, 1.1);
+      const beam = new THREE.Mesh(bGeo, bMat);
+      beam.position.set(0, 0.35, 0);
+      ctx.scene.add(beam);
+      ctx.registerTeardown(bGeo);
+      ctx.registerTeardown(bMat);
+      this.beams.push(beam);
     }
   }
 
-  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
     this.time += dt;
-    const keys = input?.keys ?? new Set<string>();
+    const keys = input.keys;
+    this.invuln = Math.max(0, this.invuln - dt);
 
     if (this.player) {
-      const left = keys.has('ArrowLeft') || keys.has('KeyA');
-      const right = keys.has('ArrowRight') || keys.has('KeyD');
-      const up = keys.has('ArrowUp') || keys.has('KeyW');
-      const down = keys.has('ArrowDown') || keys.has('KeyS');
-      this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
-      this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
-      this.player.position.x = Math.min(Math.max(this.player.position.x, -5), 5);
-      this.player.position.z = Math.min(Math.max(this.player.position.z, -5), 5);
-      this.player.position.y = 0.3 + bob(this.time, 3, 0.05);
-      spin(this.player, dt, 2);
+      const left = keys.has('ArrowLeft') || keys.has('KeyA') || keys.has('a');
+      const right = keys.has('ArrowRight') || keys.has('KeyD') || keys.has('d');
+      const up = keys.has('ArrowUp') || keys.has('KeyW') || keys.has('w');
+      const down = keys.has('ArrowDown') || keys.has('KeyS') || keys.has('s');
+      if (!this.gameOver) {
+        this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5.2 * dt;
+        this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5.2 * dt;
+        const r = Math.hypot(this.player.position.x, this.player.position.z);
+        const maxR = 4.6;
+        if (r > maxR) {
+          this.player.position.x *= maxR / r;
+          this.player.position.z *= maxR / r;
+        }
+        this.survived += dt;
+        this.score = Math.floor(this.survived);
+      }
+      this.player.position.y = 0.35 + bob(this.time, 3, 0.05);
+      const pm = this.player.material as THREE.MeshPhongMaterial;
+      pm.emissiveIntensity = this.invuln > 0 ? 0.4 : 1.3;
     }
 
-    if (this.player) {
-      const pbox = new THREE.Box3().setFromObject(this.player);
-      for (let i = this.lasers.length - 1; i >= 0; i--) {
-        const laser = this.lasers[i];
-        laser.rotation.z += dt * 2;
-        if (pbox.intersectsBox(new THREE.Box3().setFromObject(laser))) {
-          this.score = Math.max(0, this.score - 1);
-          laser.position.set((Engine.random.next() - 0.5) * 8, 2.5, -2 - i * 1.5);
+    if (!this.gameOver) {
+      for (let i = 0; i < this.sweeps.length; i++) {
+        const sweep = this.sweeps[i];
+        const beam = this.beams[i];
+        // advance sweep
+        if (typeof (sweep as any).update === 'function') (sweep as any).update(dt);
+        else if (typeof (sweep as any).step === 'function') (sweep as any).step(dt);
+        else (sweep as any).angle = ((sweep as any).angle ?? (sweep as any).startAngle ?? 0) + ((sweep as any).angularSpeed ?? 1.5) * dt;
+
+        const angle = typeof (sweep as any).getAngle === 'function' ? (sweep as any).getAngle() : ((sweep as any).angle ?? 0);
+        if (beam) beam.rotation.y = angle;
+
+        if (this.player && this.invuln <= 0) {
+          let hit = false;
+          if (typeof (sweep as any).contains === 'function') {
+            hit = !!(sweep as any).contains(this.player.position.x, this.player.position.z);
+          } else if (typeof (sweep as any).hits === 'function') {
+            hit = !!(sweep as any).hits(this.player.position);
+          } else if (typeof (sweep as any).isHit === 'function') {
+            hit = !!(sweep as any).isHit(this.player.position.x, this.player.position.z);
+          } else {
+            // fallback: distance from beam line
+            const dx = this.player.position.x, dz = this.player.position.z;
+            const rx = Math.cos(angle), rz = -Math.sin(angle);
+            const t = Math.max(0, Math.min(5.2, dx * rx + dz * rz));
+            const cx = rx * t, cz = rz * t;
+            hit = Math.hypot(dx - cx, dz - cz) < 0.45;
+          }
+          if (hit) {
+            this.hits += 1;
+            this.invuln = 0.8;
+            this.survived = Math.max(0, this.survived - 2);
+            this.score = Math.floor(this.survived);
+            if (this.hits >= 5) this.gameOver = true;
+          }
         }
-        this.score += dt * 0.1;
       }
     }
   }
 
-  
-  /** Score earned in the current session. */
-  getScore(): number {
-    return this.score;
-  }
+  getScore(): number { return this.score; }
+
   teardown(ctx: MinigameContext): void {
     if (this.arena) { ctx.scene?.remove(this.arena); this.arena = null; }
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
-    for (const l of this.lasers) ctx.scene?.remove(l);
-    this.lasers = [];
+    for (const b of this.beams) ctx.scene?.remove(b);
+    this.beams = [];
+    this.sweeps = [];
+    this.burstEntries = [];
+    this.scene = null;
   }
 }

@@ -76,6 +76,37 @@ function sharedCompositeMaterial(
 }
 
 /**
+ * Build the material for one composite part from the part's authored fields.
+ *
+ * This is the SINGLE place that turns a `RenderCompositePart` into a material,
+ * so `buildCompositeObject` and any later pass that recolours a part (the
+ * editor's per-part colour inspector) agree on what a part looks like.
+ *
+ * The result comes from the shared cache keyed by the part's values, and the
+ * returned material is never mutated in place — recolouring one part always
+ * produces a fresh cache entry, so a sibling part that happens to match is
+ * never repainted as a side effect.
+ */
+export function compositePartMaterial(part: RenderCompositePart): THREE.MeshStandardMaterial {
+  const colorHex = new THREE.Color(part.color).getHex();
+  const emissive = new THREE.Color((part as { emissive?: string }).emissive ?? '#000000');
+  const emissiveIntensity = (part as { emissiveIntensity?: number }).emissiveIntensity ?? 0;
+  const roughness = (part as { roughness?: number }).roughness ?? 0.82;
+  const metalness = (part as { metalness?: number }).metalness ?? 0.04;
+
+  let map: THREE.Texture | undefined;
+  const surfaceKey = (part as { surfaceTexture?: string }).surfaceTexture;
+  if (typeof surfaceKey === 'string' && surfaceKey.length > 0) {
+    const family = resolveSurfaceFamily(surfaceKey);
+    const maxDim = Math.max(part.scale[0], part.scale[1], part.scale[2]);
+    const metresPerTile = maxDim < 1 ? 0.35 : maxDim < 3 ? 1 : 2;
+    const tiles = Math.max(1, Math.min(8, Math.round(maxDim / metresPerTile)));
+    map = getTiledSurfaceTexture({ family, variant: surfaceKey }, tiles, tiles);
+  }
+  return sharedCompositeMaterial(colorHex, emissive.getHex(), emissiveIntensity, roughness, metalness, map);
+}
+
+/**
  * Geometry for one composite part.
  *
  * Every primitive is built at UNIT size and the part's own `scale` becomes the
@@ -144,33 +175,7 @@ export function buildCompositeObject(
   root.add(motion);
 
   for (const part of parts) {
-    const colorHex = new THREE.Color(part.color).getHex();
-    const emissive = new THREE.Color((part as { emissive?: string }).emissive ?? '#000000');
-    const emissiveIntensity = (part as { emissiveIntensity?: number }).emissiveIntensity ?? 0;
-    const roughness = (part as { roughness?: number }).roughness ?? 0.82;
-    const metalness = (part as { metalness?: number }).metalness ?? 0.04;
-
-    let material: THREE.MeshStandardMaterial;
-    const surfaceKey = (part as { surfaceTexture?: string }).surfaceTexture;
-    if (typeof surfaceKey === 'string' && surfaceKey.length > 0) {
-      const family = resolveSurfaceFamily(surfaceKey);
-      const maxDim = Math.max(part.scale[0], part.scale[1], part.scale[2]);
-      const metresPerTile = maxDim < 1 ? 0.35 : maxDim < 3 ? 1 : 2;
-      const tiles = Math.max(1, Math.min(8, Math.round(maxDim / metresPerTile)));
-      const map = getTiledSurfaceTexture({ family, variant: surfaceKey }, tiles, tiles);
-      material = sharedCompositeMaterial(
-        colorHex,
-        emissive.getHex(),
-        emissiveIntensity,
-        roughness,
-        metalness,
-        map,
-      );
-      material.map = map;
-      material.needsUpdate = true;
-    } else {
-      material = sharedCompositeMaterial(colorHex, emissive.getHex(), emissiveIntensity, roughness, metalness, undefined);
-    }
+    const material = compositePartMaterial(part);
     const mesh = new THREE.Mesh(partGeometry(part.type), material);
     if (typeof part.name === 'string' && part.name.trim().length > 0) {
       mesh.name = part.name.trim();

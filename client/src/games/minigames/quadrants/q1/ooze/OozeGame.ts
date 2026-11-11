@@ -34,7 +34,7 @@ export class OozeGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -44,7 +44,7 @@ export class OozeGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -54,8 +54,8 @@ export class OozeGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -85,16 +85,16 @@ export class OozeGame implements Minigame {
     for (let i = 0; i < 10; i++) {
       const blob = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (blob) {
-        blob.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
+        blob.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         blob.scale.setScalar(0.4);
         ctx.scene.add(blob);
         ctx.registerTeardown(() => ctx.scene?.remove(blob));
         this.blobs.push(blob);
       } else {
-        const bGeo = new THREE.SphereGeometry(0.3 + Engine.random.next() * 0.3, 10, 10);
+        const bGeo = new THREE.SphereGeometry(0.3 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.3, 10, 10);
         const bMat = mat(PALETTE.neonPink);
         const blob = new THREE.Mesh(bGeo, bMat);
-        blob.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
+        blob.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         ctx.scene.add(blob);
         ctx.registerTeardown(bGeo);
         ctx.registerTeardown(bMat);
@@ -147,16 +147,16 @@ export class OozeGame implements Minigame {
 
         const nb = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (nb) {
-          nb.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
+          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           nb.scale.setScalar(0.4);
           ctx.scene.add(nb);
           ctx.registerTeardown(() => ctx.scene?.remove(nb));
           this.blobs.push(nb);
         } else {
-          const bGeo = new THREE.SphereGeometry(0.3 + Engine.random.next() * 0.3, 10, 10);
+          const bGeo = new THREE.SphereGeometry(0.3 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.3, 10, 10);
           const bMat = mat(PALETTE.neonPink);
           const nb = new THREE.Mesh(bGeo, bMat);
-          nb.position.set(-8 + Engine.random.next() * 16, 0.3, -8 + Engine.random.next() * 16);
+          nb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.3, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
           ctx.scene.add(nb);
           ctx.registerTeardown(bGeo);
           ctx.registerTeardown(bMat);

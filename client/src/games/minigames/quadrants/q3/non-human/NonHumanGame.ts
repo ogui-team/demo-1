@@ -32,7 +32,7 @@ export class NonHumanGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -42,7 +42,7 @@ export class NonHumanGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -52,8 +52,8 @@ export class NonHumanGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -83,7 +83,7 @@ export class NonHumanGame implements Minigame {
     for (let i = 0; i < 20; i++) {
       const wall = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (wall) {
-        wall.position.set((Engine.random.next() - 0.5) * 10, 0.5, (Engine.random.next() - 0.5) * 10);
+        wall.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 0.5, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10);
         wall.scale.setScalar(0.5);
         ctx.scene.add(wall);
         ctx.registerTeardown(() => ctx.scene?.remove(wall));
@@ -92,7 +92,7 @@ export class NonHumanGame implements Minigame {
         const wGeo = new THREE.BoxGeometry(1, 1, 1);
         const wMat = mat(PALETTE.slateGray);
         const wall = new THREE.Mesh(wGeo, wMat);
-        wall.position.set((Engine.random.next() - 0.5) * 10, 0.5, (Engine.random.next() - 0.5) * 10);
+        wall.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 0.5, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10);
         ctx.scene.add(wall);
         ctx.registerTeardown(wGeo);
         ctx.registerTeardown(wMat);
@@ -132,7 +132,7 @@ export class NonHumanGame implements Minigame {
             this.robot.position.z += result.offset.z;
           }
           this.score++;
-          wall.position.set((Engine.random.next() - 0.5) * 10, 0.5, (Engine.random.next() - 0.5) * 10);
+          wall.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10, 0.5, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 10);
           // Hit feedback: particle burst
           const { meshes, geo } = spawnBurst(
             ctx.scene,

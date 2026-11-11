@@ -45,7 +45,7 @@ export class FireBreathersGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -55,7 +55,7 @@ export class FireBreathersGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -65,8 +65,8 @@ export class FireBreathersGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -104,7 +104,7 @@ export class FireBreathersGame implements Minigame {
     for (let i = 0; i < 6; i++) {
       const target = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (target) {
-        target.position.set(3 + i * 3, 1, (Engine.random.next() - 0.5) * 6);
+        target.position.set(3 + i * 3, 1, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
         target.scale.setScalar(0.6);
         ctx.scene.add(target);
         ctx.registerTeardown(() => ctx.scene?.remove(target));
@@ -113,7 +113,7 @@ export class FireBreathersGame implements Minigame {
         const tGeo = new THREE.TorusGeometry(0.45, 0.12, 8, 12);
         const tMat = glowMaterial(PALETTE.neonCyan, 1);
         const target = new THREE.Mesh(tGeo, tMat);
-        target.position.set(3 + i * 3, 1, (Engine.random.next() - 0.5) * 6);
+        target.position.set(3 + i * 3, 1, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
         ctx.scene.add(target);
         ctx.registerTeardown(tGeo);
         ctx.registerTeardown(tMat);
@@ -168,7 +168,7 @@ export class FireBreathersGame implements Minigame {
             z: target.position.z,
           });
 
-          target.position.set(3 + Engine.random.next() * 12, 1, (Engine.random.next() - 0.5) * 8);
+          target.position.set(3 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12, 1, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 8);
           break;
         }
       }

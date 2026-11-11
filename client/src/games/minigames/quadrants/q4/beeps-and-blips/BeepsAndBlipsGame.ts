@@ -26,14 +26,40 @@ export class BeepsAndBlipsGame implements Minigame {
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private scriptedPath: ScriptedPath | null = null;
 
+  private disposeBurstEntry(entry: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }): void {
+    this.scene?.remove(...entry.meshes);
+    for (const mesh of entry.meshes) {
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        for (const m of material) m.dispose();
+      } else {
+        material.dispose();
+      }
+    }
+    entry.geo.dispose();
+  }
+
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.items = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.scriptedPath = new ScriptedPath({
+      loop: true,
+      waypoints: [
+        { x: -5.5, y: 0.3, z: -2.5, duration: 1.5, ease: 'easeInOut' },
+        { x: 5.5, y: 0.3, z: 2.5, duration: 1.5, ease: 'easeInOut' },
+        { x: -5.5, y: 0.3, z: 2.5, duration: 1.5, ease: 'easeInOut' },
+        { x: 5.5, y: 0.3, z: -2.5, duration: 1.5, ease: 'easeInOut' },
+      ],
+    });
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -43,7 +69,7 @@ export class BeepsAndBlipsGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -53,8 +79,8 @@ export class BeepsAndBlipsGame implements Minigame {
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
+        rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
@@ -82,7 +108,7 @@ export class BeepsAndBlipsGame implements Minigame {
     for (let i = 0; i < 15; i++) {
       const item = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (item) {
-        item.position.set((Engine.random.next() - 0.5) * 14, 5 + i * 1.2, (Engine.random.next() - 0.5) * 6);
+        item.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 5 + i * 1.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
         item.scale.setScalar(0.3);
         ctx.scene.add(item);
         ctx.registerTeardown(() => ctx.scene?.remove(item));
@@ -91,7 +117,7 @@ export class BeepsAndBlipsGame implements Minigame {
         const iGeo = new THREE.SphereGeometry(0.22, 8, 8);
         const iMat = glowMaterial(PALETTE.neonCyan, 1);
         const item = new THREE.Mesh(iGeo, iMat);
-        item.position.set((Engine.random.next() - 0.5) * 14, 5 + i * 1.2, (Engine.random.next() - 0.5) * 6);
+        item.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 5 + i * 1.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
         ctx.scene.add(item);
         ctx.registerTeardown(iGeo);
         ctx.registerTeardown(iMat);
@@ -107,27 +133,42 @@ export class BeepsAndBlipsGame implements Minigame {
     if (this.tray) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
       const right = keys.has('ArrowRight') || keys.has('KeyD');
-      this.tray.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 7 * dt;
-      this.tray.position.x = Math.min(Math.max(this.tray.position.x, -7), 7);
-      this.tray.position.z = Math.sin(this.time) * 2;
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      this.scriptedPath?.step(dt);
+      const pathPos = this.scriptedPath?.getPosition();
+      const baseX = pathPos?.x ?? 0;
+      const baseZ = pathPos?.z ?? 0;
+      this.tray.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 7.5 * dt;
+      this.tray.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5.5 * dt;
+      // Blend player control with scripted patrol so motion stays responsive but visibly scripted.
+      this.tray.position.x = THREE.MathUtils.clamp(this.tray.position.x * 0.92 + baseX * 0.08, -7, 7);
+      this.tray.position.z = THREE.MathUtils.clamp(this.tray.position.z * 0.9 + baseZ * 0.1, -5, 5);
+      this.tray.position.y = 0.3 + bob(this.time, 2.5, 0.05);
+      spin(this.tray, dt, 1.2);
     }
 
-    const tbox = new THREE.Box3().setFromObject(this.tray!);
+    const fallSpeed = 3.5 + Math.min(this.score * 0.12, 4);
+    const tbox = this.tray ? new THREE.Box3().setFromObject(this.tray) : null;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
-      item.position.y -= 4 * dt;
-      item.position.x += Math.sin(this.time + i) * dt * 0.4;
-      spin(item, dt, 2);
-      if (item.position.y < 0.2) {
-        item.position.y = 8;
-        item.position.x = (Engine.random.next() - 0.5) * 14;
-        item.position.z = (Engine.random.next() - 0.5) * 6;
+      item.position.y -= fallSpeed * dt;
+      item.position.x += Math.sin(this.time * 1.5 + i) * dt * 0.6;
+      spin(item, dt, 2.2);
+      if (item.position.y < 0.15) {
+        // Missed: reset item and apply a small penalty to encourage catching.
+        this.score = Math.max(0, this.score - 1);
+        item.position.y = 7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 3;
+        item.position.x = (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14;
+        item.position.z = (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6;
+        const { meshes, geo } = spawnBurst(ctx.scene, item.position.x, 0.3, item.position.z, PALETTE.neonRed, 4);
+        this.burstEntries.push({ meshes, geo });
+        continue;
       }
-      if (tbox.intersectsBox(new THREE.Box3().setFromObject(item))) {
+      if (tbox?.intersectsBox(new THREE.Box3().setFromObject(item))) {
         this.scene?.remove(item);
         this.items.splice(i, 1);
-        this.score++;
-        // Hit feedback: particle burst
+        this.score += 2;
         const { meshes, geo } = spawnBurst(
           ctx.scene,
           item.position.x,
@@ -140,7 +181,7 @@ export class BeepsAndBlipsGame implements Minigame {
 
         const ni = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
         if (ni) {
-          ni.position.set((Engine.random.next() - 0.5) * 14, 8, (Engine.random.next() - 0.5) * 6);
+          ni.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
           ni.scale.setScalar(0.3);
           ctx.scene.add(ni);
           ctx.registerTeardown(() => ctx.scene?.remove(ni));
@@ -149,7 +190,7 @@ export class BeepsAndBlipsGame implements Minigame {
           const iGeo = new THREE.SphereGeometry(0.22, 8, 8);
           const iMat = glowMaterial(PALETTE.neonCyan, 1);
           const ni = new THREE.Mesh(iGeo, iMat);
-          ni.position.set((Engine.random.next() - 0.5) * 14, 8, (Engine.random.next() - 0.5) * 6);
+          ni.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 7 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 6);
           ctx.scene.add(ni);
           ctx.registerTeardown(iGeo);
           ctx.registerTeardown(iMat);
@@ -158,8 +199,13 @@ export class BeepsAndBlipsGame implements Minigame {
       }
     }
 
-    // Particle burst updates.
-    updateBursts(this.scene, this.burstEntries, dt);
+    for (let i = this.burstEntries.length - 1; i >= 0; i--) {
+      const entry = this.burstEntries[i];
+      if (!updateBursts(this.scene, [entry], dt)) {
+        this.disposeBurstEntry(entry);
+        this.burstEntries.splice(i, 1);
+      }
+    }
   }
 
   
@@ -171,7 +217,9 @@ export class BeepsAndBlipsGame implements Minigame {
     if (this.tray) { ctx.scene?.remove(this.tray); this.tray = null; }
     for (const i of this.items) ctx.scene?.remove(i);
     this.items = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) this.disposeBurstEntry(e);
     this.burstEntries = [];
+    this.scriptedPath = null;
+    this.scene = null;
   }
 }

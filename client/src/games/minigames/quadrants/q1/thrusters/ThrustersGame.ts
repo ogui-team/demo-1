@@ -58,7 +58,7 @@ export class ThrustersGame implements Minigame {
     const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
+      const radius = 22 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 4;
       treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
     }
     for (let i = 0; i < treePositions.length; i++) {
@@ -68,7 +68,7 @@ export class ThrustersGame implements Minigame {
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
         tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
@@ -98,7 +98,7 @@ export class ThrustersGame implements Minigame {
       const rGeo = new THREE.TorusGeometry(0.8, 0.1, 8, 16);
       const rMat = glowMaterial(PALETTE.neonYellow, 1);
       const ring = new THREE.Mesh(rGeo, rMat);
-      ring.position.set(-6 + Engine.random.next() * 12, 1 + Engine.random.next() * 2, -6 + Engine.random.next() * 12);
+      ring.position.set(-6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12, 1 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 2, -6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12);
       ctx.scene.add(ring);
       ctx.registerTeardown(rGeo);
       ctx.registerTeardown(rMat);
@@ -149,7 +149,7 @@ export class ThrustersGame implements Minigame {
         const rGeo = new THREE.TorusGeometry(0.8, 0.1, 8, 16);
         const rMat = glowMaterial(PALETTE.neonYellow, 1);
         const nr = new THREE.Mesh(rGeo, rMat);
-        nr.position.set(-6 + Engine.random.next() * 12, 1 + Engine.random.next() * 2, -6 + Engine.random.next() * 12);
+        nr.position.set(-6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12, 1 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 2, -6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 12);
         ctx.scene.add(nr);
         ctx.registerTeardown(rGeo);
         ctx.registerTeardown(rMat);
@@ -167,7 +167,7 @@ export class ThrustersGame implements Minigame {
   
   /** Score earned in the current session. */
   getScore(): number {
-    return 0;
+    return this.passed;
   }
   teardown(ctx: MinigameContext): void {
     // Releases the camera channels before anything else can read a camera

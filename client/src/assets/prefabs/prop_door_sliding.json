@@ -13,6 +13,7 @@
       "mode": "slide",
       "axis": "x",
       "panelName": "door_panel",
+      "panelParts": ["handle"],
       "slideDistance": 1.25,
       "open": false,
       "promptClosed": "Open Sliding Door",

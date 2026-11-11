@@ -130,10 +130,10 @@ export class SharksGame implements Minigame {
   }
 
   private randomLane(): number {
-    return (Engine.random.next() - 0.5) * 14;
+    return (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14;
   }
 
   private randomEntryZ(): number {
-    return SHARK_ENTRY_Z + Engine.random.next() * 3;
+    return SHARK_ENTRY_Z + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 3;
   }
 }

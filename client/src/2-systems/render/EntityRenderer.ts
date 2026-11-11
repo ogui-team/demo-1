@@ -42,7 +42,7 @@ import {
 import { resolveEntityRoot } from './world/EntityRootOriginOffset';
 import { getScene } from './Scene';
 import { proxy2DManager } from './Proxy2DManager';
-import { buildCompositeObject } from './CompositeMeshBuilder';
+import { buildCompositeObject, compositeMeshes, compositePartMaterial } from './CompositeMeshBuilder';
 import type { Proxy2DComponentData } from './2d/TwoDTypes';
 import type { RenderCompositePart } from '../gameplay/game/components/RenderComponent';
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -85,6 +85,17 @@ function sameMaterialSignature(applied: MaterialSignature, data: RenderComponent
     applied.metalness === data.metalness &&
     applied.wireframe === data.wireframe
   );
+}
+
+/**
+ * Comparable signature of one composite part's authored appearance. Used by
+ * `applyCompositePartSettings` to skip unchanged parts and avoid per-frame
+ * material churn.
+ */
+function compositePartSignature(part: RenderCompositePart): string {
+  const color = new THREE.Color(part.color).getHex();
+  const emissive = new THREE.Color((part as { emissive?: string }).emissive ?? '#000000').getHex();
+  return `${color}|${emissive}|${Number(part.emissiveIntensity ?? 0)}|${Number(part.roughness ?? 0.82)}|${Number(part.metalness ?? 0.04)}|${part.surfaceTexture ?? ''}`;
 }
 
 export class EntityRenderer {
@@ -1172,17 +1183,22 @@ let geometry!: THREE.BufferGeometry;
     // head, `#861a1d` spines, `#4b2d2d` legs). The prefab's top-level `color`
     // is only a preview swatch for the library chip; it is NOT the body colour.
     //
-    // This traversal used to stamp `data.color` onto every mesh it found, which
-    // collapsed all six parts to the swatch (`#4d1111`) and made every enemy in
-    // the editor a flat monochrome blob — the per-part palette was silently
-    // discarded on the very frame the prefab was placed. `createCompositeObject`
-    // had done the right thing; this undid it immediately afterwards.
+    // The traversal below used to stamp `data.color` onto every mesh it found,
+    // which collapsed all six parts to the swatch (`#4d1111`) and made every
+    // enemy in the editor a flat monochrome blob — the per-part palette was
+    // silently discarded on the very frame the prefab was placed.
     //
-    // So composites are excluded entirely. Only the scalar, per-mesh settings
-    // still apply to them, and those are read from the part's own material
-    // where one exists.
+    // Composites are therefore excluded from the top-level recolour. Instead,
+    // when an editor edit changes a part's colour (or emissive / roughness /
+    // metalness / surface texture), `applyCompositePartSettings` replaces that
+    // part's material with a fresh cache entry keyed by the new values. A shared
+    // material is never mutated in place, so repainting one part cannot bleed
+    // into a sibling that happens to match.
     const isComposite = root.userData?.isCompositePrefab === true;
-    if (isComposite) return;
+    if (isComposite) {
+      this.applyCompositePartSettings(root, data);
+      return;
+    }
 
     // An authored `.glb` carries the artist's materials: `blighted_palm` ships
     // five, and the pack's 106 props ship up to six each. `data.color` here is
@@ -1228,6 +1244,20 @@ let geometry!: THREE.BufferGeometry;
           if (data.color !== undefined && canRecolor) material.color.setHex(data.color);
           material.map = existingMap;
           material.normalMap = existingNormalMap;
+          // A generated surface texture (wood, stone, brick …) is how the editor
+          // gives a primitive body a material without an image asset. It
+          // multiplies `material.color`, so the colour swatch still tints it.
+          // Only generated bodies take it — authored `.glb` materials keep their
+          // own maps, and the map is cleared when the user switches back to
+          // "none" so a stale texture cannot survive the edit.
+          if (data.surfaceTexture && canRecolor) {
+            const family = resolveSurfaceFamily(data.surfaceTexture);
+            const repeat = data.surfaceRepeat ?? this.deriveSurfaceRepeat(data.surfaceTexture, child.geometry);
+            material.map = getTiledSurfaceTexture({ family, variant: data.surfaceTexture }, repeat.x, repeat.y);
+            material.map.userData.generatedSurfaceMap = true;
+          } else if (!data.surfaceTexture && existingMap?.userData.generatedSurfaceMap) {
+            material.map = null;
+          }
           material.needsUpdate = true;
           continue;
         }
@@ -1237,6 +1267,45 @@ let geometry!: THREE.BufferGeometry;
         material.needsUpdate = true;
       }
     });
+  }
+
+  /**
+   * Update a composite prefab's per-part materials when the editor changes one
+   * part's colour (or emissive / roughness / metalness / surface texture).
+   *
+   * Parts are matched to meshes by build order: `compositeMeshes(root)` walks
+   * the inner group's children in the order `buildCompositeObject` added them,
+   * which is exactly `data.compositeParts` order. A shared material is never
+   * mutated in place — a changed part gets a fresh material keyed by its new
+   * values, so recolouring one part never bleeds into a sibling that happens to
+   * match, and the applied signature is tracked so a repeated call with the
+   * same data is a no-op.
+   */
+  private applyCompositePartSettings(root: THREE.Object3D, data: RenderComponentData): void {
+    const parts = data.compositeParts;
+    if (!parts?.length) return;
+    const nextSignatures: string[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i] as RenderCompositePart | undefined;
+      if (!part) break;
+      nextSignatures.push(compositePartSignature(part));
+    }
+    const previous = root.userData.compositeAppliedSignatures as string[] | undefined;
+    if (
+      previous &&
+      previous.length === nextSignatures.length &&
+      previous.every((signature, index) => signature === nextSignatures[index])
+    ) {
+      return;
+    }
+    const meshes = compositeMeshes(root);
+    for (let i = 0; i < meshes.length && i < parts.length; i += 1) {
+      const mesh = meshes[i];
+      if (!(mesh instanceof THREE.Mesh)) continue;
+      mesh.material = compositePartMaterial(parts[i] as RenderCompositePart);
+      mesh.material.needsUpdate = true;
+    }
+    root.userData.compositeAppliedSignatures = nextSignatures;
   }
   /**
    * Apply the material settings ONLY when they have changed since last time.

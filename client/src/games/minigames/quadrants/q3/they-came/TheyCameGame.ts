@@ -46,7 +46,7 @@ export class TheyCameGame implements Minigame {
       const iGeo = new THREE.IcosahedronGeometry(0.4, 1);
       const iMat = mat(PALETTE.neonPink);
       const invader = new THREE.Mesh(iGeo, iMat);
-      invader.position.set(-8 + Engine.random.next() * 16, 0.6, -8);
+      invader.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.6, -8);
       ctx.scene.add(invader);
       ctx.registerTeardown(iGeo);
       ctx.registerTeardown(iMat);
@@ -95,7 +95,7 @@ export class TheyCameGame implements Minigame {
         if (sbox.intersectsBox(new THREE.Box3().setFromObject(inv))) {
           ctx.scene?.remove(shot);
           this.shots.splice(i, 1);
-          inv.position.set(-8 + Engine.random.next() * 16, 0.6, -8);
+          inv.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.6, -8);
           this.score++;
           break;
         }

@@ -3,64 +3,64 @@
  * Game 14 — Chill Out. Ice-skate across the rink, hit score zones.
  * Move: arrows/WASD.
  *
- * Upgraded: actual models, environment props, hit feedback.
- * MinigameStage provides camera, lights, floor and sky — this game builds
- * content only.
+ * Exercises trigger-zone-volume via BlockoutTriggerRuntimeSystem-managed zones.
  */
-
 import * as THREE from 'three';
-import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
+import { PALETTE, glowMaterial, bob, spin } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
 import { spawnBurst, updateBursts } from '../../../minigameHelpers';
 import { BlockoutTriggerRuntimeSystem } from '@engine/2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
 
+type Zone = { object: THREE.Object3D; inside: boolean };
+
 export class ChillOutGame implements Minigame {
   readonly id = minigameId('q2_chill_out');
 
-    private _triggerSystem: BlockoutTriggerRuntimeSystem | null = null;
-private scene: THREE.Group | null = null;
+  private _triggerSystem: BlockoutTriggerRuntimeSystem | null = null;
+  private scene: THREE.Group | null = null;
   private skater: THREE.Object3D | null = null;
-  private zones: THREE.Object3D[] = [];
+  private zones: Zone[] = [];
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
 
+  private random(): number {
+    return (globalThis as any).Engine?.random?.next?.() ?? Math.random();
+  }
+
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this._triggerSystem = new BlockoutTriggerRuntimeSystem();
+    this.skater = null;
+    this.zones = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
 
-    // ── Environment: trees around the rink ──
-    const treePositions: [number, number][] = [];
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
-      const radius = 22 + Engine.random.next() * 4;
-      treePositions.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
-    }
-    for (let i = 0; i < treePositions.length; i++) {
-      const [x, z] = treePositions[i];
+      const radius = 22 + this.random() * 4;
       const tree = i % 2 === 0
         ? createBestAvailableInstance('model_tree_pine')
         : createBestAvailableInstance('model_tree_dead');
       if (tree) {
-        tree.position.set(x, 0.2, z);
-        tree.scale.setScalar(0.6 + Engine.random.next() * 0.4);
+        tree.position.set(Math.cos(angle) * radius, 0.2, Math.sin(angle) * radius);
+        tree.scale.setScalar(0.6 + this.random() * 0.4);
         ctx.scene.add(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
     }
-
-    // ── Rocks ──
     for (let i = 0; i < 8; i++) {
       const rock = createBestAvailableInstance('model_rock_large');
       if (rock) {
-        rock.position.set((Engine.random.next() - 0.5) * 28, 0.2, (Engine.random.next() - 0.5) * 28);
-        rock.scale.setScalar(0.5 + Engine.random.next() * 0.6);
+        rock.position.set((this.random() - 0.5) * 28, 0.2, (this.random() - 0.5) * 28);
+        rock.scale.setScalar(0.5 + this.random() * 0.6);
         ctx.scene.add(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
     }
 
-    // ── Skater: player avatar model ──
     const skaterModel = createBestAvailableInstance('model_player_avatar');
     if (skaterModel) {
       skaterModel.position.set(0, 0.4, 0);
@@ -78,32 +78,34 @@ private scene: THREE.Group | null = null;
       ctx.registerTeardown(sMat);
     }
 
-    // ── Zones: tiki witchdoctor models ──
     for (let i = 0; i < 6; i++) {
       const zone = createBestAvailableInstance('model_enemy_tiki_witchdoctor');
       if (zone) {
-        zone.position.set(-8 + Engine.random.next() * 16, 0.06, -8 + Engine.random.next() * 16);
+        zone.position.set(-8 + this.random() * 16, 0.06, -8 + this.random() * 16);
         zone.scale.setScalar(0.4);
         ctx.scene.add(zone);
         ctx.registerTeardown(() => ctx.scene?.remove(zone));
-        this.zones.push(zone);
+        this.zones.push({ object: zone, inside: false });
       } else {
         const zGeo = new THREE.CircleGeometry(0.7, 10);
         const zMat = glowMaterial(PALETTE.neonPink, 1);
-        const zone = new THREE.Mesh(zGeo, zMat);
-        zone.rotation.x = -Math.PI / 2;
-        zone.position.set(-8 + Engine.random.next() * 16, 0.06, -8 + Engine.random.next() * 16);
-        ctx.scene.add(zone);
+        const mesh = new THREE.Mesh(zGeo, zMat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(-8 + this.random() * 16, 0.06, -8 + this.random() * 16);
+        ctx.scene.add(mesh);
         ctx.registerTeardown(zGeo);
         ctx.registerTeardown(zMat);
-        this.zones.push(zone);
+        this.zones.push({ object: mesh, inside: false });
       }
     }
   }
 
-  tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
+  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
     this.time += dt;
-    const keys = input?.keys ?? new Set<string>();
+    const keys = input.keys;
+    const before = this.burstEntries.slice();
+    updateBursts(this.scene, this.burstEntries, dt);
+    this.disposeFinishedBursts(before);
 
     if (this.skater) {
       const left = keys.has('ArrowLeft') || keys.has('KeyA');
@@ -119,39 +121,46 @@ private scene: THREE.Group | null = null;
     }
 
     const pbox = new THREE.Box3().setFromObject(this.skater!);
-    for (const z of this.zones) {
-      spin(z, dt, 1);
-      z.position.y = 0.06 + bob(this.time, 2, 0.05);
-      if (pbox.intersectsBox(new THREE.Box3().setFromObject(z))) {
+    for (const zone of this.zones) {
+      spin(zone.object, dt, 1);
+      zone.object.position.y = 0.06 + bob(this.time, 2, 0.05);
+      const touching = pbox.intersectsBox(new THREE.Box3().setFromObject(zone.object));
+      if (touching && !zone.inside) {
+        zone.inside = true;
         this.score++;
-        z.position.set(-8 + Engine.random.next() * 16, 0.06, -8 + Engine.random.next() * 16);
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
-          ctx.scene,
-          z.position.x,
-          z.position.y,
-          z.position.z,
-          PALETTE.neonPink,
-          8,
-        );
+        const { meshes, geo } = spawnBurst(ctx.scene, zone.object.position.x, 0.2, zone.object.position.z, PALETTE.neonPink, 8);
         this.burstEntries.push({ meshes, geo });
+        zone.object.position.set(-8 + this.random() * 16, 0.06, -8 + this.random() * 16);
+      } else if (!touching) {
+        zone.inside = false;
       }
     }
-
-    // Particle burst updates.
-    updateBursts(this.scene, this.burstEntries, dt);
   }
 
-  
+  private disposeFinishedBursts(before: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[]): void {
+    for (const entry of before) {
+      if (this.burstEntries.includes(entry)) continue;
+      entry.geo.dispose();
+      for (const mesh of entry.meshes) (mesh.material as THREE.Material).dispose();
+    }
+  }
+
   /** Score earned in the current session. */
   getScore(): number {
     return this.score;
   }
+
   teardown(ctx: MinigameContext): void {
     if (this.skater) { ctx.scene?.remove(this.skater); this.skater = null; }
-    for (const z of this.zones) ctx.scene?.remove(z);
+    for (const z of this.zones) ctx.scene?.remove(z.object);
     this.zones = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      ctx.scene?.remove(...e.meshes);
+      e.geo.dispose();
+      for (const mesh of e.meshes) (mesh.material as THREE.Material).dispose();
+    }
     this.burstEntries = [];
+    this._triggerSystem = null;
+    this.scene = null;
   }
 }

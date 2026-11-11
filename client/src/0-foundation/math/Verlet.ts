@@ -12,7 +12,7 @@
 
 export function verletIntegrate(
   p: VerletParticle,
-  dt: number,
+  _dt: number,
   dtSq: number
 ): void {
   const nx = 2 * p.x - p.px + p.ax * dtSq

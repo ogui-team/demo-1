@@ -1944,6 +1944,25 @@ export class EditorMenu {
     const hierarchyPath = sceneGraph ? sceneGraph.getHierarchyPath(entity.id) : [entity.id];
     const parentId = sceneGraph?.getParent(entity.id) ?? null;
 
+    const inputStyle = `
+      width:100%;box-sizing:border-box;padding:4px 6px;
+      background:#111111;color:#c0c0c0;
+      border:1px solid rgba(80,80,80,0.45);
+      font-family:'Courier New',Courier,monospace;font-size:11px;
+      outline:none;
+      -moz-appearance:textfield;
+    `;
+
+    const nameSection = isPlayer ? '' : (() => {
+      const currentName = this.getEntityDisplayName(entity);
+      return `
+        <div style="padding-top:10px;border-top:1px solid rgba(80,80,80,0.3);">
+          <div style="color:#909090;font-size:10px;letter-spacing:1px;margin-bottom:6px;">NAME</div>
+          <input type="text" id="editor-entity-name" value="${currentName}" style="${inputStyle}">
+        </div>
+      `;
+    })();
+
     const attributesSection = isPlayer ? '' : (() => {
       const attributes = getEntityAttributes(entity, stateManager);
       return `
@@ -1984,14 +2003,6 @@ export class EditorMenu {
       </div>
     ` : '';
 
-    const inputStyle = `
-      width:100%;box-sizing:border-box;padding:4px 6px;
-      background:#111111;color:#c0c0c0;
-      border:1px solid rgba(80,80,80,0.45);
-      font-family:'Courier New',Courier,monospace;font-size:11px;
-      outline:none;
-      -moz-appearance:textfield;
-    `;
     const vecRow = (label: string, x: number, y: number, z: number, idPrefix: string) => `
       <div style="margin-bottom:10px;">
         <div style="color:#606060;font-size:9px;letter-spacing:2px;margin-bottom:6px;">${label}</div>
@@ -2019,6 +2030,8 @@ export class EditorMenu {
           <div style="color:#727272;font-size:9px;margin-top:3px;letter-spacing:1px;">${isPlayer ? 'RUNTIME PLAYER' : prefabName ? 'PREFAB INSTANCE' : 'EDITOR OBJECT'}</div>
           <div style="color:#484848;font-size:9px;margin-top:2px;word-break:break-all;">${entity.id}</div>
         </div>
+
+        ${nameSection}
 
         ${prefabName ? `
           <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(60,60,60,0.5);">
@@ -2091,15 +2104,21 @@ export class EditorMenu {
         rotation: { ...entity.getRotation() },
         scale: { ...entity.getScale() },
       };
-      const px = parseFloat((propertiesContent.querySelector('#ep_pos_x') as HTMLInputElement).value) || 0;
-      const py = parseFloat((propertiesContent.querySelector('#ep_pos_y') as HTMLInputElement).value) || 0;
-      const pz = parseFloat((propertiesContent.querySelector('#ep_pos_z') as HTMLInputElement).value) || 0;
-      const rx = parseFloat((propertiesContent.querySelector('#ep_rot_x') as HTMLInputElement).value) || 0;
-      const ry = parseFloat((propertiesContent.querySelector('#ep_rot_y') as HTMLInputElement).value) || 0;
-      const rz = parseFloat((propertiesContent.querySelector('#ep_rot_z') as HTMLInputElement).value) || 0;
-      const sx = parseFloat((propertiesContent.querySelector('#ep_scl_x') as HTMLInputElement).value) || 1;
-      const sy = parseFloat((propertiesContent.querySelector('#ep_scl_y') as HTMLInputElement).value) || 1;
-      const sz = parseFloat((propertiesContent.querySelector('#ep_scl_z') as HTMLInputElement).value) || 1;
+      const readNum = (id: string, fallback: number): number => {
+        const el = propertiesContent.querySelector(`#${id}`) as HTMLInputElement | null;
+        if (!el) return fallback;
+        const v = parseFloat(el.value);
+        return Number.isFinite(v) ? v : fallback;
+      };
+      const px = readNum('ep_pos_x', entity.getPosition().x);
+      const py = readNum('ep_pos_y', entity.getPosition().y);
+      const pz = readNum('ep_pos_z', entity.getPosition().z);
+      const rx = readNum('ep_rot_x', entity.getRotation().x);
+      const ry = readNum('ep_rot_y', entity.getRotation().y);
+      const rz = readNum('ep_rot_z', entity.getRotation().z);
+      const sx = readNum('ep_scl_x', entity.getScale().x);
+      const sy = readNum('ep_scl_y', entity.getScale().y);
+      const sz = readNum('ep_scl_z', entity.getScale().z);
       entity.setPosition({ x: px, y: py, z: pz });
       entity.setRotation({ x: rx, y: ry, z: rz });
       entity.setScale({ x: sx, y: sy, z: sz });
@@ -2134,25 +2153,51 @@ export class EditorMenu {
 
     // Attach attribute change listeners (non-player only)
     if (!isPlayer) {
-      const hitboxCheckbox = propertiesContent.querySelector('.editor-attr-hitbox') as HTMLInputElement;
-      const gateCheckbox = propertiesContent.querySelector('.editor-attr-gate') as HTMLInputElement;
-      const invisibleCheckbox = propertiesContent.querySelector('.editor-attr-invisible') as HTMLInputElement;
+      const hitboxCheckbox = propertiesContent.querySelector('.editor-attr-hitbox') as HTMLInputElement | null;
+      const gateCheckbox = propertiesContent.querySelector('.editor-attr-gate') as HTMLInputElement | null;
+      const invisibleCheckbox = propertiesContent.querySelector('.editor-attr-invisible') as HTMLInputElement | null;
 
       hitboxCheckbox?.addEventListener('change', () => {
+        if (!hitboxCheckbox) return;
         setHitbox(entity, stateManager, hitboxCheckbox.checked);
       });
 
       gateCheckbox?.addEventListener('change', () => {
+        if (!gateCheckbox) return;
         setScriptGate(entity, stateManager, gateCheckbox.checked);
       });
 
       invisibleCheckbox?.addEventListener('change', () => {
+        if (!invisibleCheckbox) return;
         setInvisible(entity, stateManager, invisibleCheckbox.checked);
         const entityRenderer = Engine.getEntityRenderer();
         if (entityRenderer) {
           entityRenderer.syncEntity(entity);
         }
       });
+    }
+
+    // Rename input (non-player entities only)
+    if (!isPlayer) {
+      const nameInput = propertiesContent.querySelector('#editor-entity-name') as HTMLInputElement | null;
+      if (nameInput) {
+        const currentName = this.getEntityDisplayName(entity);
+        const commitName = (): void => {
+          const value = nameInput.value.trim();
+          if (!value || value === currentName) return;
+          gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', {
+            entityId: entity.id,
+            newName: value,
+            timestamp: Engine.time.now(),
+          });
+        };
+        nameInput.addEventListener('change', commitName);
+        nameInput.addEventListener('blur', commitName);
+        nameInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); commitName(); }
+          if (e.key === 'Escape') { e.preventDefault(); nameInput.value = currentName; nameInput.blur(); }
+        });
+      }
     }
 
     // Attach appearance apply listener (player only)
