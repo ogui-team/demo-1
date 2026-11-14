@@ -8,6 +8,7 @@ export * from './sdk/index';
 // client file survives as a re-export shell, so its eight import sites are
 // unchanged.
 export * from './world/aurelia-zones';
+export * from './world/chunk-topics';
 // Phase 4: the Aurelia terrain ELEVATION function. The zone table above is
 // authored content the server needed to READ; this is authored content the server
 // needed to COMPUTE WITH. It moved out of the client runtime because the server
@@ -15,7 +16,7 @@ export * from './world/aurelia-zones';
 // validation, a future authoritative ground clamp â€” otherwise had to either
 // reimplement the noise or guess a height and place a player inside a citadel.
 export * from './spatial/aurelia-terrain';
-// Kemnader Stausee terrain data (Part A) — lake, roads, river, flat zone.
+// Kemnader Stausee terrain data (Part A) ï¿½ lake, roads, river, flat zone.
 export * from './spatial/kemnader-geo';
 export * from './spatial/kemnader-terrain';
 // Phase 5: where the frontier's quest-givers STAND. Quest objectives name NPCs by

@@ -1,105 +1,72 @@
 /**
  * Logger - Global verbose logging utility
- * 
+ *
+ * DELEGATE, NOT AN OWNER (2026-11-14).
+ *
+ * The console sink has ONE owner now: `EngineLogger`
+ * (`0-foundation/logging/EngineLogger.ts`). This file keeps its historical
+ * API — `Logger`, `throttledWarn`, `window.ENGINE_VERBOSE`,
+ * `window.ENGINE_LOGGER` — so existing call sites keep working, but every
+ * line it produces flows through the central logger, which owns the level
+ * gate (`?loglevel=` / `window.ENGINE_LOG_LEVEL`), the dedup window and the
+ * crash-dump ring buffer.
+ *
+ * The `verbose` flag remains the legacy switch for debug-level chatter; it
+ * maps onto the central logger's `debug` level. `error` was never gated and
+ * still is not.
+ *
  * Browser API:
  *   ENGINE_VERBOSE(true/false)  - Toggle verbose mode
- *   window.ENGINE_LOGGER        - Direct access to logger
+ *   window.ENGINE_LOGGER        - Direct access to the legacy facade
+ *   window.ENGINE_LOG_LEVEL(l)  - Direct access to the central level gate
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
+
 export const Logger = {
-  verbose: false, // Kannst du im Browser auf true setzen
+  verbose: false,
   log(system: string, message: string, data?: any) {
     if (!this.verbose) return;
-    console.log(
-      `%c[${system}] %c${message}`,
-      "color: #00ff00; font-weight: bold",
-      "color: #fff",
-      data || ""
-    );
+    getEngineLogger().logDeduped('debug', system, message, data);
   },
 
   warn(system: string, message: string, data?: any) {
     if (!this.verbose) return;
-    console.warn(
-      `%c[${system}] %c${message}`,
-      "color: #ffaa00; font-weight: bold",
-      "color: #fff",
-      data || ""
-    );
+    getEngineLogger().logDeduped('warn', system, message, data);
   },
 
   error(system: string, message: string, data?: any) {
-    console.error(
-      `%c[${system}] %c${message}`,
-      "color: #ff4444; font-weight: bold",
-      "color: #fff",
-      data || ""
-    );
+    getEngineLogger().error(system, message, data);
   },
 
   lifecycle(phase: string, data?: any) {
-    console.log(
-      `%cLIFECYCLE: %c${phase}`,
-      "color: #0099ff; font-weight: bold; font-size: 12px",
-      "color: #00ff00; font-size: 12px",
-      data ? `(${JSON.stringify(data)})` : ""
-    );
+    getEngineLogger().log('info', 'Lifecycle', phase, data);
   },
 };
 
 /**
- * Log-throttling wrapper for console.warn.
+ * Log-throttling wrapper (dedup contract preserved).
  *
  * Collapses identical string messages within a 1-second window into a single
  * line with a repetition count, e.g. `[GltfModelCache] Missing shoulder pivots (x104)`.
- * Non-string arguments fall through to the raw console.warn unchanged.
+ * Non-string arguments fall through unchanged in shape — they become the
+ * logger's optional data payload.
+ *
+ * Delegates to the central logger's dedup window; the implementation lives
+ * there so warn/debug/info share ONE collapse mechanism instead of two.
  */
-const warnThrottleWindowMs = 1000;
-const warnHistory = new Map<string, { count: number; lastTime: number; timer: number | null }>();
-
 export function throttledWarn(message: string, ...optionalParams: any[]): void {
-  const now = Date.now();
-  const entry = warnHistory.get(message);
-
-  if (entry) {
-    if (now - entry.lastTime < warnThrottleWindowMs) {
-      entry.count += 1;
-      if (entry.timer === null) {
-        entry.timer = window.setTimeout(() => {
-          const e = warnHistory.get(message);
-          if (e) {
-            if (e.count > 1) {
-              console.warn(`${message} (x${e.count})`);
-            } else {
-              console.warn(message);
-            }
-            e.timer = null;
-            e.lastTime = now;
-            e.count = 1;
-          }
-        }, warnThrottleWindowMs - (now - entry.lastTime));
-      }
-      return;
-    }
-    // Window expired: flush the previous count and start fresh.
-    if (entry.timer !== null) {
-      window.clearTimeout(entry.timer);
-    }
-    if (entry.count > 1) {
-      console.warn(`${message} (x${entry.count})`);
-    } else {
-      console.warn(message);
-    }
-  }
-
-  warnHistory.set(message, { count: 1, lastTime: now, timer: null });
-  console.warn(message, ...optionalParams);
+  getEngineLogger().warn('Core', message, optionalParams.length > 0 ? optionalParams : undefined);
 }
 
 // Global verfügbar machen
 (window as any).ENGINE_VERBOSE = (val: boolean) => {
   Logger.verbose = val;
-  console.log(`[Logger] Verbose mode: ${val}`);
+  getEngineLogger().log('info', 'Logger', `Verbose mode: ${val}`);
 };
 
 (window as any).ENGINE_LOGGER = Logger;
+
+(window as any).ENGINE_LOG_LEVEL = (level: string) => {
+  getEngineLogger().setLevel(level as Parameters<ReturnType<typeof getEngineLogger>['setLevel']>[0]);
+};

@@ -10,6 +10,8 @@ import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRun
 import { registerHmrBoundary } from './4-runtime/runtime/hmr/HmrBoundary';
 import './4-runtime/runtime/UpdateManager';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
+import { setCorridorLogger } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { DisplayController } from '@engine/2-systems/render/DisplayController';
 import { ErrorBoundary, setErrorBoundary } from '@engine/4-runtime/runtime/foundation/ErrorBoundary';
@@ -40,6 +42,8 @@ interface TelemetryCrashDump {
   gpuVendor: string;
   gpuRenderer: string;
   flightRecorder: Array<{ timestamp: number; eventType: string; details: Record<string, string | number | boolean | null> }>;
+  /** The last 250 engine log lines, in emit order. See EngineLogger.getRecentLogs(). */
+  recentLogs: string[];
   phase: string;
 }
 
@@ -225,6 +229,10 @@ function handleFatalCrash(reason: unknown): void {
     const message = reason instanceof Error ? reason.message : String(reason);
     const stack = reason instanceof Error ? reason.stack ?? String(reason) : new Error(String(reason)).stack ?? String(reason);
     const gpuInfo = getActiveWebGLInfo();
+    const engineLog = getEngineLogger();
+    // Flush first: a collapse sitting inside its dedup window would lose its
+    // `(xN)` total exactly when the report is built.
+    engineLog.flushDedup();
     const crashDump: TelemetryCrashDump = {
       timestamp: new Date().toISOString(),
       message,
@@ -234,6 +242,7 @@ function handleFatalCrash(reason: unknown): void {
       gpuVendor: gpuInfo?.vendor ?? 'unknown',
       gpuRenderer: gpuInfo?.renderer ?? 'unknown',
       flightRecorder: flightRecorder.getEntries(),
+      recentLogs: engineLog.getRecentLogs(),
       phase: bootloaderState.phase,
     };
     const payload = JSON.stringify(crashDump);
@@ -732,6 +741,19 @@ export async function bootloader() {
     // background after the first frame.
     void deliverCachedCrashDump().catch((error) => {
       console.warn('[Bootloader] Cached crash dump delivery failed:', error);
+    });
+
+    // The corridor logger is wired HERE, at boot entry, before any phase can
+    // log. The EngineLogger owns the console sink (levels, dedup, ring
+    // buffer); `setCorridorLogger` keeps the 1-kernel seam's shape and lets
+    // kernel systems log through the same gate without importing it.
+    setCorridorLogger({
+      debug: (message) => getEngineLogger().debug('Core', message),
+      info: (message) => getEngineLogger().info('Core', message),
+      warn: (message) => getEngineLogger().warn('Core', message),
+      error: (message, error) => getEngineLogger().error('Core', message, error),
+      group: (label) => getEngineLogger().group('Core', label),
+      groupEnd: () => getEngineLogger().groupEnd(),
     });
 
     // Phase 1: Find canvas

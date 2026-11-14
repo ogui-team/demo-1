@@ -134,6 +134,28 @@ export interface AssetFetchOptions {
   readonly knownContentHash?: string | null;
   /** Passed through to `fetch` (credentials, mode, headers). */
   readonly requestInit?: RequestInit;
+  /**
+   * Response guard, run after the `ok` check and before the body is read.
+   *
+   * Returns a rejection reason, or null to accept. This exists for the
+   * `historyApiFallback` trap: a dev server answers every unmatched path with
+   * `index.html`, HTTP 200, `content-type: text/html` — a response that IS ok
+   * and is NOT the file. Without a guard the budget happily hands HTML bytes
+   * to a parser, which reports a corrupt asset instead of a missing one.
+   * The returned reason must be non-retryable: a missing file does not
+   * become present by asking again.
+   */
+  readonly rejectResponse?: (response: Response) => string | null;
+  /**
+   * Skip the content-addressed store for this response.
+   *
+   * For PARTIAL reads: a byte range fetched with `Range: bytes=x-y` is not
+   * the file at the URL, and writing the span under its content hash (a)
+   * pollutes the store with fragments and (b) collides in the URL→hash
+   * manifest, which assumes one URL answers with one body. Range callers
+   * set this and own their span assembly.
+   */
+  readonly skipCache?: boolean;
 }
 
 interface QueueEntry {
@@ -144,6 +166,8 @@ interface QueueEntry {
   readonly timeoutMs: number;
   readonly maxRetries: number;
   readonly attempt: number;
+  readonly rejectResponse?: (response: Response) => string | null;
+  readonly skipCache?: boolean;
 }
 
 /**
@@ -272,6 +296,8 @@ export class AssetFetchBudget {
       timeoutMs,
       maxRetries,
       attempt: 1,
+      rejectResponse: options.rejectResponse,
+      skipCache: options.skipCache,
     });
   }
 
@@ -330,7 +356,7 @@ export class AssetFetchBudget {
     try {
       const bytes = await this.attemptFetch(entry);
       const hash = contentHash(bytes);
-      if (this.cache) {
+      if (this.cache && !entry.skipCache) {
         await this.cache.put(hash, bytes);
       }
       this.networkBytesTotal += bytes.byteLength;
@@ -376,6 +402,22 @@ export class AssetFetchBudget {
           response.status,
           isRetryableStatus(response.status),
         );
+      }
+
+      // The caller's response guard runs BEFORE the body is read: the
+      // historyApiFallback trap is a 200 response that is not the file, and
+      // the only way to tell is a header. A guarded rejection is never
+      // retried — a missing file does not become present by asking again.
+      if (entry.rejectResponse) {
+        const reason = entry.rejectResponse(response);
+        if (reason !== null) {
+          throw new AssetFetchError(
+            entry.url,
+            `Request for '${entry.url}' was rejected by its response guard: ${reason}`,
+            response.status,
+            false,
+          );
+        }
       }
 
       return await response.arrayBuffer();

@@ -22,6 +22,18 @@
 // client/src/0-foundation/gpu/GpuConstants.ts instead of read from the global.
 /// <reference types="@webgpu/types" />
 
+// three's meshopt decoder ships as a JS module with no type declaration in
+// `@types/three`. The decoder is the COMPRESSED-geometry extension; the real
+// shape is `{ supported: boolean, ready: Promise, decodeGeometry(), decodePrimitive() }`
+// and GLTFLoader's `setMeshoptDecoder` accepts it structurally, so `any` at the
+// boundary is the honest width — narrow types here would be a claim the vendor
+// module does not make. Declared HERE (the one committed .d.ts) and not beside
+// the import, per the rule above.
+declare module 'three/examples/jsm/libs/meshopt_decoder.module.js' {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  export const MeshoptDecoder: any;
+}
+
 interface EngineTimeApi {
   now(): number;
   seconds(): number;

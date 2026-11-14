@@ -50,11 +50,15 @@
 
 import * as THREE from 'three';
 import { createInstance as createProceduralInstance } from './AssetRegistry';
-import { withContentHashBust } from './AssetCache';
 import * as AssetLoader from './AssetLoader';
 import {
   getClipsForKey,
 } from '../animation/AnimationClipRegistry';
+import {
+  fetchSparseModelGlb,
+  type RangeFetcher,
+} from './SparseGlbReader';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Where authored models live. Matches the webpack static/copy mapping. */
 const MODEL_URL_PREFIX = '/assets/models/';
@@ -262,10 +266,34 @@ let loaderPromise: Promise<GlbParser> | null = null;
  * every player who never authors a `.glb` — and it is a large one. Mirrors
  * `AssetLoader.getGLTFLoader` so there is one chunking behaviour, not two.
  */
-function getLoader(): Promise<GlbParser> {
+/**
+ * Dynamic-imports GLTFLoader (plus its decoders), keeping them out of the
+ * initial bundle.
+ *
+ * The project's models are all procedural, so the loader is pure overhead for
+ * every player who never authors a `.glb` — and it is a large one. Mirrors
+ * `AssetLoader.getGLTFLoader` so there is one chunking behaviour, not two.
+ *
+ * THE DECODERS
+ * ------------
+ * `setMeshoptDecoder` is wired because a meshopt- or Draco-compressed `.glb`
+ * used to fail parse outright — `BiomeAssetPack` documents the gap, and the
+ * authored-model README says the decoders must be wired here. Draco and KTX2
+ * still need their decoder ASSETS served (basis transcoder / draco wasm); a
+ * file compressed with those is reported as `invalid` with the parse error,
+ * which is the same loud answer as before, not a silent nothing.
+ */
+export function getLoader(): Promise<GlbParser> {
   if (!loaderPromise) {
-    loaderPromise = import('three/examples/jsm/loaders/GLTFLoader.js')
-      .then(({ GLTFLoader }) => new GLTFLoader() as unknown as GlbParser)
+    loaderPromise = Promise.all([
+      import('three/examples/jsm/loaders/GLTFLoader.js'),
+      import('three/examples/jsm/libs/meshopt_decoder.module.js'),
+    ])
+      .then(([{ GLTFLoader }, { MeshoptDecoder }]) => {
+        const loader = new GLTFLoader();
+        loader.setMeshoptDecoder(MeshoptDecoder);
+        return loader as unknown as GlbParser;
+      })
       .catch((error: unknown) => {
         // Clear the memo so a later attempt can retry: a transient chunk-load
         // failure should not permanently disable the authored-model path.
@@ -292,52 +320,154 @@ let packedFetchPromise: Promise<ArrayBuffer | null> | null = null;
  * `.glb`), the client makes ONE request for `all_models.glb` and extracts
  * each model by node name from the packed scene.
  */
+/**
+ * Fetches the packed models file once, then resolves with its bytes.
+ *
+ * Every key shares this single fetch: instead of 106 HTTP requests (one per
+ * `.glb`), the client makes ONE request for `all_models.glb` and extracts
+ * each model by node name from the packed scene.
+ *
+ * The fetch goes through `AssetLoader.getFetchBudget()` — the ONE concurrency
+ * cap for the client (6 slots, 15 s timeout, 2 retries), not a parallel raw
+ * fetch beside it. The RAW URL is passed: the budget applies its own
+ * `withCacheBust`, and the hash is null here, so double-busting would be a
+ * no-op that still reads as two owners of one query string.
+ *
+ * The response guard rejects `text/html` NON-retryably: this dev server's
+ * `historyApiFallback: true` answers every unmatched path with `index.html`,
+ * HTTP 200, `content-type: text/html` — a response that IS ok and is NOT the
+ * file. Without the guard the HTML bytes reach the GLB parser and surface as
+ * a corrupt-asset error instead of the missing-file one.
+ */
 async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
   if (packedBytes !== null) return packedBytes;
   if (packedFetchPromise) return packedFetchPromise;
 
-  packedFetchPromise = (async (): Promise<ArrayBuffer | null> => {
-    const url = withContentHashBust(PACKED_MODEL_URL, null);
-    let response: Response;
+  const attempt = (async (): Promise<ArrayBuffer | null> => {
     try {
-      response = await fetch(url, { cache: 'no-cache' });
-    } catch (error: unknown) {
-      console.warn('[GltfModelCache] Network failure fetching packed models', {
-        url,
-        error: error instanceof Error ? error.message : String(error),
+      const result = await AssetLoader.getFetchBudget().fetchBytes(PACKED_MODEL_URL, {
+        requestInit: { cache: 'no-cache' },
+        rejectResponse: (response) => {
+          const contentType = response.headers.get('content-type') ?? '';
+          return contentType.includes('text/html')
+            ? 'historyApiFallback answered with text/html (file missing)'
+            : null;
+        },
       });
-      return null;
-    }
-
-    if (!response.ok) return null;
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('text/html')) {
-      return null;
-    }
-
-    try {
-      const bytes = await response.arrayBuffer();
-      packedBytes = bytes;
-      return bytes;
+      packedBytes = result.bytes;
+      return result.bytes;
     } catch (error: unknown) {
-      console.warn('[GltfModelCache] Could not read packed models body', {
+      getEngineLogger().logDeduped('warn', 'GltfModelCache', 'Packed models fetch failed; procedural templates serve', {
+        url: PACKED_MODEL_URL,
         error: error instanceof Error ? error.message : String(error),
       });
       return null;
     }
   })();
 
-  return packedFetchPromise;
+  packedFetchPromise = attempt;
+  const settled = await attempt;
+  // A null result must not stick: a transient failure would otherwise disable
+  // the packed path for the whole session (the memo-cleared-throw pattern the
+  // loader memo below already uses). The next model request retries once.
+  if (settled === null) {
+    packedFetchPromise = null;
+  }
+  return settled;
+}
+
+/**
+ * The sparse-GLB streaming switch — `?glbstream=1`. A/B, default OFF.
+ *
+ * Read ONCE at module load (the house pattern: `DiagnosticLogFlags.ts`,
+ * `?chunks=0`, `SNAPSHOT_BINARY=1`), because the answer must not be able to
+ * differ between two calls in one session — a per-call URL read would let two
+ * models in one page take different paths.
+ *
+ * OFF (default): the packed file is fetched whole, as before. ON: each model
+ * is extracted with ranged requests and a rebuilt minimal GLB, falling back
+ * to the whole-file fetch on every bail. Defaulting OFF is deliberate: the
+ * path needs a range-capable static server (webpack-dev-server answers
+ * ranges; some proxies do not), and the A/B stays available until a
+ * playtest proves it on the real pack.
+ */
+const GLB_STREAM_ENABLED =
+  typeof window !== 'undefined' &&
+  typeof window.location?.search === 'string' &&
+  new URLSearchParams(window.location.search).get('glbstream') === '1';
+
+/**
+ * The fetcher the sparse reader uses: a RAW `fetch`.
+ *
+ * WHY NOT THE BUDGET (documented limit): `AssetFetchBudget.fetchBytes` reads
+ * the body and treats non-2xx as failure — it cannot express a 206 Partial
+ * Content, which is the whole currency of this path. So the sparse path runs
+ * outside the budget's concurrency cap and owns its own guards: the
+ * `historyApiFallback` HTML answer (HTTP 200 + text/html for a missing file)
+ * must THROW here, so the reader bails to the full-bytes path instead of
+ * parsing HTML as GLB. The guard is the same contract `rejectResponse`
+ * gives the budget; it is duplicated in shape only because the two paths
+ * cannot share one fetch implementation.
+ */
+const sparseStreamFetcher: RangeFetcher = async (requestUrl, init) => {
+  const response = await fetch(requestUrl, { ...init, cache: 'no-cache' });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} for range request`);
+  }
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('text/html')) {
+    throw new Error('range request answered with text/html (historyApiFallback)');
+  }
+  return response;
+};
+
+/** What a model's bytes fetch resolves to. `bail` carries WHY the sparse path fell back. */
+interface ModelBytes {
+  bytes: ArrayBuffer | null;
+  bail: string | null;
 }
 
 /**
  * Fetches a model's bytes. Under the packed model layout every key shares the
- * single `all_models.glb` fetch, so this returns the packed bytes and lets
- * `buildPrototype` extract the right node by name.
+ * single `all_models.glb` fetch, so the default path returns the packed bytes
+ * and lets `buildPrototype` extract the right node by name.
+ *
+ * With `?glbstream=1`, the key's subgraph is fetched with ranged requests
+ * first (`SparseGlbReader`); its result is a rebuilt minimal GLB whose BIN
+ * chunk holds only the bytes this node needs. EVERY bail — no range support,
+ * skins, buffer-backed textures, sparse accessors, cross-node animations —
+ * falls back to the whole-file fetch and carries the reason, so the report
+ * says which path a model actually took. The whole-file result is kept in
+ * `packedBytes` so the other keys do not pay for the probe twice.
  */
-async function fetchModelBytes(key: string): Promise<ArrayBuffer | null> {
-  return fetchPackedBytes();
+async function fetchModelBytes(key: string): Promise<ModelBytes> {
+  if (!GLB_STREAM_ENABLED) {
+    return { bytes: await fetchPackedBytes(), bail: null };
+  }
+
+  const sparse = await fetchSparseModelGlb(PACKED_MODEL_URL, key, sparseStreamFetcher);
+  if (sparse.glb !== null) {
+    getEngineLogger().logDeduped(
+      'info',
+      'GltfModelCache',
+      `Sparse stream extracted '${key}'`,
+      { spanBytes: sparse.spanBytes, fullBytes: sparse.fullBytes },
+    );
+    return { bytes: sparse.glb, bail: null };
+  }
+  if (sparse.full !== null) {
+    // The server ignored the Range header and answered with the whole file —
+    // the fallback is already in hand. Remember it so the other keys reuse it.
+    packedBytes ??= sparse.full;
+    return { bytes: sparse.full, bail: sparse.bail ?? 'server does not answer ranges' };
+  }
+  getEngineLogger().logDeduped(
+    'info',
+    'GltfModelCache',
+    `Sparse stream bailed for '${key}'; falling back to the packed file`,
+    { bail: sparse.bail },
+  );
+  return { bytes: await fetchPackedBytes(), bail: sparse.bail };
 }
 
 /**
@@ -464,18 +594,19 @@ function instantiate(entry: CacheEntry, key: string): THREE.Object3D | null {
 }
 
 async function buildPrototype(key: string): Promise<CacheEntry | null> {
-  const bytes = await fetchModelBytes(key);
-  if (!bytes) {
+  const fetched = await fetchModelBytes(key);
+  if (!fetched.bytes) {
     reports.set(key, {
       key,
       status: 'missing',
       meshCount: 0,
       armPivotsResolved: false,
       originNormalized: false,
-      detail: `No authored model at ${MODEL_URL_PREFIX}${key}.glb — using the procedural template.`,
+      detail: `No authored model at ${MODEL_URL_PREFIX}${key}.glb — using the procedural template.${fetched.bail ? ` Stream bailed: ${fetched.bail}.` : ''}`,
     });
     return null;
   }
+  const bytes = fetched.bytes;
 
   let parser: GlbParser;
   try {
