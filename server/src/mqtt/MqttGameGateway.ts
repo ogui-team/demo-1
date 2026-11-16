@@ -3,6 +3,8 @@ import mqtt, { type MqttClient } from 'mqtt';
 import WebSocket, { type RawData } from 'ws';
 import { JWT_SECRET, JWT_TTL_SECONDS, buildRequestAuthContext } from '../auth/request-auth';
 import type { IdentitySnapshot } from '../auth/types';
+import { CHUNK_TOPIC_CHANNELS } from '../../../packages/shared-contracts/src/world/chunk-topics';
+import { MqttChunkPublisher } from './MqttChunkPublisher';
 
 const CONTROL_TOPIC = '$CONTROL/dynamic-security/v1';
 const CONTROL_RESPONSE_TOPIC = `${CONTROL_TOPIC}/response`;
@@ -12,6 +14,9 @@ const GAME_OUTPUT_TOPIC = 'game/out/';
 const MAX_QUEUED_MESSAGES = 32;
 const MAX_QUEUED_BYTES = 256 * 1024;
 const CONTROL_TIMEOUT_MS = 5000;
+/** Spatial topic pattern served to players, one wildcard level per axis. */
+const CHUNK_WORLD_TOPIC_PATTERN = 'world/+/chunk/+/';
+
 
 export interface MqttGameCredentials {
   url: string;
@@ -29,7 +34,8 @@ export interface MqttTopicPolicy {
   outputTopic: string;
   disconnectTopic: string;
   acls: Array<{
-    acltype: 'publishClientSend' | 'subscribeLiteral' | 'publishClientReceive' | 'unsubscribe';
+    acltype: 'publishClientSend' | 'subscribeLiteral' | 'publishClientReceive' | 'unsubscribe'
+      | 'subscribePattern' | 'unsubscribePattern';
     topic: string;
     allow: true;
   }>;
@@ -43,6 +49,8 @@ interface MqttGatewayConfig {
   internalWebSocketUrl: string;
   internalWebSocketOrigin: string;
   credentialTtlMs: number;
+  /** Spatial chunk topics (MQTT_CHUNK_TOPICS=1): gateway publishes world/{map}/chunk/… and player roles receive the matching read-only ACLs. */
+  worldTopicsEnabled: boolean;
 }
 
 interface GameChannel {
@@ -84,6 +92,10 @@ function readConfig(env: NodeJS.ProcessEnv): MqttGatewayConfig | null {
   if (!Number.isInteger(credentialTtlMs) || credentialTtlMs < 60_000 || credentialTtlMs > 600_000) {
     throw new Error('MQTT_CREDENTIAL_TTL_MS must be an integer from 60000 through 600000.');
   }
+  const chunkTopicsRaw = env.MQTT_CHUNK_TOPICS?.trim();
+  if (chunkTopicsRaw !== undefined && chunkTopicsRaw !== '0' && chunkTopicsRaw !== '1') {
+    throw new Error('MQTT_CHUNK_TOPICS must be "1" (spatial chunk topics on) or "0" (off).');
+  }
   const port = Number(env.PORT ?? 8080);
   return {
     brokerUrl,
@@ -93,6 +105,7 @@ function readConfig(env: NodeJS.ProcessEnv): MqttGatewayConfig | null {
     internalWebSocketUrl: env.MQTT_INTERNAL_WEBSOCKET_URL?.trim() || `ws://127.0.0.1:${port}/`,
     internalWebSocketOrigin: env.MQTT_INTERNAL_WEBSOCKET_ORIGIN?.trim() || 'http://localhost:8080',
     credentialTtlMs,
+    worldTopicsEnabled: chunkTopicsRaw === '1',
   };
 }
 
@@ -104,24 +117,44 @@ function roleName(username: string): string {
   return `role_${username}`;
 }
 
-export function createMqttTopicPolicy(username: string): MqttTopicPolicy {
+export function createMqttTopicPolicy(
+  username: string,
+  options: { worldTopics?: boolean } = {},
+): MqttTopicPolicy {
   if (!/^game_[a-f0-9]{36}$/.test(username)) {
     throw new Error('MQTT game channel names must be generated opaque identifiers.');
   }
   const inputTopic = `game/in/${username}`;
   const outputTopic = `${GAME_OUTPUT_TOPIC}${username}`;
   const disconnectTopic = `${GAME_DISCONNECT_TOPIC.slice(0, -1)}${username}`;
+  const acls: MqttTopicPolicy['acls'] = [
+    { acltype: 'publishClientSend', topic: inputTopic, allow: true },
+    { acltype: 'publishClientSend', topic: disconnectTopic, allow: true },
+    { acltype: 'subscribeLiteral', topic: outputTopic, allow: true },
+    { acltype: 'publishClientReceive', topic: outputTopic, allow: true },
+    { acltype: 'unsubscribe', topic: outputTopic, allow: true },
+  ];
+  if (options.worldTopics) {
+    // Read-only spatial interest: a player may RECEIVE world chunks on any
+    // map, but may never publish onto the world tree (clients are consumers
+    // of authoritative world state, never producers). Same ACL triple as the
+    // private output topic, with patterns instead of literals. One entry per
+    // channel keeps the grant enumerable and lets an operator revoke a
+    // single channel without touching the others.
+    for (const channel of CHUNK_TOPIC_CHANNELS) {
+      const pattern = `${CHUNK_WORLD_TOPIC_PATTERN}${channel}`;
+      acls.push(
+        { acltype: 'subscribePattern', topic: pattern, allow: true },
+        { acltype: 'publishClientReceive', topic: pattern, allow: true },
+        { acltype: 'unsubscribePattern', topic: pattern, allow: true },
+      );
+    }
+  }
   return {
     inputTopic,
     outputTopic,
     disconnectTopic,
-    acls: [
-      { acltype: 'publishClientSend', topic: inputTopic, allow: true },
-      { acltype: 'publishClientSend', topic: disconnectTopic, allow: true },
-      { acltype: 'subscribeLiteral', topic: outputTopic, allow: true },
-      { acltype: 'publishClientReceive', topic: outputTopic, allow: true },
-      { acltype: 'unsubscribe', topic: outputTopic, allow: true },
-    ],
+    acls,
   };
 }
 
@@ -149,6 +182,7 @@ export class MqttGameGateway {
   }>();
   private started = false;
   private stopping = false;
+  private chunkPublisher: MqttChunkPublisher | null = null;
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
     this.config = readConfig(env);
@@ -160,6 +194,11 @@ export class MqttGameGateway {
 
   get ready(): boolean {
     return this.started && this.controlClient?.connected === true && this.relayClient?.connected === true;
+  }
+
+  /** Publishes spatial chunk topics when MQTT_CHUNK_TOPICS=1; null while disabled or not started. */
+  getChunkPublisher(): MqttChunkPublisher | null {
+    return this.chunkPublisher;
   }
 
   async start(): Promise<void> {
@@ -237,6 +276,21 @@ export class MqttGameGateway {
     ]);
     await this.controlClient.subscribeAsync(CONTROL_RESPONSE_TOPIC, { qos: 1 });
     await this.relayClient.subscribeAsync([GAME_INPUT_TOPIC, GAME_DISCONNECT_TOPIC], { qos: 1 });
+    if (this.config.worldTopicsEnabled && this.relayClient) {
+      const relay = this.relayClient;
+      // The admin relay client is unfiltered by broker ACLs, so chunk topics
+      // go out on the same connection that bridges the per-player streams.
+      // No callback: a broker-side delivery failure surfaces as a 'error'
+      // event (logged above) rather than a dropped caller. The boolean the
+      // seam returns is strictly "was handed to the connected transport".
+      this.chunkPublisher = new MqttChunkPublisher({
+        publish: (topic, payload, qos) => {
+          if (!relay.connected) return false;
+          relay.publish(topic, payload, { qos });
+          return true;
+        },
+      });
+    }
     this.started = true;
   }
 
@@ -249,7 +303,7 @@ export class MqttGameGateway {
     const role = roleName(username);
     const password = randomBytes(32).toString('base64url');
     const expiresAt = Date.now() + Math.min(config.credentialTtlMs, JWT_TTL_SECONDS * 1000);
-    const policy = createMqttTopicPolicy(username);
+    const policy = createMqttTopicPolicy(username, { worldTopics: config.worldTopicsEnabled });
 
     await this.control({
       commands: [{
