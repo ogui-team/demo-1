@@ -194,9 +194,11 @@ export class AutosaveQueue {
   private flushHandle: unknown = null;
   private disposed = false;
 
-  /** Diagnostic counters: writes collapsed vs actually performed. */
+  /** Diagnostic counters: writes collapsed vs actually performed, and how load() answered. */
   private collapsedWrites = 0;
   private performedWrites = 0;
+  private absentReads = 0;
+  private staleDiscards = 0;
 
   constructor(options: AutosaveQueueOptions = {}) {
     this.backend = options.backend ?? createDefaultAutosaveBackend();
@@ -220,8 +222,18 @@ export class AutosaveQueue {
     return this.pending.size;
   }
 
-  get stats(): { collapsedWrites: number; performedWrites: number } {
-    return { collapsedWrites: this.collapsedWrites, performedWrites: this.performedWrites };
+  get stats(): {
+    collapsedWrites: number;
+    performedWrites: number;
+    absentReads: number;
+    staleDiscards: number;
+  } {
+    return {
+      collapsedWrites: this.collapsedWrites,
+      performedWrites: this.performedWrites,
+      absentReads: this.absentReads,
+      staleDiscards: this.staleDiscards,
+    };
   }
 
   /**
@@ -253,8 +265,12 @@ export class AutosaveQueue {
    */
   async load(key: string): Promise<unknown | null> {
     const record = await this.backend.get(key);
-    if (!record) return null;
+    if (!record) {
+      this.absentReads += 1;
+      return null;
+    }
     if (record.schemaVersion !== AUTOSAVE_SCHEMA_VERSION) {
+      this.staleDiscards += 1;
       return null;
     }
     return record.payload;

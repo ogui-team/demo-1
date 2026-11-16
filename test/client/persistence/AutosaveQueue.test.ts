@@ -61,7 +61,7 @@ describe('AutosaveQueue — debounce collapse', () => {
     const record = put.mock.calls[0][1] as AutosaveRecord;
     expect(record.payload).toEqual({ level: 3 }); // the LATEST payload won
     expect(record.schemaVersion).toBe(AUTOSAVE_SCHEMA_VERSION);
-    expect(queue.stats).toEqual({ collapsedWrites: 2, performedWrites: 1 });
+    expect(queue.stats).toEqual({ collapsedWrites: 2, performedWrites: 1, absentReads: 0, staleDiscards: 0 });
   });
 
   it('different keys flush independently in the same window', async () => {
@@ -102,6 +102,7 @@ describe('AutosaveQueue — schema version guard', () => {
     expect(await queue.load('legacy')).toBeNull();
     // The record stays on disk (it is not this build's business to delete).
     expect(await backend.keys()).toContain('legacy');
+    expect(queue.stats).toEqual({ collapsedWrites: 0, performedWrites: 0, absentReads: 0, staleDiscards: 1 });
   });
 });
 
@@ -135,6 +136,7 @@ describe('AutosaveQueue — lifecycle', () => {
     await queue.drop('slot1');
     expect(deleteSpy).toHaveBeenCalledWith('slot1');
     expect(await queue.load('slot1')).toBeNull();
+    expect(queue.stats).toEqual({ collapsedWrites: 0, performedWrites: 1, absentReads: 1, staleDiscards: 0 });
   });
 
   it('clearAll removes every record, or only the scoped prefix', async () => {

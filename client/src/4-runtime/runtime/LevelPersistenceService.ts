@@ -1,6 +1,7 @@
 import type { Entity } from '../../1-kernel/core/Entity';
 import type { SaveLoadManager, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { Object3D } from 'three';
+import type { AutosaveQueue } from '../../2-systems/gameplay/systems/persistence/AutosaveQueue';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as Engine from './foundation/Engine';
 
@@ -21,11 +22,21 @@ export interface LevelPersistenceServiceConfig {
   } | null;
   rebuildPrefabRegistry?: () => void;
   ensureEnvironmentEntities?: () => void;
+  /**
+   * The debounced autosave queue this service schedules unsaved progress
+   * onto. Optional: explicit save/load (toolbar, Ctrl+S, import) work without
+   * it. When wired, `scheduleAutosave()` becomes the cheap write path
+   * (enqueue, collapse inside the debounce window) and `dispose()` flushes
+   * what the player left dirty. The queue stays OWNED by whoever injected it;
+   * this service only reads, enqueues and flushes it.
+   */
+  autosave?: AutosaveQueue | null;
 }
 
 export interface LevelPersistenceResult {
   success: boolean;
-  storage: 'indexeddb' | 'localstorage' | 'none';
+  /** The medium that answered. 'memory' autosave is NOT durable across reloads. */
+  storage: 'indexeddb' | 'localstorage' | 'memory' | 'custom' | 'none';
   slot: string;
   entityCount?: number;
   reason?: string;
@@ -56,9 +67,30 @@ export class LevelPersistenceService {
    * is what the (synchronous) UI reads.
    */
   private cachedSlots: string[] = [];
+  /** Registered only when an autosave queue was injected. See `dispose()`. */
+  private unloadListener: (() => void) | null = null;
 
   constructor(config: LevelPersistenceServiceConfig) {
     this.config = config;
+    if (config.autosave) {
+      this.unloadListener = () => {
+        // Best effort by nature: beforeunload cannot await. The IndexedDB
+        // transaction of `flushNow` usually commits before the page tears
+        // down; a failure here has nowhere to be reported.
+        void this.flushAutosave();
+      };
+      window.addEventListener('beforeunload', this.unloadListener);
+    }
+  }
+
+  /**
+   * The autosave key for one slot. THE place the prefix is named: the queue
+   * is a shared instance and `clearAll(matchPrefix)` scopes by it, so the
+   * prefix (`level:`) must be stable — a second copy of this string is the
+   * duplicate-mapping bug.
+   */
+  private autosaveKey(slot: string): string {
+    return `level:${slot}`;
   }
 
   serialize(): SavedWorldState {
@@ -120,6 +152,83 @@ export class LevelPersistenceService {
       // Fall through to localStorage.
     }
     return this.readLocalStorage(slotName) !== null;
+  }
+
+  /**
+   * The AUTOSAVE write path: schedule the current world onto the queue
+   * instead of writing it through. Two properties come from the queue and
+   * are deliberately NOT re-implemented here — writes collapse inside the
+   * debounce window (one dirty payload per slot) and the stored record
+   * carries the queue's `AUTOSAVE_SCHEMA_VERSION`, which `loadAutosave()`
+   * refuses to serve when it differs. This method does not emit a
+   * `persistenceLifecycle` event: nothing has been written yet, and a
+   * listener that counts saves would count a write that never happened.
+   */
+  scheduleAutosave(slot = 'autosave_level'): { accepted: boolean; slot: string; entityCount?: number; reason?: string } {
+    if (!this.config.autosave) {
+      throw new Error('Autosave queue is not wired into this LevelPersistenceService.');
+    }
+    const slotName = normalizeSlotName(slot);
+    const world = this.serialize();
+    if (world.entities.length === 0) {
+      return { accepted: false, slot: slotName, reason: 'The current level contains no persistable entities.' };
+    }
+    this.config.autosave.enqueue(this.autosaveKey(slotName), world);
+    return { accepted: true, slot: slotName, entityCount: world.entities.length };
+  }
+
+  /**
+   * The autosave read path. The queue answers schema-versioned (`load()`
+   * discards a record whose `schemaVersion` differs, counted in its stats),
+   * so a null here means "nothing this build can serve" — no
+   * deserialization trap is ever handed to `deserializeWorld`.
+   */
+  async loadAutosave(slot = 'autosave_level'): Promise<LevelPersistenceResult> {
+    if (!this.config.autosave) {
+      throw new Error('Autosave queue is not wired into this LevelPersistenceService.');
+    }
+    const slotName = normalizeSlotName(slot);
+    const storage = this.config.autosave.getBackendName() as LevelPersistenceResult['storage'];
+    const payload = await this.config.autosave.load(this.autosaveKey(slotName));
+    if (!payload || !validateSavedWorld(payload)) {
+      return {
+        success: false,
+        storage,
+        slot: slotName,
+        reason: `No autosave for slot "${slotName}" was written by this build's schema.`,
+      };
+    }
+    try {
+      const result = this.deserialize(payload);
+      this.emitLifecycle('load', slotName, result.success, result.entityCount);
+      return { ...result, storage, slot: slotName };
+    } catch (error) {
+      return { success: false, storage, slot: slotName, reason: 'Autosaved level could not be deserialized.', reasonDetail: error };
+    }
+  }
+
+  /**
+   * Flush the queue NOW — the match-end / teardown call. No-op (not an
+   * error) when no queue was wired: without one nothing was scheduled, so
+   * there is nothing to flush and nothing to fail on.
+   */
+  async flushAutosave(): Promise<void> {
+    if (!this.config.autosave) return;
+    await this.config.autosave.flushNow();
+  }
+
+  /**
+   * Removes the `beforeunload` listener and flushes the queue. Does NOT
+   * dispose the queue itself: it was injected and may outlive this service
+   * (other consumers), so closing its backend here would be a teardown of
+   * something this service does not own.
+   */
+  async dispose(): Promise<void> {
+    if (this.unloadListener) {
+      window.removeEventListener('beforeunload', this.unloadListener);
+      this.unloadListener = null;
+    }
+    await this.config.autosave?.flushNow();
   }
 
   /**
