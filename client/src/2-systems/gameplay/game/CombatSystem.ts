@@ -21,6 +21,7 @@ import { WEAPON_PRESETS, type WeaponDefinition } from '../systems/combat/WeaponC
 type HitFeedback = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface CombatClientAdapter {
   readonly playerId: string;
@@ -202,14 +203,12 @@ export class CombatSystem {
       this.hitFeedback?.showHitMarker(false);
 
       if (this.enableLogging) {
-        console.log(
-          `[CombatSystem] Shot hit entity "${hitEntityId}" — ${damagePerPellet * pellets} dmg`,
-        );
+        getEngineLogger().debug('CombatSystem', `Shot hit entity "${hitEntityId}" — ${damagePerPellet * pellets} dmg`, );
       }
       logEvent('combat', `Shot hit ${hitEntityId} for ${damagePerPellet * pellets}`);
     } else {
       if (this.enableLogging) {
-        console.log('[CombatSystem] Shot missed');
+        getEngineLogger().debug('CombatSystem', 'Shot missed');
       }
       logEvent('combat', 'Shot missed');
     }

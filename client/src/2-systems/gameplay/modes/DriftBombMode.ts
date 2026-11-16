@@ -28,11 +28,12 @@ import { DriftBombLobby } from '@engine/2-systems/gameplay/modes/DriftBombLobby'
 import { DriftBombLobbyUI } from '@engine/2-systems/gameplay/modes/DriftBombLobbyUI';
 import type { LobbyTeam } from '@engine/2-systems/gameplay/modes/DriftBombLobby';
 import type { TropicalHorrorArchetypeId } from '@engine/2-systems/ArchetypeDefinitions';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const DRIFT_BOMB_MODE_DEBUG = false;
 function debugDriftBombMode(...args: unknown[]): void {
   if (DRIFT_BOMB_MODE_DEBUG) {
-    console.log(...args);
+    getEngineLogger().debug('DriftBombMode', args.join(' ').replace('[DriftBombMode] ', ''));
   }
 }
 
@@ -522,7 +523,7 @@ export class DriftBombMode extends BaseGameMode {
 
   public beginLocalMatch(playerId: string, team: 'attacker' | 'defender'): void {
     if (!this.contextRef) {
-      console.warn('[DriftBombMode] Cannot begin local match without an active context.');
+      getEngineLogger().warn('DriftBombMode', 'Cannot begin local match without an active context.');
       return;
     }
 

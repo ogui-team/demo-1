@@ -15,6 +15,14 @@
 
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import {
+  emptyPhysicalArmor,
+  physicalTotal,
+  resolvePhysicalDamage,
+  type PhysicalArmorProfile,
+  type PhysicalDamageSplit,
+} from '@engine/1-kernel/gameplay/PhysicalDamage';
+import type { HitLocation } from '@engine/1-kernel/combat/HitLocationEffects';
 
 interface HealthStateStoreAdapter {
   set(path: string, value: unknown): void;
@@ -69,6 +77,15 @@ export interface HealthConfig {
   regenDelay?: number;
   /** Starting shield amount. Default 0. */
   shield?: number;
+  /**
+   * CDDA-style per-class physical protection.
+   *
+   * When a hit carries a `physical` split, THIS is the authority for mitigation
+   * and the scalar `armor` fraction is ignored for that hit. Hits without a split
+   * keep using `armor`, so the two paths coexist during migration instead of one
+   * silently shadowing the other.
+   */
+  physicalArmor?: PhysicalArmorProfile;
   /** Max shield capacity. Default 0 (disabled). */
   maxShield?: number;
   /** Shield regeneration per second. Default 0. */
@@ -94,6 +111,8 @@ export interface HealthComponent {
   timeSinceLastDamage: number;
   /** Absorb layer — damage drains shield before HP. */
   shield: number;
+  /** Per-class flat + percent physical absorption. See `HealthConfig.physicalArmor`. */
+  physicalArmor: PhysicalArmorProfile;
   /** Maximum shield capacity (0 = no shield feature). */
   maxShield: number;
   /** Regen rate for shield per second (0 = no regen). */
@@ -109,6 +128,8 @@ export interface DamageEvent {
   /** Effective damage after armor reduction. */
   effectiveDamage: number;
   type: DamageType;
+  /** Where on the body the hit landed, when the caller could tell. */
+  hitLocation?: HitLocation;
   /** HP remaining after the hit. */
   hpAfter: number;
 }
@@ -202,6 +223,7 @@ export class HealthSystem {
       regenDelay: config.regenDelay ?? 5,
       timeSinceLastDamage: 9999,
       shield:           Math.min(config.shield ?? 0, config.maxShield ?? 0),
+      physicalArmor:    config.physicalArmor ?? emptyPhysicalArmor(),
       maxShield:        config.maxShield ?? 0,
       shieldRegenRate:  config.shieldRegenRate ?? 0,
       shieldRegenDelay: config.shieldRegenDelay ?? 5,
@@ -251,6 +273,7 @@ export class HealthSystem {
       regenDelay: config.regenDelay ?? 5,
       timeSinceLastDamage: 9999,
       shield: Math.min(config.shield ?? 0, config.maxShield ?? 0),
+      physicalArmor: config.physicalArmor ?? emptyPhysicalArmor(),
       maxShield: config.maxShield ?? 0,
       shieldRegenRate: config.shieldRegenRate ?? 0,
       shieldRegenDelay: config.shieldRegenDelay ?? 5,
@@ -332,6 +355,22 @@ export class HealthSystem {
     return this.components.get(entityId)?.isAlive ?? false;
   }
 
+  /**
+   * Replace an entity's per-class physical armour.
+   *
+   * Equipment changes mid-session, exactly like `setArmor`, and the reason that
+   * one is writable applies here too: armour that exists only at spawn reads as
+   * a working stat while doing nothing after the first pickup.
+   *
+   * @returns false when the entity is not registered.
+   */
+  setPhysicalArmor(entityId: string, profile: PhysicalArmorProfile): boolean {
+    const comp = this.components.get(entityId);
+    if (!comp) return false;
+    comp.physicalArmor = profile;
+    return true;
+  }
+
   // ─── Damage ────────────────────────────────────────────────────────────────
 
   private impactSink: HealthImpactSink | null = null;
@@ -369,6 +408,17 @@ export class HealthSystem {
        * that rolls no crit passes by passing nothing.
        */
       isCrit?: boolean;
+      /**
+       * Physical damage split by class (blunt / pierce / slash).
+       *
+       * When present, `amount` is ignored as the pre-mitigation number — the split
+       * is the packet — and `comp.physicalArmor` replaces the scalar `armor`
+       * fraction for this hit. See `PhysicalDamage.ts` for the order (flat first,
+       * then percent) and why that order is load-bearing.
+       */
+      physical?: PhysicalDamageSplit;
+      /** Where on the body the hit landed, when the caller could tell. */
+      hitLocation?: HitLocation;
     },
   ): number {
     const comp = this.components.get(targetId);
@@ -376,10 +426,13 @@ export class HealthSystem {
     if (comp.invulnerabilityTimer > 0) return 0;
 
     const type: DamageType = opts.type ?? 'generic';
-    const rawAmount = Math.max(0, opts.amount);
+    const rawAmount = opts.physical ? physicalTotal(opts.physical) : Math.max(0, opts.amount);
 
-    // Armor reduces damage multiplicatively
-    const armorReduced = rawAmount * (1 - comp.armor);
+    // Armour. The split path is per-class (flat then percent); the scalar path is
+    // the legacy fraction. They are deliberately exclusive, not stacked.
+    const armorReduced = opts.physical
+      ? resolvePhysicalDamage(opts.physical, comp.physicalArmor).final
+      : rawAmount * (1 - comp.armor);
 
     // Shield absorbs before HP
     let shieldAbsorbed = 0;
@@ -404,6 +457,7 @@ export class HealthSystem {
       amount: rawAmount,
       effectiveDamage: effective + shieldAbsorbed,
       type,
+      hitLocation: opts.hitLocation,
       hpAfter: comp.hp,
     };
     this.damageCallbacks.forEach((cb) => cb(evt));

@@ -25,6 +25,7 @@ import type { DataRegistry }        from './DataRegistry';
 import type { ItemInstanceSystem }  from './ItemInstanceSystem';
 import type { EntityAttributeStore } from './AttributeContainer';
 import type { AbilitySystem }       from './AbilitySystem';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ── Pickup-ID → GAS template mapping ─────────────────────────────────────────
 
@@ -120,7 +121,7 @@ export class GASBridge {
 
     const template = this.registry.getItem(templateId);
     if (!template) {
-      console.warn(`[GASBridge] Template "${templateId}" not found in DataRegistry.`);
+      getEngineLogger().warn('GASBridge', `Template "${templateId}" not found in DataRegistry.`);
       return;
     }
 
@@ -164,10 +165,8 @@ export class GASBridge {
       this.onNotify(`PICKED UP  ${prefix}${label.toUpperCase()}`, 3);
     }
 
-    console.log(
-      `[GASBridge] Player "${playerId}" picked up ${count}× "${templateId}"` +
-      ` (slot: ${template.equipSlot})`,
-    );
+    getEngineLogger().debug('GASBridge', `Player "${playerId}" picked up ${count}× "${templateId}"` +
+      ` (slot: ${template.equipSlot})`, );
   }
 
   // ── Introspection ─────────────────────────────────────────────────────────

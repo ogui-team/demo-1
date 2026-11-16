@@ -6,8 +6,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { TimedTarget } from '../../../../../2-systems/gameplay/systems/timing/TimedTarget';
+import { spawnBurst, spawnBigBurst, createStatusBeacon } from '../../../minigameHelpers';
 
 export class MashManGame implements Minigame {
   readonly id = minigameId('q3_mash_man');
@@ -21,9 +22,21 @@ export class MashManGame implements Minigame {
   private score = 0;
   private time = 0;
   private timedTarget: TimedTarget | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
+  private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.floor = null;
+    this.cursor = null;
+    this.buttons = [];
+    this.litIndex = -1;
+    this.litTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.timedTarget = null;
+    this.statusBeacon = null;
+    this.burstEntries = [];
 
     const floorGeo = new THREE.PlaneGeometry(20, 20);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);
@@ -63,6 +76,12 @@ export class MashManGame implements Minigame {
       maxInterval: 2.0,
       seed: 99,
     });
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonPink, 0.22);
+    this.statusBeacon.position.set(0, 2.0, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -88,11 +107,13 @@ export class MashManGame implements Minigame {
       if (i === this.litIndex) {
         matB.color?.setHex?.(PALETTE.neonGreen);
         if (matB.emissive) matB.emissive.setHex(PALETTE.neonGreen);
-        if ('emissiveIntensity' in matB) (matB as any).emissiveIntensity = 1.2;
+        if ('emissiveIntensity' in matB) (matB as any).emissiveIntensity = 1.0 + pulse(this.time, 8, 0.1, 0.5);
+        this.buttons[i].scale.setScalar(1 + pulse(this.time, 8, 0, 0.08));
       } else {
         matB.color?.setHex?.(PALETTE.slateGray);
         if (matB.emissive) matB.emissive.setHex(0x000000);
         if ('emissiveIntensity' in matB) (matB as any).emissiveIntensity = 0;
+        this.buttons[i].scale.setScalar(1);
       }
     }
 
@@ -102,12 +123,43 @@ export class MashManGame implements Minigame {
         const btn = this.buttons[this.litIndex];
         if (cbox.intersectsBox(new THREE.Box3().setFromObject(btn))) {
           this.score++;
+          const bpos = btn.position;
+          const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+          const { meshes, geo } = burstFn(ctx.scene, bpos.x, bpos.y + 0.2, bpos.z, this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonGreen, this.score % 5 === 0 ? 16 : 8);
+          this.burstEntries.push({ meshes, geo });
           // force a new target by consuming remaining time via large step in a controlled way: reset interval window
           this.timedTarget?.step(10);
           this.litIndex = this.timedTarget?.getActiveTarget() ?? -1;
         }
       }
       spin(this.cursor, dt, 2);
+    }
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.0 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.35, 4);
+      const c = this.litIndex >= 0 ? PALETTE.neonGreen : PALETTE.neonPink;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
+    // Update burst particles
+    for (let i = this.burstEntries.length - 1; i >= 0; i--) {
+      const e = this.burstEntries[i];
+      let alive = false;
+      for (let j = e.meshes.length - 1; j >= 0; j--) {
+        const m = e.meshes[j];
+        const ud = m.userData as { vx?: number; vy?: number; vz?: number; life?: number };
+        m.position.x += (ud.vx ?? 0) * dt;
+        m.position.y += (ud.vy ?? 0) * dt;
+        m.position.z += (ud.vz ?? 0) * dt;
+        ud.life = (ud.life ?? 1) - dt * 2;
+        m.scale.setScalar(Math.max(0, ud.life ?? 0));
+        if ((ud.life ?? 0) <= 0) { ctx.scene.remove(m); e.meshes.splice(j, 1); } else alive = true;
+      }
+      if (!alive) { e.geo.dispose(); this.burstEntries.splice(i, 1); }
     }
   }
 
@@ -119,7 +171,13 @@ export class MashManGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.floor) { ctx.scene?.remove(this.floor); this.floor = null; }
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const b of this.buttons) ctx.scene?.remove(b);
     this.buttons = [];
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
+    this.burstEntries = [];
   }
 }

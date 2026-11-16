@@ -193,6 +193,31 @@ export function buildCompositeObject(
 }
 
 /**
+ * Material for a single composite part, using the same shared-material cache as
+ * the initial builder so edits do not fragment shader programs.
+ */
+export function compositePartMaterial(part: RenderCompositePart): THREE.MeshStandardMaterial {
+  const colorHex = new THREE.Color(part.color).getHex();
+  const emissive = new THREE.Color((part as { emissive?: string }).emissive ?? '#000000').getHex();
+  const emissiveIntensity = (part as { emissiveIntensity?: number }).emissiveIntensity ?? 0;
+  const roughness = (part as { roughness?: number }).roughness ?? 0.82;
+  const metalness = (part as { metalness?: number }).metalness ?? 0.04;
+  const surfaceKey = (part as { surfaceTexture?: string }).surfaceTexture;
+  if (typeof surfaceKey === 'string' && surfaceKey.length > 0) {
+    const family = resolveSurfaceFamily(surfaceKey);
+    const maxDim = Math.max(part.scale[0], part.scale[1], part.scale[2]);
+    const metresPerTile = maxDim < 1 ? 0.35 : maxDim < 3 ? 1 : 2;
+    const tiles = Math.max(1, Math.min(8, Math.round(maxDim / metresPerTile)));
+    const map = getTiledSurfaceTexture({ family, variant: surfaceKey }, tiles, tiles);
+    const material = sharedCompositeMaterial(colorHex, emissive, emissiveIntensity, roughness, metalness, map);
+    material.map = map;
+    material.needsUpdate = true;
+    return material;
+  }
+  return sharedCompositeMaterial(colorHex, emissive, emissiveIntensity, roughness, metalness, undefined);
+}
+
+/**
  * Every `Mesh` under a composite root, including the root itself if it is one.
  *
  * Consumers that tint, dispose or flag a mob need ALL parts, and walking the

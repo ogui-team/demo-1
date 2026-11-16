@@ -25,6 +25,7 @@
  *   const report = AnalyticsService.generateReport();
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type AnalyticsEventName =
@@ -225,14 +226,14 @@ class _AnalyticsService {
   /** Print a human-readable summary to the console. */
   printReport(): void {
     const r = this.generateReport();
-    console.group(`[Analytics] Session report — ${r.sessionId}`);
-    console.log(`Player   : ${r.playerId}`);
-    console.log(`Duration : ${(r.durationMs / 1000).toFixed(1)}s`);
-    console.log(`Deaths   : ${r.deaths}    Kills: ${r.kills}`);
-    console.log(`Accuracy : ${(r.accuracy * 100).toFixed(1)}%  (${r.shotsHit}/${r.shotsFired})`);
-    console.log(`Damage   : dealt ${r.damageDealt}  taken ${r.damageTaken}`);
-    console.log(`Scares   : ${r.scareTriggers}`);
-    console.groupEnd();
+    getEngineLogger().group('Analytics', `Session report — ${r.sessionId}`);
+    getEngineLogger().debug('Analytics', `Player   : ${r.playerId}`);
+    getEngineLogger().debug('Analytics', `Duration : ${(r.durationMs / 1000).toFixed(1)}s`);
+    getEngineLogger().debug('Analytics', `Deaths   : ${r.deaths}    Kills: ${r.kills}`);
+    getEngineLogger().debug('Analytics', `Accuracy : ${(r.accuracy * 100).toFixed(1)}%  (${r.shotsHit}/${r.shotsFired})`);
+    getEngineLogger().debug('Analytics', `Damage   : dealt ${r.damageDealt}  taken ${r.damageTaken}`);
+    getEngineLogger().debug('Analytics', `Scares   : ${r.scareTriggers}`);
+    getEngineLogger().groupEnd();
   }
 
   // ─── Remote flush (optional) ──────────────────────────────────────────────

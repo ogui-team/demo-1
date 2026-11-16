@@ -29,6 +29,13 @@ export class NinjaAssaultGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.ninja = null;
+    this.enemies = [];
+    this.slash = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.hitboxExpansion = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

@@ -15,9 +15,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import {
   AccentLightPool,
   type AccentLightCandidate,
@@ -40,9 +40,19 @@ export class IlluminatorGame implements Minigame {
   private allCandidates: AccentLightCandidate[] = [];
   /** The revealed subset handed to the pool each tick; reused, never reallocated. */
   private revealedCandidates: AccentLightCandidate[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.light = null;
+    this.orbs = [];
+    this.activated = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.lightPool = null;
+    this.allCandidates = [];
+    this.revealedCandidates = [];
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -137,6 +147,12 @@ export class IlluminatorGame implements Minigame {
         })),
       ];
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonYellow, 0.22);
+    this.statusBeacon.position.set(0, 2.4, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -148,32 +164,39 @@ export class IlluminatorGame implements Minigame {
       const right = keys.has('ArrowRight') || keys.has('KeyD');
       const up = keys.has('ArrowUp') || keys.has('KeyW');
       const down = keys.has('ArrowDown') || keys.has('KeyS');
-      this.light.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * 5 * dt;
-      this.light.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * 5 * dt;
+      const moveSpeed = 5 + Math.min(this.activated * 0.05, 3);
+      this.light.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * moveSpeed * dt;
+      this.light.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * moveSpeed * dt;
       this.light.position.x = Math.min(Math.max(this.light.position.x, -9), 9);
       this.light.position.z = Math.min(Math.max(this.light.position.z, -9), 9);
       this.light.position.y = 0.8 + bob(this.time, 2, 0.1);
     }
 
-    const lightBox = new THREE.Box3().setFromObject(this.light!);
+
+    const lightBox = this.light ? new THREE.Box3().setFromObject(this.light) : null;
     for (const orb of this.orbs) {
       const ob = new THREE.Box3().setFromObject(orb);
-      if (lightBox.intersectsBox(ob)) {
+      if (lightBox?.intersectsBox(ob)) {
         // Hit feedback: particle burst at orb
-        const { meshes, geo } = spawnBurst(
+        const burstFn = (this.activated + 1) % 10 === 0 ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           orb.position.x,
           orb.position.y,
           orb.position.z,
-          PALETTE.neonYellow,
-          6,
+          (this.activated + 1) % 10 === 0 ? PALETTE.gold : PALETTE.neonYellow,
+          (this.activated + 1) % 10 === 0 ? 16 : 6,
         );
         this.burstEntries.push({ meshes, geo });
 
         orb.position.set(-8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16, 0.4, -8 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 16);
         this.activated++;
+        if (this.activated % 10 === 0 && this.light) {
+          const { meshes: m2, geo: g2 } = spawnBurst(ctx.scene, this.light.position.x, this.light.position.y, this.light.position.z, PALETTE.neonCyan, 12);
+          this.burstEntries.push({ meshes: m2, geo: g2 });
+        }
       }
-      spin(orb, dt, 0.5);
+      spin(orb, dt, 0.5 + Math.min(this.activated * 0.01, 0.8));
     }
 
     // ── Budgeted point lights ──
@@ -200,6 +223,16 @@ export class IlluminatorGame implements Minigame {
       this.lightPool.update();
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.4 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.4, 4);
+      const c = this.activated > 0 && this.activated % 10 === 0 ? PALETTE.gold : PALETTE.neonYellow;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -216,7 +249,11 @@ export class IlluminatorGame implements Minigame {
     this.revealedCandidates = [];
     for (const o of this.orbs) ctx.scene?.remove(o);
     this.orbs = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

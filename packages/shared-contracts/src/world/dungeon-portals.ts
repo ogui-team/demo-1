@@ -33,7 +33,7 @@ export interface DungeonPortalDefinition {
   readonly z: number;
   /** Interaction radius in metres. Must not overlap auto-open vendor/proximity triggers. */
   readonly interactRadius: number;
-  /** Target dungeon template/content id. */
+  /** Target dungeon template/content id or return destination map. */
   readonly dungeonId: string;
   readonly instanceKind: DungeonInstanceKind;
   /** Max players for one instance (party size). */
@@ -41,7 +41,13 @@ export interface DungeonPortalDefinition {
   /** Recommended min level (advisory until enforced server-side). */
   readonly recommendedLevel: number;
   /** Explicit topology: separate instance entered via portal transition. */
-  readonly topology: 'separate_instance_via_portal';
+  readonly topology: 'separate_instance_via_portal' | 'return_to_persistent_overworld';
+  /** Map where this portal exists. Omitted means the persistent Aurelia overworld. */
+  readonly sourceMap?: string;
+  /** Destination kind. Defaults to dungeon instance for entry portals. */
+  readonly targetKind?: 'dungeon_instance' | 'persistent_overworld';
+  /** Destination map id for return portals (e.g. `aurelia_frontier`). */
+  readonly targetMap?: string;
 }
 
 export interface DungeonInstanceRequest {
@@ -68,7 +74,7 @@ export interface DungeonPortalTransferResult {
   readonly seed?: number;
   readonly reason?: string;
   readonly message?: string;
-  readonly topology?: 'separate_instance_via_portal';
+  readonly topology?: 'separate_instance_via_portal' | 'return_to_persistent_overworld';
 }
 
 export interface DungeonInstanceAllocation {
@@ -79,7 +85,7 @@ export interface DungeonInstanceAllocation {
   readonly roomId: string;
   readonly seed: number;
   readonly maxPlayers: number;
-  readonly topology: 'separate_instance_via_portal';
+  readonly topology: 'separate_instance_via_portal' | 'return_to_persistent_overworld';
 }
 
 export interface DungeonInstanceDenied {
@@ -111,12 +117,37 @@ export const SUNWELL_DUNGEON_PORTAL: DungeonPortalDefinition = {
   topology: 'separate_instance_via_portal',
 };
 
+/** Return portal inside the Sunwell Catacombs test instance back to the shared overworld. */
+export const SUNWELL_CATACOMBS_RETURN_PORTAL: DungeonPortalDefinition = {
+  id: 'portal_sunwell_catacombs_return',
+  label: 'Return to Aurelia Frontier',
+  x: 0,
+  yOffset: 0.03,
+  z: 6,
+  interactRadius: 2.0,
+  dungeonId: 'aurelia_frontier',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 16,
+  recommendedLevel: 1,
+  topology: 'return_to_persistent_overworld',
+  sourceMap: 'sunwell_catacombs',
+  targetKind: 'persistent_overworld',
+  targetMap: 'aurelia_frontier',
+};
+
+/** Overworld entry portals placed in the persistent Aurelia frontier. */
 export const AURELIA_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
   SUNWELL_DUNGEON_PORTAL,
 ]);
 
+/** All known portal definitions (overworld entries + dungeon/interior return portals). */
+export const ALL_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
+  SUNWELL_DUNGEON_PORTAL,
+  SUNWELL_CATACOMBS_RETURN_PORTAL,
+]);
+
 export function findDungeonPortalById(id: string): DungeonPortalDefinition | null {
-  return AURELIA_DUNGEON_PORTALS.find((portal) => portal.id === id) ?? null;
+  return ALL_DUNGEON_PORTALS.find((portal) => portal.id === id) ?? null;
 }
 
 export function isNearDungeonPortal(

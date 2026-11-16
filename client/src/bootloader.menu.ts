@@ -569,6 +569,24 @@ export async function bootloader() {
       getLoginVista()?.setComposition(composition);
     });
 
+    // The phase-1 menu is constructed without the runtime's
+    // UICompositionCoordinator, which is the only other caller of
+    // setMapListProvider. Without this the editor/map picker has no maps at all
+    // — the screen renders and every row is missing. The built-ins are the same
+    // list the runtime composition uses.
+    menu.setLevelProvider(() => []);
+    menu.setMapListProvider(() => {
+      const maps = Engine.listMaps();
+      return Array.from(new Set([
+        ...maps,
+        'forest_arena',
+        'map_default',
+        'aurelia_frontier',
+        'drift_bomb_debug_map',
+        'drift_bomb_classic',
+      ]));
+    });
+
     // Hide the bootloader UI now that the menu is visible.
     const bootUiEl = document.getElementById('bootloader-ui');
     if (bootUiEl) {
@@ -633,6 +651,26 @@ export async function bootloader() {
     menu.onLaunchMode((modeId, options) => {
       void startGame({ modeId, options: options ?? {} });
     });
+    // "OPEN IN EDITOR" on a generated mode (Aurelia Frontier): load the full
+    // runtime, then build the world, capture it and enter the editor. Without
+    // this wiring the launch-screen action called a null callback and nothing
+    // happened — the editor's `aurelia_frontier` saved level is empty, so the
+    // player read the whole thing as a barren map.
+    menu.onOpenModeInEditor((modeId, options) => {
+      (window as any).__phase1MenuHandoff = true;
+      updateBootloaderMessage('Opening editor…', 'Phase 2/2: Game');
+      void (async () => {
+        const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
+        await bootstrapExtendedRuntime();
+        menu.hide();
+        const overlay = (window as any).__runtimeOverlayCoordinator;
+        if (overlay && typeof overlay.openGeneratedModeInEditor === 'function') {
+          await overlay.openGeneratedModeInEditor(modeId, options);
+        } else if (overlay && typeof overlay.openEditor === 'function') {
+        await overlay.openEditor({ preserveActiveLevel: true });
+        }
+      })();
+    });
     // In the code-split flow, ENTER/HOST AURELIA HUB load the full runtime
     // and enter the game directly. The multiplayer join is available from the
     // extended runtime's menu once the game is running.
@@ -673,6 +711,13 @@ export async function bootloader() {
         return;
       }
       try {
+        // Build the Aurelia frontier as a static world (no player, mobs or
+        // gameplay) and mount it as the active level. The regular editor then
+        // opens on it with the flycam — the "import the map" path.
+        if (typeof overlay.buildAureliaHubForEditor === 'function') {
+          updateBootloaderMessage('Building Aurelia Frontier...', 'Editor world');
+          await overlay.buildAureliaHubForEditor();
+        }
         await overlay.openEditor();
       } catch (e) {
         console.error('[Bootloader] Failed to open editor:', e);

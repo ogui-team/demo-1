@@ -111,12 +111,12 @@ export class EvilEmpireGame implements Minigame {
     e.geo.dispose();
   }
 
-  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
+  tick(ctx: MinigameContext, dt: number, input?: MinigameInput): void {
     this.time += dt;
-    const keys = input.keys;
+    const keys = input?.keys ?? new Set<string>();
     this.shotTimer += dt;
 
-    const fire = keys.has('Space') || keys.has(' ') || input.pointerDown === true;
+    const fire = keys.has('Space') || keys.has(' ') || input?.pointerDown === true;
     const firePressed = fire && !this.prevFire;
     this.prevFire = fire;
 

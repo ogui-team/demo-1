@@ -38,6 +38,7 @@
 import type { CinematicShot, ShotSample } from './CinematicShot';
 import { ZERO_VEC3 } from './CinematicShot';
 import { ShotPlayer, type ShotPlayerOptions } from './ShotPlayer';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * What the director needs from the camera. `CameraStateAdapter` satisfies this as-is.
@@ -101,10 +102,8 @@ export class CameraDirector {
     const channel = options.channel ?? shot.id;
     const existing = this.active.get(channel);
     if (existing !== undefined && existing.player.id !== shot.id) {
-      console.warn(
-        `[CameraDirector] channel "${channel}" already plays "${existing.player.id}"; `
-          + `"${shot.id}" refused. Stop the first, or pass a different channel.`,
-      );
+      getEngineLogger().warn('CameraDirector', `channel "${channel}" already plays "${existing.player.id}"; `
+          + `"${shot.id}" refused. Stop the first, or pass a different channel.`, );
       return false;
     }
     if (existing !== undefined) this.stop(channel);

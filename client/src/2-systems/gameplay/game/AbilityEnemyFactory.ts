@@ -3,6 +3,7 @@ import type { EnemySpawnPort } from '../systems/EnemySpawnPort'; // breaks spawn
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { HealthSystem } from '../systems/HealthSystem';
 import type { EntityAttributeStore } from '../systems/gas/AttributeContainer';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface AbilityEnemyActorData {
   kind: 'ability_enemy';
@@ -35,7 +36,7 @@ export function configureAbilityEnemyFactory(config: AbilityEnemyFactoryConfig):
 
 export function spawnAbilityEnemy(position: Vector3, level: number): Entity | null {
   if (!runtimeConfig) {
-    console.warn('[AbilityEnemyFactory] Runtime config missing; enemy spawn skipped');
+    getEngineLogger().warn('AbilityEnemyFactory', 'Runtime config missing; enemy spawn skipped');
     return null;
   }
 

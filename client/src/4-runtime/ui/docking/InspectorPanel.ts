@@ -24,6 +24,7 @@ import {
   SURFACE_TEXTURE_FAMILIES,
   type SurfaceTextureFamily,
 } from '../../../2-systems/render/textures/SurfaceTextureLibrary';
+import { materialVariantLibrary, type MaterialVariant } from '../../../2-systems/render/textures/MaterialVariantLibrary';
 import {
   NEUTRAL_PROP_VARIATION,
   randomPropVariation,
@@ -53,6 +54,7 @@ interface InspectorRenderData {
   textureMode?: string;
   surfaceTexture?: string;
   surfaceRepeat?: { x: number; y: number };
+  surfaceTextureSize?: number;
   roughness?: number;
   metalness?: number;
   wireframe?: boolean;
@@ -1568,6 +1570,171 @@ export class InspectorPanel {
     this.appendCheckbox(section, 'Wireframe', data?.wireframe === true, (checked) => {
       this.emitComponentUpdate(entityId, 'render', ['wireframe'], checked);
     });
+
+    // ── Material presets ─────────────────────────────────────────
+    // One-click palettes for bodies without an authored material set. Clicking
+    // a chip writes colour + surface texture + roughness + metalness in a
+    // single event, so a crate becomes "metal" or "wood" without four separate
+    // edits.
+    if (!isAuthoredModelBody(authoredKey)) {
+      const presetHint = document.createElement('div');
+      presetHint.textContent = 'Quick presets';
+      presetHint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-top:8px;margin-bottom:4px;';
+      section.appendChild(presetHint);
+
+      const presetRow = document.createElement('div');
+      presetRow.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;';
+
+      const presets: Array<{ label: string; color: string; surface: string | undefined; roughness: number; metalness: number }> = [
+        { label: 'Default', color: '#ffffff', surface: 'none', roughness: 0.8, metalness: 0 },
+        { label: 'Metal', color: '#a0a8b0', surface: 'metal', roughness: 0.35, metalness: 0.85 },
+        { label: 'Wood', color: '#8a6a45', surface: 'wood', roughness: 0.85, metalness: 0 },
+        { label: 'Stone', color: '#7d7a72', surface: 'stone', roughness: 0.9, metalness: 0.05 },
+        { label: 'Brick', color: '#8a4a38', surface: 'brick', roughness: 0.95, metalness: 0 },
+        { label: 'Plaster', color: '#b9b3a4', surface: 'plaster', roughness: 0.9, metalness: 0 },
+        { label: 'Glow', color: '#ffaa00', surface: undefined, roughness: 0.5, metalness: 0 },
+      ];
+
+      presets.forEach((preset) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.textContent = preset.label;
+        chip.style.cssText =
+          'padding:3px 8px;font-size:10px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-0);border-radius:3px;cursor:pointer;';
+        chip.addEventListener('click', () => {
+          // Batch every preset field into ONE atomic component update so the
+          // entity's render data never lands in a half-applied state. An empty
+          // path replaces component.data wholesale in applyComponentValue,
+          // then applyEntityMaterialSettings re-syncs the mesh from the merged
+          // record in one pass.
+          const merged: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+          merged.color = parseInt(preset.color, 16);
+          merged.surfaceTexture = preset.surface === 'none' ? undefined : preset.surface ?? merged.surfaceTexture;
+          merged.roughness = preset.roughness;
+          merged.metalness = preset.metalness;
+          this.emitComponentUpdate(entityId, 'render', [], merged);
+        });
+        presetRow.appendChild(chip);
+      });
+      section.appendChild(presetRow);
+    }
+
+    // ── Material variant library ─────────────────────────────────────
+    // Named, persistent material presets. Users can save their own
+    // combinations (e.g. "Rusted Iron", "Glowing Crystal") and reuse them
+    // across entities and sessions. Built-ins (Default, Metal, Wood …) are
+    // read-only; user variants can be overwritten or deleted.
+    const variantHint = document.createElement('div');
+    variantHint.textContent = 'Material variants';
+    variantHint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-top:10px;margin-bottom:4px;';
+    section.appendChild(variantHint);
+
+    const variantRow = document.createElement('div');
+    variantRow.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:8px;';
+
+    const variantSelect = document.createElement('select');
+    variantSelect.style.cssText = 'flex:1;min-width:140px;height:28px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 8px;';
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = '— select variant —';
+    variantSelect.appendChild(defaultOption);
+    for (const variant of materialVariantLibrary.list()) {
+      const option = document.createElement('option');
+      option.value = variant.name;
+      option.textContent = variant.label ?? variant.name;
+      if (variant.name === 'default' || variant.name === 'metal' || variant.name === 'wood' || variant.name === 'stone' || variant.name === 'brick' || variant.name === 'plaster' || variant.name === 'glow') {
+        option.textContent += ' (built-in)';
+      }
+      variantSelect.appendChild(option);
+    }
+    variantSelect.value = '';
+    variantRow.appendChild(variantSelect);
+
+    const applyVariantBtn = document.createElement('button');
+    applyVariantBtn.type = 'button';
+    applyVariantBtn.textContent = 'Apply';
+    applyVariantBtn.style.cssText =
+      'padding:2px 8px;font-size:10px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-0);border-radius:3px;cursor:pointer;';
+    applyVariantBtn.disabled = true;
+    applyVariantBtn.addEventListener('click', () => {
+      const name = variantSelect.value;
+      if (!name) return;
+      const merged = materialVariantLibrary.applyToData(
+        name,
+        data as Record<string, unknown>,
+      );
+      this.emitComponentUpdate(entityId, 'render', [], merged);
+      variantSelect.value = '';
+    });
+    variantRow.appendChild(applyVariantBtn);
+
+    variantSelect.addEventListener('change', () => {
+      applyVariantBtn.disabled = variantSelect.value === '';
+    });
+
+    const saveVariantBtn = document.createElement('button');
+    saveVariantBtn.type = 'button';
+    saveVariantBtn.textContent = 'Save current as…';
+    saveVariantBtn.style.cssText =
+      'padding:2px 8px;font-size:10px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-0);border-radius:3px;cursor:pointer;';
+    saveVariantBtn.addEventListener('click', () => {
+      const name = window.prompt('Variant name:', '');
+      if (!name || !name.trim()) return;
+      try {
+        materialVariantLibrary.save({
+          name: name.trim(),
+          label: name.trim(),
+          color: data?.color !== undefined ? Number(data.color) : undefined,
+          surfaceTexture: data?.surfaceTexture ?? undefined,
+          surfaceTextureSize: data?.surfaceTextureSize ?? undefined,
+          surfaceRepeat: data?.surfaceRepeat ?? undefined,
+          roughness: data?.roughness !== undefined ? Number(data.roughness) : undefined,
+          metalness: data?.metalness !== undefined ? Number(data.metalness) : undefined,
+          emissive: data?.emissive !== undefined ? Number(data.emissive) : undefined,
+          emissiveIntensity: data?.emissiveIntensity !== undefined ? Number(data.emissiveIntensity) : undefined,
+          wireframe: data?.wireframe !== undefined ? Boolean(data.wireframe) : undefined,
+        });
+        // Rebuild the variant list.
+        while (variantSelect.options.length > 1) variantSelect.remove(1);
+        for (const variant of materialVariantLibrary.list()) {
+          const option = document.createElement('option');
+          option.value = variant.name;
+          option.textContent = variant.label ?? variant.name;
+          variantSelect.appendChild(option);
+        }
+      } catch (error) {
+        window.alert(`Failed to save variant: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    variantRow.appendChild(saveVariantBtn);
+
+    section.appendChild(variantRow);
+
+    // ── Glow toggle ──────────────────────────────────────────────
+    // Emissive-driven glow for bodies that should read as self-lit (neon signs,
+    // portal rims, energy cores). Written as emissive + emissiveIntensity so the
+    // same inspector surface drives both flat colour and glow.
+    const glowRow = document.createElement('div');
+    glowRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px;';
+    const glowCheckbox = document.createElement('input');
+    glowCheckbox.type = 'checkbox';
+    glowCheckbox.checked = Number(data?.emissiveIntensity ?? 0) > 0;
+    glowCheckbox.style.cssText = 'accent-color:var(--suite-accent);';
+    const glowLabel = document.createElement('span');
+    glowLabel.textContent = 'Glow (self-lit)';
+    glowLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-0);cursor:pointer;';
+    glowLabel.style.userSelect = 'none';
+    glowCheckbox.addEventListener('change', () => {
+      if (glowCheckbox.checked) {
+        this.emitComponentUpdate(entityId, 'render', ['emissive'], data?.emissive ?? 0xffaa00);
+        this.emitComponentUpdate(entityId, 'render', ['emissiveIntensity'], 2);
+      } else {
+        this.emitComponentUpdate(entityId, 'render', ['emissiveIntensity'], 0);
+      }
+    });
+    glowRow.append(glowCheckbox, glowLabel);
+    section.appendChild(glowRow);
+
     return section;
   }
 
@@ -1646,12 +1813,57 @@ export class InspectorPanel {
       textureRow.append(textureLabel, textureSelect);
       block.appendChild(textureRow);
 
-      this.appendSliderInput(block, 'Roughness', Number(p.roughness ?? 0.82), 0, 1, 0.01, (value) => {
-        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'roughness'], value);
-      });
-      this.appendSliderInput(block, 'Metalness', Number(p.metalness ?? 0.04), 0, 1, 0.01, (value) => {
-        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'metalness'], value);
-      });
+      // Roughness slider (inline: block is a plain div, not a section with _body).
+      const roughRow = document.createElement('div');
+      roughRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;';
+      const roughLabel = document.createElement('span');
+      roughLabel.textContent = 'Roughness';
+      roughLabel.style.cssText = 'font-size:10px;color:var(--suite-fg-2);width:110px;';
+      const roughInput = document.createElement('input');
+      roughInput.type = 'range';
+      roughInput.min = '0';
+      roughInput.max = '1';
+      roughInput.step = '0.01';
+      roughInput.value = String(Number(p.roughness ?? 0.82));
+      roughInput.style.cssText = 'width:100%;accent-color:var(--suite-accent);';
+      const roughValue = document.createElement('span');
+      roughValue.textContent = Number(p.roughness ?? 0.82).toFixed(2);
+      roughValue.style.cssText = 'font-size:10px;color:var(--suite-fg-1);text-align:right;';
+      const roughCommit = (): void => {
+        const next = Math.min(1, Math.max(0, Number.parseFloat(roughInput.value)));
+        if (!Number.isFinite(next)) return;
+        roughValue.textContent = next.toFixed(2);
+        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'roughness'], next);
+      };
+      roughInput.addEventListener('input', roughCommit);
+      roughRow.append(roughLabel, roughInput, roughValue);
+      block.appendChild(roughRow);
+
+      // Metalness slider.
+      const metalRow = document.createElement('div');
+      metalRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;';
+      const metalLabel = document.createElement('span');
+      metalLabel.textContent = 'Metalness';
+      metalLabel.style.cssText = 'font-size:10px;color:var(--suite-fg-2);width:110px;';
+      const metalInput = document.createElement('input');
+      metalInput.type = 'range';
+      metalInput.min = '0';
+      metalInput.max = '1';
+      metalInput.step = '0.01';
+      metalInput.value = String(Number(p.metalness ?? 0.04));
+      metalInput.style.cssText = 'width:100%;accent-color:var(--suite-accent);';
+      const metalValue = document.createElement('span');
+      metalValue.textContent = Number(p.metalness ?? 0.04).toFixed(2);
+      metalValue.style.cssText = 'font-size:10px;color:var(--suite-fg-1);text-align:right;';
+      const metalCommit = (): void => {
+        const next = Math.min(1, Math.max(0, Number.parseFloat(metalInput.value)));
+        if (!Number.isFinite(next)) return;
+        metalValue.textContent = next.toFixed(2);
+        this.emitComponentUpdate(entityId, 'render', ['compositeParts', index, 'metalness'], next);
+      };
+      metalInput.addEventListener('input', metalCommit);
+      metalRow.append(metalLabel, metalInput, metalValue);
+      block.appendChild(metalRow);
 
       section.appendChild(block);
     });
@@ -1684,6 +1896,13 @@ export class InspectorPanel {
     this.appendNumberInput(section, 'Texture Tiles', Number(data?.surfaceRepeat?.x ?? 1), (value) => {
       this.emitComponentUpdate(entityId, 'render', ['surfaceRepeat'], { x: value, y: value });
     }, { step: 1, min: 1, max: 64 });
+    this.appendSelectInput(section, 'Texture Size', String(data?.surfaceTextureSize ?? 256), [
+      { value: '128', label: '128 px' },
+      { value: '256', label: '256 px' },
+      { value: '512', label: '512 px' },
+    ], (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['surfaceTextureSize'], Number(value));
+    });
   }
 
   private formatPartColor(value: unknown): string {
@@ -2333,6 +2552,10 @@ export class InspectorPanel {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'open'], checked);
         this.emitComponentUpdate(entityId, 'interactable', ['state', 'open'], checked);
       });
+      this.appendCheckbox(section, 'Locked', door.locked === true, (checked) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'locked'], checked);
+        this.emitComponentUpdate(entityId, 'interactable', ['state', 'locked'], checked);
+      });
       this.appendNumberInput(section, 'Open Angle (deg)', Number(((Number(door.openAngle ?? (Math.PI / 2)) * 180) / Math.PI).toFixed(2)), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'openAngle'], (value * Math.PI) / 180);
       }, { step: 1, min: -180, max: 180 });
@@ -2345,6 +2568,9 @@ export class InspectorPanel {
       this.appendNumberInput(section, 'Speed', Number(door.speed ?? 6), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'speed'], value);
       }, { step: 0.1, min: 0.1 });
+      this.appendNumberInput(section, 'Auto Close (ms)', Number(door.autoCloseMs ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'autoCloseMs'], Math.max(0, value));
+      }, { step: 100, min: 0 });
       this.appendCheckbox(section, 'Toggle Collision', door.toggleCollision === true, (checked) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'toggleCollision'], checked);
       });
@@ -2394,6 +2620,9 @@ export class InspectorPanel {
       });
       this.appendTextInput(section, 'Prompt (Open)', String(door.promptOpen ?? ''), (value) => {
         this.emitComponentUpdate(entityId, 'interactable', ['door', 'promptOpen'], value || undefined);
+      });
+      this.appendTextInput(section, 'Prompt (Locked)', String(door.lockedPrompt ?? ''), (value) => {
+        this.emitComponentUpdate(entityId, 'interactable', ['door', 'lockedPrompt'], value || undefined);
       });
       return section;
     }

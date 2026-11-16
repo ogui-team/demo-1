@@ -40,6 +40,7 @@
  * it, and it is why the legacy path and the Rapier path now agree.
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 /**
  * The collision layers the engine knows about.
  *
@@ -135,10 +136,8 @@ export class CollisionGroupRegistry {
     if (this.overLimitLayers.has(layer)) return -1;
     if (this.nextBit >= this.layerLimit) {
       this.overLimitLayers.add(layer);
-      console.warn(
-        `[CollisionGroupRegistry] Layer "${layer}" has no collision-group bit left `
-        + `(${this.layerLimit} layers are encoded). It will interact with nothing.`,
-      );
+      getEngineLogger().warn('CollisionGroupRegistry', `Layer "${layer}" has no collision-group bit left `
+        + `(${this.layerLimit} layers are encoded). It will interact with nothing.`, );
       return -1;
     }
     const bit = this.nextBit;

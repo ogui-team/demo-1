@@ -690,7 +690,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
       originNormalized: false,
       detail: `Parse failed: ${detail}`,
     });
-    console.warn('[GltfModelCache] Authored model failed to parse; using the procedural template.', { key, detail });
+    getEngineLogger().warn('GltfModelCache', 'Authored model failed to parse; using the procedural template.', { key, detail });
     return null;
   }
 
@@ -736,7 +736,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
   reports.set(key, report);
   if (!armPivotsResolved && !warnedModels.has(key)) {
     warnedModels.add(key);
-    console.warn('[GltfModelCache] Authored model exposes no shoulder pivots.', {
+    getEngineLogger().warn('GltfModelCache', 'Authored model exposes no shoulder pivots.', {
       key,
       hint: 'Name the nodes LeftArm/RightArm (or L_Shoulder/R_Shoulder) before exporting.',
     });

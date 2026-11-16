@@ -63,27 +63,29 @@ function assertTimestamp(occurredAt: number): void {
   }
 }
 
-export function migrateCommerceLedger(database: Database.Database): void {
-  database.pragma('journal_mode = WAL');
-  database.pragma('foreign_keys = ON');
-  database.pragma('busy_timeout = 5000');
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version INTEGER PRIMARY KEY,
-      applied_at INTEGER NOT NULL
-    );
-  `);
+/**
+ * One schema step, carrying its own version number.
+ *
+ * THE VERSION LIVES HERE AND NOWHERE ELSE. It used to live in two places — the
+ * `if (current < N)` branch AND a hand-kept ceiling in the guard — and they drifted:
+ * migration 3 added `commerce_reconciliation_drift`, the ceiling still read `> 2`,
+ * so the first boot on a fresh database applied 1–3 and the SECOND boot rejected its
+ * own database ("Database schema version 3 is newer than this server supports") and
+ * `npm run dev` died before the process ever listened. The migration was correct;
+ * a second owner of the same fact disagreed with it.
+ *
+ * The supported ceiling is now derived from this list, so adding a step cannot leave
+ * the guard behind: `COMMERCE_LEDGER_SCHEMA_VERSION` is the maximum entry below.
+ */
+interface LedgerMigration {
+  readonly version: number;
+  readonly apply: (database: Database.Database) => void;
+}
 
-  const migration = database.transaction(() => {
-    const current = database
-      .prepare('SELECT MAX(version) AS version FROM schema_migrations')
-      .get() as { version: number | null };
-    if ((current.version ?? 0) > 2) {
-      throw new Error(`[CommerceLedger] Database schema version ${current.version} is newer than this server supports`);
-    }
-
-    if ((current.version ?? 0) < 1) {
-      database.exec(`
+const LEDGER_MIGRATIONS: readonly LedgerMigration[] = [
+  {
+    version: 1,
+    apply: (database) => database.exec(`
       CREATE TABLE payment_events (
         provider TEXT NOT NULL CHECK (provider IN ('stripe', 'paypal')),
         event_id TEXT NOT NULL,
@@ -150,34 +152,76 @@ export function migrateCommerceLedger(database: Database.Database): void {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (provider, order_id)
       );
-    `);
-      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(1, Date.now());
-    }
-
-    if ((current.version ?? 0) < 2) {
-      database.exec(`
+    `),
+  },
+  {
+    version: 2,
+    apply: (database) => database.exec(`
       CREATE TABLE cosmetic_loadouts (
         owner_user_id TEXT PRIMARY KEY,
         product_id TEXT,
         updated_at INTEGER NOT NULL,
         version INTEGER NOT NULL DEFAULT 1
       );
-      `);
-      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(2, Date.now());
+    `),
+  },
+  {
+    version: 3,
+    apply: (database) => database.exec(`
+      CREATE TABLE commerce_reconciliation_drift (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_user_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        ledger_state TEXT NOT NULL CHECK (ledger_state IN ('owned', 'revoked', 'missing_capture')),
+        entitlement_state TEXT NOT NULL CHECK (entitlement_state IN ('owned', 'revoked', 'none')),
+        detected_at INTEGER NOT NULL
+      );
+    `),
+  },
+];
+
+/** Ascending version order, so a new step can be appended without caring where it sorts. */
+const ORDERED_LEDGER_MIGRATIONS: readonly LedgerMigration[] = [...LEDGER_MIGRATIONS]
+  .sort((left, right) => left.version - right.version);
+
+/** The newest schema this build can read — derived from the migrations, never restated. */
+export const COMMERCE_LEDGER_SCHEMA_VERSION: number = ORDERED_LEDGER_MIGRATIONS.reduce(
+  (highest, migration) => Math.max(highest, migration.version),
+  0,
+);
+
+export function migrateCommerceLedger(database: Database.Database): void {
+  database.pragma('journal_mode = WAL');
+  database.pragma('foreign_keys = ON');
+  database.pragma('busy_timeout = 5000');
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      applied_at INTEGER NOT NULL
+    );
+  `);
+
+  const recordApplied = database.prepare(
+    'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+  );
+
+  const migration = database.transaction(() => {
+    const current = database
+      .prepare('SELECT MAX(version) AS version FROM schema_migrations')
+      .get() as { version: number | null };
+    const currentVersion = current.version ?? 0;
+
+    if (currentVersion > COMMERCE_LEDGER_SCHEMA_VERSION) {
+      throw new Error(
+        `[CommerceLedger] Database schema version ${currentVersion} is newer than this server supports `
+        + `(supported: ${COMMERCE_LEDGER_SCHEMA_VERSION})`,
+      );
     }
 
-    if ((current.version ?? 0) < 3) {
-      database.exec(`
-        CREATE TABLE commerce_reconciliation_drift (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          owner_user_id TEXT NOT NULL,
-          product_id TEXT NOT NULL,
-          ledger_state TEXT NOT NULL CHECK (ledger_state IN ('owned', 'revoked', 'missing_capture')),
-          entitlement_state TEXT NOT NULL CHECK (entitlement_state IN ('owned', 'revoked', 'none')),
-          detected_at INTEGER NOT NULL
-        );
-      `);
-      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(3, Date.now());
+    for (const step of ORDERED_LEDGER_MIGRATIONS) {
+      if (step.version <= currentVersion) continue;
+      step.apply(database);
+      recordApplied.run(step.version, Date.now());
     }
   });
   migration.immediate();

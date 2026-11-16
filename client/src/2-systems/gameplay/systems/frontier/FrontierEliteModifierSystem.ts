@@ -51,6 +51,7 @@ import { random as engineRandom } from '@engine/0-foundation/foundation/EngineGl
 import type * as THREE from 'three';
 
 import { FrontierTag } from './FrontierTags';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export type FrontierEliteAffixId = 'cold' | 'extraFast' | 'lightning';
 
@@ -502,7 +503,7 @@ export class FrontierEliteModifierSystem {
     this.spawnedElites += 1;
 
     if (this.log) {
-      console.log(`[frontier.elite] handle=${handle} affix=${definition.label}`);
+      getEngineLogger().debug('frontier.elite', `handle=${handle} affix=${definition.label}`);
     }
   }
 

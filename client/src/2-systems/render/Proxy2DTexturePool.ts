@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface PooledRenderTarget {
   readonly id: string;
@@ -30,7 +31,7 @@ export class Proxy2DTexturePool {
     }
 
     if (this.targets.size >= this.maxTargets) {
-      console.warn('[Proxy2DTexturePool] Pool exhausted, reusing least recently used render target');
+      getEngineLogger().warn('Proxy2DTexturePool', 'Pool exhausted, reusing least recently used render target');
       const fallback = Array.from(this.targets.values()).reduce((oldest, next) => {
         if (!oldest || next.lastUsedFrame < oldest.lastUsedFrame) {
           return next;
@@ -66,7 +67,7 @@ export class Proxy2DTexturePool {
   releaseTarget(targetId: string): void {
     const pooled = this.targets.get(targetId);
     if (!pooled) {
-      console.warn(`[Proxy2DTexturePool] Attempted to release unknown target ${targetId}`);
+      getEngineLogger().warn('Proxy2DTexturePool', `Attempted to release unknown target ${targetId}`);
       return;
     }
 

@@ -50,6 +50,8 @@ interface PrefabPlacementAdapter {
       entityType?: string;
       authority?: 'local' | 'replicated';
       skipAuthoritySync?: boolean;
+      entityId?: string;
+      preservePlacementState?: boolean;
     },
   ): Entity | null;
   finalizePlacedEntity(entity: Entity, options?: { entityType?: string; authority?: 'local' | 'replicated'; skipAuthoritySync?: boolean }): void;
@@ -434,24 +436,38 @@ export class SceneSerializationSystem {
         entityType: entry.entityType,
         authority: resolvedAuthority,
         skipAuthoritySync,
+        entityId: entry.sourceEntityId,
+        preservePlacementState: true,
       });
       if (!entity) {
         editorWarn(`[SceneSerialization] Failed to instantiate prefab "${entry.prefabId}" for entity "${entry.sourceEntityId}"`);
         return null;
       }
-      this.applySerializedComponents(entity, entry.components);
-      this.warnIfMissingRequiredComponents(entry);
-      entity.setPosition(position);
-      entity.setRotation(rotation);
-      entity.setScale(scale);
-      this.entityRenderer.syncEntity(entity);
-      // CRITICAL: finalize prefab entities to add editorPlacement component for hierarchy visibility
-      this.prefabPlacementSystem.finalizePlacedEntity(entity, {
-        entityType: entry.entityType,
-        authority: resolvedAuthority,
-        skipAuthoritySync,
-      });
-      this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
+      // When restored with a preserved id, keep the entity bound to existing
+      // snapshot meshes/transforms and avoid re-running placement/pivot
+      // normalization that can offset authored geometry. Serialized component
+      // data is still applied so editor-authored overrides are not lost.
+      if (entity.id !== entry.sourceEntityId) {
+        this.applySerializedComponents(entity, entry.components);
+        this.warnIfMissingRequiredComponents(entry);
+        entity.setPosition(position);
+        entity.setRotation(rotation);
+        entity.setScale(scale);
+        this.entityRenderer.syncEntity(entity);
+        // CRITICAL: finalize prefab entities to add editorPlacement component for hierarchy visibility
+        this.prefabPlacementSystem.finalizePlacedEntity(entity, {
+          entityType: entry.entityType,
+          authority: resolvedAuthority,
+          skipAuthoritySync,
+        });
+        this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
+      } else {
+        this.applySerializedComponents(entity, entry.components);
+        this.warnIfMissingRequiredComponents(entry);
+        this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
+        // Ensure renderer binding/state is current without mutating transform.
+        this.entityRenderer.syncEntity(entity);
+      }
       return entity;
     }
 

@@ -473,6 +473,8 @@ export interface PrefabCreateOptions {
   networked?: boolean;
   parentId?: string | null;
   networkEntityId?: string;
+  /** Optional preferred ECS entity id (used for deterministic scene restores). */
+  entityId?: string;
 }
 
 interface PrefabInstanceRecord {
@@ -798,7 +800,9 @@ export class PrefabSystem {
     });
 
     const objectFactory = this.getObjectFactory();
-    const objectId = objectFactory.spawn(this.toSpawnDef(prefab, position, overrides), overrides.parentId ?? null);
+    const spawnDef = this.toSpawnDef(prefab, position, overrides);
+    if (overrides.entityId) (spawnDef as any).entityId = overrides.entityId;
+    const objectId = objectFactory.spawn(spawnDef, overrides.parentId ?? null);
     const object = objectFactory.get(objectId);
     if (!object) {
       throw new Error(`Failed to create prefab: ${prefabName}`);

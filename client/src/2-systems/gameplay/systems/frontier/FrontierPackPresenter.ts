@@ -100,6 +100,7 @@ import { registerBuiltinModelAssets } from '../../../../assets/models';
 import { createBestAvailableInstance, isAuthoredModelBody } from '../assets/GltfModelCache';
 import { resolvePrefabVisualSource } from '../assets/PrefabVisualSource';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * The composite parts of a prefab, or null if the name does not resolve.
@@ -135,11 +136,9 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
     // Made observable once per name per session, not once per mob: a frontier has
     // up to 256 slots, so logging inside the spawn path would print the same line
     // hundreds of times and bury everything else.
-    console.error(
-      `[FrontierPackPresenter] archetype names prefab "${prefabName}", which is not in `
+    getEngineLogger().error('FrontierPackPresenter', `archetype names prefab "${prefabName}", which is not in `
       + 'BUILTIN_PREFABS. Falling back to the primitive. This is an authoring error: '
-      + 'the name lives in PACK_ARCHETYPES and the body lives in client/src/assets/prefabs.',
-    );
+      + 'the name lives in PACK_ARCHETYPES and the body lives in client/src/assets/prefabs.', );
     return null;
   }
 
@@ -165,12 +164,10 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
   }
 
   if (!prefab.compositeMesh?.length) {
-    console.error(
-      `[FrontierPackPresenter] prefab "${prefabName}" has neither a resolvable assetKey `
+    getEngineLogger().error('FrontierPackPresenter', `prefab "${prefabName}" has neither a resolvable assetKey `
       + 'nor any compositeMesh parts'
       + (prefab.assetKey ? ` (it names assetKey "${prefab.assetKey}")` : '')
-      + '. Nothing to draw but the primitive.',
-    );
+      + '. Nothing to draw but the primitive.', );
     return null;
   }
 
@@ -1166,12 +1163,10 @@ export class FrontierPackPresenter {
   private reportUnknownArchetype(archetypeId: string): void {
     if (this.reportedUnknownArchetypes.has(archetypeId)) return;
     this.reportedUnknownArchetypes.add(archetypeId);
-    console.error(
-      `[FrontierPackPresenter] snapshot carries archetype id "${archetypeId}", which is not in `
+    getEngineLogger().error('FrontierPackPresenter', `snapshot carries archetype id "${archetypeId}", which is not in `
       + 'PACK_ARCHETYPES_BY_ID. Drawing the primitive fallback. This usually means the '
       + 'server and this client disagree about the shared-contracts version — rebuild '
-      + 'packages/shared-contracts.',
-    );
+      + 'packages/shared-contracts.', );
   }
 
   /**

@@ -51,6 +51,7 @@ import {
   type FrontierJobState,
   createInitialJobState,
 } from './FrontierContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Runtime surface. Declared structurally so 2-systems never imports 4-runtime.
@@ -359,7 +360,7 @@ export class FrontierJobSystem {
     this.states.set(entityId, next);
     this.applyJobTags(entityId, next.trueJobId, next.disguised, next.disguisedAs);
     if (this.log) {
-      console.log(`[${SYSTEM_ID}] ${entityId} swore the ${FRONTIER_JOBS[jobId].faction} oath as ${next.pseudonym}`);
+      getEngineLogger().debug(SYSTEM_ID, `${entityId} swore the ${FRONTIER_JOBS[jobId].faction} oath as ${next.pseudonym}`);
     }
     return OK;
   }
@@ -430,7 +431,7 @@ export class FrontierJobSystem {
     this.states.set(entityId, next);
     this.applyJobTags(entityId, next.trueJobId, true, asJob);
     if (this.log) {
-      console.log(`[${SYSTEM_ID}] ${entityId} (${state.trueJobId}) disguised as ${asJob}`);
+      getEngineLogger().debug(SYSTEM_ID, `${entityId} (${state.trueJobId}) disguised as ${asJob}`);
     }
     return OK;
   }
@@ -686,7 +687,7 @@ export class FrontierJobSystem {
 
   private reject(reason: FrontierJobRejection, message: string): FrontierJobResult {
     this.notify?.(message, 5);
-    if (this.log) console.log(`[${SYSTEM_ID}] rejected: ${reason}`);
+    if (this.log) getEngineLogger().debug(SYSTEM_ID, `rejected: ${reason}`);
     return { ok: false, reason, message };
   }
 }

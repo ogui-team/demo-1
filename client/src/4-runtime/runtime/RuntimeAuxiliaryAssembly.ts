@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getMountedSpeedMultiplier } from '@shared/contracts';
 import { PHYSICS_CONSTANTS } from '@engine/PhysicsConstants';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
+import { advanceCrosshairSpread, createCrosshairSpreadState } from '@engine/2-systems/gameplay/systems/feel/CrosshairSpread';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
@@ -14,6 +15,7 @@ import type { PlayerModelSystem } from '../../2-systems/gameplay/game/PlayerMode
 import type { ViewModelSystem } from '../../2-systems/gameplay/game/ViewModelSystem';
 import type { WeaponPresentationSystem } from '../../2-systems/gameplay/game/WeaponPresentationSystem';
 import type { CharacterActorSystem } from '../../2-systems/gameplay/game/CharacterActorSystem';
+import { resolveEntityHitLocation } from './coordinators/EntityHitLocation';
 import type { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
 import type { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
@@ -80,6 +82,12 @@ export class RuntimeAuxiliaryAssembly {
   private readonly multiplayerRuntime: MultiplayerRuntimeCoordinator;
   private readonly healthSystem: HealthSystem;
   private readonly weaponSystem: WeaponSystem;
+  /**
+   * The one spread state for the frame. The HUD draws its gap and the weapon
+   * fires its cone from this; two states would let the reticle and the bullet
+   * disagree the first time either side was tuned.
+   */
+  private readonly crosshairSpreadState = createCrosshairSpreadState();
   private readonly inventorySystem: InventorySystem;
   private readonly prefabSystem: PrefabSystem;
   private readonly adaptiveRuntime: AdaptiveRuntimeLayer;
@@ -936,6 +944,14 @@ export class RuntimeAuxiliaryAssembly {
 
       return null;
     });
+
+    // Zone resolution for the world path. The engine's own zones need hurt-boxes,
+    // which only the arena registers; out here the target's rendered bounds are
+    // the only honest answer, and they are read from the same `entity_<id>` root
+    // the renderer rebinds against.
+    this.weaponSystem.setHitLocationResolver((entityId, point) =>
+      resolveEntityHitLocation(Engine.getEngineScene(), entityId, point),
+    );
   }
 
   private isValidCombatTarget(entityId: string): boolean {
@@ -1180,6 +1196,26 @@ export class RuntimeAuxiliaryAssembly {
         this.gameHUD.setEntityCount(entityCount);
       }
     }
+
+    // ── Crosshair spread: one state, two consumers ───────────────────────────
+    // The HUD does not import movement or weapon state (two more owners of each
+    // number); the runtime owns the one state and publishes the gap to the
+    // reticle and the cone to the weapon. Speed comes from the same resolved
+    // movement state the prediction uses, and the fire signal is the weapon's
+    // own recoil impulse.
+    const movementState = this.networkSyncSystem.getLocalResolvedMovementState();
+    const planarSpeed = movementState
+      ? Math.hypot(movementState.velocity.x, movementState.velocity.z)
+      : 0;
+    const spread = advanceCrosshairSpread(this.crosshairSpreadState, {
+      planarSpeed01: planarSpeed / Math.max(0.001, PHYSICS_CONSTANTS.PLAYER_MOVE_SPEED),
+      firing: this.weaponPresentationSystem.getRecoil01(),
+      ads: this.weaponPresentationSystem.isAdsActive(),
+      airborne: movementState?.isAirborne ?? false,
+      dt,
+    });
+    this.gameHUD.setCrosshairGapPx(spread.gapPx);
+    this.weaponSystem.setDynamicSpread(spread.spreadRadians);
 
     this.gameHUD.update(dt);
     this.driftBombController?.update(dt);

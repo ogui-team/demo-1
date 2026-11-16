@@ -2483,6 +2483,17 @@ export class GameSession {
       return;
     }
 
+    if (portal.targetKind === 'persistent_overworld' || portal.topology === 'return_to_persistent_overworld') {
+      this._sendTo(ws, {
+        type: 'DUNGEON_PORTAL_RESULT',
+        ok: false,
+        portalId,
+        reason: 'not_implemented',
+        message: 'Return-to-overworld transfers use the portal transfer protocol on this server.',
+      });
+      return;
+    }
+
     if (!this.requestDungeonTransfer) {
       this._sendTo(ws, {
         type: 'DUNGEON_PORTAL_RESULT',
@@ -2501,7 +2512,7 @@ export class GameSession {
         playerId,
         portalId: portal.id,
         dungeonId: portal.dungeonId,
-        map: portal.dungeonId,
+        map: portal.targetMap || portal.dungeonId,
         seed,
         maxPlayers: portal.maxPlayers,
       });

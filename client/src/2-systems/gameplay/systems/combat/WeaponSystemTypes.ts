@@ -12,6 +12,8 @@ import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { IPoolable } from '@engine/1-kernel/core/public-api';
 import type { EffectiveWeaponStats, WeaponStatModifier } from './WeaponStatCalculator';
 import type { WeaponDefinition, FireMode } from './WeaponContracts';
+import type { PhysicalDamageSplit } from '@shared/contracts';
+import type { HitLocation } from '@engine/1-kernel/combat/HitLocationEffects';
 
 // ─── Internal adapter surfaces (structural, injected by bootstrap) ──────────
 
@@ -35,8 +37,25 @@ interface PhysicsSystemAdapter {
 }
 
 interface HealthSystemAdapter {
-  applyDamage(targetId: string, opts: { amount: number; type?: DamageType; sourceId?: string }): number;
+  applyDamage(targetId: string, opts: {
+    amount: number;
+    type?: DamageType;
+    sourceId?: string;
+    /** Blunt/pierce/slash packet; replaces `amount` and the scalar armour. */
+    physical?: PhysicalDamageSplit;
+    /** Which part of the target was hit, for feedback and zone rules. */
+    hitLocation?: HitLocation;
+  }): number;
 }
+
+/**
+ * Resolves where on the target a ray hit landed.
+ *
+ * Optional because a WeaponSystem without one still hits: it deals its damage
+ * through the torso row. The runtime installs the real one (entity mesh bounds),
+ * which is the only place that knows what the target looks like.
+ */
+export type HitLocationResolver = (targetId: string, point: Vector3) => HitLocation;
 
 interface EntityWithRenderAdapter {
   id: string;

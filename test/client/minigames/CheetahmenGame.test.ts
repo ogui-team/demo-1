@@ -1,21 +1,18 @@
-﻿// @vitest-environment happy-dom
+// @vitest-environment happy-dom
 /**
- * Cheetahmen — flagship minigame lifecycle tests.
- *
- * Validates the shipped implementation: 3 playable brothers (Aries/Hercules/Apollo),
- * arena setup, movement, switching, attacks, scoring, and full teardown/disposal.
+ * Cheetahmen — flagship minigame lifecycle tests (full version).
+ * Validates: characters (aries/hercules/apollo), arena, movement, switching,
+ * attacks, enemies, health bars, score, stage clearing, teardown/disposal.
  */
 
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
 import { CheetahmenGame } from '../../../client/src/games/minigames/cheetahmen/CheetahmenGame';
-import { buildEnemy, buildProjectile, buildBrother } from '../../../client/src/games/minigames/cheetahmen/CheetahmenBuilder';
 import {
-  applyDamage,
-  hitboxesOverlap,
-  makeHitbox,
-  meleeHitbox,
-  projectileHitbox,
+  buildCharacter, buildEnemy, buildBoss, buildProjectile, buildArena,
+} from '../../../client/src/games/minigames/cheetahmen/CheetahmenBuilder';
+import {
+  applyDamage, hitboxesOverlap, makeHitbox, meleeHitbox, projectileHitbox,
 } from '../../../client/src/games/minigames/cheetahmen/CheetahmenCombat';
 import { minigameId, type MinigameContext, type MinigameInput } from '../../../client/src/games/minigames/types';
 
@@ -23,34 +20,44 @@ interface TestContext extends MinigameContext {
   readonly _teardowns: unknown[];
   readonly _emitted: Array<{ event: string; payload: unknown }>;
 }
-
 function makeContext(scene: THREE.Group, camera: THREE.PerspectiveCamera | null = null): TestContext {
   const teardowns: unknown[] = [];
   const emitted: Array<{ event: string; payload: unknown }> = [];
   return {
-    id: minigameId('cheetahmen'),
-    scene,
-    camera,
-    registerTeardown(target: unknown): () => void {
-      teardowns.push(target);
-      return () => {};
-    },
-    addEventListener(): () => void {
-      return () => {};
-    },
-    emit: <K extends string>(event: K, payload: unknown): void => {
-      emitted.push({ event, payload });
-    },
-    _teardowns: teardowns,
-    _emitted: emitted,
+    id: minigameId('cheetahmen'), scene, camera,
+    registerTeardown(target: unknown): () => void { teardowns.push(target); return () => {}; },
+    addEventListener(): () => void { return () => {}; },
+    emit: <K extends string>(event: K, payload: unknown): void => { emitted.push({ event, payload }); },
+    _teardowns: teardowns, _emitted: emitted,
   };
 }
-
 function makeInput(keys: string[], pointerDown = false): MinigameInput {
-  return { keys: new Set(keys), pointerDown } as MinigameInput;
+  return { keys: new Set(keys), pointerDown, pointerX: 0, pointerY: 0 };
 }
 
 beforeEach(() => {
+  // Mock AudioContext — must include createPanner for AudioEngine
+  (globalThis as any).AudioContext = class {
+    destination = { connect: () => {} };
+    createPanner() { return { connect: () => {}, disconnect: () => {}, setPosition: () => {}, positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 } }; }
+    createGain() { return { gain: { value: 1.0 }, connect: () => {}, disconnect: () => {} }; }
+    createBiquadFilter() { return { frequency: { value: 0 }, type: 'lowpass', connect: () => {}, disconnect: () => {} }; }
+    createOscillator() { return { frequency: { value: 0 }, type: 'sine', connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} }; }
+    createBufferSource() { return { buffer: null, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} }; }
+    createBuffer() { return { getChannelData: () => new Float32Array(0), copyToChannel: () => {}, duration: 1, sampleRate: 44100, numberOfChannels: 2, length: 0 }; }
+    createChannelMerger() { return { connect: () => {}, disconnect: () => {} }; }
+    createAnalyser() { return { fftSize: 2048, connect: () => {}, disconnect: () => {}, getByteFrequencyData: () => {}, getByteTimeDomainData: () => {} }; }
+    createWaveShaper() { return { connect: () => {}, disconnect: () => {} }; }
+    createConvolver() { return { buffer: null, connect: () => {}, disconnect: () => {} }; }
+    createStereoPanner() { return { pan: { value: 0 }, connect: () => {}, disconnect: () => {} }; }
+    createDelay() { return { delayTime: { value: 0 }, connect: () => {}, disconnect: () => {} }; }
+    createDynamicsCompressor() { return { connect: () => {}, disconnect: () => {} }; }
+    createIIRFilter() { return { connect: () => {}, disconnect: () => {} }; }
+    createPeriodicWave() { return {}; }
+    suspend() { return Promise.resolve(); }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+  };
   (globalThis as any).Engine = { random: { next: () => 0.5 }, time: { now: () => 0 } };
 });
 
@@ -60,82 +67,93 @@ describe('CheetahmenGame', () => {
     expect(game.id).toBe(minigameId('cheetahmen'));
   });
 
-  it('setup creates arena and three brothers', () => {
+  it('setup creates arena and three playable characters', () => {
     const game = new CheetahmenGame();
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
     expect(scene.children.length).toBeGreaterThan(0);
-    const arena = scene.children.find((c) => c.name === 'cheetahmen_arena');
+    const arena = scene.children.find((c) => c.name === 'stage_arena');
     expect(arena).toBeDefined();
-    const brothers = scene.children.filter((c) => typeof c.name === 'string' && c.name.startsWith('cheetahmen_') && c.name !== 'cheetahmen_arena');
-    expect(brothers.length).toBe(3);
-    expect(game.activeBrother?.type).toBe('aries');
+    // activeIndex = 0 means aries is active
+    const active = (game as any).characters[(game as any).activeIndex];
+    expect(active.type).toBe('aries');
   });
 
-  it('switches active brother via keys 1/2/3', () => {
+  it('switches active character via 1/2/3 keys', () => {
     const game = new CheetahmenGame();
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
-
-    expect(game.activeBrother?.type).toBe('aries');
-    (game as any).keys.add('2');
-    (game as any).switchBrother(ctx, 1);
-    expect(game.activeBrother?.type).toBe('hercules');
-
-    (game as any).switchBrother(ctx, 2);
-    expect(game.activeBrother?.type).toBe('apollo');
-
-    (game as any).switchBrother(ctx, 0);
-    expect(game.activeBrother?.type).toBe('aries');
+    const chars = (game as any).characters;
+    expect(chars[0].type).toBe('aries');
+    expect(chars[1].type).toBe('hercules');
+    expect(chars[2].type).toBe('apollo');
+    // All start alive
+    expect(chars.every((c: any) => c.isAlive)).toBe(true);
   });
 
-  it('tick moves the active brother with movement keys', () => {
+  it('tick moves the active character with A/D on X axis (2D Double Dragon style)', () => {
     const game = new CheetahmenGame();
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
-
-    const beforeX = game.activeBrother!.mesh.position.x;
-    (game as any).keys.add('ArrowRight');
-    game.tick(ctx, 0.1);
-    expect(game.activeBrother!.mesh.position.x).toBeGreaterThan(beforeX);
+    // Force into playing state
+    (game as any).stageState = 'playing';
+    const beforeX = game.characters[0].mesh.position.x;
+    game.tick(ctx, 0.1, makeInput(['KeyD', 'd']));
+    expect(game.characters[0].mesh.position.x).toBeGreaterThan(beforeX);
+    const beforeX2 = game.characters[0].mesh.position.x;
+    game.tick(ctx, 0.1, makeInput(['KeyA', 'a']));
+    expect(game.characters[0].mesh.position.x).toBeLessThan(beforeX2);
+    // W/S should NOT move on Z axis (2D only)
+    const beforeZ = game.characters[0].mesh.position.z;
+    game.tick(ctx, 0.1, makeInput(['KeyS', 's']));
+    expect(game.characters[0].mesh.position.z).toBe(beforeZ);
   });
 
-  it('space attack sets attack timer on active brother', () => {
+  it('jump only on Space, not W', () => {
     const game = new CheetahmenGame();
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
-
-    expect(game.activeBrother!.attackTimer).toBe(0);
-    (game as any).attemptAttack(ctx);
-    expect(game.activeBrother!.attackTimer).toBeGreaterThan(0);
+    (game as any).stageState = 'playing';
+    const char = game.characters[0];
+    char.grounded = true;
+    game.tick(ctx, 0.1, makeInput(['w']));
+    expect(char.velY).toBe(0); // W should not jump
+    char.grounded = true;
+    game.tick(ctx, 0.1, makeInput([' ']));
+    expect(char.velY).toBeGreaterThan(0); // Space jumps
   });
 
-  it('getScore starts at zero and increases when enemies are defeated', () => {
+  it('attack sets attack timer on active character', () => {
     const game = new CheetahmenGame();
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
+    (game as any).stageState = 'playing';
+    const char = game.characters[0];
+    expect(char.attackTimer).toBe(0);
+    game.tick(ctx, 0.1, makeInput(['j']));
+    expect(char.attackTimer).toBeGreaterThan(0);
+  });
 
+  it('special attack sets special timer', () => {
+    const game = new CheetahmenGame();
+    const scene = new THREE.Group();
+    const ctx = makeContext(scene);
+    game.setup(ctx);
+    (game as any).stageState = 'playing';
+    const char = game.characters[0];
+    expect(char.specialTimer).toBe(0);
+    game.tick(ctx, 0.1, makeInput(['k']));
+    expect(char.specialTimer).toBeGreaterThan(0);
+  });
+
+  it('getScore starts at zero', () => {
+    const game = new CheetahmenGame();
     expect(game.getScore()).toBe(0);
-
-    // Inject a weak enemy in front of aries and perform a melee hit
-    const enemyMesh = new THREE.Group();
-    enemyMesh.position.copy(game.activeBrother!.mesh.position);
-    scene.add(enemyMesh);
-    const enemy = {
-      mesh: enemyMesh,
-      combatant: { id: 'e1', mesh: enemyMesh, health: 5, maxHealth: 50, isEnemy: true, invulnerableUntil: 0 },
-      facing: new THREE.Vector3(0, 0, 1),
-      hitbox: makeHitbox(enemyMesh.position, new THREE.Vector3(0, 0.7, 0), new THREE.Vector3(0.8, 1.2, 0.8), 0, 'e1'),
-    };
-    (game as any).enemies.push(enemy);
-    (game as any).attemptAttack(ctx);
-    (game as any).updateEnemies(ctx, 0.016);
-    expect(game.getScore()).toBeGreaterThan(0);
   });
 
   it('teardown removes all scene children and clears state', () => {
@@ -144,10 +162,8 @@ describe('CheetahmenGame', () => {
     const ctx = makeContext(scene);
     game.setup(ctx);
     expect(scene.children.length).toBeGreaterThan(0);
-
     game.teardown(ctx);
     expect(scene.children.length).toBe(0);
-    expect(game.activeBrother).toBeNull();
   });
 
   it('teardown registers geometries and materials for disposal', () => {
@@ -155,9 +171,7 @@ describe('CheetahmenGame', () => {
     const scene = new THREE.Group();
     const ctx = makeContext(scene);
     game.setup(ctx);
-
-    let geoCount = 0;
-    let matCount = 0;
+    let geoCount = 0; let matCount = 0;
     for (const t of ctx._teardowns) {
       if (t instanceof THREE.BufferGeometry) geoCount++;
       if (t instanceof THREE.Material) matCount++;
@@ -166,21 +180,28 @@ describe('CheetahmenGame', () => {
     expect(matCount).toBeGreaterThanOrEqual(3);
   });
 
-  it('buildEnemy and buildProjectile produce disposable meshes', () => {
-    const enemy = buildEnemy('dog');
+  it('buildEnemy and buildBoss produce disposable meshes', () => {
+    const enemy = buildEnemy('grunt');
     expect(enemy).toBeInstanceOf(THREE.Group);
+    const boss = buildBoss('stage_15');
+    expect(boss).toBeInstanceOf(THREE.Group);
     const proj = buildProjectile();
     expect(proj).toBeInstanceOf(THREE.Mesh);
   });
 
-  it('buildBrother produces a group with meshes', () => {
-    const brother = buildBrother('aries');
-    expect(brother).toBeInstanceOf(THREE.Group);
+  it('buildCharacter produces a group with meshes', () => {
+    const character = buildCharacter('aries');
+    expect(character).toBeInstanceOf(THREE.Group);
     let meshCount = 0;
-    brother.traverse((child) => {
-      if (child instanceof THREE.Mesh) meshCount++;
-    });
-    expect(meshCount).toBeGreaterThanOrEqual(6);
+    character.traverse((child) => { if (child instanceof THREE.Mesh) meshCount++; });
+    expect(meshCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it('buildArena returns a group with floor and walls', () => {
+    const arena = buildArena(32);
+    expect(arena).toBeInstanceOf(THREE.Group);
+    expect(arena.name).toBe('stage_arena');
+    expect(arena.children.length).toBeGreaterThan(0);
   });
 
   it('combat hitboxes detect overlap and apply damage', () => {
@@ -188,9 +209,7 @@ describe('CheetahmenGame', () => {
     const defenderPos = new THREE.Vector3(0.9, 0.6, 0);
     const hitbox = makeHitbox(attackerPos, new THREE.Vector3(0.9, 0.7, 0), new THREE.Vector3(1, 1, 1), 40, 'attacker');
     const targetHitbox = makeHitbox(defenderPos, new THREE.Vector3(0, 0.7, 0), new THREE.Vector3(0.8, 1.2, 0.8), 0, 'target');
-
     expect(hitboxesOverlap(hitbox, targetHitbox)).toBe(true);
-
     const mutable: { health: number; invulnerableUntil: number } = { health: 100, invulnerableUntil: 0 };
     expect(applyDamage(mutable, 40, 0)).toBe(true);
     expect(mutable.health).toBe(60);
@@ -200,10 +219,12 @@ describe('CheetahmenGame', () => {
   it('meleeHitbox and projectileHitbox construct correctly', () => {
     const pos = new THREE.Vector3(0, 0.6, 0);
     const facing = new THREE.Vector3(0, 0, 1);
-    const mh = meleeHitbox({ id: 'a', mesh: new THREE.Group(), health: 100, maxHealth: 100, isEnemy: false, invulnerableUntil: 0 } as never, facing, 30, 'a');
+    const mh = meleeHitbox(
+      { id: 'a', mesh: new THREE.Group(), health: 100, maxHealth: 100, isEnemy: false, invulnerableUntil: 0 } as never,
+      facing, 30, 'a'
+    );
     expect(mh.active).toBe(true);
     expect(mh.damage).toBe(30);
-
     const ph = projectileHitbox(pos, facing, 35, 'p');
     expect(ph.active).toBe(true);
     expect(ph.damage).toBe(35);

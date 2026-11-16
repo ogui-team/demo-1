@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { AbilitySystem } from '@engine/2-systems/gameplay/systems/gas/AbilitySystem';
 
 export class DamBustersGame implements Minigame {
@@ -27,9 +27,19 @@ private scene: THREE.Group | null = null;
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this._abilitySystem = null;
+    this.plane = null;
+    this.bombs = [];
+    this.targets = [];
+    this.dropTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -100,6 +110,12 @@ private scene: THREE.Group | null = null;
         this.targets.push(target);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonRed, 0.22);
+    this.statusBeacon.position.set(0, 3.0, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -149,14 +165,15 @@ private scene: THREE.Group | null = null;
             this.scene?.remove(t);
             this.targets.splice(j, 1);
             this.score++;
-            // Hit feedback: particle burst
-            const { meshes, geo } = spawnBurst(
+            // Hit feedback: particle burst (AoE/ability demo context) with milestone emphasis
+            const burstFn = this.score % 3 === 0 ? spawnBigBurst : spawnBurst;
+            const { meshes, geo } = burstFn(
               ctx.scene,
               t.position.x,
               t.position.y,
               t.position.z,
-              PALETTE.neonRed,
-              10,
+              this.score % 3 === 0 ? PALETTE.neonOrange : PALETTE.neonRed,
+              this.score % 3 === 0 ? 18 : 10,
             );
             this.burstEntries.push({ meshes, geo });
 
@@ -183,6 +200,16 @@ private scene: THREE.Group | null = null;
       }
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 3.0 + bob(this.time, 2.0, 0.12);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.4, 4);
+      const c = this.bombs.length > 0 ? PALETTE.neonYellow : (this.score > 0 && this.score % 3 === 0 ? PALETTE.neonOrange : PALETTE.neonRed);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -194,11 +221,15 @@ private scene: THREE.Group | null = null;
   }
   teardown(ctx: MinigameContext): void {
     if (this.plane) { ctx.scene?.remove(this.plane); this.plane = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const b of this.bombs) ctx.scene?.remove(b);
     this.bombs = [];
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

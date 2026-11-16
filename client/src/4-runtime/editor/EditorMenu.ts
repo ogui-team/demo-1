@@ -642,8 +642,34 @@ export class EditorMenu {
     // Delete button
     const deleteBtn = this.menuElement!.querySelector('#editor-delete-btn');
     deleteBtn?.addEventListener('click', () => {
-      if (this.selectedEntity) {
-        this.deleteEntity(this.selectedEntity);
+      const selectionSystem = Engine.getSelectionSystem();
+      const selectedIds = selectionSystem?.getSelectedIds?.() ?? (this.selectedEntity ? [this.selectedEntity.id] : []);
+      if (selectedIds.length === 0) return;
+      const entityManager = Engine.getEntityManager();
+      if (!entityManager) return;
+      for (const id of selectedIds) {
+        const entity = entityManager.getEntity(id);
+        if (!entity) continue;
+        // Notify network layer before destroying
+        if (this._onEntityRemoved) {
+          this._onEntityRemoved(entity.id);
+        }
+        const removed = this._onEntityRemoveRequest
+          ? this._onEntityRemoveRequest(entity)
+          : entityManager.destroyEntity(entity);
+        if (!removed) continue;
+      }
+      // Deselect deleted entities
+      const stillAlive = selectedIds.filter((id) => entityManager.getEntity(id));
+      if (this.selectedEntity && !stillAlive.includes(this.selectedEntity.id)) {
+        Engine.getGizmoSystem()?.detachEntity();
+        this.selectedEntity = null;
+        this.updatePropertiesPanel();
+      }
+      this.refreshEntityList();
+
+      if (this.config.enableLogging) {
+        editorLog(`[EditorMenu] Deleted ${selectedIds.length} entities`);
       }
     });
 
@@ -919,7 +945,7 @@ export class EditorMenu {
   }
 
   private renderSpawnCatalog(filterText: string = ''): void {
-    const t0 = performance.now();
+    const tRenderStart = performance.now();
     const catalog = this.menuElement?.querySelector('#editor-spawn-catalog') as HTMLElement | null;
     const summary = this.menuElement?.querySelector('#editor-spawn-summary') as HTMLElement | null;
     if (!catalog || !summary) return;
@@ -974,7 +1000,7 @@ export class EditorMenu {
     `;
 
     summary.textContent = `${entries.length} item${entries.length === 1 ? '' : 's'} in ${this.selectedSpawnCategory}`;
-    const t0 = performance.now();
+    const tCatalogBuilt = performance.now();
 
     // Wire up click/drag/hover listeners synchronously (fast DOM work).
     catalog.querySelectorAll('.editor-spawn-btn').forEach((buttonEl) => {
@@ -1037,7 +1063,8 @@ export class EditorMenu {
     // Do NOT pre-create all preview renderers — that loads every GLTF model
     // at once and OOMs the tab. Previews are created lazily on hover instead.
     const t1 = performance.now();
-    editorInfo(`[EditorPerf] renderSpawnCatalog: ${(t1 - t0).toFixed(0)}ms`);
+    const tEnd = performance.now();
+    editorInfo(`[EditorPerf] renderSpawnCatalog: ${(tEnd - tRenderStart).toFixed(0)}ms (catalog ${(tCatalogBuilt - tRenderStart).toFixed(0)}ms)`);
   }
 
   /**
@@ -1974,6 +2001,20 @@ export class EditorMenu {
       `;
     })();
 
+    const lockSection = isPlayer ? '' : (() => {
+      const lockedComponent = entity.getComponent('locked');
+      const isLocked = lockedComponent?.data?.immovable === true;
+      return `
+        <div style="padding-top:10px;border-top:1px solid rgba(80,80,80,0.3);">
+          <div style="color:#909090;font-size:10px;letter-spacing:1px;margin-bottom:6px;">LOCK</div>
+          <label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
+            <input type="checkbox" ${isLocked ? 'checked' : ''} class="editor-attr-locked" style="accent-color:#a0a0a0;cursor:pointer;">
+            <span style="font-size:10px;color:${isLocked ? '#90e090' : '#c0c0c0'};">Transform Locked (immovable)</span>
+          </label>
+        </div>
+      `;
+    })();
+
     const attributesSection = isPlayer ? '' : (() => {
       const attributes = getEntityAttributes(entity, stateManager);
       return `
@@ -2043,6 +2084,8 @@ export class EditorMenu {
         </div>
 
         ${nameSection}
+
+        ${lockSection}
 
         ${prefabName ? `
           <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(60,60,60,0.5);">
@@ -2207,6 +2250,27 @@ export class EditorMenu {
         nameInput.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); commitName(); }
           if (e.key === 'Escape') { e.preventDefault(); nameInput.value = currentName; nameInput.blur(); }
+        });
+      }
+    }
+
+    // Lock toggle (non-player entities only)
+    if (!isPlayer) {
+      const lockCheckbox = propertiesContent.querySelector('.editor-attr-locked') as HTMLInputElement | null;
+      if (lockCheckbox) {
+        const currentLocked = entity.getComponent('locked')?.data?.immovable === true;
+        lockCheckbox.checked = currentLocked;
+        lockCheckbox.addEventListener('change', () => {
+          const nextLocked = lockCheckbox.checked;
+          if (nextLocked) {
+            entity.addComponent({ name: 'locked', data: { immovable: true } });
+          } else {
+            entity.removeComponent('locked');
+          }
+          entity.touch();
+          const er = Engine.getEntityRenderer();
+          if (er) er.syncEntity(entity);
+          Engine.getGizmoSystem()?.updateGizmoVisuals();
         });
       }
     }

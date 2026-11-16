@@ -28,6 +28,12 @@ private scene: THREE.Group | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this._lockOn = null;
+    this.scope = null;
+    this.planets = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

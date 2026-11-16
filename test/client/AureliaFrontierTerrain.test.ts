@@ -4,6 +4,7 @@ import {
   FLAT_ZONE_CITADEL,
   getAureliaTerrainHeight,
   getAureliaWalkableSurfaceHeight,
+  getRoadDistance,
   isOutsideAureliaBounds,
   resolveAureliaAnchorPositions,
   AURELIA_ANCHORS,
@@ -206,5 +207,43 @@ describe('Aurelia respawn selection', () => {
         expect(isOutsideAureliaBounds(chosen.x, chosen.z)).toBe(false);
       }
     }
+  });
+});
+
+describe('Aurelia road distance', () => {
+  /** On the centre line of the citadel road (0, 18)→(190, -96), width 11. */
+  const ON_ROAD = { x: 95, z: -39 };
+
+  /** Half width of that road is 5.5 m; 6 m off centre is just past the edge. */
+  const JUST_OFF_ROAD = { x: 95 + 6 / Math.sqrt(2), z: -39 + 6 / Math.sqrt(2) };
+
+  /** A point deep in open land, far from every authored road segment. */
+  const OPEN_LAND = { x: -5000, z: 5000 };
+
+  it('is zero on a road centre line (clearance consumes the whole width)', () => {
+    expect(getRoadDistance(ON_ROAD.x, ON_ROAD.z)).toBe(0);
+  });
+
+  it('is positive just outside a road corridor', () => {
+    expect(getRoadDistance(JUST_OFF_ROAD.x, JUST_OFF_ROAD.z)).toBeGreaterThan(0);
+  });
+
+  it('is large in open land far from every road', () => {
+    expect(getRoadDistance(OPEN_LAND.x, OPEN_LAND.z)).toBeGreaterThan(1000);
+  });
+
+  it('memoises on the build cell, so repeated reads return the same value', () => {
+    const first = getRoadDistance(ON_ROAD.x, ON_ROAD.z);
+    const second = getRoadDistance(ON_ROAD.x, ON_ROAD.z);
+    expect(second).toBe(first);
+  });
+
+  it('respects the road width so points beside the narrow edge read smaller', () => {
+    // The (0, 18)→(190, -96) road is width 11; the (0, 18)→(296, -262) road
+    // is width 10. Near the shared origin both converge, so moving perpendicular
+    // away from the centre line increases distance roughly linearly.
+    const near = getRoadDistance(10, 18);
+    const farther = getRoadDistance(20, 18);
+    expect(farther).toBeGreaterThanOrEqual(near);
   });
 });

@@ -23,6 +23,13 @@ export class StormOverDesertGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.floor = null;
+    this.plane = null;
+    this.bolts = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.hazardPattern = null;
 
     const floorGeo = new THREE.PlaneGeometry(40, 40);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);

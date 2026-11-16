@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { SmashTrigger } from '../../../../../2-systems/gameplay/systems/interaction/SmashTrigger';
 
 export class CityOfDoomGame implements Minigame {
@@ -25,9 +25,17 @@ export class CityOfDoomGame implements Minigame {
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private smashTrigger: SmashTrigger | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.city = null;
+    this.debris = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.smashTrigger = null;
+    this.statusBeacon = null;
 
     // ── Environment: trees around the city ──
     const treePositions: [number, number][] = [];
@@ -102,6 +110,12 @@ export class CityOfDoomGame implements Minigame {
         this.debris.push(obj);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonRed, 0.22);
+    this.statusBeacon.position.set(0, 2.6, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -122,14 +136,15 @@ export class CityOfDoomGame implements Minigame {
         this.scene?.remove(obj);
         this.debris.splice(i, 1);
         this.score++;
-        // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
+        // Hit feedback: particle burst (smash-trigger demo moment)
+        const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           obj.position.x,
           obj.position.y,
           obj.position.z,
-          PALETTE.neonRed,
-          8,
+          this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonRed,
+          this.score % 5 === 0 ? 16 : 8,
         );
         this.burstEntries.push({ meshes, geo });
 
@@ -153,6 +168,17 @@ export class CityOfDoomGame implements Minigame {
       }
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.6 + bob(this.time, 2.0, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      const smashing = keys.has('Space') || input?.pointerDown === true;
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, smashing ? 1.3 : 1.0, 0.35, 5);
+      const c = smashing ? PALETTE.neonYellow : (this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonRed);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -164,9 +190,13 @@ export class CityOfDoomGame implements Minigame {
   }
   teardown(ctx: MinigameContext): void {
     if (this.city) { ctx.scene?.remove(this.city); this.city = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const o of this.debris) ctx.scene?.remove(o);
     this.debris = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

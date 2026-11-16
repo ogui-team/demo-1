@@ -30,6 +30,7 @@
  * boot path and the per-context listener pile-up.
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 /** The slice of AudioContext this module needs — keeps it testable with fakes. */
 export type ResumableAudioContext = Pick<AudioContext, 'state' | 'resume'>;
 
@@ -75,7 +76,7 @@ function resumePendingContexts(): void {
     // failure rather than the expected autoplay refusal. Swallowing it would
     // leave the player with silent audio and no explanation.
     Promise.resolve(ctx.resume()).catch((error: unknown) => {
-      console.warn('[AudioUnlock] resume() rejected inside a user gesture:', error);
+      getEngineLogger().warn('AudioUnlock', 'resume() rejected inside a user gesture:', error);
     });
   }
 }

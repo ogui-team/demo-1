@@ -27,6 +27,12 @@ export class NonHumanGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.robot = null;
+    this.walls = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.collisionResponse = null;
 
     // ── Environment: trees around the maze ──
     const treePositions: [number, number][] = [];

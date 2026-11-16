@@ -61,6 +61,8 @@ import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   FRONTIER_ARCHETYPES,
   findDungeonPortalById,
+  hostGameModeForMap,
+  MMO_HETZNER_STARTER_PROFILE,
   isEquipmentSlot,
   resolveTropicalHorrorArchetypeId,
   sanitizeFrontierArchetypeId,
@@ -1754,6 +1756,151 @@ wss.on('connection', (ws: WebSocket, req) => {
           ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'portal_not_found', message: 'You are not close enough to that portal.' }));
           break;
         }
+
+        const sourceSession = currentSession;
+        const sourceSessionId = sessionId;
+        const departingSessionPlayerId = sourceSession.getSessionPlayerIdForSocket(ws) ?? transferData.sessionPlayerId;
+        const accountPlayerId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
+
+        // Return portal: transfer back into the persistent shared Aurelia frontier.
+        if (portal.targetKind === 'persistent_overworld' || portal.topology === 'return_to_persistent_overworld') {
+          const targetMap = portal.targetMap || portal.dungeonId || 'aurelia_frontier';
+          let targetRoom = lobbyManager.listRooms().find((room) => room.persistent && room.selectedMap === targetMap && (room.status === 'in_game' || room.status === 'waiting'));
+          if (!targetRoom) {
+            if (!canHostAnotherSession(sessions.size)) {
+              ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot open the overworld session right now.' }));
+              break;
+            }
+            targetRoom = lobbyManager.createRoom({
+              name: 'Aurelia Frontier',
+              map: targetMap,
+              mode: hostGameModeForMap(targetMap),
+              maxPlayers: MMO_HETZNER_STARTER_PROFILE.targetConcurrentOverworldPlayers,
+              killLimit: 0,
+              roundDurationSec: 0,
+              persistent: true,
+              botCount: 0,
+            });
+            targetRoom.status = 'in_game';
+          }
+
+          // Remove from source room/session before rejoining target.
+          lobbyManager.leaveRoom(ws);
+          sourceSession.removePlayer(ws);
+          sourceSession.notifyOthersPlayerLeft(departingSessionPlayerId);
+          if (sourceSession.getPlayerCount() === 0 && !sourceSession.isPersistentWorld()) {
+            sourceSession.stop();
+            sessions.delete(sourceSessionId);
+            serverMetrics.unregisterSession(sourceSessionId);
+          }
+
+          const targetSessionPlayerId = mintSessionPlayerId(accountPlayerId, connectionId, false);
+          if (!lobbyManager.joinRoom(ws, targetRoom.id, targetSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, accountPlayerId, transferData.characterId)) {
+            ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'Could not rejoin the overworld session.' }));
+            break;
+          }
+
+          let targetSession = sessions.get(targetRoom.id);
+          if (!targetSession) {
+            if (!canHostAnotherSession(sessions.size)) {
+              ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot start the overworld session right now.' }));
+              break;
+            }
+            targetRoom.status = 'in_game';
+            targetSession = new GameSession(
+              targetRoom,
+              capacityConfig.tickRateHz,
+              (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
+              (request) => {
+                // Nested dungeon transfer from overworld: provision instanced dungeon.
+                const nestedDungeonRoom = lobbyManager.createRoom({
+                  name: request.dungeonId,
+                  map: request.map,
+                  mode: 'ffa',
+                  maxPlayers: request.maxPlayers,
+                  killLimit: 100,
+                  roundDurationSec: 1800,
+                  persistent: false,
+                  botCount: 0,
+                  worldSeed: request.seed,
+                });
+                nestedDungeonRoom.status = 'in_game';
+                const nestedConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const nestedSessionPlayerId = mintSessionPlayerId(accountIdOfSessionPlayerId(request.playerId), nestedConnectionId, false);
+                const nestedProtocol = createRoomProtocol(nestedDungeonRoom.id, nestedDungeonRoom.selectedMap, nestedDungeonRoom.worldSeed);
+                if (!lobbyManager.joinRoom(request.ws, nestedDungeonRoom.id, nestedSessionPlayerId, request.playerId, null, null, null, null, accountIdOfSessionPlayerId(request.playerId), null)) {
+                  request.ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId: request.portalId, reason: 'instance_full', message: 'Could not join the dungeon instance.' }));
+                  return;
+                }
+                const nestedSession = new GameSession(nestedDungeonRoom, capacityConfig.tickRateHz, (sid2, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid2), productId));
+                serverMetrics.registerSession(nestedDungeonRoom.id);
+                const nestedInstrumentation = instrumentSessionTick(nestedSession, nestedDungeonRoom.id, serverMetrics);
+                serverMetrics.setTickInstrumentation(nestedDungeonRoom.id, nestedInstrumentation.installed, nestedInstrumentation.reason);
+                restoreFrontierWorld(nestedDungeonRoom.id, nestedSession);
+                nestedSession.addPlayer(request.ws, nestedSessionPlayerId, request.playerId, null, null, null, null, accountIdOfSessionPlayerId(request.playerId));
+                sessions.set(nestedDungeonRoom.id, nestedSession);
+                nestedSession.start();
+                request.ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: true, portalId: request.portalId, dungeonId: request.dungeonId, instanceId: nestedDungeonRoom.id, roomId: nestedDungeonRoom.id, map: request.map, seed: request.seed, message: 'Dungeon instance ready.' }));
+              },
+            );
+            serverMetrics.registerSession(targetRoom.id);
+            const ti = instrumentSessionTick(targetSession, targetRoom.id, serverMetrics);
+            serverMetrics.setTickInstrumentation(targetRoom.id, ti.installed, ti.reason);
+            restoreFrontierWorld(targetRoom.id, targetSession);
+            sessions.set(targetRoom.id, targetSession);
+            targetSession.start();
+          }
+
+          targetSession.addPlayer(
+            ws,
+            targetSessionPlayerId,
+            transferData.name,
+            transferData.appearance,
+            transferData.archetypeId,
+            transferData.frontierArchetypeId,
+            transferData.allocation,
+            transferData.inventoryId,
+          );
+
+          const targetProtocol = createRoomProtocol(targetRoom.id, targetRoom.selectedMap, targetRoom.worldSeed);
+          sessionId = targetRoom.id;
+          inLobby = false;
+          inventorySessionGuard.bind(ws, accountPlayerId, transferData.inventoryId);
+          ws.send(JSON.stringify({
+            type: 'DUNGEON_PORTAL_RESULT',
+            ok: true,
+            portalId,
+            dungeonId: targetMap,
+            instanceId: targetRoom.id,
+            roomId: targetRoom.id,
+            map: targetMap,
+            topology: portal.topology,
+          }));
+          ws.send(JSON.stringify({
+            type: 'GAME_START',
+            map: targetRoom.selectedMap,
+            mode: targetRoom.selectedMode,
+            sessionId: targetRoom.id,
+            sessionPlayerId: targetSessionPlayerId,
+            identitySnapshot: authResult.context.identitySnapshot,
+            protocol: targetProtocol,
+            dungeon: { portalId, dungeonId: targetMap, instanceId: targetRoom.id, returnToMap: sourceSessionId },
+          }));
+          ws.send(JSON.stringify({
+            type: 'INVENTORY_SYNC',
+            inventory: inventoryManager.getOrCreate(transferData.inventoryId),
+          }));
+          logServerEvent('info', 'dungeon.return_to_overworld', {
+            sessionId: targetRoom.id,
+            sourceSessionId,
+            playerId: accountPlayerId,
+            sessionPlayerId: targetSessionPlayerId,
+            portalId,
+            map: targetMap,
+          });
+          break;
+        }
+
         if (!canHostAnotherSession(sessions.size)) {
           ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot open another instance right now.' }));
           break;
@@ -1772,9 +1919,6 @@ wss.on('connection', (ws: WebSocket, req) => {
         });
         dungeonRoom.status = 'in_game';
 
-        const sourceSession = currentSession;
-        const sourceSessionId = sessionId;
-        const departingSessionPlayerId = sourceSession.getSessionPlayerIdForSocket(ws) ?? transferData.sessionPlayerId;
         // Remove from source lobby membership and source session.
         lobbyManager.leaveRoom(ws);
         sourceSession.removePlayer(ws);
@@ -1818,7 +1962,7 @@ wss.on('connection', (ws: WebSocket, req) => {
               nestedConnectionId,
               false,
             );
-            const roomProtocol = createRoomProtocol(
+            const nestedProtocol = createRoomProtocol(
               nestedDungeonRoom.id,
               nestedDungeonRoom.selectedMap,
               nestedDungeonRoom.worldSeed,

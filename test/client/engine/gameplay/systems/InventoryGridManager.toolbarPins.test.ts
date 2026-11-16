@@ -18,6 +18,22 @@ import {
   migrateInventory,
   type InventorySocketPort,
 } from '@engine/gameplay/systems/inventory/InventoryGridManager'
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger'
+
+// The logger owns the console sink now (see test/network/VoiceChat.signal.test.ts
+// for the full why): the ring buffer is the record, with the dedup window
+// flushed first, instead of a raw console.warn spy. The logger's dedup key is
+// level|system|message and process-wide, so a repeat that fires inside the
+// one-second window collapses to an `(xN)` line — flushing before each read
+// makes a count a count regardless of how the tests interleave.
+function warnLinesContaining(substring: string): string[] {
+  getEngineLogger().flushDedup()
+  return getEngineLogger()
+    .getRecentLogs(250)
+    .filter(
+      (line) => line.includes('] WARN [InventoryGridManager]') && line.includes(substring),
+    )
+}
 
 /**
  * The client half of making the hotbar arrangement a server fact.
@@ -127,7 +143,7 @@ describe('InventoryGridManager — toolbar pins', () => {
   })
 
   it('lets the server win when the item it pinned is gone, and says so', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const { manager, sent } = makeHarness()
     seed(manager)
 
@@ -142,13 +158,13 @@ describe('InventoryGridManager — toolbar pins', () => {
 
     // The server's word is the fact, and the pin is gone.
     expect(manager.getToolbarPins()).toEqual({})
-    expect(warn.mock.calls.some((call) => String(call[0]).includes('toolbar pins'))).toBe(true)
+    expect(warnLinesContaining('toolbar pins').length).toBeGreaterThan(0)
   })
 
   it('warns once per pin episode, not once per sync', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const { manager } = makeHarness()
     seed(manager)
+    const baseline = warnLinesContaining('toolbar pins').length
 
     manager.sendToolbarPins({ '1': 'usr_beta' })
     seed(manager, {}, ['usr_alpha'])
@@ -156,8 +172,7 @@ describe('InventoryGridManager — toolbar pins', () => {
 
     // Syncs also arrive for unrelated reasons — a kill reward fires on every frontier
     // mob — and a warning that repeats is a warning nobody reads.
-    const pinWarnings = warn.mock.calls.filter((call) => String(call[0]).includes('toolbar pins'))
-    expect(pinWarnings).toHaveLength(1)
+    expect(warnLinesContaining('toolbar pins').length - baseline).toBe(1)
   })
 
   it('clears the pending pin once the server agrees', () => {

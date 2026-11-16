@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_DUNGEON_PORTALS,
   AURELIA_DUNGEON_PORTALS,
   AURELIA_STARTING_SPAWN,
   MMO_HETZNER_STARTER_PROFILE,
+  SUNWELL_CATACOMBS_RETURN_PORTAL,
   SUNWELL_DUNGEON_PORTAL,
   findDungeonPortalById,
   isNearDungeonPortal,
@@ -28,6 +30,18 @@ describe('Dungeon portals (explicit MMO topology)', () => {
     expect(AURELIA_DUNGEON_PORTALS.length).toBeGreaterThan(0);
     expect(findDungeonPortalById(SUNWELL_DUNGEON_PORTAL.id)).toEqual(SUNWELL_DUNGEON_PORTAL);
     expect(findDungeonPortalById('missing_portal')).toBeNull();
+  });
+
+  it('defines an explicit return portal inside Sunwell Catacombs back to the persistent overworld', () => {
+    expect(SUNWELL_CATACOMBS_RETURN_PORTAL.id).toBe('portal_sunwell_catacombs_return');
+    expect(SUNWELL_CATACOMBS_RETURN_PORTAL.sourceMap).toBe('sunwell_catacombs');
+    expect(SUNWELL_CATACOMBS_RETURN_PORTAL.targetKind).toBe('persistent_overworld');
+    expect(SUNWELL_CATACOMBS_RETURN_PORTAL.targetMap).toBe('aurelia_frontier');
+    expect(SUNWELL_CATACOMBS_RETURN_PORTAL.topology).toBe('return_to_persistent_overworld');
+    expect(isNearDungeonPortal(SUNWELL_CATACOMBS_RETURN_PORTAL.x, SUNWELL_CATACOMBS_RETURN_PORTAL.z, SUNWELL_CATACOMBS_RETURN_PORTAL)).toBe(true);
+    expect(findDungeonPortalById(SUNWELL_CATACOMBS_RETURN_PORTAL.id)).toEqual(SUNWELL_CATACOMBS_RETURN_PORTAL);
+    expect(AURELIA_DUNGEON_PORTALS.some((portal) => portal.id === SUNWELL_CATACOMBS_RETURN_PORTAL.id)).toBe(false);
+    expect(ALL_DUNGEON_PORTALS.some((portal) => portal.id === SUNWELL_CATACOMBS_RETURN_PORTAL.id)).toBe(true);
   });
 
   it('documents the Hetzner starter MMO profile explicitly', () => {

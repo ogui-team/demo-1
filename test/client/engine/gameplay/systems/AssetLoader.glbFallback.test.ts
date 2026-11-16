@@ -22,6 +22,23 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => {
 
 import { dispose, isReady, loadGLTF } from '@engine/gameplay/systems/assets/AssetLoader'
 import { assetLoadReport } from '@engine/gameplay/systems/assets/AssetLoadReport'
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger'
+
+// The logger owns the console sink now (see test/network/VoiceChat.signal.test.ts
+// for the full why): assert on its ring buffer, with the dedup window flushed,
+// instead of on raw console.warn calls.
+function warnSum(category: string): number {
+  getEngineLogger().flushDedup()
+  return getEngineLogger()
+    .getRecentLogs(250)
+    .filter((line) => line.includes(`] WARN [${category}]`))
+    .reduce((sum, line) => {
+      const count = Number(/\(x(\d+)\)\s*$/.exec(line)?.[1] ?? 1)
+      // A tally line's N includes the first occurrence already emitted live as
+      // `(x1)`; add N-1 so a repeat counts once. See VoiceChat.signal.test.ts.
+      return sum + (count > 1 ? count - 1 : count)
+    }, 0)
+}
 
 const MISSING = 'model_missing_glb_404'
 const MISSING_URL = '/assets/models/model_missing_glb_404.glb'
@@ -71,18 +88,21 @@ describe('AssetLoader GLB 404 headless fallback (M1 / Domäne 10)', () => {
   })
 
   it('logs exactly once, never twice', async () => {
-    const warn = warnSpy()
+    const before = warnSum('AssetLoader')
     await loadGLTF(MISSING, MISSING_URL)
 
-    expect(warn).toHaveBeenCalledTimes(1)
-    const message = warn.mock.calls[0][0]
-    expect(String(message)).toContain(MISSING)
-    expect(String(message)).toContain('primitive fallback')
+    expect(warnSum('AssetLoader') - before).toBe(1)
+    const line = getEngineLogger()
+      .getRecentLogs(250)
+      .filter((entry) => entry.includes('] WARN [AssetLoader]'))
+      .slice(-1)[0]
+    expect(line).toContain(MISSING)
+    expect(line).toContain('primitive fallback')
     // The policy CHANGED, and the wording says what the policy now is: the
     // failure is RECORDED and the player is told. The old text promised
     // "will not retry", which was true of a policy that gave up silently —
     // and a silent give-up is exactly the defect this wave closed.
-    expect(String(message)).toContain('the failure is recorded')
+    expect(line).toContain('the failure is recorded')
   })
 
   it('RECORDS the failure, so "some content is missing" can be told to the player', async () => {
@@ -99,37 +119,35 @@ describe('AssetLoader GLB 404 headless fallback (M1 / Domäne 10)', () => {
   })
 
   it('does NOT retry a 404 — the retry budget is for causes that can resolve themselves', async () => {
-    const warn = warnSpy()
+    const before = warnSum('AssetLoader')
     await loadGLTF(MISSING, MISSING_URL)
 
     const fetchMock = globalThis.fetch as unknown as { mock: { calls: unknown[][] } }
     expect(fetchMock.mock.calls.length).toBe(1)
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warnSum('AssetLoader') - before).toBe(1)
   })
 
   it('caches the failure — second call returns the same fallback and does not log again', async () => {
-    const warn = warnSpy()
     const first = await loadGLTF(MISSING, MISSING_URL)
-    expect(warn).toHaveBeenCalledTimes(1)
+    const afterFirst = warnSum('AssetLoader')
 
-    warn.mockClear()
     const second = await loadGLTF(MISSING, MISSING_URL)
-    expect(warn).toHaveBeenCalledTimes(0) // no re-attempt, no re-log
+    expect(warnSum('AssetLoader') - afterFirst).toBe(0) // no re-attempt, no re-log
     expect(second.scene).toBe(first.scene) // same cached object
     expect(isReady(MISSING)).toBe(true)
   })
 
   it('re-attempts and re-logs once after the cached fallback is disposed', async () => {
-    const warn = warnSpy()
+    const before = warnSum('AssetLoader')
     await loadGLTF(MISSING, MISSING_URL)
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warnSum('AssetLoader') - before).toBe(1)
 
     dispose(MISSING)
     expect(isReady(MISSING)).toBe(false)
 
-    warn.mockClear()
+    const afterFirst = warnSum('AssetLoader')
     await loadGLTF(MISSING, MISSING_URL)
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warnSum('AssetLoader') - afterFirst).toBe(1)
     expect(isReady(MISSING)).toBe(true)
   })
 

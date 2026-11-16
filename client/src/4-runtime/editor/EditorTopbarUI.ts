@@ -220,6 +220,8 @@ export class EditorTopbarUI {
   private readonly options: Required<TopbarOptions>;
   private destroyed = false;
   private metricsRaf: number | null = null;
+  private _lastMetricsTick = 0;
+  private static readonly METRICS_INTERVAL_MS = 250;
   /** World name label element in row 2. */
   private worldNameEl: HTMLSpanElement;
   /** Dirty state badge next to world name. */
@@ -630,10 +632,14 @@ export class EditorTopbarUI {
   private startMetricsLoop(): void {
     const tick = (): void => {
       if (this.destroyed) return;
-      const fpsEl = this.fpsPill.querySelector('span:last-child');
-      if (fpsEl) fpsEl.textContent = Math.round(this.options.getFps()).toString() + ' FPS';
-      const vramEl = this.vramPill.querySelector('span:last-child');
-      if (vramEl) vramEl.textContent = Math.round(this.options.getVramMb()).toString() + ' MB';
+      const now = performance.now();
+      if (now - this._lastMetricsTick >= EditorTopbarUI.METRICS_INTERVAL_MS) {
+        this._lastMetricsTick = now;
+        const fpsEl = this.fpsPill.querySelector('span:last-child');
+        if (fpsEl) fpsEl.textContent = Math.round(this.options.getFps()).toString() + ' FPS';
+        const vramEl = this.vramPill.querySelector('span:last-child');
+        if (vramEl) vramEl.textContent = Math.round(this.options.getVramMb()).toString() + ' MB';
+      }
       this.metricsRaf = requestAnimationFrame(tick);
     };
     this.metricsRaf = requestAnimationFrame(tick);

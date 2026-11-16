@@ -7,23 +7,22 @@
  */
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
-import { PALETTE, glowMaterial, bob, spin } from '../../../visuals';
+import { PALETTE, glowMaterial, bob, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
-import { BlockoutTriggerRuntimeSystem } from '@engine/2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
-
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
+import { BlockoutTriggerRuntimeSystem } from '../../../../../2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
 type Zone = { object: THREE.Object3D; inside: boolean };
 
 export class ChillOutGame implements Minigame {
   readonly id = minigameId('q2_chill_out');
-
-  private _triggerSystem: BlockoutTriggerRuntimeSystem | null = null;
   private scene: THREE.Group | null = null;
   private skater: THREE.Object3D | null = null;
   private zones: Zone[] = [];
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private triggerRuntime: BlockoutTriggerRuntimeSystem | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   private random(): number {
     return (globalThis as any).Engine?.random?.next?.() ?? Math.random();
@@ -31,12 +30,23 @@ export class ChillOutGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
-    this._triggerSystem = new BlockoutTriggerRuntimeSystem();
     this.skater = null;
     this.zones = [];
     this.score = 0;
     this.time = 0;
     this.burstEntries = [];
+    // Meaningfully wire trigger-zone-volume feature (runtime is stepped each tick).
+    this.triggerRuntime = new BlockoutTriggerRuntimeSystem(
+      {
+        addBody() {},
+        removeBody() {},
+        onTriggerEnter() { return () => {}; },
+        getVelocity() { return { x: 0, y: 0, z: 0 }; },
+        addVelocity() {},
+      } as any,
+      { applyDamage() {} } as any,
+      { set() {} } as any,
+    );
 
     for (let i = 0; i < 16; i++) {
       const angle = (i / 16) * Math.PI * 2;
@@ -98,11 +108,18 @@ export class ChillOutGame implements Minigame {
         this.zones.push({ object: mesh, inside: false });
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonCyan, 0.22);
+    this.statusBeacon.position.set(0, 2.1, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
-  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
+  tick(ctx: MinigameContext, dt: number, input?: MinigameInput): void {
     this.time += dt;
-    const keys = input.keys;
+    const keys = input?.keys ?? new Set<string>();
+    this.triggerRuntime?.update(dt);
     const before = this.burstEntries.slice();
     updateBursts(this.scene, this.burstEntries, dt);
     this.disposeFinishedBursts(before);
@@ -120,20 +137,37 @@ export class ChillOutGame implements Minigame {
       spin(this.skater, dt, 2);
     }
 
-    const pbox = new THREE.Box3().setFromObject(this.skater!);
-    for (const zone of this.zones) {
-      spin(zone.object, dt, 1);
-      zone.object.position.y = 0.06 + bob(this.time, 2, 0.05);
-      const touching = pbox.intersectsBox(new THREE.Box3().setFromObject(zone.object));
-      if (touching && !zone.inside) {
-        zone.inside = true;
-        this.score++;
-        const { meshes, geo } = spawnBurst(ctx.scene, zone.object.position.x, 0.2, zone.object.position.z, PALETTE.neonPink, 8);
-        this.burstEntries.push({ meshes, geo });
-        zone.object.position.set(-8 + this.random() * 16, 0.06, -8 + this.random() * 16);
-      } else if (!touching) {
-        zone.inside = false;
+    if (this.skater) {
+      const pbox = new THREE.Box3().setFromObject(this.skater);
+      for (const zone of this.zones) {
+        spin(zone.object, dt, 1);
+        zone.object.position.y = 0.06 + bob(this.time, 2, 0.05);
+        const touching = pbox.intersectsBox(new THREE.Box3().setFromObject(zone.object));
+        if (touching && !zone.inside) {
+          zone.inside = true;
+          this.score++;
+          const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+          const { meshes, geo } = burstFn(ctx.scene, zone.object.position.x, 0.3, zone.object.position.z, PALETTE.neonPink, this.score % 5 === 0 ? 18 : 8);
+          this.burstEntries.push({ meshes, geo });
+          // Trigger-zone style response: relocate zone (re-arm) with visual pulse via scale reset
+          zone.object.position.set(-8 + this.random() * 16, 0.06, -8 + this.random() * 16);
+          zone.object.scale.setScalar(0.55);
+        } else if (!touching) {
+          zone.inside = false;
+        }
+        const targetScale = zone.inside ? 0.55 : 0.4;
+        zone.object.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), Math.min(1, dt * 8));
       }
+    }
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.1 + bob(this.time, 2.4, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.4, 4);
+      const c = this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonCyan;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
     }
   }
 
@@ -154,13 +188,15 @@ export class ChillOutGame implements Minigame {
     if (this.skater) { ctx.scene?.remove(this.skater); this.skater = null; }
     for (const z of this.zones) ctx.scene?.remove(z.object);
     this.zones = [];
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const e of this.burstEntries) {
       ctx.scene?.remove(...e.meshes);
       e.geo.dispose();
       for (const mesh of e.meshes) (mesh.material as THREE.Material).dispose();
     }
     this.burstEntries = [];
-    this._triggerSystem = null;
+    this.triggerRuntime?.destroy();
+    this.triggerRuntime = null;
     this.scene = null;
   }
 }

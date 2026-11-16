@@ -28,6 +28,12 @@ export class SombrerosGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.dude = null;
+    this.hats = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.catchWindow = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

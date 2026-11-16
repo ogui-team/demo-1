@@ -33,6 +33,7 @@ import {
   nearestWaypoint,
   type FrontierWaypoint,
   AURELIA_DUNGEON_PORTALS,
+  ALL_DUNGEON_PORTALS,
   type DungeonPortalDefinition,
 } from '@shared/contracts';
 // Zone audio — ambient profile per region, crossfaded on region change only.
@@ -2044,7 +2045,7 @@ export class AureliaFrontierRuntimeDirector {
   private presentServerPack(): void {
     const presenter = this.packPresenter;
     if (!presenter) return;
-    const camera = getCamera();
+    const camera = this.resolveActiveCamera();
     if (!camera) return;
     presenter.present(camera, Engine.time.now(), this.packPlayerViews());
   }
@@ -3767,7 +3768,7 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
   private findNearestDungeonPortal(x: number, z: number): DungeonPortalDefinition | null {
     let nearest: DungeonPortalDefinition | null = null;
     let bestDistSq = Infinity;
-    for (const portal of AURELIA_DUNGEON_PORTALS) {
+    for (const portal of ALL_DUNGEON_PORTALS) {
             const dx = x - portal.x;
       const dz = z - portal.z;
       const distSq = dx * dx + dz * dz;

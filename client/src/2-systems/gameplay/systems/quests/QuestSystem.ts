@@ -52,6 +52,7 @@ import {
   type QuestRejection,
   type QuestView,
 } from './QuestContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const SYSTEM_ID = 'quest';
 
@@ -192,17 +193,13 @@ export class QuestSystem {
    */
   registerQuest(definition: QuestDefinition): boolean {
     if (this.definitions.has(definition.id)) {
-      console.error(
-        `[${SYSTEM_ID}] duplicate quest id '${definition.id}' refused; ` +
-          'two quests sharing an id would share one progress map.',
-      );
+      getEngineLogger().error(SYSTEM_ID, `duplicate quest id '${definition.id}' refused; ` +
+          'two quests sharing an id would share one progress map.', );
       return false;
     }
     if (definition.objectives.length === 0) {
-      console.error(
-        `[${SYSTEM_ID}] quest '${definition.id}' has no objectives and would ` +
-          'complete on acceptance; refusing rather than authoring it.',
-      );
+      getEngineLogger().error(SYSTEM_ID, `quest '${definition.id}' has no objectives and would ` +
+          'complete on acceptance; refusing rather than authoring it.', );
       return false;
     }
     for (const objective of definition.objectives) {
@@ -211,9 +208,7 @@ export class QuestSystem {
       const target =
         objective.kind === 'have-item' ? objective.count : objective.required;
       if (!Number.isFinite(target) || target <= 0) {
-        console.error(
-          `[${SYSTEM_ID}] quest '${definition.id}' has a non-positive required count; refusing.`,
-        );
+        getEngineLogger().error(SYSTEM_ID, `quest '${definition.id}' has a non-positive required count; refusing.`, );
         return false;
       }
       // A visit objective with no NPC is a daily the player can never complete,
@@ -228,9 +223,7 @@ export class QuestSystem {
         objective.kind === 'visit'
         && (typeof objective.npcId !== 'string' || objective.npcId.trim() === '')
       ) {
-        console.error(
-          `[${SYSTEM_ID}] quest '${definition.id}' has a visit objective with no npcId; refusing.`,
-        );
+        getEngineLogger().error(SYSTEM_ID, `quest '${definition.id}' has a visit objective with no npcId; refusing.`, );
         return false;
       }
     }
@@ -434,7 +427,7 @@ export class QuestSystem {
     if (definition.cadence === 'daily') entry.dayIndex = questDayIndex(engineTime.now());
     progress.set(questId, entry);
     this.dayByPlayer.set(playerId, questDayIndex(engineTime.now()));
-    if (this.log) console.log(`[${SYSTEM_ID}] ${playerId} accepted '${questId}'`);
+    if (this.log) getEngineLogger().debug(SYSTEM_ID, `${playerId} accepted '${questId}'`);
     return QUEST_ACTION_OK;
   }
 
@@ -508,8 +501,9 @@ export class QuestSystem {
       // is reported rather than swallowed.
       const spent = this.gold.spendGold(rewards.gold);
       if (!spent) {
-        console.warn(
-          `[${SYSTEM_ID}] '${questId}' gold debit refused after a passing affordability check;`,
+        getEngineLogger().warn(
+          SYSTEM_ID,
+          `'${questId}' gold debit refused after a passing affordability check;`,
           { playerId, amount: rewards.gold },
         );
       }
@@ -518,8 +512,9 @@ export class QuestSystem {
     if (rewards.weaponPlusTierSteps > 0 && this.weapon) {
       const granted = this.weapon.grantPlusTierSteps(rewards.weaponPlusTierSteps);
       if (!granted) {
-        console.warn(
-          `[${SYSTEM_ID}] '${questId}' weapon step grant refused after items and gold were paid;`,
+        getEngineLogger().warn(
+          SYSTEM_ID,
+          `'${questId}' weapon step grant refused after items and gold were paid;`,
           { playerId, steps: rewards.weaponPlusTierSteps },
         );
       }
@@ -528,7 +523,7 @@ export class QuestSystem {
     entry.state = 'claimed';
     entry.claimedOnDay = questDayIndex(engineTime.now());
     this.notify?.(`${definition.title} complete`, 4);
-    if (this.log) console.log(`[${SYSTEM_ID}] ${playerId} claimed '${questId}'`);
+    if (this.log) getEngineLogger().debug(SYSTEM_ID, `${playerId} claimed '${questId}'`);
     return QUEST_ACTION_OK;
   }
 

@@ -53,6 +53,13 @@ export interface RenderComponentData {
    */
   surfaceTexture?: string;
   surfaceRepeat?: { x: number; y: number };
+  /**
+   * Pixel size of the generated surface texture (128 / 256 / 512). Larger =
+   * sharper close-up but more VRAM per distinct surface. Defaults to 256 in
+   * `SurfaceTextureLibrary.DEFAULT_SIZE`. Kept here so the inspector can offer
+   * a size selector without importing the texture module.
+   */
+  surfaceTextureSize?: number;
   scale?: { x: number; y: number; z: number };
   geometry?: {
     width?: number;

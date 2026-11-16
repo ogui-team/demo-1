@@ -66,11 +66,16 @@ import { isViewModelLayerOccupied } from '@engine/2-systems/render/ViewModelLaye
 import {
   applyActivePipelineOverrides,
   getActivePipelineConfig,
+  setActivePipelineEnabled,
+  applyActivePipelineLook,
+  getActiveRenderLook,
   type PS1PipelineConfig,
 } from '@engine/2-systems/render/PS1RenderingPipeline';
 import { getGpuTimerReading } from '@engine/2-systems/render/GpuTimer';
+import type { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
+import { getFrontEndCameraMode } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage';
 import { publishFlythroughProbe, unpublishFlythroughProbe } from './FlythroughProbe';
 import {
   FlythroughCameraSystem,
@@ -86,6 +91,11 @@ import {
 /** Edge height of the painted gradient. 8 px wide: it is stretched, not tiled. */
 const SKY_TEXTURE_WIDTH = 8;
 const SKY_TEXTURE_HEIGHT = 256;
+
+/** Writable views of the host's per-frame reads. */
+type MutableFrameStats = { -readonly [K in keyof FlythroughFrameStats]: FlythroughFrameStats[K] };
+type MutableGpuCounters = { -readonly [K in keyof FlythroughGpuCounters]: FlythroughGpuCounters[K] };
+type MutableGpuTiming = { -readonly [K in keyof GpuTimingSnapshot]: GpuTimingSnapshot[K] };
 
 /**
  * Simulation state captured when the fly-through froze it.
@@ -200,6 +210,29 @@ export class EngineFlythroughHost implements FlythroughHost {
   private lastSkyTop = -1;
   private lastSkyBottom = -1;
 
+  /**
+   * Preallocated frame reads.
+   *
+   * `getFrameStats`, `getGpuCounters` and `getGpuTiming` are called every frame
+   * by the cinematic systems. Returning a fresh object from each was three
+   * allocations per frame — the exact GC stutter the tech demos exist to avoid.
+   * The returned objects are read immediately by the callers (the overlay copies
+   * the fields, the sweep copies the fields), so one mutable instance per host is
+   * safe and removes all three.
+   */
+  private readonly frameStats: MutableFrameStats = { fps: 0, frameMs: 0, updateMs: 0, renderMs: 0 };
+  private readonly gpuCounters: MutableGpuCounters = { drawCalls: 0, triangles: 0 };
+  private readonly gpuTiming: MutableGpuTiming = {
+    supported: false,
+    reason: 'GPU timer query unavailable',
+    gpuMs: -1,
+    sampleCount: 0,
+    disjointCount: 0,
+    lostCount: 0,
+    pending: false,
+    impliedFps: -1,
+  };
+
   constructor() {
     this.sky = createSkyBackdrop();
   }
@@ -212,14 +245,17 @@ export class EngineFlythroughHost implements FlythroughHost {
     return Engine.getEngineScene();
   }
 
+  getRenderer(): THREE.WebGLRenderer | null {
+    return Engine.getEngineRenderer();
+  }
+
   getFrameStats(): FlythroughFrameStats {
     const stats = Engine.getGameLoopStats();
-    return {
-      fps: stats.fps,
-      frameMs: stats.lastFrameMs,
-      updateMs: stats.lastUpdateMs,
-      renderMs: stats.lastRenderMs,
-    };
+    this.frameStats.fps = stats.fps;
+    this.frameStats.frameMs = stats.lastFrameMs;
+    this.frameStats.updateMs = stats.lastUpdateMs;
+    this.frameStats.renderMs = stats.lastRenderMs;
+    return this.frameStats;
   }
 
   /**
@@ -231,10 +267,20 @@ export class EngineFlythroughHost implements FlythroughHost {
    */
   getGpuCounters(): FlythroughGpuCounters {
     const renderer = Engine.getEngineRenderer();
-    if (renderer === null) return { drawCalls: 0, triangles: 0 };
+    if (renderer === null) {
+      this.gpuCounters.drawCalls = 0;
+      this.gpuCounters.triangles = 0;
+      return this.gpuCounters;
+    }
     const info = renderer.info?.render;
-    if (info === undefined) return { drawCalls: 0, triangles: 0 };
-    return { drawCalls: info.calls ?? 0, triangles: info.triangles ?? 0 };
+    if (info === undefined) {
+      this.gpuCounters.drawCalls = 0;
+      this.gpuCounters.triangles = 0;
+      return this.gpuCounters;
+    }
+    this.gpuCounters.drawCalls = info.calls ?? 0;
+    this.gpuCounters.triangles = info.triangles ?? 0;
+    return this.gpuCounters;
   }
 
   /**
@@ -286,10 +332,33 @@ export class EngineFlythroughHost implements FlythroughHost {
     return applyActivePipelineOverrides(overrides);
   }
 
+  setPipelineEnabled(enabled: boolean): boolean {
+    return setActivePipelineEnabled(enabled);
+  }
+
+  setPipelineLook(look: RenderLook): boolean {
+    return applyActivePipelineLook(look);
+  }
+
+  getPipelineLook(): RenderLook | null {
+    return getActiveRenderLook();
+  }
+
   getGpuTiming(): GpuTimingSnapshot {
     // Straight passthrough — the shape is shared deliberately so the cinematic
-    // package never has to import the module that owns the GL context.
-    return getGpuTimerReading();
+    // package never has to import the module that owns the GL context. The
+    // reading is copied into the host's preallocated object rather than returned
+    // fresh: the tech demos read this every frame.
+    const reading = getGpuTimerReading();
+    this.gpuTiming.supported = reading.supported;
+    this.gpuTiming.reason = reading.reason;
+    this.gpuTiming.gpuMs = reading.gpuMs;
+    this.gpuTiming.sampleCount = reading.sampleCount;
+    this.gpuTiming.disjointCount = reading.disjointCount;
+    this.gpuTiming.lostCount = reading.lostCount;
+    this.gpuTiming.pending = reading.pending;
+    this.gpuTiming.impliedFps = reading.impliedFps;
+    return this.gpuTiming;
   }
 
   getRenderOrigin(): FlythroughRenderOrigin | null {
@@ -532,8 +601,19 @@ export class EngineFlythroughHost implements FlythroughHost {
     setContext(Engine.getAuthoritativeInputContext());
   }
 
+  /**
+   * Whether a cinematic hotkey may start its demo right now.
+   *
+   * False during a live game session, and false while either cinematic demo owns
+   * the front-end camera. The second condition is the one that stops F9 and F10
+   * launching on top of each other: `preventDefault()` stops the browser acting
+   * on a key, not another listener receiving it, so the collision has to be
+   * designed out at the gate rather than defended against in the handler.
+   */
   isHotkeyAllowed(): boolean {
-    return Engine.getAuthoritativeInputContext() !== 'game';
+    if (Engine.getAuthoritativeInputContext() === 'game') return false;
+    const mode = getFrontEndCameraMode();
+    return mode !== 'flythrough' && mode !== 'verdant';
   }
 }
 

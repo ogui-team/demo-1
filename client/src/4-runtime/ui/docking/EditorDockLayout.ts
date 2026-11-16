@@ -167,6 +167,37 @@ function ensureStyle(): void {
   height: 6px;
   cursor: row-resize;
 }
+.editor-dock-layout__play-button {
+  position: fixed;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1301;
+  pointer-events: auto;
+  padding: 14px 28px;
+  border: 2px solid var(--studio-accent);
+  background: color-mix(in srgb, var(--studio-accent) 15%, transparent);
+  color: var(--studio-accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  user-select: none;
+  white-space: nowrap;
+}
+.editor-dock-layout__play-button:hover {
+  background: color-mix(in srgb, var(--studio-accent) 30%, transparent);
+  border-color: color-mix(in srgb, var(--studio-accent) 80%, var(--studio-text));
+}
+.editor-dock-layout__play-button:active {
+  transform: translate(-50%, -50%) scale(0.96);
+}
+.editor-dock-layout__play-button--hidden {
+  display: none;
+}
 `;
   document.head.appendChild(style);
 }
@@ -215,6 +246,7 @@ export class EditorDockLayout {
   private readonly slotMap: Record<DockSlotId, HTMLDivElement>;
   private readonly manager: DockManager;
   private readonly handles: DockHandle[];
+  private readonly playButton: HTMLButtonElement;
 
   constructor() {
     ensureStyle();
@@ -266,11 +298,33 @@ export class EditorDockLayout {
     }
 
     this.mountDefaultPanels();
+    this.playButton = document.createElement('button');
+    this.playButton.type = 'button';
+    this.playButton.className = 'editor-dock-layout__play-button editor-dock-layout__play-button--hidden';
+    this.playButton.textContent = 'Play';
+    this.playButton.dataset.uiInteractive = 'true';
+    this.playButton.dataset.pointerBarrier = 'true';
+    this.playButton.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    }, true);
+    document.body.appendChild(this.playButton);
     document.body.appendChild(this.root);
   }
 
   setEditorMode(active: boolean): void {
     this.root.classList.toggle('is-active', active);
+    // Play button sits centered in the viewport. Show it in editor mode so the
+    // player can start simulation; hide it when entering play mode.
+    this.playButton.classList.toggle('editor-dock-layout__play-button--hidden', !active);
+  }
+
+  /** Called by the coordinator when entering/exiting play mode. */
+  setPlayButtonVisible(visible: boolean): void {
+    this.playButton.classList.toggle('editor-dock-layout__play-button--hidden', !visible);
+  }
+
+  onPlayClick(handler: () => void): void {
+    this.playButton.addEventListener('click', handler, { once: false });
   }
 
   getSlot(slot: DockSlotId): HTMLElement {

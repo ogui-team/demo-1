@@ -1,6 +1,7 @@
 import type { Entity, Vector3 } from '../../../1-kernel/core/Entity';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 const DEFAULT_MOVEMENT_TUNING_CONFIG = {
   moveSpeed: PHYSICS_CONSTANTS.PLAYER_MOVE_SPEED,
   sprintMultiplier: 1.5,
@@ -107,7 +108,7 @@ export class LocalPlayerAuthorityCoordinator {
     
     // ─ AUTHORITY-BASED BINDING: Listen for server authority confirmation
     gameBus.on('SPAWN_AUTHORITY_VALIDATED', ({ playerId, entityId, authority }: any) => {
-      console.log('[Authority] SPAWN_AUTHORITY_VALIDATED received', {
+      getEngineLogger().debug('Authority', 'SPAWN_AUTHORITY_VALIDATED received', {
         playerId,
         entityId,
         authority,
@@ -123,7 +124,7 @@ export class LocalPlayerAuthorityCoordinator {
 
     // ─ FALLBACK: Also listen for FULL_SYNC_READY as backup authority signal
     gameBus.on('FULL_SYNC_READY', () => {
-      console.log('[Authority] FULL_SYNC_READY received (backup authority signal)', {
+      getEngineLogger().debug('Authority', 'FULL_SYNC_READY received (backup authority signal)', {
         hasPendingBindings: this.pendingBindings.length,
         authorityValidatedPlayerId: this.authorityValidatedPlayerId,
         timestamp: Engine.time.now(),
@@ -157,14 +158,14 @@ export class LocalPlayerAuthorityCoordinator {
         this.isBindingLocked = false;
         this.bindingLockedReason = '';
         this.bindingLockTimeoutId = null;
-        console.log('[LocalPlayerAuthorityCoordinator] Binding lock auto-released after local ENTITY_REBOUND', {
+        getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'Binding lock auto-released after local ENTITY_REBOUND', {
           entityId,
           reason,
           timestamp: Engine.time.now(),
         });
       }, 500);
 
-      console.log('[LocalPlayerAuthorityCoordinator] Binding lock engaged on ENTITY_REBOUND', {
+      getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'Binding lock engaged on ENTITY_REBOUND', {
         entityId,
         oldHandle,
         newHandle,
@@ -183,7 +184,7 @@ export class LocalPlayerAuthorityCoordinator {
       }
       this.lastExecutedBinding = null;
       this.lastMeshReadyRebindKey = null;
-      console.log('[LocalPlayerAuthorityCoordinator] Binding lock released on FORCE_FULL_SYNC');
+      getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'Binding lock released on FORCE_FULL_SYNC');
     });
     
     gameBus.on('RUNTIME_RESET', () => {
@@ -200,7 +201,7 @@ export class LocalPlayerAuthorityCoordinator {
       this.pendingMeshRetryKeys.clear();
       this.pendingBindings = [];
       this.isProcessingPendingBindings = false;
-      console.log('[LocalPlayerAuthorityCoordinator] Binding lock released on RUNTIME_RESET, pending bindings cleared');
+      getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'Binding lock released on RUNTIME_RESET, pending bindings cleared');
     });
 
     // ─ MULTIPLAYER SYNC FIX: Validate snapshot contains local player entity ─
@@ -216,21 +217,21 @@ export class LocalPlayerAuthorityCoordinator {
       this.lastFullSyncSignature = signature;
 
       if (eventPlayerId && eventLocalPlayerId && eventPlayerId !== eventLocalPlayerId) {
-        console.warn('[LocalPlayerAuthorityCoordinator] FULL_SYNC_DATA identity mismatch; preferring playerId', {
+        getEngineLogger().warn('LocalPlayerAuthorityCoordinator', 'FULL_SYNC_DATA identity mismatch; preferring playerId', {
           playerId: eventPlayerId,
           localPlayerId: eventLocalPlayerId,
           timestamp: Engine.time.now(),
         });
       }
 
-      console.log('[LocalPlayerAuthorityCoordinator] FULL_SYNC_DATA received - validating snapshot entities', {
+      getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'FULL_SYNC_DATA received - validating snapshot entities', {
         playerId: resolvedPlayerId,
         entityCount: entities?.length ?? 0,
         timestamp: Engine.time.now(),
       });
 
       if (!resolvedPlayerId) {
-        console.error('[LocalPlayerAuthorityCoordinator] FULL_SYNC_DATA missing local player identity', {
+        getEngineLogger().error('LocalPlayerAuthorityCoordinator', 'FULL_SYNC_DATA missing local player identity', {
           playerId,
           localPlayerId,
           timestamp: Engine.time.now(),
@@ -239,7 +240,7 @@ export class LocalPlayerAuthorityCoordinator {
       }
 
       if (!entities || entities.length === 0) {
-        console.error('[LocalPlayerAuthorityCoordinator] FULL_SYNC_DATA contains empty entities array', {
+        getEngineLogger().error('LocalPlayerAuthorityCoordinator', 'FULL_SYNC_DATA contains empty entities array', {
           playerId: resolvedPlayerId,
           timestamp: Engine.time.now(),
         });
@@ -255,7 +256,7 @@ export class LocalPlayerAuthorityCoordinator {
       );
 
       if (localPlayerEntity) {
-        console.log('[LocalPlayerAuthorityCoordinator] ✅ Snapshot Entity für Player gefunden', {
+        getEngineLogger().debug('LocalPlayerAuthorityCoordinator', '✅ Snapshot Entity für Player gefunden', {
           playerId: resolvedPlayerId,
           entityId: localPlayerEntity.id,
           entityHandle: localPlayerEntity.networkEntityId || localPlayerEntity.id,
@@ -266,12 +267,12 @@ export class LocalPlayerAuthorityCoordinator {
 
         // ─ MULTIPLAYER SYNC FIX: Mark as validated for input release ─
         this.authorityValidatedPlayerId = resolvedPlayerId;
-        console.log('[LocalPlayerAuthorityCoordinator] Authority marked as validated from FULL_SYNC_DATA', {
+        getEngineLogger().debug('LocalPlayerAuthorityCoordinator', 'Authority marked as validated from FULL_SYNC_DATA', {
           playerId: resolvedPlayerId,
           timestamp: Engine.time.now(),
         });
       } else {
-        console.error('[LocalPlayerAuthorityCoordinator] ❌ Snapshot Entity für Player NICHT gefunden', {
+        getEngineLogger().error('LocalPlayerAuthorityCoordinator', '❌ Snapshot Entity für Player NICHT gefunden', {
           playerId: resolvedPlayerId,
           availableEntityIds: entities.map((e: any) => ({
             id: e.id,
@@ -305,7 +306,7 @@ export class LocalPlayerAuthorityCoordinator {
   bind(playerId: string, authorityMode: 'local' | 'remote'): Entity {
     // ─ PERMANENT-BINDING-GUARD: Prevent binding while rebind is occurring ─
     if (this.isBindingLocked) {
-      console.warn('[LocalPlayerAuthorityCoordinator] Binding skipped - lock active', {
+      getEngineLogger().warn('LocalPlayerAuthorityCoordinator', 'Binding skipped - lock active', {
         playerId,
         authorityMode,
         reason: this.bindingLockedReason,
@@ -320,7 +321,7 @@ export class LocalPlayerAuthorityCoordinator {
 
     // ─ DEFERRED BINDING: In multiplayer, if authority not yet validated, queue the binding and allow early remote bind when the local player entity is already present ─
     if (authorityMode === 'remote' && this.authorityValidatedPlayerId === null) {
-      console.log('[Authority] Binding pending authority validation', {
+      getEngineLogger().debug('Authority', 'Binding pending authority validation', {
         playerId,
         authorityMode,
         validatedPlayerId: this.authorityValidatedPlayerId,
@@ -341,7 +342,7 @@ export class LocalPlayerAuthorityCoordinator {
 
       const existingLocalEntity = this.config.getLocalPlayerEntity();
       if (existingLocalEntity) {
-        console.log('[Authority] Performing early remote bind while awaiting handshake', {
+        getEngineLogger().debug('Authority', 'Performing early remote bind while awaiting handshake', {
           playerId,
           entityId: existingLocalEntity.id,
         });
@@ -405,7 +406,7 @@ export class LocalPlayerAuthorityCoordinator {
     });
 
     if (!this.config.networkSyncSystem.hasConfirmedNetworkHandle(playerId)) {
-      console.warn('[LocalPlayerAuthorityCoordinator] Continuing local bind before handle confirmation', {
+      getEngineLogger().warn('LocalPlayerAuthorityCoordinator', 'Continuing local bind before handle confirmation', {
         playerId,
         entityId: localPlayerEntity.id,
         reason: 'degraded_handle_confirmation',
@@ -436,7 +437,7 @@ export class LocalPlayerAuthorityCoordinator {
 
   private processPendingBindings(): void {
     if (this.isProcessingPendingBindings) {
-      console.warn('[Authority] Process pending bindings already in progress, skipping');
+      getEngineLogger().warn('Authority', 'Process pending bindings already in progress, skipping');
       return;
     }
 
@@ -445,7 +446,7 @@ export class LocalPlayerAuthorityCoordinator {
     }
 
     this.isProcessingPendingBindings = true;
-    console.log('[Authority] Processing pending bindings', {
+    getEngineLogger().debug('Authority', 'Processing pending bindings', {
       count: this.pendingBindings.length,
       authorityValidatedPlayerId: this.authorityValidatedPlayerId,
       timestamp: Engine.time.now(),
@@ -454,7 +455,7 @@ export class LocalPlayerAuthorityCoordinator {
     try {
       for (const pending of this.pendingBindings) {
         const deferredMs = Engine.time.now() - pending.enqueuedAt;
-        console.log('[Authority] Executing deferred binding', {
+        getEngineLogger().debug('Authority', 'Executing deferred binding', {
           playerId: pending.playerId,
           authorityMode: pending.authorityMode,
           deferredMs,
@@ -462,12 +463,12 @@ export class LocalPlayerAuthorityCoordinator {
 
         try {
           this._executeBind(pending.playerId, pending.authorityMode);
-          console.log('[Authority] Deferred binding succeeded', {
+          getEngineLogger().debug('Authority', 'Deferred binding succeeded', {
             playerId: pending.playerId,
             deferredMs,
           });
         } catch (error) {
-          console.error('[Authority] Deferred binding failed', {
+          getEngineLogger().error('Authority', 'Deferred binding failed', {
             playerId: pending.playerId,
             error: error instanceof Error ? error.message : String(error),
             deferredMs,
@@ -478,7 +479,7 @@ export class LocalPlayerAuthorityCoordinator {
       this.pendingBindings = [];
     } finally {
       this.isProcessingPendingBindings = false;
-      console.log('[Authority] Pending bindings processing complete', {
+      getEngineLogger().debug('Authority', 'Pending bindings processing complete', {
         timestamp: Engine.time.now(),
       });
     }
@@ -501,7 +502,7 @@ export class LocalPlayerAuthorityCoordinator {
   ): void {
     // ─ PERMANENT-BINDING-GUARD: Prevent binding while rebind is occurring ─
     if (this.isBindingLocked) {
-      console.warn('[LocalPlayerAuthorityCoordinator] Snapshot binding injection skipped - lock active', {
+      getEngineLogger().warn('LocalPlayerAuthorityCoordinator', 'Snapshot binding injection skipped - lock active', {
         localPlayerId,
         reason: this.bindingLockedReason,
         timestamp: Engine.time.now(),
@@ -521,7 +522,7 @@ export class LocalPlayerAuthorityCoordinator {
     }
 
     if (controlled.id !== localPlayerId) {
-      console.warn('[LocalPlayerAuthorityCoordinator] Controlled snapshot entity uses distinct network identity', {
+      getEngineLogger().warn('LocalPlayerAuthorityCoordinator', 'Controlled snapshot entity uses distinct network identity', {
         localPlayerId,
         controlledEntityId: controlled.id,
         timestamp: Engine.time.now(),
@@ -531,7 +532,7 @@ export class LocalPlayerAuthorityCoordinator {
     const localPlayerEntity = this.ensureLocalPlayerEntity(localPlayerId);
     const handle = this.config.resolveKernelHandleByPlayerId(localPlayerId);
     if (handle == null) {
-      console.error('[LocalPlayerAuthorityCoordinator] Blocking controller bind until handle confirmed', {
+      getEngineLogger().error('LocalPlayerAuthorityCoordinator', 'Blocking controller bind until handle confirmed', {
         playerId: localPlayerId,
         entityId: localPlayerEntity.id,
       });
@@ -546,7 +547,7 @@ export class LocalPlayerAuthorityCoordinator {
       this.lastMeshReadyRebindKey = null;
       if (!this.missingMeshBindingHandles.has(handle)) {
         this.missingMeshBindingHandles.add(handle);
-        console.warn('DEBUG_MESH_BINDING_MISSING', {
+        getEngineLogger().warn('DEBUG_MESH_BINDING_MISSING', '', {
           playerId: localPlayerId,
           entityId: localPlayerEntity.id,
           localHandle: handle,
@@ -615,7 +616,7 @@ export class LocalPlayerAuthorityCoordinator {
         entityId: currentEntity.id,
         cause: `${source}:mesh_retry`,
       });
-      console.log('[BINDING_SUCCESS]', {
+      getEngineLogger().debug('BINDING_SUCCESS', '', {
         playerId,
         entityId: currentEntity.id,
         handle,

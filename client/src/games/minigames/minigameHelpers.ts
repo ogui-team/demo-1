@@ -15,7 +15,7 @@
 
 import * as THREE from 'three';
 import { createBestAvailableInstance } from '../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin, burst, updateBurst, flash } from './visuals';
+import { PALETTE, mat, glowMaterial, ghostMat, bob, pulse, spin, burst, bigBurst, updateBurst, flash } from './visuals';
 import type { TeardownTarget } from '@engine/0-foundation/public-api';
 import type { MinigameContext } from './types';
 
@@ -119,6 +119,10 @@ export class HealthBar {
   getHealth(): number { return this.health; }
   getMaxHealth(): number { return this.maxHealth; }
 
+  getTeardownTargets(): readonly THREE.Material[] {
+    return [this.bg.material, this.fill.material];
+  }
+
   private _update(): void {
     const ratio = this.health / this.maxHealth;
     this.fill.scale.set(Math.max(0, ratio) * this.barW, this.barH, 1);
@@ -151,6 +155,18 @@ export function spawnBurst(
   return { meshes, geo };
 }
 
+/** Larger, more energetic burst for impacts, milestones, wins/losses. */
+export function spawnBigBurst(
+  scene: THREE.Group | null,
+  x: number, y: number, z: number,
+  color: number,
+  count = 16,
+): { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry } {
+  const { meshes, geo } = bigBurst(x, y, z, color, count);
+  for (const m of meshes) scene?.add(m);
+  return { meshes, geo };
+}
+
 /** Update all bursts; remove dead ones. Returns false when all dead. */
 export function updateBursts(
   scene: THREE.Group | null,
@@ -175,4 +191,18 @@ export function updateBursts(
 export function disposeGroupObjects(scene: THREE.Group | null, objects: THREE.Object3D[]): void {
   for (const obj of objects) scene?.remove(obj);
   objects.length = 0;
+}
+
+/** Simple in-scene status beacon (GBA-like readable state indicator). */
+export function createStatusBeacon(color: number, size = 0.35): THREE.Mesh {
+  const geo = new THREE.OctahedronGeometry(size, 0);
+  const m = glowMaterial(color, 1.1);
+  return new THREE.Mesh(geo, m);
+}
+
+/** Create a floating banner panel (colored slab) for objective/win/lose feedback. */
+export function createBannerPanel(width = 4.2, height = 0.7, color = PALETTE.uiBlue): THREE.Mesh {
+  const geo = new THREE.BoxGeometry(width, height, 0.12);
+  const m = new THREE.MeshLambertMaterial({ color, flatShading: true, emissive: new THREE.Color(color), emissiveIntensity: 0.12 });
+  return new THREE.Mesh(geo, m);
 }

@@ -31,6 +31,7 @@ import { tomeTagForItem } from '@shared/contracts';
 import { DEFAULT_THEME, HUD_GUTTER, HUD_GUTTER_STACK, HUD_REFERENCE_MIN_DIM, HUD_SCALE_MAX, HUD_SCALE_MIN, HUD_SCALABLE_PROPS, PANEL_BOX_SHADOW, XP_BAR_FILL, LOW_AMMO_THRESHOLD, CRITICAL_HP_FRACTION } from './HUDSystemConstants';
 import type { HUDTheme, HealthSystemAdapter, PanelAnchor, PlayerHUDMode, StateManagerAdapter, WeaponDefinitionAdapter, WeaponSystemAdapter, HUDConfig, HUDRuntimeControlDefinition, HUDRuntimePanelDefinition } from './HUDSystemTypes';
 import { t, onLocaleChange } from '@engine/0-foundation/foundation/i18n';
+import { DEFAULT_CROSSHAIR_SPREAD } from './feel/CrosshairSpread';
 
 /**
  * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
@@ -193,6 +194,13 @@ export class HUDSystem {
   private satchelTextEl:    HTMLDivElement | null = null;
   private debugEl:          HTMLDivElement | null = null;
   private crosshairEl:      HTMLDivElement | null = null;
+  /** The four ticks, in creation order: top, bottom, left, right. */
+  private crosshairTicks:   HTMLDivElement[] = [];
+  /**
+   * Current reticle gap in px. Pushed by the runtime, which owns the spread
+   * state (the same state the weapon fires from); the HUD only draws it.
+   */
+  private crosshairGapPx:   number = DEFAULT_CROSSHAIR_SPREAD.baseGap;
   private damageFlashEl:    HTMLDivElement | null = null;
   private playerListEl:     HTMLDivElement | null = null;
   private notificationEl:   HTMLDivElement | null = null;
@@ -519,6 +527,43 @@ export class HUDSystem {
     return this.crosshairSuppressedExternally;
   }
 
+  /**
+   * Set the reticle gap for this frame.
+   *
+   * The HUD does not compute spread: speed lives in `NetworkSyncSystem`, the
+   * recoil impulse in `WeaponPresentationSystem`, and the CONE the weapon fires
+   * has to come from the same number the player sees. The runtime owns that one
+   * state and pushes the gap here; a HUD that derived its own would be a second
+   * owner of the mapping and would drift the first time either side was tuned.
+   */
+  setCrosshairGapPx(gapPx: number): void {
+    this.crosshairGapPx = Number.isFinite(gapPx)
+      ? Math.max(0, gapPx)
+      : DEFAULT_CROSSHAIR_SPREAD.baseGap;
+  }
+
+  /** The last gap written to the ticks, for diagnostics and tests. */
+  getCrosshairSpreadPx(): number {
+    return this.crosshairGapPx;
+  }
+
+  /**
+   * Write the gap onto the four ticks.
+   *
+   * The ticks are positioned from the CENTRE of a 22 px box, so a gap of 4 puts
+   * the inner end exactly where the original fixed reticle had it (offset 0).
+   * A larger gap moves the tick outwards; the box does not clip (overflow is
+   * visible), so a maxed reticle is allowed to exceed it.
+   */
+  private _applyCrosshairSpread(): void {
+    const offset = 11 - this.crosshairGapPx - 7;
+    const [top, bottom, left, right] = this.crosshairTicks;
+    if (top) top.style.top = `${offset}px`;
+    if (bottom) bottom.style.bottom = `${offset}px`;
+    if (left) left.style.left = `${offset}px`;
+    if (right) right.style.right = `${offset}px`;
+  }
+
   /** Push live round data for the play-mode timer / round status. */
   setRoundState(timeRemainingMs: number, killLimit: number, kills: number, deaths: number, roundNumber: number = 0): void {
     if (this.isHordeModeActive) return; // horde manages its own HUD via hordeWaveState events
@@ -595,6 +640,10 @@ export class HUDSystem {
 
     this._tickDamageFlash(dt);
     this._tickNotification(dt);
+    // The reticle breathes with movement and recoil. Applied even outside play
+    // mode so the tick geometry is never left at the DOM default; the element
+    // itself is hidden by the mode rules.
+    this._applyCrosshairSpread();
   }
 
   // ─── Manual data pushes ────────────────────────────────────────────────────
@@ -786,6 +835,7 @@ export class HUDSystem {
         ...partial,
       });
       this.crosshairEl?.appendChild(el);
+      this.crosshairTicks.push(el);
     };
 
     // 1px ticks, 7px long, held 4px clear of the centre dot.

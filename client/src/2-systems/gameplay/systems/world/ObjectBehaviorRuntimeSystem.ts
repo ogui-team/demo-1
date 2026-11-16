@@ -12,6 +12,7 @@ import {
   type ObjectBehaviorRuntimeState,
   type ObjectEffect,
 } from '../../game/components/ObjectBehaviorComponent';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export const OBJECT_BEHAVIOR_COMPONENT = 'objectBehavior';
 
@@ -98,7 +99,7 @@ export class ObjectBehaviorRuntimeSystem {
     } catch (error) {
       // Fail CLOSED: without a trustworthy authority check, applying damage
       // from every client is worse than not applying it at all.
-      console.warn('[ObjectBehaviorRuntime] Authority check failed; suppressing damage', { error });
+      getEngineLogger().warn('ObjectBehaviorRuntime', 'Authority check failed; suppressing damage', { error });
       return false;
     }
   }

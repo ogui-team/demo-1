@@ -218,6 +218,11 @@ export class GridSpawnLibrary {
   }> = new Map();
   private readonly listenerController = new AbortController();
   private readonly listenerOptions: AddEventListenerOptions = { signal: this.listenerController.signal };
+  /** Set to a prefab id while a card drag session is active; the click handler
+   * skips spawning when this is set so click-to-spawn and drag-to-place don't
+   * both fire for one card interaction (the card is both draggable="true" and
+   * clickable). */
+  private draggingCardId: string | null = null;
 
   constructor(options: GridSpawnLibraryOptions) {
     this.options = options;
@@ -329,7 +334,7 @@ export class GridSpawnLibrary {
       'font-size:12px',
     ].join(';');
     this.searchInput.dataset.uiInteractive = 'true';
-    this.searchInput.addEventListener('input', () => this.filterAndRender(), this.listenerOptions);
+    this.searchInput.addEventListener('input', () => void this.filterAndRender(), this.listenerOptions);
     this.searchInput.addEventListener('keydown', (event) => event.stopPropagation(), this.listenerOptions);
 
     // Category navigation bar
@@ -678,7 +683,7 @@ export class GridSpawnLibrary {
     return [];
   }
 
-  private filterAndRender(): void {
+  private async filterAndRender(): Promise<void> {
     try {
       // Safe query extraction
       let query = '';
@@ -754,10 +759,19 @@ export class GridSpawnLibrary {
         return;
       }
 
-      for (const entry of this.filteredEntries) {
-        if (!entry) continue;
-        const card = this.createCard(entry);
-        if (card && this.grid) this.grid.appendChild(card);
+      // Render cards in small batches, yielding to the browser between batches
+      // so the editor doesn't freeze when the library holds hundreds of entries.
+      const BATCH_SIZE = 12;
+      for (let i = 0; i < this.filteredEntries.length; i += BATCH_SIZE) {
+        const batch = this.filteredEntries.slice(i, i + BATCH_SIZE);
+        for (const entry of batch) {
+          if (!entry) continue;
+          const card = this.createCard(entry);
+          if (card && this.grid) this.grid.appendChild(card);
+        }
+        if (i + BATCH_SIZE < this.filteredEntries.length) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
       }
     } catch (error) {
       console.error('[GridSpawnLibrary.filterAndRender] Error:', error);
@@ -861,14 +875,17 @@ export class GridSpawnLibrary {
       'letter-spacing:0.05em',
     ].join(';');
 
-    // Click handler
+    // Click handler — skips if this click was part of a drag session, since
+    // drag-to-place will handle the spawn instead (avoiding double-spawn).
     card.addEventListener('click', () => {
+      if (this.draggingCardId === entry.id) return;
       this.options.onSpawn(entry.prefabId ?? entry.id);
     }, this.listenerOptions);
 
     // Drag handlers
     card.addEventListener('dragstart', (e) => {
       const prefabId = entry.prefabId ?? entry.id;
+      this.draggingCardId = prefabId;
       // `defaultScale` and `colliderType` are deliberately NOT here.
       //
       // Both used to be, and neither could ever arrive. `finishPlacementSession`
@@ -924,6 +941,7 @@ export class GridSpawnLibrary {
 
     card.addEventListener('dragend', () => {
       const prefabId = entry.prefabId ?? entry.id;
+      if (this.draggingCardId === prefabId) this.draggingCardId = null;
       delete card.dataset.dragging;
       card.style.cursor = 'grab';
       card.style.borderColor = 'var(--suite-border)';

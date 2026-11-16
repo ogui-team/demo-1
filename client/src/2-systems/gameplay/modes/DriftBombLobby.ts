@@ -10,6 +10,7 @@
 import type { GameModeContext } from '../game/GameModeSystem';
 import type { TropicalHorrorArchetypeId } from '@engine/2-systems/ArchetypeDefinitions';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export type LobbyTeam = 'attacker' | 'defender' | 'spectator';
 
@@ -163,7 +164,7 @@ export class DriftBombLobby {
   /** Host starts the match. */
   startMatch(): void {
     if (!this.localPlayerId || !this.isHost(this.localPlayerId)) {
-      console.warn('[DriftBombLobby] Only the host can start the match.');
+      getEngineLogger().warn('DriftBombLobby', 'Only the host can start the match.');
       return;
     }
     if (this.state.matchStarted) return;

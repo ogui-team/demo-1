@@ -21,6 +21,7 @@ import type { EffectTemplate, AttributeModifier } from './CombatTypes';
 import type { EntityAttributeStore } from './AttributeContainer';
 import type { DataRegistry } from './DataRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ── Active effect record ──────────────────────────────────────────────────────
 
@@ -104,7 +105,7 @@ export class EffectSystem {
   ): string | null {
     const template = this.registry.getEffect(templateId);
     if (!template) {
-      console.warn(`[EffectSystem] Unknown effect template: ${templateId}`);
+      getEngineLogger().warn('EffectSystem', `Unknown effect template: ${templateId}`);
       return null;
     }
 

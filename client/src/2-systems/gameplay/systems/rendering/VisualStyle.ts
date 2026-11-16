@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -196,7 +197,7 @@ export class VisualStyle {
   applyPreset(name: keyof typeof PRESETS): void {
     const preset = PRESETS[name as string];
     if (!preset) {
-      console.warn(`[VisualStyle] Unknown preset '${name}'.`);
+      getEngineLogger().warn('VisualStyle', `Unknown preset '${name}'.`);
       return;
     }
     this.applyConfig(preset);
@@ -428,7 +429,7 @@ export class VisualStyle {
         this._fogBaseDensity = density;
       } else {
         // Unknown kind: leave the fog alone and make it observable.
-        console.warn(`[VisualStyle] Unknown fog type '${params.type}'; fog left unchanged.`);
+        getEngineLogger().warn('VisualStyle', `Unknown fog type '${params.type}'; fog left unchanged.`);
         return;
       }
 

@@ -3,6 +3,7 @@ import type { EntityHandle } from '@engine/1-kernel/core/public-api';
 import type { EntityRegistry } from '@engine/1-kernel/core/public-api';
 import type { PositionStorage } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface MeshBindingRecord {
   handle: EntityHandle;
@@ -28,7 +29,7 @@ export class MeshBindingTable {
     const verification = this.verifyBinding(handle, mesh, entityId);
     
     if (!verification.success) {
-      console.error('[BINDING_FAILED]', {
+      getEngineLogger().error('BINDING_FAILED', '', {
         entityId,
         handle,
         reason: verification.failures.join('; '),
@@ -54,7 +55,7 @@ export class MeshBindingTable {
 
       this.removeBoundMesh(binding.mesh);
       this.bindings.delete(boundEntityId);
-      console.warn('[BINDING_REPLACED]', {
+      getEngineLogger().warn('BINDING_REPLACED', '', {
         replacedEntityId: boundEntityId,
         entityId,
         handle,
@@ -62,7 +63,7 @@ export class MeshBindingTable {
       });
     }
     
-    console.log('[BINDING_SUCCESS]', { entityId, handle, meshName: mesh.name || 'unnamed', timestamp: Engine.time.now() });
+    getEngineLogger().debug('BINDING_SUCCESS', '', { entityId, handle, meshName: mesh.name || 'unnamed', timestamp: Engine.time.now() });
     this.bindings.set(entityId, { handle, mesh });
   }
 
@@ -93,7 +94,7 @@ export class MeshBindingTable {
     }
     
     if (failures.length > 0) {
-      console.warn('[BINDING_FAILURE]', {
+      getEngineLogger().warn('BINDING_FAILURE', '', {
         entityId,
         handle,
         meshExists: !!mesh,
@@ -190,7 +191,7 @@ export class MeshBindingTable {
           newPositionEmpty,
         };
         
-        console.log(`[MeshBindingTable:rebind] SYNCHRONOUS REBIND${bufferAlignmentWarning}`, rebindInfo);
+        getEngineLogger().debug('MeshBindingTable:rebind', `SYNCHRONOUS REBIND${bufferAlignmentWarning}`, rebindInfo);
         
         // ─ EMIT ENTITY_REBOUND to coordinate binding persistence across systems (SYNCHRONOUS) ─
         gameBus.emit('ENTITY_REBOUND', {
@@ -206,7 +207,7 @@ export class MeshBindingTable {
         return true;
       }
     }
-    console.warn('[MeshBindingTable:rebind] No binding found for oldHandle', { oldHandle, newHandle });
+    getEngineLogger().warn('MeshBindingTable:rebind', 'No binding found for oldHandle', { oldHandle, newHandle });
     return false;
   }
 

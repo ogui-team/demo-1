@@ -111,7 +111,17 @@ export interface RenderOriginShiftOptions {
  * runtimes in one process (client + a test harness) cannot interfere.
  */
 export class RenderOriginShift {
-  /** FLOAT64 origin, SoA of length 3. */
+  private static originRebaseEnabled = true;
+
+  /** Disable floating-origin rebasing (editor flycam). */
+  static setOriginRebaseEnabled(enabled: boolean): void {
+    RenderOriginShift.originRebaseEnabled = enabled;
+  }
+
+  static isOriginRebaseEnabled(): boolean {
+    return RenderOriginShift.originRebaseEnabled;
+  }
+
   private readonly origin: Float64Array;
   /** Preallocated save slot for the render-space window. */
   private readonly saved: MutableVec3;
@@ -227,6 +237,7 @@ export class RenderOriginShift {
    * counter that could disagree with it.
    */
   private maybeRebaseFor(camera: RenderSpaceTarget): void {
+    if (!RenderOriginShift.originRebaseEnabled) return;
     if (this.hysteresisMetres <= 0) return;
     const position = camera.position;
     const dx = position.x - this.origin[0];

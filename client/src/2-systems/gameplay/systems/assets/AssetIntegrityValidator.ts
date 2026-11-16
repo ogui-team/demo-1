@@ -49,6 +49,7 @@
 
 import { hasAsset } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import { BUILTIN_PREFABS } from '@engine/assets/prefabs';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Where an unresolved key was declared. Purely for the report. */
 export type AssetKeySource = 'prefab' | 'item';
@@ -193,9 +194,7 @@ export function reportAssetIntegrity(items: readonly ItemLike[] = []): AssetInte
 
   if (report.unresolved.length === 0) {
     if (report.checkedKeyCount > 0) {
-      console.info(
-        `[AssetIntegrity] ${report.checkedKeyCount} model key(s) checked — all resolve.`,
-      );
+      getEngineLogger().info('AssetIntegrity', `${report.checkedKeyCount} model key(s) checked — all resolve.`, );
     }
     return report;
   }
@@ -203,15 +202,13 @@ export function reportAssetIntegrity(items: readonly ItemLike[] = []): AssetInte
   const lines = report.unresolved.map(
     (entry) => `  ${entry.key}  ← ${entry.source}: ${entry.referencedBy.join(', ')}`,
   );
-  console.warn(
-    [
+  getEngineLogger().warn('AssetIntegrityValidator', [
       `[AssetIntegrity] ${report.unresolved.length} of ${report.checkedKeyCount} model key(s) do not resolve.`,
       'Each one renders as a grey wireframe box (EntityRenderer `custom` fallback) or nothing at all.',
       'Fix by registering the model in `client/src/assets/models/`, or by correcting the key at the call site.',
       '',
       ...lines,
-    ].join('\n'),
-  );
+    ].join('\n'), );
 
   return report;
 }

@@ -3182,10 +3182,11 @@ const report = {
   // world, and a snapshot that arrives before the presenter exists is a mob
   // nobody ever draws.
   // `scene` is the scene itself and `entityRoot` is the group it parents
-  // bodies into — two different things, and the presenter declares both.
+  // bodies into - two different things, and the presenter declares both.
   const frontierPackPresenter = new FrontierPackPresenter({
     scene: engineScene,
     entityRoot: entityRoot,
+    drawDistance: 180,
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by

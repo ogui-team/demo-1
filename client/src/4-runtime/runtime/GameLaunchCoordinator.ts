@@ -25,6 +25,10 @@ import { isAureliaFrontierMap } from '@shared/contracts';
 // wrong.
 import { AURELIA_FRONTIER_MODE_ID } from '@engine/2-systems/gameplay/modes/AureliaFrontierMode';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
+import {
+  startVerdantHubAtmosphere,
+  stopVerdantHubAtmosphere,
+} from './verdant/VerdantHubAtmosphere';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
@@ -1288,6 +1292,7 @@ export class GameLaunchCoordinator {
     if (levelGroup) {
       this.config.registerStaticLevelGeometryForCulling(levelGroup);
     }
+    startVerdantHubAtmosphere(levelGroup);
     this.config.syncFreeplayWorldObjects(selectedMapId);
 
     // Snapshot the generated frontier into the active world buffer so a later
@@ -1547,6 +1552,11 @@ export class GameLaunchCoordinator {
         this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
         this.config.setActiveLevelGroup(customLevel);
         this.config.registerStaticLevelGeometryForCulling(customLevel);
+        // Freeplay on the Aurelia frontier is the path the spawn report uses.
+        // The atmosphere is what puts the grass, fog, fireflies and underwater
+        // lake pass on the world; without this call the frontier is the old
+        // barren terrain.
+        startVerdantHubAtmosphere(customLevel);
         this.registerModeSpawnPoints(launchOptions.mapId, 'test');
         this.config.syncFreeplayWorldObjects(launchOptions.mapId);
         // Snapshot the generated map into the active world buffer so that a
@@ -1604,7 +1614,11 @@ export class GameLaunchCoordinator {
         } else {
           console.warn('[GameLaunch] Active world buffer failed to apply; using flat freeplay fallback', worldApplyResult);
           const levelGroup = this.config.buildFlatTestMap('freeplay_test');
-          this.config.setActiveLevelGroup(levelGroup);
+      this.config.setActiveLevelGroup(levelGroup);
+      // The hub is the Verdant Hollow's home: apply the demo's full-resolution
+      // ps2 look, the lake's underwater air, and the forest's light/fireflies.
+      // Reversible, and stopped before the menu or the editor comes back.
+      startVerdantHubAtmosphere(levelGroup);
           this.config.registerArenaSpawnPoints('test');
           this.config.syncFreeplayWorldObjects('freeplay_test');
         }
@@ -1851,6 +1865,8 @@ export class GameLaunchCoordinator {
 
   closeSessionToMainMenu(): void {
     console.log('[GameLaunch] Closing active session and returning to main menu');
+    Engine.setEngineTimeScale(1);
+    stopVerdantHubAtmosphere();
     if (this.config.isMultiplayerConnected()) {
       this.config.disconnectMultiplayerSession();
     }
@@ -1862,6 +1878,8 @@ export class GameLaunchCoordinator {
 
   closeSessionForEditorTransition(): void {
     console.log('[GameLaunch] Closing active session for editor transition');
+    Engine.setEngineTimeScale(1);
+    stopVerdantHubAtmosphere();
     this.onExitPlayMode();
     if (this.config.isMultiplayerConnected()) {
       this.config.disconnectMultiplayerSession();

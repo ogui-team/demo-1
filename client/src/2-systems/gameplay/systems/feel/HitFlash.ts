@@ -165,6 +165,12 @@ export class HitFlash {
    * Walks children because composite and prefab meshes are groups. Only accepts
    * materials explicitly marked per-entity by `EntityRenderer`, and only ones
    * that actually have an emissive channel to drive.
+   *
+   * COPY-ON-WRITE: a material without `perEntityMaterial` (a shared primitive
+   * material from the `EntityRenderer` cache) is cloned on first flash, the
+   * clone is marked per-entity and swapped onto the mesh, so the flash lands on
+   * this entity alone and never bleeds into a sibling sharing the cached
+   * material.
    */
   private firstFlashableMaterial(root: THREE.Object3D): THREE.MeshStandardMaterial | null {
     let found: THREE.MeshStandardMaterial | null = null;
@@ -176,10 +182,19 @@ export class HitFlash {
       // An array means a multi-material mesh; each sub-mesh may have its own
       // material, and picking one arbitrarily would flash part of the body.
       if (Array.isArray(material)) return;
-      if (material.userData?.perEntityMaterial !== true) return;
       const standard = material as THREE.MeshStandardMaterial;
       if (!standard.emissive) return;
-      found = standard;
+      if (standard.userData?.perEntityMaterial === true) {
+        found = standard;
+        return;
+      }
+      // Copy-on-write: detach this entity from the shared material pool by
+      // cloning. The clone gets its own emissive channel and is marked per
+      // entity so subsequent hits find it directly.
+      const clone = standard.clone();
+      clone.userData.perEntityMaterial = true;
+      mesh.material = clone;
+      found = clone;
     });
     return found;
   }

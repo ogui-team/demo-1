@@ -147,6 +147,11 @@ export class GizmoSystem {
     endGizmoDrag(reason?: string): boolean;
   } | null = null;
 
+  // Dirty flag: set when selection or transforms change. `update()` skips the
+  // expensive `getSelectionCentroid()` / `updateGizmoVisuals()` traversal when
+  // clean, so static scenes with a selected entity don't pay per-frame cost.
+  private _gizmoDirty = false;
+
   // Interaction
   private raycaster: THREE.Raycaster = new THREE.Raycaster();
   private raycastManager: ViewportRaycastManager = new ViewportRaycastManager({ raycastDistance: 10000 });
@@ -493,6 +498,7 @@ export class GizmoSystem {
     this.selectedTransformBindingPath = this.selectedEntityId
       ? `entities.${this.selectedEntityId}.transform`
       : null;
+    this._gizmoDirty = true;
     this.updateGizmoVisuals();
   }
 
@@ -520,6 +526,8 @@ export class GizmoSystem {
     this.isDraggingBody = false;
     if (wasDragging) {
       this.toolCoordinator?.endGizmoDrag(reason);
+      // Entity positions changed during drag — force gizmo re-sync next frame.
+      this._gizmoDirty = true;
     }
     if (wasDragging && this.config.enableLogging) {
       editorLog(`[GizmoSystem] Interaction cancelled: ${reason}`);
@@ -578,6 +586,10 @@ export class GizmoSystem {
       return;
     }
 
+    // Skip the centroid/visuals traversal when nothing changed since last sync.
+    if (!this._gizmoDirty) return;
+    this._gizmoDirty = false;
+
     this.syncGizmoToSelectedEntity();
   }
 
@@ -590,7 +602,7 @@ export class GizmoSystem {
    * Uses world-space position when SceneGraph is available so the gizmo appears
    * at the correct location for parented entities.
    */
-  private updateGizmoVisuals(): void {
+  updateGizmoVisuals(): void {
     if (!this.ensureRuntimeBindings('updateGizmoVisuals')) return;
     this.hideGizmo();
 

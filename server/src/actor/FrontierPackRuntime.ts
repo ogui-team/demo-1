@@ -998,7 +998,9 @@ export class FrontierPackRuntime {
       const candidateX = originX + Math.cos(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
       const candidateZ = originZ + Math.sin(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
       // Runtime mob position is stored at feet/surface level, but collision
-      // validation is center-based. Validate the center, return/store the feet
+      // validation is center-based. Validate using a center compatible with the
+      // collision authority's default 1m half-height (so the checked body sits on
+      // the surface rather than intersecting it), while returning/storing the feet
       // position so `snapToWalkableSurface` and persistence stay consistent.
       const surfaceY = this.ports.getWalkableSurfaceHeightAt(candidateX, candidateZ);
       const feetCandidate: Vec3 = {
@@ -1006,9 +1008,10 @@ export class FrontierPackRuntime {
         y: surfaceY,
         z: candidateZ,
       };
+      const collisionCenterY = surfaceY + Math.max(archetype.halfExtents.y, 1);
       const centerCandidate: Vec3 = {
         x: candidateX,
-        y: surfaceY + archetype.halfExtents.y,
+        y: collisionCenterY,
         z: candidateZ,
       };
       if (this.ports.isPositionUsable(centerCandidate, radius)) return feetCandidate;

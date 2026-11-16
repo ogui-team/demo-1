@@ -160,6 +160,14 @@ export interface PlacePrefabOptions {
   entityType?: string;
   authority?: 'local' | 'replicated';
   skipAuthoritySync?: boolean;
+  /** Preserve a specific ECS entity id (editor restore/deserialization). */
+  entityId?: string;
+  /**
+   * Restore authored placement state without placement-time normalization,
+   * finalization side effects, selection, or spawn command recording.
+   * Used by scene deserialization to keep IDs/transforms stable.
+   */
+  preservePlacementState?: boolean;
 }
 
 export interface FinalizePlacementOptions {
@@ -224,12 +232,15 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         });
       }),
       gameBus.on('EDITOR_DELETE_ENTITY_REQUESTED', ({ entityId }) => {
-        const entity = this.entityManager.getEntity(entityId);
-        if (!entity || this.isProtectedEntity(entity)) return;
-        const entityData = entity.toJSON();
-        const parentId = this.sceneGraph?.getParent(entityId) ?? null;
-        if (!this.entityManager.destroyEntity(entityId)) return;
-        this.recordDeleteCommand(entityData, parentId);
+        const ids = Array.isArray(entityId) ? entityId : [entityId];
+        for (const id of ids) {
+          const entity = this.entityManager.getEntity(id);
+          if (!entity || this.isProtectedEntity(entity)) continue;
+          const entityData = entity.toJSON();
+          const parentId = this.sceneGraph?.getParent(id) ?? null;
+          if (!this.entityManager.destroyEntity(id)) continue;
+          this.recordDeleteCommand(entityData, parentId);
+        }
       }),
       gameBus.on('EDITOR_RENAME_ENTITY_REQUESTED', ({ entityId, newName }) => {
         const entity = this.entityManager.getEntity(entityId);
@@ -251,43 +262,48 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         });
       }),
       gameBus.on('EDITOR_DUPLICATE_ENTITY_REQUESTED', ({ entityId }) => {
-        const entity = this.entityManager.getEntity(entityId);
-        if (!entity || this.isProtectedEntity(entity)) return;
-        
-        // Get entity transform
-        const position = entity.getPosition ? entity.getPosition() : { x: 0, y: 0, z: 0 };
-        const rotation = entity.getRotation ? entity.getRotation() : { x: 0, y: 0, z: 0, w: 1 };
-        const scale = entity.getScale ? entity.getScale() : { x: 1, y: 1, z: 1 };
-        
-        // Offset the duplicate position by 0.5 units on X axis
-        const boundsSize = this.getEntityBoundsSize(entity);
-        const newPosition = {
-          x: position.x + Math.max(1, boundsSize.x),
-          y: position.y,
-          z: position.z,
-        };
-        
-        const duplicateData = entity.toJSON();
-        duplicateData.transform = {
-          position: newPosition,
-          rotation,
-          scale,
-        };
-        const duplicate = this.entityManager.createEntityFromData(duplicateData);
-        duplicate.setPosition(newPosition);
-        duplicate.setRotation(rotation);
-        duplicate.setScale(scale);
-        this.entityRenderer.syncEntity(duplicate);
-        // Same attachment rule the prefab placement branch runs: duplicates of
-        // entities whose meshes predate a scene-root mount may re-materialize
-        // detached, which read as duplicated-but-invisible objects.
-        this.ensurePlacedPrefabMeshAttachment(duplicate, duplicate.type);
-        this.finalizePlacedEntity(duplicate, {
-          entityType: duplicate.type,
-          authority: this.resolveAuthorityMode(),
-        });
-        this.selectionSystem.setSelectedIds?.([duplicate.id]);
-        this.recordSpawnCommand(duplicate);
+        const ids = Array.isArray(entityId) ? entityId : [entityId];
+        const duplicated: string[] = [];
+        for (const id of ids) {
+          const entity = this.entityManager.getEntity(id);
+          if (!entity || this.isProtectedEntity(entity)) continue;
+          
+          // Get entity transform
+          const position = entity.getPosition ? entity.getPosition() : { x: 0, y: 0, z: 0 };
+          const rotation = entity.getRotation ? entity.getRotation() : { x: 0, y: 0, z: 0, w: 1 };
+          const scale = entity.getScale ? entity.getScale() : { x: 1, y: 1, z: 1 };
+          
+          // Offset each duplicate progressively along X axis
+          const boundsSize = this.getEntityBoundsSize(entity);
+          const offsetX = Math.max(1, boundsSize.x) * (duplicated.length + 1);
+          const newPosition = {
+            x: position.x + offsetX,
+            y: position.y,
+            z: position.z,
+          };
+          
+          const duplicateData = entity.toJSON();
+          duplicateData.transform = {
+            position: newPosition,
+            rotation,
+            scale,
+          };
+          const duplicate = this.entityManager.createEntityFromData(duplicateData);
+          duplicate.setPosition(newPosition);
+          duplicate.setRotation(rotation);
+          duplicate.setScale(scale);
+          this.entityRenderer.syncEntity(duplicate);
+          this.ensurePlacedPrefabMeshAttachment(duplicate, duplicate.type);
+          this.finalizePlacedEntity(duplicate, {
+            entityType: duplicate.type,
+            authority: this.resolveAuthorityMode(),
+          });
+          duplicated.push(duplicate.id);
+        }
+        if (duplicated.length > 0) {
+          this.selectionSystem.setSelectedIds?.(duplicated);
+          for (const id of duplicated) this.recordSpawnCommand(this.entityManager.getEntity(id)!);
+        }
       }),
       gameBus.on('EDITOR_SNAP_TO_FLOOR_REQUESTED', ({ entityId, maxDistance, epsilon }) => {
         this.snapEntityToFloor(entityId, maxDistance, epsilon);
@@ -409,13 +425,19 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       return true;
     }
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
-      const selected = this.selectionSystem.getSelectedEntity();
-      if (!selected || this.isProtectedEntity(selected)) return false;
-      event.preventDefault();
-      gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', {
-        entityId: selected.id,
-        timestamp: Date.now(),
+      const selectedIds = this.selectionSystem.getSelectedIds?.() ?? (this.selectionSystem.getSelectedEntity() ? [this.selectionSystem.getSelectedEntity()!.id] : []);
+      const duplicatable = selectedIds.filter((id) => {
+        const entity = this.entityManager.getEntity(id);
+        return !!entity && !this.isProtectedEntity(entity);
       });
+      if (duplicatable.length === 0) return false;
+      event.preventDefault();
+      for (const id of duplicatable) {
+        gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', {
+          entityId: id,
+          timestamp: Date.now(),
+        } as any);
+      }
       return true;
     }
     return false;
@@ -683,26 +705,33 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         rotation,
         scale,
         networked: false,
+        entityId: options.entityId,
       });
     } catch (error) {
       this.log(`Failed to create prefab ${prefabId}: ${String(error)}`);
       return null;
     }
 
-    entity.setPosition({ ...position });
-    entity.setRotation({ ...rotation });
-    if (scale) entity.setScale({ ...scale });
-    this.entityRenderer.syncEntity(entity);
-    this.ensurePlacedPrefabMeshAttachment(entity, prefabId);
-    this.normalizePlacedPrefabPivot(entity);
+    if (!options.preservePlacementState) {
+      entity.setPosition({ ...position });
+      entity.setRotation({ ...rotation });
+      if (scale) entity.setScale({ ...scale });
+      this.entityRenderer.syncEntity(entity);
+      this.ensurePlacedPrefabMeshAttachment(entity, prefabId);
+      this.normalizePlacedPrefabPivot(entity);
 
-    this.finalizePlacedEntity(entity, {
-      entityType: options.entityType ?? entity.type,
-      authority: options.authority ?? this.resolveAuthorityMode(),
-      skipAuthoritySync: options.skipAuthoritySync,
-    });
-    if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
-    this.recordSpawnCommand(entity);
+      this.finalizePlacedEntity(entity, {
+        entityType: options.entityType ?? entity.type,
+        authority: options.authority ?? this.resolveAuthorityMode(),
+        skipAuthoritySync: options.skipAuthoritySync,
+      });
+      if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
+      this.recordSpawnCommand(entity);
+    } else {
+      // Deserialization/restore path: keep authored transform and avoid pivot
+      // normalization or placement side effects that can offset/rebind visuals.
+      this.entityRenderer.syncEntity(entity);
+    }
 
     return entity;
   }

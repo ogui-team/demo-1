@@ -29,6 +29,13 @@ export class LollipopsGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.kid = null;
+    this.lollipops = [];
+    this.broccoli = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.riskRewardScore = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

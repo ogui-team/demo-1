@@ -39,6 +39,11 @@ import {
   getTiledSurfaceTexture,
   resolveSurfaceFamily,
 } from './textures/SurfaceTextureLibrary';
+import {
+  clearSurfaceTextureAtlas,
+  resolveSurfaceTexture,
+  atlasMaterialMap,
+} from './textures/SurfaceTextureAtlas';
 import { resolveEntityRoot } from './world/EntityRootOriginOffset';
 import { getScene } from './Scene';
 import { proxy2DManager } from './Proxy2DManager';
@@ -208,6 +213,27 @@ export class EntityRenderer {
   }
 
   /**
+   * Derive the surface repeat for a geometry, caching the result on the
+   * geometry itself so a repeat derivation is never recomputed. The key is
+   * the surface texture key, since one geometry can carry different surface
+   * textures at different times.
+   */
+  private deriveSurfaceRepeatCached(surfaceKey: string, geometry: THREE.BufferGeometry): { x: number; y: number } {
+    const cache = geometry.userData.surfaceRepeatCache as Map<string, { x: number; y: number }> | undefined;
+    if (cache) {
+      const hit = cache.get(surfaceKey);
+      if (hit) return hit;
+    }
+    const result = this.deriveSurfaceRepeat(surfaceKey, geometry);
+    if (!cache) {
+      geometry.userData.surfaceRepeatCache = new Map([[surfaceKey, result]]);
+    } else {
+      cache.set(surfaceKey, result);
+    }
+    return result;
+  }
+
+  /**
    * Setup listeners for entity lifecycle
    */
   /**
@@ -265,7 +291,117 @@ export class EntityRenderer {
     EntityRenderer.sharedTextureCache.clear();
   }
 
-  /** How many distinct shared textures are alive. Observable, so a leak is visible. */
+  /**
+   * Shared MeshStandardMaterial cache for primitive bodies.
+   *
+   * Without this, every primitive mesh (box, sphere, cylinder …) gets its own
+   * `MeshStandardMaterial` even when colour, roughness, metalness and surface
+   * texture all agree. three.js treats each material object as a separate
+   * shader-program key, so identical-looking primitives cannot be batched and
+   * the program-cache budget burns through on duplicates. Primitives with the
+   * same authored values now share one material.
+   *
+   * Returned materials are NOT marked `perEntityMaterial`: hit flash writes
+   * emissive directly, which would hit every entity sharing the material.
+   * `HitFlash.firstFlashableMaterial` clones on first write (copy-on-write),
+   * so the first hit on an entity detaches its material from the shared pool.
+   */
+  private static readonly primitiveMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+
+  /**
+   * Comparable signature of one primitive body's authored appearance.
+   */
+  private static primitiveMaterialKey(params: {
+    color: number;
+    emissive: number;
+    emissiveIntensity: number;
+    transparent: boolean;
+    opacity: number;
+    flatShading: boolean;
+    roughness: number;
+    metalness: number;
+    wireframe: boolean;
+    mapId: number;
+  }): string {
+    return (
+      `${params.color}|${params.emissive}|${params.emissiveIntensity}|${Number(params.transparent)}|` +
+      `${params.opacity}|${Number(params.flatShading)}|${params.roughness}|${params.metalness}|` +
+      `${Number(params.wireframe)}|${params.mapId}`
+    );
+  }
+
+  /**
+   * Fetch (or build) a shared primitive material from the cache.
+   *
+   * The material is never mutated in place — recolouring one entity always
+   * produces a fresh cache entry, so a sibling that happens to match is never
+   * repainted as a side effect. Hit flash clones on first write.
+   */
+  private static sharedPrimitiveMaterial(params: {
+    color?: THREE.ColorRepresentation;
+    emissive?: THREE.ColorRepresentation;
+    emissiveIntensity?: number;
+    transparent?: boolean;
+    opacity?: number;
+    flatShading?: boolean;
+    roughness?: number;
+    metalness?: number;
+    wireframe?: boolean;
+    map?: THREE.Texture | null;
+  }): THREE.MeshStandardMaterial {
+    const color = new THREE.Color(params.color ?? 0xffffff).getHex();
+    const emissive = new THREE.Color(params.emissive ?? 0x000000).getHex();
+    const emissiveIntensity = params.emissiveIntensity ?? 0;
+    const transparent = params.transparent ?? false;
+    const opacity = params.opacity ?? 1;
+    const flatShading = params.flatShading ?? true;
+    const roughness = params.roughness ?? 0.8;
+    const metalness = params.metalness ?? 0;
+    const wireframe = params.wireframe ?? false;
+    const map = params.map ?? undefined;
+    const key = EntityRenderer.primitiveMaterialKey({
+      color: color,
+      emissive: emissive,
+      emissiveIntensity: emissiveIntensity,
+      transparent: transparent,
+      opacity: opacity,
+      flatShading: flatShading,
+      roughness: roughness,
+      metalness: metalness,
+      wireframe: wireframe,
+      mapId: map ? map.id : 0,
+    });
+    let material = EntityRenderer.primitiveMaterialCache.get(key);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({
+        color: color,
+        emissive: new THREE.Color(emissive),
+        emissiveIntensity: emissiveIntensity,
+        transparent: transparent,
+        opacity: opacity,
+        flatShading: flatShading,
+        roughness: roughness,
+        metalness: metalness,
+        wireframe: wireframe,
+        map: map,
+      });
+      EntityRenderer.primitiveMaterialCache.set(key, material);
+    }
+    return material;
+  }
+
+  /** Drop every shared primitive material. Called from `destroy()` only. */
+  private static disposeSharedPrimitiveMaterials(): void {
+    for (const material of EntityRenderer.primitiveMaterialCache.values()) material.dispose();
+    EntityRenderer.primitiveMaterialCache.clear();
+  }
+
+  /** How many distinct shared primitive materials are alive. Observable, so a leak is visible. */
+  static get primitiveMaterialCount(): number {
+    return EntityRenderer.primitiveMaterialCache.size;
+  }
+
+  /** How many distinct shared generated textures are alive. Observable, so a leak is visible. */
   static get sharedTextureCount(): number {
     return EntityRenderer.sharedTextureCache.size;
   }
@@ -809,43 +945,72 @@ let geometry!: THREE.BufferGeometry;
           // after the fact � which is the "a later pass undid the builder"
           // shape in reverse.
           const gridTexture = this.createPrototypeGridTexture({ colorA: '#aeb4ba', colorB: '#d5d7d9' });
-          material = new THREE.MeshStandardMaterial({
-            ...materialOptions,
+          material = EntityRenderer.sharedPrimitiveMaterial({
+            color: color as number,
+            emissive: (materialOptions.emissive as THREE.Color).getHex(),
+            emissiveIntensity: materialOptions.emissiveIntensity ?? 0,
+            transparent: materialOptions.transparent ?? false,
+            opacity: materialOptions.opacity ?? 1,
+            flatShading: materialOptions.flatShading ?? true,
+            roughness: materialOptions.roughness ?? 0.8,
+            metalness: materialOptions.metalness ?? 0,
+            wireframe: materialOptions.wireframe ?? false,
             map: gridTexture,
           });
         } else if (data.surfaceTexture) {
-          // Generated surface pattern. Last in this chain deliberately: an
-          // explicit `texture` (checkerboard) or `textureMode` is a deliberate
-          // authoring choice, and a prefab should not be able to shadow it by
-          // merely having a name that resolves to a material family.
+          // Generated surface pattern, now packed into the surface atlas so all
+          // atlas-backed materials share ONE GPU texture image instead of one
+          // per surface cell. Each material gets its own clone of the atlas
+          // texture with its cell's UV window (offset/repeat), so editing one
+          // material's tiles never moves another's.
           const family = resolveSurfaceFamily(data.surfaceTexture);
           const repeat = data.surfaceRepeat
-            ?? this.deriveSurfaceRepeat(data.surfaceTexture, geometry);
-          material = new THREE.MeshStandardMaterial({
-            ...materialOptions,
-            map: getTiledSurfaceTexture({ family, variant: data.surfaceTexture }, repeat.x, repeat.y),
+            ?? this.deriveSurfaceRepeatCached(data.surfaceTexture, geometry);
+          const surfaceTexture = (() => {
+            const resolved = resolveSurfaceTexture(family, data.surfaceTexture, data.surfaceTextureSize ?? 256);
+            if (resolved.kind === 'atlas') {
+              const tex = atlasMaterialMap(resolved.entry);
+              tex.repeat.set(repeat.x, repeat.y);
+              tex.needsUpdate = true;
+              return tex;
+            }
+            return resolved.texture;
+          })();
+          material = EntityRenderer.sharedPrimitiveMaterial({
+            color: color as number,
+            emissive: (materialOptions.emissive as THREE.Color).getHex(),
+            emissiveIntensity: materialOptions.emissiveIntensity ?? 0,
+            transparent: materialOptions.transparent ?? false,
+            opacity: materialOptions.opacity ?? 1,
+            flatShading: materialOptions.flatShading ?? true,
+            roughness: materialOptions.roughness ?? 0.8,
+            metalness: materialOptions.metalness ?? 0,
+            wireframe: materialOptions.wireframe ?? false,
+            map: surfaceTexture,
           });
         } else {
-          material = new THREE.MeshStandardMaterial(materialOptions);
+          material = EntityRenderer.sharedPrimitiveMaterial({
+            color: color as number,
+            emissive: (materialOptions.emissive as THREE.Color).getHex(),
+            emissiveIntensity: materialOptions.emissiveIntensity ?? 0,
+            transparent: materialOptions.transparent ?? false,
+            opacity: materialOptions.opacity ?? 1,
+            flatShading: materialOptions.flatShading ?? true,
+            roughness: materialOptions.roughness ?? 0.8,
+            metalness: materialOptions.metalness ?? 0,
+            wireframe: materialOptions.wireframe ?? false,
+            map: undefined,
+          });
         }
 
         // PROVENANCE MARKER — read by the combat-feel hit flash.
         //
-        // This material was constructed here, for this one mesh, and is therefore
-        // not shared with anything. `hitFlash` may write `emissive` /
-        // `emissiveIntensity` on it and be certain the flash lands on this entity
-        // alone. The mark is deliberately set ONLY on this branch: the prefab,
-        // composite and authored-asset branches above build their meshes from
-        // `GltfModelCache`, whose instances SHARE materials across every entity
-        // using the same `.glb`. Flashing one of those would light up every mob of
-        // that kind at once.
-        //
-        // The alternative — cloning the material before writing — is worse, not
-        // better: a fresh `MeshStandardMaterial` misses the program cache and
-        // forces a shader recompile, which is a frame-time spike on exactly the
-        // frame that is supposed to feel the punchiest. So the honest trade is
-        // to flash the entities whose material is provably private and leave the
-        // shared ones alone.
+        // Primitive materials now come from a shared cache, so they are NOT
+        // marked `perEntityMaterial` here. Hit flash clones on first write
+        // (copy-on-write in `HitFlash.firstFlashableMaterial`), detaching the
+        // material from the shared pool so the flash lands on this entity
+        // alone. The mark is set ONLY on this branch: prefabs, composites and
+        // authored assets keep their own material provenance rules.
         material.userData.perEntityMaterial = true;
 
         // OPT-IN OCCLUSION DITHER — see `applyDitherOcclusionHook`.
@@ -1232,7 +1397,25 @@ let geometry!: THREE.BufferGeometry;
       const isFallback = child.userData?.isFallbackMesh === true || child.userData?.missingAsset === true;
       const canRecolor = !isAuthoredModel && !preserveModelColors && !isFallback;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
-      for (const material of materials) {
+      for (let mi = 0; mi < materials.length; mi += 1) {
+        let material = materials[mi];
+        if (!(material)) continue;
+        // COPY-ON-WRITE: shared primitive materials come from the EntityRenderer
+        // cache. Mutating one would repaint every entity sharing it, so clone
+        // first and swap onto the mesh. Only primitive bodies (canRecolor) are
+        // eligible — authored `.glb` models mutate in place (existing behaviour,
+        // pinned by EntityRendererAuthoredColour.test.ts). The clone is marked
+        // per-entity so the next edit finds it directly.
+        if (canRecolor && material.userData?.perEntityMaterial !== true) {
+          const clone = material.clone();
+          clone.userData.perEntityMaterial = true;
+          material = clone;
+          if (Array.isArray(child.material)) {
+            (child.material as THREE.Material[])[mi] = clone;
+          } else {
+            child.material = clone;
+          }
+        }
         if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhysicalMaterial) {
           // Retain every existing texture map; never replace the loaded material
           // with a bare untextured shader during inspector edits.
@@ -1252,8 +1435,18 @@ let geometry!: THREE.BufferGeometry;
           // "none" so a stale texture cannot survive the edit.
           if (data.surfaceTexture && canRecolor) {
             const family = resolveSurfaceFamily(data.surfaceTexture);
-            const repeat = data.surfaceRepeat ?? this.deriveSurfaceRepeat(data.surfaceTexture, child.geometry);
-            material.map = getTiledSurfaceTexture({ family, variant: data.surfaceTexture }, repeat.x, repeat.y);
+            const repeat = data.surfaceRepeat ?? this.deriveSurfaceRepeatCached(data.surfaceTexture, child.geometry);
+            const surfaceTexture = (() => {
+              const resolved = resolveSurfaceTexture(family, data.surfaceTexture, data.surfaceTextureSize ?? 256);
+              if (resolved.kind === 'atlas') {
+                const tex = atlasMaterialMap(resolved.entry);
+                tex.repeat.set(repeat.x, repeat.y);
+                tex.needsUpdate = true;
+                return tex;
+              }
+              return resolved.texture;
+            })();
+            material.map = surfaceTexture;
             material.map.userData.generatedSurfaceMap = true;
           } else if (!data.surfaceTexture && existingMap?.userData.generatedSurfaceMap) {
             material.map = null;
@@ -1303,7 +1496,10 @@ let geometry!: THREE.BufferGeometry;
       const mesh = meshes[i];
       if (!(mesh instanceof THREE.Mesh)) continue;
       mesh.material = compositePartMaterial(parts[i] as RenderCompositePart);
-      mesh.material.needsUpdate = true;
+      const mat = mesh.material;
+      if (!Array.isArray(mat)) {
+        mat.needsUpdate = true;
+      }
     }
     root.userData.compositeAppliedSignatures = nextSignatures;
   }
@@ -2919,11 +3115,19 @@ private onDummyArmySpawned(payload: unknown): void {
     // the texture cache rather than by any one entity. Ordered after the
     // per-entity pass, which deliberately left them alone.
     EntityRenderer.disposeSharedGeneratedTextures();
+    // Same reasoning, one level deeper again: the shared PRIMITIVE MATERIALS
+    // are still bound to meshes created above, and they are owned by the
+    // material cache rather than by any one entity.
+    EntityRenderer.disposeSharedPrimitiveMaterials();
     // Last, because it disposes the buffers the meshes above were drawing from.
     clearGltfModelCache();
     // Same reasoning: generated surface textures are still bound as `map` on
     // materials created above, so this goes after the per-entity pass.
     clearSurfaceTextureCache();
+    // Same reasoning, one level deeper: the atlas texture and its cells are
+    // shared by every atlas-backed material, so they are released here, not by
+    // any single entity.
+    clearSurfaceTextureAtlas();
   }
 }
 

@@ -20,6 +20,19 @@ export function getScene(): THREE.Scene | null {
 function cloneSceneObject(object: THREE.Object3D): THREE.Object3D {
   const clone = object.clone(true);
   clone.traverse((child) => {
+    // Clone materials so they are NOT shared by reference with the live scene.
+    // Without this, play-time material mutations (hit flash, damage, painted
+    // textures) leak into the snapshot and survive into the restored editor
+    // world, resetting authored textures/materials after every play session.
+    if (child instanceof THREE.Mesh) {
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      const clonedMaterials = materials.map((m) => (m ? m.clone() : m));
+      if (Array.isArray(child.material)) {
+        (child.material as THREE.Material[]) = clonedMaterials;
+      } else {
+        child.material = clonedMaterials[0];
+      }
+    }
     // Custom culling registrations point at the original objects, not clones.
     // Never persist a frame's visibility result into the next play/editor world.
     if (typeof child.userData.cullingRegistrationId === 'string') {

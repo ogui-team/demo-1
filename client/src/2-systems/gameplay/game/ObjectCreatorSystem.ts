@@ -41,6 +41,7 @@ interface ObjectEntityAdapter {
 
 interface EntityManagerAdapter {
   createEntity(entityType: string, config: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number } }): ObjectEntityAdapter;
+  createEntityFromData?(data: { id: string; type: string; active: boolean; transform: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; scale: { x: number; y: number; z: number } }; components: Record<string, { name: string; data: Record<string, unknown> }> }, preferredId?: string): ObjectEntityAdapter;
   getEntity(entityId: string): ObjectEntityAdapter | undefined;
   destroyEntity(entity: string | ObjectEntityAdapter): void;
 }
@@ -89,6 +90,8 @@ export interface SpawnDef {
   networked?: boolean;
   /** Procedural seed — passed to ScriptComponents that use it */
   seed?: number;
+  /** Optional preferred ECS entity id (used for deterministic restores/deserialization). */
+  entityId?: string;
 }
 
 /** Runtime record managed by ObjectCreatorSystem */
@@ -212,11 +215,26 @@ export class ObjectCreatorSystem {
     const entityType = resolved.entityType ?? 'WorldObject';
     const transform = this._resolveTransform(resolved.transform);
 
-    // ECS entity
-    const entity = this.entityManager.createEntity(entityType, {
-      position: transform.position,
-      rotation: transform.rotation,
-    });
+    // ECS entity (optionally preserve a preferred id for deterministic restores)
+    let entity: ObjectEntityAdapter;
+    if (resolved.entityId && typeof this.entityManager.createEntityFromData === 'function') {
+      entity = this.entityManager.createEntityFromData({
+        id: resolved.entityId,
+        type: entityType,
+        active: true,
+        transform: {
+          position: { ...transform.position },
+          rotation: { ...transform.rotation },
+          scale: { ...transform.scale },
+        },
+        components: {},
+      }, resolved.entityId);
+    } else {
+      entity = this.entityManager.createEntity(entityType, {
+        position: transform.position,
+        rotation: transform.rotation,
+      });
+    }
 
     const obj = this._makeObject(id, resolved.name, entityType, entity.id, transform, parentId, resolved);
 

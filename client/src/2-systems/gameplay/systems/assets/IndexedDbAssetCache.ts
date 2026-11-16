@@ -33,6 +33,7 @@ import type {
   AssetCacheManifest,
   AssetCacheManifestEntry,
 } from './AssetCache';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * The database name.
@@ -309,7 +310,7 @@ export class IndexedDbAssetCache implements AssetCache, AssetCacheManifest {
         try {
           request = this.factory!.open(this.databaseName, ASSET_CACHE_DB_VERSION);
         } catch (error) {
-          console.warn('[IndexedDbAssetCache] open threw; falling back to memory.', error);
+          getEngineLogger().warn('IndexedDbAssetCache', 'open threw; falling back to memory.', error);
           this.resolvedBackend = 'memory';
           resolve(null);
           return;
@@ -328,12 +329,12 @@ export class IndexedDbAssetCache implements AssetCache, AssetCacheManifest {
           resolve(request.result);
         };
         request.onerror = () => {
-          console.warn('[IndexedDbAssetCache] open failed; falling back to memory.', request.error);
+          getEngineLogger().warn('IndexedDbAssetCache', 'open failed; falling back to memory.', request.error);
           this.resolvedBackend = 'memory';
           resolve(null);
         };
         request.onblocked = () => {
-          console.warn('[IndexedDbAssetCache] open blocked; falling back to memory.');
+          getEngineLogger().warn('IndexedDbAssetCache', 'open blocked; falling back to memory.');
           this.resolvedBackend = 'memory';
           resolve(null);
         };

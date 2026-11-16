@@ -755,12 +755,12 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    *
    * Freeplay enables it; competitive/specialized modes disable it.
    *
-   * SCOPE CHANGED. The physgun is no longer hotbar-eligible at all (see
-   * `isEligibleToolbarItem`), so this can no longer ADD it to a slot — it only
-   * ever removes one. What it still owns is the held-tool state: a session that
-   * was mid-grab when the mode switched must release the grab, or the player
-   * keeps the physics tool in a mode that has no use for it. That release is the
-   * reason this method stays.
+   * The physgun IS hotbar-eligible (see `isEligibleToolbarItem`), so when a
+   * mode enables it the next inventory sync re-admits it to any open slot.
+   * What it still owns is the held-tool state: a session that was mid-grab
+   * when the mode switched must release the grab, or the player keeps the
+   * physics tool in a mode that has no use for it. That release is the reason
+   * this method stays.
    */
   setPhysGunEnabled(enabled: boolean): void {
     if (this.physGunEnabled === enabled) return;
@@ -1104,20 +1104,17 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    * No OTHER item is special-cased. The physgun used to be excluded here AND
    * forced into slot 0, so it had to be in the bar without ever qualifying for it.
    *
-   * THE PHYSGUN IS NOW EXCLUDED UNCONDITIONALLY. It was a `misc` item, which is
-   * exactly the category the allow-list above admits, so the only thing keeping
-   * it out was the `physGunEnabled` per-mode filter — and the editor boots with
-   * that filter on. Every editor session therefore started with a Gravity Gun
-   * in the hotbar that the designer neither chose nor wanted. It stays in the
-   * catalog and remains obtainable from loot/vendor; it is simply not something
-   * you can put on a keybind, which is the accurate statement of where the tool
-   * is now used.
+   * The physgun IS now eligible. It is a `misc` item admitted by the allow-list,
+   * so it can be auto-assigned to a slot during inventory sync or dragged onto
+   * a slot from the grid. `setPhysGunEnabled` remains a per-mode FILTER: when a
+   * mode disables it, the physgun is removed from slots; when re-enabled, the
+   * next inventory sync re-admits it. The editor boots with the filter on for
+   * `PHYSGUN_ENABLED_MODES` (which includes `editor`), so editor play sessions
+   * get the grab tool like any other item in the kit.
    */
   private isEligibleToolbarItem(itemId: string): boolean {
     // A number pretending to be an item. Not a hotbar citizen.
     if (itemId === GOLD_ITEM_ID) return false;
-    // Carried and swung in-fiction, but not a thing you bind to a hotkey slot.
-    if (itemId === PHYSGUN_ITEM) return false;
     const type = this.catalogTypeOf(itemId);
     return type === 'weapon' || type === 'misc' || type === 'consumable';
   }

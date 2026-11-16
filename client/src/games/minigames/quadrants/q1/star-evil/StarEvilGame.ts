@@ -15,9 +15,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { ObjectPool } from '@engine/1-kernel/core/ObjectPool';
 
 export class StarEvilGame implements Minigame {
@@ -31,9 +31,18 @@ export class StarEvilGame implements Minigame {
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.ship = null;
+    this.asteroids = [];
+    this.shots = null;
+    this.shotTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.statusBeacon = null;
 
     // ── Environment: asteroids as rocks around the field ──
     for (let i = 0; i < 12; i++) {
@@ -92,6 +101,12 @@ export class StarEvilGame implements Minigame {
         onRelease: (shot) => { ctx.scene.remove(shot); },
       },
     );
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonCyan, 0.22);
+    this.statusBeacon.position.set(0, 2.4, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -138,13 +153,14 @@ export class StarEvilGame implements Minigame {
           rock.position.set(-10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20, 0.5, -10 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 20);
           this.score++;
           // Hit feedback: particle burst
-          const { meshes, geo } = spawnBurst(
+          const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+          const { meshes, geo } = burstFn(
             ctx.scene,
             rock.position.x,
             rock.position.y,
             rock.position.z,
-            PALETTE.slateGray,
-            6,
+            this.score % 5 === 0 ? PALETTE.neonYellow : PALETTE.slateGray,
+            this.score % 5 === 0 ? 14 : 6,
           );
           this.burstEntries.push({ meshes, geo });
           spent.push(shot);
@@ -159,6 +175,16 @@ export class StarEvilGame implements Minigame {
       rock.position.x += Math.sin(this.time + rock.position.x) * dt;
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.4 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.35, 4);
+      const c = this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonCyan;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -170,12 +196,16 @@ export class StarEvilGame implements Minigame {
   }
   teardown(ctx: MinigameContext): void {
     if (this.ship) { ctx.scene?.remove(this.ship); this.ship = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     // The pool owns scene membership: releasing takes each active shot out.
     this.shots?.releaseAll();
     this.shots = null;
     for (const a of this.asteroids) ctx.scene?.remove(a);
     this.asteroids = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

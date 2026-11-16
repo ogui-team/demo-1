@@ -176,5 +176,6 @@ export type HarnessEventMap = {
   game_stopped: { id: MinigameId; score: number; newBest: boolean };
   game_switched: { from: MinigameId | null; to: MinigameId };
   game_error: { id: MinigameId; error: Error };
+  minigame_complete: { id: MinigameId; score: number };
   harness_disposed: undefined;
 };

@@ -177,6 +177,27 @@ export class CombatSystemOrchestrator {
     const statusEffectsApplied: string[] = [];
 
     if (hitResult.hit && hitResult.hitResult) {
+      // Apply the hit ZONE's status, if it has one. A limb hit is reduced damage
+      // plus a slow: without this the zone existed only in the combat text.
+      const zoneStatus = hitResult.hitZone?.status;
+      if (zoneStatus) {
+        const effectDef: StatusEffectDef = {
+          id: zoneStatus.id,
+          name: zoneStatus.name,
+          category: zoneStatus.category,
+          element: 'none',
+          durationSec: zoneStatus.durationSec,
+          stackMode: 'refresh',
+          maxStacks: 1,
+          magnitude: zoneStatus.magnitude,
+          tickIntervalMs: 0,
+          tags: [zoneStatus.tag],
+          isCC: true,
+        };
+        this.statusEngine.apply(effectDef, ctx.nowMs);
+        statusEffectsApplied.push(effectDef.id);
+      }
+
       // Apply status effects from the attack (e.g. elemental procs).
       if (input.elementalType !== 'none' && input.elementalDamage > 0) {
         const effectDef: StatusEffectDef = {

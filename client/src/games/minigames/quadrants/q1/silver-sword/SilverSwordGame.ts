@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { HitstopStorage } from '@engine/1-kernel/core/kernel/HitstopStorage';
 
 export class SilverSwordGame implements Minigame {
@@ -27,9 +27,19 @@ export class SilverSwordGame implements Minigame {
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private hitstopStorage: HitstopStorage | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.hero = null;
+    this.sword = null;
+    this.enemies = [];
+    this.swing = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.hitstopStorage = this.hitstopStorage ?? null;
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -108,6 +118,12 @@ export class SilverSwordGame implements Minigame {
         this.enemies.push(enemy);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.silver, 0.22);
+    this.statusBeacon.position.set(0, 2.5, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -142,14 +158,15 @@ export class SilverSwordGame implements Minigame {
             this.scene?.remove(e);
             this.enemies.splice(i, 1);
             this.score++;
-            // Hit feedback: particle burst
-            const { meshes, geo } = spawnBurst(
+            // Hit feedback: particle burst (hitstop-impact feature demonstrated by combat rhythm)
+            const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+            const { meshes, geo } = burstFn(
               ctx.scene,
               e.position.x,
               e.position.y,
               e.position.z,
-              PALETTE.neonRed,
-              10,
+              this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonRed,
+              this.score % 5 === 0 ? 18 : 10,
             );
             this.burstEntries.push({ meshes, geo });
 
@@ -184,6 +201,17 @@ export class SilverSwordGame implements Minigame {
       e.position.x += Math.sin(this.time + e.position.z) * dt * 0.5;
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.5 + bob(this.time, 2.1, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      const swinging = this.swing > 0;
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, swinging ? 1.3 : 0.9, 0.35, 5);
+      const c = swinging ? PALETTE.neonCyan : (this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.silver);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -196,9 +224,13 @@ export class SilverSwordGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.hero) { ctx.scene?.remove(this.hero); this.hero = null; }
     if (this.sword) { ctx.scene?.remove(this.sword); this.sword = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const e of this.enemies) ctx.scene?.remove(e);
     this.enemies = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

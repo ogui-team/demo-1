@@ -4,6 +4,7 @@ import { ChiptuneSequencer } from './ChiptuneSequencer';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export type AudioChannel = 'master' | 'music' | 'sfx';
 
@@ -303,7 +304,7 @@ export class GameAudioManager {
       );
       if (!voice) {
         this.activeMusicId = null;
-        console.warn(`[GameAudioManager] Music voice budget refused chiptune track "${trackId}"`);
+        getEngineLogger().warn('GameAudioManager', `Music voice budget refused chiptune track "${trackId}"`);
         return;
       }
       this.activeHandles.set(voice.handle.id, voice.handle);

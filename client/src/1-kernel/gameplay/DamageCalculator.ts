@@ -5,6 +5,11 @@
  *   1. raw = baseWeaponDamage * (1 + damageMultiplier)
  *   2. if crit: raw *= critMultiplier
  *   3. armorMitigation = armor / (armor + armorConstant)  [0..1]
+*   3b. OR, when `physical` + `physicalArmor` are supplied, the physical packet is
+*       split into blunt/pierce/slash and each class takes
+*       `max(0, raw - flat) * (1 - percent)` (see `PhysicalDamage.ts`). The scalar
+*       `armor` is then ignored: two authorities for one number is the bug, not a
+*       fallback.
  *   4. afterArmor = raw * (1 - armorMitigation)
  *   5. elementalMitigation = elementalResistance[type]  [0..1]
  *   6. finalDamage = afterArmor * (1 - elementalMitigation)
@@ -15,6 +20,15 @@
  *
  * Layer rule: imports only from 0-foundation and 1-kernel.
  */
+
+import {
+  resolvePhysicalDamage,
+  scalePhysicalSplit,
+  physicalTotal,
+  type PhysicalArmorProfile,
+  type PhysicalDamageResult,
+  type PhysicalDamageSplit,
+} from './PhysicalDamage';
 
 export type ElementalType = 'fire' | 'cold' | 'lightning' | 'poison';
 
@@ -33,6 +47,8 @@ export interface HitResult {
   readonly mitigatedByArmor: number;
   /** Damage reduced by elemental resistance. */
   readonly mitigatedByElement: number;
+  /** Per-class physical split and absorption, when the caller supplied one. */
+  readonly physical?: PhysicalDamageResult;
   /** Elemental resistance applied (0..1). */
   readonly elementalResistance: number;
   /** Elemental type of the hit ('none' when no elemental damage). */
@@ -56,6 +72,14 @@ export interface DamageInput {
   readonly elementalDamage: number;
   /** Whether this hit is a critical strike. */
   readonly isCrit: boolean;
+  /**
+   * Physical damage split by class. When present it REPLACES `baseDamage` as the
+   * physical packet (a scalar cannot describe blunt/pierce/slash), and the
+   * `armor` field stops being the physical authority — `physicalArmor` is.
+   */
+  readonly physical?: PhysicalDamageSplit;
+  /** Per-class flat + percent absorption for `physical`. */
+  readonly physicalArmor?: PhysicalArmorProfile;
   /** Crit multiplier (e.g. 2.0 for double damage). Default 2. */
   readonly critMultiplier?: number;
 }
@@ -89,18 +113,36 @@ export class DamageCalculator {
   calculate(input: DamageInput): HitResult {
     const critMult = input.critMultiplier ?? this.defaultCritMultiplier;
     const damageMult = 1 + Math.max(-1, input.damageMultiplier);
+    const isCrit = input.isCrit && critMult > 1;
+
+    // ── Physical: per-class flat + percent absorption ───────────────────────
+    // The split REPLACES `baseDamage` when supplied, because a scalar cannot say
+    // which class a point belongs to. The multiplier is applied to each class
+    // BEFORE the profile, so a percentage is a percentage of the amplified hit.
+    const split = input.physical;
+    const physicalArmor = input.physicalArmor;
+    const physicalResult = split && physicalArmor
+      ? resolvePhysicalDamage(scalePhysicalSplit(split, damageMult * (isCrit ? critMult : 1)), physicalArmor)
+      : null;
 
     // 1. raw before mitigation.
-    let raw = input.baseDamage * damageMult;
+    const baseDamage = split ? physicalTotal(split) : input.baseDamage;
+    let raw = physicalResult ? physicalResult.raw : baseDamage * damageMult;
 
-    // 2. crit multiplier.
-    const isCrit = input.isCrit && critMult > 1;
-    if (isCrit) raw *= critMult;
+    // 2. crit multiplier (already folded into `raw` for the split path above).
+    if (!physicalResult && isCrit) raw *= critMult;
 
-    // 3. armor mitigation: armor / (armor + constant).
-    const armorMitigation = input.armor / (input.armor + this.armorConstant);
-    const afterArmor = raw * (1 - armorMitigation);
-    const mitigatedByArmor = raw - afterArmor;
+    // 3. armor mitigation: armor / (armor + constant), or the per-class profile
+    //    when the caller supplied one. The profile is the authority there; the
+    //    scalar `armor` is ignored rather than applied twice.
+    let afterArmor: number;
+    if (physicalResult) {
+      afterArmor = physicalResult.final;
+    } else {
+      const armorMitigation = input.armor / (input.armor + this.armorConstant);
+      afterArmor = raw * (1 - armorMitigation);
+    }
+    const mitigatedByArmor = Math.max(0, raw - afterArmor);
 
     // 4. elemental resistance applies only to the elemental portion.
     const elementalResistance =
@@ -110,7 +152,7 @@ export class DamageCalculator {
     const final = physicalMitigated + Math.max(0, input.elementalDamage - elementalMitigated);
 
     return {
-      baseDamage: input.baseDamage,
+      baseDamage,
       rawDamage: raw,
       isCrit,
       critMultiplier: isCrit ? critMult : 1,
@@ -119,6 +161,7 @@ export class DamageCalculator {
       mitigatedByElement: elementalMitigated,
       elementalResistance,
       elementalType: input.elementalType,
+      physical: physicalResult ?? undefined,
       finalDamage: Math.max(this.minDamage, final),
     };
   }

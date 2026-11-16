@@ -26,6 +26,7 @@ import {
 } from '@engine/2-systems/gameplay/systems/audio/AudioUnlock';
 import { hash32Pair, hashString } from '@engine/2-systems/gameplay/systems/feel/Deterministic';
 import { random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -230,11 +231,11 @@ export class AudioEngine {
         const audioBuf  = await this.ctx.decodeAudioData(arrayBuf);
         this.buffers.set(key, audioBuf);
       } catch (err) {
-        console.warn(`[AudioEngine] Failed to load "${key}" from ${url}:`, err);
+        getEngineLogger().warn('AudioEngine', `Failed to load "${key}" from ${url}:`, err);
       }
     });
     await Promise.all(tasks);
-    console.log(`[AudioEngine] Preloaded ${this.buffers.size} sounds`);
+    getEngineLogger().debug('AudioEngine', `Preloaded ${this.buffers.size} sounds`);
   }
 
   /** Register an already-decoded buffer directly. */
@@ -685,7 +686,7 @@ export class AudioEngine {
   ): SoundHandle | null {
     const buffer = this.buffers.get(soundKey);
     if (!buffer) {
-      console.warn(`[AudioEngine] Sound "${soundKey}" not loaded`);
+      getEngineLogger().warn('AudioEngine', `Sound "${soundKey}" not loaded`);
       return null;
     }
 

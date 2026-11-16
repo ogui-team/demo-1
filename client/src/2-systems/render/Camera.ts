@@ -10,6 +10,7 @@ import {
   type ProjectionPolicyReport,
   type ProjectionPolicyRequest,
 } from './world/ProjectionPolicy';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Camera module
@@ -162,14 +163,14 @@ export function setCameraPosition(x: number, y: number, z: number): void {
   if (!activeCamera) return;
   const cameraAdapter = getCameraStateAdapter();
   if (!cameraAdapter) {
-    console.warn('[Camera] CameraStateAdapter not initialized');
+    getEngineLogger().warn('Camera', 'CameraStateAdapter not initialized');
     return;
   }
   const applied = cameraAdapter.applySnapshot({
     position: { x, y, z },
   }, getCameraAuthority());
   if (!applied) {
-    console.warn('[Camera] Camera position update was blocked by authority gating');
+    getEngineLogger().warn('Camera', 'Camera position update was blocked by authority gating');
   }
 }
 
@@ -177,7 +178,7 @@ export function setCameraLookAt(x: number, y: number, z: number): void {
   if (!activeCamera) return;
   const cameraAdapter = getCameraStateAdapter();
   if (!cameraAdapter) {
-    console.warn('[Camera] CameraStateAdapter not initialized');
+    getEngineLogger().warn('Camera', 'CameraStateAdapter not initialized');
     return;
   }
   const target = new THREE.Vector3(x, y, z);
@@ -192,7 +193,7 @@ export function setCameraLookAt(x: number, y: number, z: number): void {
     },
   }, getCameraAuthority());
   if (!applied) {
-    console.warn('[Camera] Camera look-at update was blocked by authority gating');
+    getEngineLogger().warn('Camera', 'Camera look-at update was blocked by authority gating');
   }
 }
 

@@ -34,6 +34,7 @@
  * ONE report, and it is this one.
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export type AssetLoadKind = 'model' | 'texture' | 'sound';
 
 export interface AssetLoadFailure {
@@ -126,7 +127,7 @@ export class AssetLoadReport {
       try {
         listener(this.failures);
       } catch (error) {
-        console.error('[AssetLoadReport] missing-content listener failed', error);
+        getEngineLogger().error('AssetLoadReport', 'missing-content listener failed', error);
       }
     }
     return stored;
@@ -175,7 +176,7 @@ export class AssetLoadReport {
       try {
         listener(snapshot);
       } catch (error) {
-        console.error('[AssetLoadReport] progress listener failed', error);
+        getEngineLogger().error('AssetLoadReport', 'progress listener failed', error);
       }
     }
   }

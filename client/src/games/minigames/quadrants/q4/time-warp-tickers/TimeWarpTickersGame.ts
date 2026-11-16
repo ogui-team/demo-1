@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { globalTimeScale } from '@engine/1-kernel/core/kernel/TimeScale';
 
 export class TimeWarpTickersGame implements Minigame {
@@ -25,12 +25,17 @@ export class TimeWarpTickersGame implements Minigame {
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
+
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
     this.speed = 1;
     this.score = 0;
     this.time = 0;
+    this.burstEntries = [];
+    this.statusBeacon = null;
     globalTimeScale.reset();
+    globalTimeScale.set(1);
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -101,6 +106,12 @@ export class TimeWarpTickersGame implements Minigame {
         this.clocks.push(clock);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonOrange, 0.22);
+    this.statusBeacon.position.set(0, 2.3, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -130,14 +141,16 @@ export class TimeWarpTickersGame implements Minigame {
         this.clocks.splice(i, 1);
         this.score++;
         this.speed = Math.min(this.speed + 0.15, 3);
+        globalTimeScale.set(this.speed);
         // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
+        const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           c.position.x,
           c.position.y,
           c.position.z,
-          PALETTE.neonOrange,
-          10,
+          this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonOrange,
+          this.score % 5 === 0 ? 18 : 10,
         );
         this.burstEntries.push({ meshes, geo });
 
@@ -161,6 +174,16 @@ export class TimeWarpTickersGame implements Minigame {
       }
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.3 + bob(this.time, 2.0, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.6 * this.speed;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 0.9 + this.speed * 0.15, 0.35, 4);
+      const c = this.speed >= 2.5 ? PALETTE.neonRed : (this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonOrange);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -173,9 +196,13 @@ export class TimeWarpTickersGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     globalTimeScale.reset();
     if (this.traveller) { ctx.scene?.remove(this.traveller); this.traveller = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const c of this.clocks) ctx.scene?.remove(c);
     this.clocks = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

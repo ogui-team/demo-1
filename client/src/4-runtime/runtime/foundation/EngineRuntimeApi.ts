@@ -1153,12 +1153,25 @@ export function bindEngineEditorStack(stack: {
     if (currentContext) {
       currentContext.selectionSystem = stack.selectionSystem;
     }
+    // Re-bind editor handlers on the input router so editorSelection/editorGizmo
+    // resolve to the now-constructed systems (Hazard C: bootstrapInputStack runs
+    // before the editor stack, leaving these as undefined — clicks then fall
+    // through to EditorController and are consumed for camera rotation instead
+    // of selecting entities).
+    inputRouter?.setEditorHandlers({
+      editorSelection: selectionSystem,
+      editorGizmo: gizmoSystem ?? undefined,
+    });
   }
   if (stack.gizmoSystem && !gizmoSystem) {
     gizmoSystem = stack.gizmoSystem;
     if (currentContext) {
       currentContext.gizmoSystem = stack.gizmoSystem;
     }
+    inputRouter?.setEditorHandlers({
+      editorSelection: selectionSystem ?? undefined,
+      editorGizmo: gizmoSystem,
+    });
   }
   if (stack.editorEventRouter && !editorEventRouter) {
     editorEventRouter = stack.editorEventRouter;

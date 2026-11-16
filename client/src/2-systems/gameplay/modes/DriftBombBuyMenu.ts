@@ -10,6 +10,7 @@
 
 import { getWeaponDefinition, type WeaponDefinition, WEAPON_PRESETS } from '@shared/contracts';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface BuyableItem {
   id: string;
@@ -293,17 +294,17 @@ export class DriftBombBuyMenu {
 
     const def = resolveWeaponDefinition(item.presetKey);
     if ((item.category === 'primary' || item.category === 'secondary') && !def) {
-      console.warn(`[BuyMenu] No weapon definition for preset ${item.presetKey}`);
+      getEngineLogger().warn('BuyMenu', `No weapon definition for preset ${item.presetKey}`);
       return false;
     }
 
     if (this.state.availableBudget < item.cost) {
-      console.warn(`[BuyMenu] Insufficient budget for ${item.name}`);
+      getEngineLogger().warn('BuyMenu', `Insufficient budget for ${item.name}`);
       return false;
     }
 
     if (!item.canMultiPurchase && this.hasItem(itemId)) {
-      console.warn(`[BuyMenu] Already own ${item.name}`);
+      getEngineLogger().warn('BuyMenu', `Already own ${item.name}`);
       return false;
     }
 

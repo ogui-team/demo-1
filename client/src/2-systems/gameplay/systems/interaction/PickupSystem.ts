@@ -354,7 +354,16 @@ export class PickupSystem implements RoutedInputHandler {
 
       if (ic.door) {
         const doorState = (ic.state && typeof ic.state === 'object') ? ic.state : (ic.state = {});
-        const nextOpen = !(ic.door.open === true || (doorState as Record<string, unknown>).open === true);
+        const isLocked = ic.door.locked === true || (doorState as Record<string, unknown>).locked === true;
+        const currentlyOpen = ic.door.open === true || (doorState as Record<string, unknown>).open === true;
+        if (isLocked && !currentlyOpen) {
+          ic.prompt = ic.door.lockedPrompt ?? ic.prompt ?? 'Locked';
+          this._lastPromptId = null;
+          this._updatePrompt();
+          this._syncWorldPrompt();
+          return true;
+        }
+        const nextOpen = !currentlyOpen;
         ic.door.open = nextOpen;
         (doorState as Record<string, unknown>).open = nextOpen;
         ic.prompt = nextOpen

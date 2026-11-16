@@ -137,7 +137,7 @@ export class MegaloniaGame implements Minigame {
         ctx.scene?.remove(monster.obj);
         this.monsters.splice(i, 1);
         this.score++;
-        this.hitFlash?.trigger();
+        this.hitFlash?.flash('player');
         const { meshes, geo } = spawnBurst(ctx.scene, monster.obj.position.x, monster.obj.position.y, monster.obj.position.z, PALETTE.neonPink, 10);
         this.burstEntries.push({ meshes, geo });
         this.monsters.push(this.spawnMonster(ctx));

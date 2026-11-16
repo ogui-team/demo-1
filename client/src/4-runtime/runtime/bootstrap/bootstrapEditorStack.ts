@@ -223,11 +223,11 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
     ? new TexturePaintTool(scene, camera, () => editorToolCoordinator.getActiveTool() === 'TEXTURE')
     : null;
 
-  const triggerVolumeTool = entityManager && entityRenderer
+  const triggerVolumeTool = entityManager && entityRenderer && prefabPlacementSystem
     ? new TriggerVolumeTool({
       scene,
       toolCoordinator: editorToolCoordinator,
-      placementSystem: prefabPlacementSystem,
+      placementSystem: prefabPlacementSystem!,
       entityManager,
       entityRenderer,
       camera,
@@ -266,12 +266,12 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
   editorEventRouter.registerShortcut({
     id: 'delete_selected',
     key: 'Delete',
-    description: 'Delete selected entity',
+    description: 'Delete selected entities',
     global: true,
     handler: () => {
-      const sel = selectionSystem?.getSelected();
-      if (!sel) return false;
-      gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: sel, timestamp: Engine.time.now() });
+      const sel = selectionSystem?.getSelectedIds?.() ?? (selectionSystem?.getSelectedEntity() ? [selectionSystem.getSelectedEntity()!.id] : []);
+      if (sel.length === 0) return false;
+      for (const id of sel) gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: id, timestamp: Engine.time.now() });
       return true;
     },
   });
@@ -279,18 +279,18 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
     id: 'duplicate_selected',
     key: 'D',
     ctrlKey: true,
-    description: 'Duplicate selected entity',
+    description: 'Duplicate selected entities',
     global: true,
     handler: () => {
-      const sel = selectionSystem?.getSelectedEntity();
-      if (!sel) return false;
-      const pos = sel.getPosition();
-      gameBus.emit('EDITOR_SPAWN_PREFAB', {
-        prefabId: sel.type,
-        position: { x: pos.x + 1, y: pos.y, z: pos.z },
-        source: 'system',
-        timestamp: Engine.time.now(),
+      const selectedIds = selectionSystem?.getSelectedIds?.() ?? (selectionSystem?.getSelectedEntity() ? [selectionSystem.getSelectedEntity()!.id] : []);
+      const duplicatable = selectedIds.filter((id) => {
+        const entity = Engine.getEntityManager()?.getEntity(id);
+        return !!entity && !entity.getComponent('locked')?.data?.immovable;
       });
+      if (duplicatable.length === 0) return false;
+      for (const entityId of duplicatable) {
+        gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId, timestamp: Engine.time.now() } as any);
+      }
       return true;
     },
   });

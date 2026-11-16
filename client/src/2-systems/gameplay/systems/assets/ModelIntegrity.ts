@@ -1,4 +1,5 @@
 import { hasAsset } from './AssetRegistry';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface ModelIntegrityIssue {
   readonly prefab: string;
@@ -53,8 +54,9 @@ export function validateModelIntegrity(input: unknown): ModelIntegrityIssue[] {
   }
 
   if (issues.length > 0) {
-    console.warn(
-      `[ModelIntegrity] ${issues.length} prefab model key(s) do not resolve:`,
+    getEngineLogger().warn(
+      'ModelIntegrity',
+      `${issues.length} prefab model key(s) do not resolve:`,
       issues.map((i) => `${i.prefab}.${i.field} = ${i.key}`).join(', '),
     );
   }

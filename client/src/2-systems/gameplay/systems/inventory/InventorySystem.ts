@@ -14,6 +14,7 @@ import { AnalyticsService } from '../AnalyticsService';
 import { createPlayerInventoryComponent, InventorySlotState, PlayerInventoryComponent } from '../components/InventoryComponent';
 import { PickupComponent, PickupKind } from '../components/PickupComponent';
 import type { PlayerRef } from '../combat/WeaponSystem';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface StateStoreAdapter {
   set(path: string, value: unknown): void;
@@ -459,7 +460,7 @@ export class InventorySystem {
   ): void {
     // Log for debugging state flow
     if (this.enableLogging) {
-      console.log(`[InventorySystem] Ammo sync bridge: ${playerId}/${weaponId} = ${ammoState.current}/${ammoState.reserve}`, ammoState);
+      getEngineLogger().debug('InventorySystem', `Ammo sync bridge: ${playerId}/${weaponId} = ${ammoState.current}/${ammoState.reserve}`, ammoState);
     }
     
     // Emit state mutation so UI and other systems can react to ammo changes
@@ -732,7 +733,7 @@ export class InventorySystem {
     const summary = inventory.length === 0
       ? 'Inventory empty'
       : inventory.map((slot, index) => `${index}: ${slot.label} x${(slot as InventorySlotState).quantity}${this.inventories.get(playerId)?.equippedSlotIndex === index ? ' [equipped]' : ''}`).join('\n');
-    console.log(summary);
+    getEngineLogger().debug('InventorySystem', summary);
     return summary;
   }
 
@@ -898,7 +899,7 @@ export class InventorySystem {
       case 'armor': return 'health';
       case 'prefab': return 'prefab';
       default:
-        console.warn(`mapItemTypeToPickupKind: unknown item type "${type}", defaulting to misc`);
+        getEngineLogger().warn('InventorySystem', `mapItemTypeToPickupKind: unknown item type "${type}", defaulting to misc`);
         return 'misc';
     }
   }

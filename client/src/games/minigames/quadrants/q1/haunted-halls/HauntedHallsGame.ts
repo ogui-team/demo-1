@@ -29,6 +29,13 @@ private scene: THREE.Group | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this._ai = null;
+    this.player = null;
+    this.ghosts = [];
+    this.souls = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

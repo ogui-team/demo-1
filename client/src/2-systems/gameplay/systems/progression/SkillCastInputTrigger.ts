@@ -11,6 +11,7 @@ import type { CastSkillIntent, EvolutionGraph, ResolvedSkill, SkillDefinition, S
 import { TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
 import { resolveBuild } from './SkillBuildResolver';
 import { castSkill } from './SkillCastNetworkAdapter';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface SkillCastInputTriggerDeps {
   /** Holt den lokalen Skill-Progress. */
@@ -76,7 +77,7 @@ export class SkillCastInputTrigger {
     const { skill, error } = resolveBuild(definition as SkillDefinition, progress, graph?.nodes ?? [], graph?.milestones ?? []);
 
     if (error) {
-      console.debug(`[SkillCastInputTrigger] ${skillId}: ${error}`);
+      getEngineLogger().debug('SkillCastInputTrigger', `${skillId}: ${error}`);
       return false;
     }
 
@@ -130,7 +131,7 @@ export class SkillCastInputTrigger {
       );
 
       if (!result.locallyFired) {
-        console.debug(`[SkillCastInputTrigger] ${skillId} channel completed but cast refused: ${result.result.reason}`);
+        getEngineLogger().debug('SkillCastInputTrigger', `${skillId} channel completed but cast refused: ${result.result.reason}`);
       }
     }, skill.castTimeMs);
 

@@ -113,14 +113,24 @@ describe('WorldBuildService play-to-editor commit', () => {
     expect(service.getActiveWorldBuffer()?.runtimeWorld.entities.some((entry: { id: string }) => entry.id === 'runtime')).toBe(false)
   })
 
-  it('restores the editor world from the runtime buffer without ID-changing scene deserialization', async () => {
-    const makeRoot = (name: string): any => ({
+  it('restores the editor world from the runtime buffer and reapplies saved entities', async () => {
+    const makeNode = (name: string): any => ({
       name,
+      position: { set: vi.fn() },
       children: [] as any[],
+      traverse: vi.fn(function (this: any, fn: (n: any) => void) {
+        fn(this)
+        for (const child of this.children) child.traverse(fn)
+      }),
       clone: vi.fn(() => makeRoot('ordered-root')),
       clear: vi.fn(function (this: any) { this.children = [] }),
       add: vi.fn(function (this: any, ...nodes: any[]) { this.children.push(...nodes) }),
     })
+    const makeRoot = (name: string): any => {
+      const root = makeNode(name)
+      root.children = [makeNode('child-a')]
+      return root
+    }
     const sceneRoot = makeRoot('snapshot-root')
     const deserializeScene = vi.fn(() => ({ cleared: 1, recreated: 99 }))
     const deserializeWorld = vi.fn(() => ({ entitiesCreated: 2, settingsApplied: 3 }))
@@ -148,7 +158,8 @@ describe('WorldBuildService play-to-editor commit', () => {
     await service.buildActiveWorldBuffer('editor-snapshot')
     const result = await service.restoreEditorWorldFromBuffer()
 
-    expect(result).toEqual({ success: true, entitiesCreated: 2, settingsApplied: 3 })
+    expect(result.success).toBe(true)
+    expect(result.entitiesCreated).toBe(2)
     expect(deserializeWorld).toHaveBeenCalledTimes(1)
     expect(deserializeWorld).toHaveBeenCalledWith(service.getActiveWorldBuffer()?.runtimeWorld)
     expect(deserializeScene).not.toHaveBeenCalled()

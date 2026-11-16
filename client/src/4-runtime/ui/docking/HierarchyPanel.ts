@@ -784,11 +784,17 @@ export class HierarchyPanel {
   }
 
   private removeRenameOverlay(): void {
-    if (!this.renameInput) return;
-    if (this.renameInput.parentElement) {
-      this.renameInput.parentElement.removeChild(this.renameInput);
-    }
+    const input = this.renameInput;
+    if (!input) return;
     this.renameInput = null;
+    try {
+      if (input.isConnected && input.parentElement) {
+        input.parentElement.removeChild(input);
+      }
+    } catch {
+      // The input may have been detached by a concurrent blur/focus handler.
+      // It is already out of the DOM, so there is nothing left to remove.
+    }
   }
 
   updateRow(entityId: string, label: string): void {
@@ -882,8 +888,8 @@ export class HierarchyPanel {
       { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
       { id: 'ungroup', label: 'Ungroup', enabled: !!target && !!this.ungroupEntity },
       { id: 'rename', label: 'Rename', enabled: !!target },
-      { id: 'duplicate', label: 'Duplicate', enabled: !!target },
-      { id: 'delete', label: 'Delete', enabled: !!target },
+      { id: 'duplicate', label: 'Duplicate', enabled: this.selectedIds.size > 0 },
+      { id: 'delete', label: 'Delete', enabled: this.selectedIds.size > 0 },
     ];
 
     for (const action of actions) {
@@ -911,7 +917,11 @@ export class HierarchyPanel {
           return;
         }
         if (action.id === 'delete') {
-          this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: targetId });
+          const ids = this.selectedIds.size > 0 ? [...this.selectedIds] : [targetId];
+          for (const id of ids) this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: id });
+        } else if (action.id === 'duplicate') {
+          const ids = this.selectedIds.size > 0 ? [...this.selectedIds] : [targetId];
+          for (const id of ids) this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: id });
         } else if (action.id === 'group') {
           const groupId = this.groupSelected?.([...this.selectedIds]) ?? null;
           if (groupId) {
@@ -934,14 +944,22 @@ export class HierarchyPanel {
           this.ungroupEntity?.(targetId);
         } else if (action.id === 'folder') {
           const folderId = this.createFolder?.(targetId);
-          if (folderId) this.selectionStore.selectEntity(folderId, 'Folder');
+          if (folderId) {
+            this.selectionStore.selectEntity(folderId, 'Folder');
+            this.hideContextMenu();
+          }
         } else if (action.id === 'rename') {
           const row = this.rowMap.get(targetId);
           if (row) {
             this.openRenameOverlay(targetId, row.dataset.label ?? '', row.getBoundingClientRect());
           }
         } else if (action.id === 'duplicate') {
-          this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: targetId });
+          // Handled above via multi-select iteration; this branch is for
+          // single-target backward compat when contextTargetId is set but
+          // selectedIds is empty.
+          if (this.selectedIds.size === 0) {
+            this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: targetId });
+          }
         } else if (action.id === 'toggle' && hasChildren) {
           this.toggleCollapsed(targetId);
         } else if (action.id === 'isolate') {

@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import type { RaycastInteraction } from '../../../../../2-systems/gameplay/systems/interaction/RaycastInteraction';
 import { RaycastInteraction as _RaycastInteraction } from '../../../../../2-systems/gameplay/systems/interaction/RaycastInteraction';
 void _RaycastInteraction;
@@ -29,6 +29,7 @@ export class CriticalBypassGame implements Minigame {
   private complete = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private raycastInteraction: RaycastInteraction | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -38,6 +39,7 @@ export class CriticalBypassGame implements Minigame {
     this.nodes = [];
     this.burstEntries = [];
     this.raycastInteraction = null;
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     for (let i = 0; i < 16; i++) {
@@ -123,6 +125,12 @@ export class CriticalBypassGame implements Minigame {
         this.nodes.push(node);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonPurple, 0.24);
+    this.statusBeacon.position.set(0, 2.6, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -154,7 +162,8 @@ export class CriticalBypassGame implements Minigame {
       if (!this.complete && !ud.active && activatePressed && this.cursor && this.cursor.position.distanceTo(node.position) < 1.2) {
         ud.active = true;
         this.active++;
-        const { meshes, geo } = spawnBurst(ctx.scene, node.position.x, node.position.y, node.position.z, PALETTE.neonGreen, 8);
+        const burstFn = (this.active % 4 === 0 || this.active === this.nodes.length) ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(ctx.scene, node.position.x, node.position.y, node.position.z, PALETTE.neonGreen, this.active % 4 === 0 ? 14 : 8);
         this.burstEntries.push({ meshes, geo });
       }
       if (ud.active) {
@@ -171,7 +180,7 @@ export class CriticalBypassGame implements Minigame {
     if (!this.complete && this.nodes.length > 0 && this.active >= this.nodes.length) {
       this.complete = true;
       if (this.core) {
-        const { meshes, geo } = spawnBurst(ctx.scene, this.core.position.x, this.core.position.y, this.core.position.z, PALETTE.neonPurple, 14);
+        const { meshes, geo } = spawnBigBurst(ctx.scene, this.core.position.x, this.core.position.y, this.core.position.z, PALETTE.neonPurple, 22);
         this.burstEntries.push({ meshes, geo });
         this.core.traverse((child) => {
           if (child instanceof THREE.Mesh) {
@@ -181,6 +190,16 @@ export class CriticalBypassGame implements Minigame {
           }
         });
       }
+    }
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.6 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, this.complete ? 1.3 : 0.9, 0.35, 4);
+      const c = this.complete ? PALETTE.neonCyan : (this.active > 0 ? PALETTE.neonGreen : PALETTE.neonPurple);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
     }
 
     updateBursts(this.scene, this.burstEntries, dt);
@@ -194,9 +213,13 @@ export class CriticalBypassGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.core) { ctx.scene?.remove(this.core); this.core = null; }
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const n of this.nodes) ctx.scene?.remove(n);
     this.nodes = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

@@ -54,6 +54,7 @@ import {
   metresPerVertex,
   type ShowcaseLoadConfig,
 } from './ShowcaseLoad';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Frames to let a configuration settle before sampling. */
 const WARMUP_FRAMES = 45;
@@ -345,14 +346,12 @@ export class FlythroughSweep<TConfig extends object> {
       if (willSkip) skipped.push(rung.label);
       else planned.push(rung.label);
     }
-    console.info(
-      `[Sweep] ${this.ladder.length} rungs · ${WARMUP_FRAMES} warmup + ${SAMPLE_FRAMES} sampled frames each. ` +
+    getEngineLogger().info('Sweep', `${this.ladder.length} rungs · ${WARMUP_FRAMES} warmup + ${SAMPLE_FRAMES} sampled frames each. ` +
         'GPU timing comes from EXT_disjoint_timer_query_webgl2; without it the sweep still runs ' +
-        'but reports a ceiling of -1 and says why.',
-    );
-    console.info(`[Sweep] will run (${planned.length}): ${planned.join(' → ')}`);
+        'but reports a ceiling of -1 and says why.', );
+    getEngineLogger().info('Sweep', `will run (${planned.length}): ${planned.join(' → ')}`);
     if (skipped.length > 0) {
-      console.warn(`[Sweep] will SKIP (${skipped.length}): ${skipped.join(', ')}`);
+      getEngineLogger().warn('Sweep', `will SKIP (${skipped.length}): ${skipped.join(', ')}`);
     }
   }
 
@@ -361,7 +360,7 @@ export class FlythroughSweep<TConfig extends object> {
     this.running = false;
     this.gpuSamples = [];
     this.cpuSamples = [];
-    console.info('[Sweep] Cancelled.');
+    getEngineLogger().info('Sweep', 'Cancelled.');
   }
 
   /**
@@ -396,7 +395,7 @@ export class FlythroughSweep<TConfig extends object> {
       this.framesInWindow = 0;
       this.discardedHere = 0;
       this.windowStartedAtMs = this.now();
-      console.info(`[Sweep] ${rung.label} — sampling ${SAMPLE_FRAMES} frames`);
+      getEngineLogger().info('Sweep', `${rung.label} — sampling ${SAMPLE_FRAMES} frames`);
     }
 
     const reading = this.host.sample();
@@ -467,11 +466,9 @@ export class FlythroughSweep<TConfig extends object> {
     const estimate = this.estimateBytes(rung.config);
     if (limit > 0 && estimate > limit) {
       this.skippedIndex = this.rungIndex;
-      console.warn(
-        `[Sweep] SKIPPING "${rung.label}": ~${(estimate / (1024 * 1024)).toFixed(0)} MB exceeds the ` +
+      getEngineLogger().warn('Sweep', `SKIPPING "${rung.label}": ~${(estimate / (1024 * 1024)).toFixed(0)} MB exceeds the ` +
           `${(limit / (1024 * 1024)).toFixed(0)} MB budget. This is a finding, not an error: a field this ` +
-          'size cannot be one draw call, which is what the terrain chunk pipeline exists for.',
-      );
+          'size cannot be one draw call, which is what the terrain chunk pipeline exists for.', );
       return;
     }
 
@@ -500,20 +497,18 @@ export class FlythroughSweep<TConfig extends object> {
       skippedReason: '',
     };
     this.results.push(result);
-    console.info(
-      `[Sweep] ${rung.label}: ${this.describeRung(rung.config, result)} · ` +
+    getEngineLogger().info('Sweep', `${rung.label}: ${this.describeRung(rung.config, result)} · ` +
         `GPU ${medianGpu > 0 ? medianGpu.toFixed(2) + ' ms' : 'n/a'} · ` +
         `ceiling ${result.impliedFps > 0 ? result.impliedFps.toFixed(0) + ' fps' : 'n/a'} · ` +
-        `CPU ${result.medianCpuMs.toFixed(2)} ms`,
-    );
+        `CPU ${result.medianCpuMs.toFixed(2)} ms`, );
   }
 
   private finish(): void {
     if (!this.running) return;
     this.running = false;
-    console.info(`%c[Sweep] complete — ${this.results.length} rungs`, 'color:#7fb2ff;font-weight:bold');
-    console.table(this.results);
-    console.info(this.summarise());
+    getEngineLogger().info('Sweep', `complete — ${this.results.length} rungs`);
+    getEngineLogger().debug('Sweep', 'Rung results', this.results);
+    getEngineLogger().info('Sweep', this.summarise());
   }
 
   /**

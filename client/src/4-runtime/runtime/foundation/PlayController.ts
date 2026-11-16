@@ -1680,13 +1680,6 @@ export class PlayController {
     };
   }
 
-  /**
-   * Install (or clear) the stamina gate the sprint intent passes through.
-   * Kept for compatibility with phase5-ui bootstrap wiring.
-   */
-  setSprintGate(gate: { update: (dt: number, input: { sprint: boolean; moving: boolean }) => void; isSprintBlocked: () => boolean } | null): void {
-    this.sprintGate = gate ?? null;
-  }
 
   isCrouching(): boolean {
     return this.isActionActive('crouch');
@@ -1697,68 +1690,35 @@ export class PlayController {
   }
 
   beginPlaySessionPointerCapture(): void {
-    if (!this.enableMouseLock) {
-      return;
-    }
-
+    if (!this.enableMouseLock) return;
     const canvas = this.canvas?.isConnected
       ? this.canvas
       : (document.querySelector('canvas') as HTMLCanvasElement | null);
-    if (!canvas || !canvas.isConnected || canvas.ownerDocument !== document || document.visibilityState !== 'visible') {
-      return;
-    }
-
+    if (!canvas || !canvas.isConnected || canvas.ownerDocument !== document || document.visibilityState !== 'visible') return;
     if (canvas.tabIndex < 0) {
       canvas.tabIndex = 0;
       canvas.setAttribute('tabindex', String(canvas.tabIndex));
     }
-    if (canvas !== document.activeElement) {
-      canvas.focus();
-    }
-
+    if (canvas !== document.activeElement) canvas.focus();
     this.inputContextManager.forceSetContext('game');
     setContext('game');
-
     const lockRequested = this.inputContextManager.requestPointerLock(canvas);
     this.pendingLockState = lockRequested ? 'IDLE' : 'PENDING_LOCK';
-    if (!lockRequested) {
-      console.warn('[PlayController] Early play-session pointer capture deferred', {
-        timestamp: Engine.time.now(),
-      });
-    }
   }
 
   requestPointerLock(target?: EventTarget | null): void {
     if (!this.enabled || !this.enableMouseLock) return;
     void target;
-    
     const canvasElement = this.canvas?.isConnected && this.canvas instanceof HTMLCanvasElement
       ? this.canvas
       : document.querySelector<HTMLCanvasElement>('canvas[data-engine-canvas="true"]');
-    if (!canvasElement || !canvasElement.isConnected || canvasElement.ownerDocument !== document || document.visibilityState !== 'visible') {
-      return;
-    }
-
+    if (!canvasElement || !canvasElement.isConnected || canvasElement.ownerDocument !== document || document.visibilityState !== 'visible') return;
     if (canvasElement.tabIndex < 0) {
       canvasElement.tabIndex = 0;
       canvasElement.setAttribute('tabindex', String(canvasElement.tabIndex));
     }
-    if (canvasElement !== document.activeElement) {
-      canvasElement.focus();
-    }
-
-    // ─ INPUT CONTEXT: Attempt lock immediately - no waiting ─
-    // If context not active, InputContextManager will throw error we can see
-    const lockRequested = this.inputContextManager.requestPointerLock(canvasElement);
-    
-    if (!lockRequested) {
-      const activeContext = this.inputContextManager.getActiveContext();
-      console.warn('[PlayController] Pointer lock request failed', {
-        activeContext,
-        isPlayActive: this.isPlayActive,
-        timestamp: Engine.time.now(),
-      });
-    }
+    if (canvasElement !== document.activeElement) canvasElement.focus();
+    this.inputContextManager.requestPointerLock(canvasElement);
   }
 
   /**

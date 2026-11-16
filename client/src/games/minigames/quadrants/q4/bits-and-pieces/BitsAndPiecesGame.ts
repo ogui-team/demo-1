@@ -21,6 +21,8 @@ export class BitsAndPiecesGame implements Minigame {
   private scene: THREE.Group | null = null;
   private player: THREE.Object3D | null = null;
   private pieces: THREE.Object3D[] = [];
+  private envObjects: THREE.Object3D[] = [];
+  private sparkleMesh: THREE.InstancedMesh | null = null;
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
@@ -30,7 +32,8 @@ export class BitsAndPiecesGame implements Minigame {
     this.scene?.remove(...entry.meshes);
     for (const mesh of entry.meshes) {
       const material = mesh.material;
-      if (Array.isArray(material)) for (const m of material) m.dispose(); else material.dispose();
+      if (Array.isArray(material)) for (const m of material) m.dispose();
+      else (material as THREE.Material).dispose();
     }
     entry.geo.dispose();
   }
@@ -38,9 +41,12 @@ export class BitsAndPiecesGame implements Minigame {
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
     this.pieces = [];
+    this.envObjects = [];
+    this.sparkleMesh = null;
     this.score = 0;
     this.time = 0;
     this.burstEntries = [];
+    this.instancedField = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -58,6 +64,7 @@ export class BitsAndPiecesGame implements Minigame {
         tree.position.set(x, 0.2, z);
         tree.scale.setScalar(0.6 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.4);
         ctx.scene.add(tree);
+        this.envObjects.push(tree);
         ctx.registerTeardown(() => ctx.scene?.remove(tree));
       }
     }
@@ -69,6 +76,7 @@ export class BitsAndPiecesGame implements Minigame {
         rock.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28, 0.2, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 28);
         rock.scale.setScalar(0.5 + ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * 0.6);
         ctx.scene.add(rock);
+        this.envObjects.push(rock);
         ctx.registerTeardown(() => ctx.scene?.remove(rock));
       }
     }
@@ -103,12 +111,12 @@ export class BitsAndPiecesGame implements Minigame {
       } else {
         const piGeo = new THREE.IcosahedronGeometry(0.18, 1);
         const piMat = glowMaterial(PALETTE.neonYellow, 1);
-        const piece = new THREE.Mesh(piGeo, piMat);
-        piece.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
-        ctx.scene.add(piece);
+        const pieceMesh = new THREE.Mesh(piGeo, piMat);
+        pieceMesh.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
+        ctx.scene.add(pieceMesh);
         ctx.registerTeardown(piGeo);
         ctx.registerTeardown(piMat);
-        this.pieces.push(piece);
+        this.pieces.push(pieceMesh);
       }
     }
 
@@ -118,6 +126,7 @@ export class BitsAndPiecesGame implements Minigame {
     const sparkleCount = 48;
     this.instancedField = new InstancedField(sparkleGeo, sparkleMat, sparkleCount);
     const sparkleMesh = this.instancedField.getMesh();
+    this.sparkleMesh = sparkleMesh;
     const dummy = new THREE.Object3D();
     for (let i = 0; i < sparkleCount; i++) {
       dummy.position.set(
@@ -130,7 +139,6 @@ export class BitsAndPiecesGame implements Minigame {
       dummy.rotation.y = ((globalThis as any).Engine?.random?.next?.() ?? Math.random()) * Math.PI * 2;
       dummy.updateMatrix();
       sparkleMesh.setMatrixAt(i, dummy.matrix);
-      this.instancedField.setColor(i, i % 2 === 0 ? PALETTE.neonCyan : PALETTE.neonYellow);
     }
     sparkleMesh.instanceMatrix.needsUpdate = true;
     ctx.scene.add(sparkleMesh);
@@ -141,13 +149,13 @@ export class BitsAndPiecesGame implements Minigame {
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
     this.time += dt;
     const keys = input?.keys ?? new Set<string>();
+    const speed = 5;
 
     if (this.player) {
-      const left = keys.has('ArrowLeft') || keys.has('KeyA');
-      const right = keys.has('ArrowRight') || keys.has('KeyD');
-      const up = keys.has('ArrowUp') || keys.has('KeyW');
-      const down = keys.has('ArrowDown') || keys.has('KeyS');
-      const speed = 6.5 + Math.min(this.score * 0.02, 2);
+      const left = keys.has('ArrowLeft') || keys.has('KeyA') || keys.has('a');
+      const right = keys.has('ArrowRight') || keys.has('KeyD') || keys.has('d');
+      const up = keys.has('ArrowUp') || keys.has('KeyW') || keys.has('w');
+      const down = keys.has('ArrowDown') || keys.has('KeyS') || keys.has('s');
       this.player.position.x += ((right ? 1 : 0) - (left ? 1 : 0)) * speed * dt;
       this.player.position.z += ((down ? 1 : 0) - (up ? 1 : 0)) * speed * dt;
       this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, -7, 7);
@@ -190,12 +198,12 @@ export class BitsAndPiecesGame implements Minigame {
         } else {
           const piGeo = new THREE.IcosahedronGeometry(0.18, 1);
           const piMat = glowMaterial(PALETTE.neonYellow, 1);
-          const np = new THREE.Mesh(piGeo, piMat);
-          np.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
-          ctx.scene.add(np);
+          const npMesh = new THREE.Mesh(piGeo, piMat);
+          npMesh.position.set((((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14, 0.3, (((globalThis as any).Engine?.random?.next?.() ?? Math.random()) - 0.5) * 14);
+          ctx.scene.add(npMesh);
           ctx.registerTeardown(piGeo);
           ctx.registerTeardown(piMat);
-          this.pieces.push(np);
+          this.pieces.push(npMesh);
         }
       }
     }
@@ -209,17 +217,21 @@ export class BitsAndPiecesGame implements Minigame {
     }
   }
 
-  
   /** Score earned in the current session. */
   getScore(): number {
     return this.score;
   }
+
   teardown(ctx: MinigameContext): void {
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
     for (const p of this.pieces) ctx.scene?.remove(p);
     this.pieces = [];
+    for (const obj of this.envObjects) ctx.scene?.remove(obj);
+    this.envObjects = [];
+    if (this.sparkleMesh) { ctx.scene?.remove(this.sparkleMesh); this.sparkleMesh = null; }
     for (const e of this.burstEntries) this.disposeBurstEntry(e);
     this.burstEntries = [];
+    this.instancedField?.dispose();
     this.instancedField = null;
     this.scene = null;
   }

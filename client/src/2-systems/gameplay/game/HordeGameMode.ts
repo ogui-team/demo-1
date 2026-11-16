@@ -3,6 +3,7 @@ import {
   type GameModeContext,
   type SpawnLoadout,
 } from './GameModeSystem';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class HordeGameMode extends BaseGameMode {
   readonly name = 'horde';
@@ -15,17 +16,17 @@ export class HordeGameMode extends BaseGameMode {
       ctx.spawnPlayer(player.id);
     }
 
-    console.log('[HordeGameMode] Horde arena ready — press Z to begin.');
+    getEngineLogger().debug('HordeGameMode', 'Horde arena ready — press Z to begin.');
   }
 
   onPlayerJoin(ctx: GameModeContext, playerId: string): void {
     ctx.spawnPlayer(playerId);
-    console.log(`[HordeGameMode] Player "${playerId}" joined and spawned.`);
+    getEngineLogger().debug('HordeGameMode', `Player "${playerId}" joined and spawned.`);
   }
 
   onPlayerDeath(ctx: GameModeContext, playerId: string, _killerId?: string): void {
     ctx.spawnPlayer(playerId);
-    console.log(`[HordeGameMode] Player "${playerId}" respawned.`);
+    getEngineLogger().debug('HordeGameMode', `Player "${playerId}" respawned.`);
   }
 
   onTick(_ctx: GameModeContext, _dt: number): void {

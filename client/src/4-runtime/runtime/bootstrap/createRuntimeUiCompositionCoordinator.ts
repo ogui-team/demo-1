@@ -11,6 +11,7 @@ import type { GameAudioManager } from '../../../2-systems/gameplay/systems/audio
 import type { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import type { UICompositionCoordinator } from '../../ui/UICompositionCoordinator';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
+import { stopVerdantHubAtmosphere } from '../verdant/VerdantHubAtmosphere';
 import type { MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';
 import { EditorDockLayout } from '../../ui/docking/EditorDockLayout';
 import { AuthAvatarBadge } from '../../ui/docking/AuthAvatarBadge';
@@ -470,6 +471,17 @@ export async function createRuntimeUiCompositionCoordinator(
   // Seed the slot cache so the first map list already includes saved versions.
   void options.levelPersistenceService?.refreshSlots();
   const selectionSystem = Engine.getSelectionSystem();
+  // Wire the editor input router so left-clicks reach the SelectionSystem
+  // instead of being consumed by EditorController for camera rotation.
+  // (EditorController only owns right-click for flycam look; left-click must
+  // fall through to editorSelection for object selection.)
+  const inputRouter = Engine.getInputRouter();
+  if (inputRouter && selectionSystem) {
+    inputRouter.setEditorHandlers({
+      editorSelection: selectionSystem,
+      editorGizmo: Engine.getGizmoSystem() ?? undefined,
+    });
+  }
   const getEntityLabel = (entity: Entity | null | undefined): string => {
     if (!entity) return 'Unknown Entity';
     try {
@@ -1347,7 +1359,9 @@ metadata: {
       createViewportMenuItem('Duplicate Object', () => {
         const selectedIds = getSelectedEntityIds();
         if (selectedIds.length === 0) return;
-        gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: selectedIds[0], timestamp: Engine.time.now() });
+        for (const entityId of selectedIds) {
+          gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId, timestamp: Engine.time.now() } as any);
+        }
       }),
       createViewportMenuItem('Delete Object', () => {
         getSelectedEntityIds().forEach((entityId) => {
@@ -1960,6 +1974,11 @@ metadata: {
   dockLayout.setTopbar(topActionBar.getElement());
   topActionBar.mountRight(authAvatarBadge.getElement());
 
+  // Dedicated Play button in the viewport center — only visible in editor mode.
+  dockLayout.onPlayClick(() => {
+    window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
+  });
+
   const compositeAccessoryPanel = document.createElement('div');
   compositeAccessoryPanel.style.cssText = [
     'display:flex',
@@ -1998,6 +2017,8 @@ metadata: {
       client: options.mpClient,
     },
     rendererRebind: options.rendererRebindService ?? undefined,
+    stopVerdantAtmosphere: () => stopVerdantHubAtmosphere(),
+    rebindEditorVisuals: () => options.worldBuildService?.rebindEditorVisuals(),
     // UI-002: pausing the match for an in-game Escape overlay. The loop is stopped
     // FIRST, because WeaponPresentationSystem.update() re-asserts
     // `viewModelRoot.visible = true` every frame from the camera + held weapon — a
@@ -2362,6 +2383,7 @@ metadata: {
     dockLayout: {
       setEditorMode: (active: boolean) => {
         dockLayout.setEditorMode(active);
+        dockLayout.setPlayButtonVisible(active);
       },
       toggleCommandPalette: () => {
         commandPalette.toggle();

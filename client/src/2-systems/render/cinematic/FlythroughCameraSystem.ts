@@ -102,6 +102,7 @@ import { FlythroughOverlay, type FlythroughOverlayState } from './FlythroughOver
 import { clamp } from './ShowcaseNoise';
 import { ENV_TAU_SECONDS, MAX_FRAME_SECONDS, BUSY_SHARE, MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER, DEFAULT_SHOWCASE_LOAD, FIELD_SIZE_STEPS, STREAMED_MEASUREMENT_WINDOW_METRES, SWARM_STEPS, SWARM_DEFAULT_STEP, ISLAND_STEPS, TREE_STEPS, ROCK_STEPS, ISLAND_CORRIDOR_METRES, ISLAND_ABOVE_FLOOR_METRES, ISLAND_BAND_SPAN_METRES, FLYTHROUGH_NEAR_METRES, DRAW_DISTANCE_FACTOR, CLASSIC_DEPTH_RATIO } from './FlythroughCameraSystemConstants';
 import type { FlythroughStage, FlythroughFrameStats, FlythroughGpuCounters, GpuTimingSnapshot, FlythroughRenderOrigin, FlythroughEnvironmentSnapshot, FlythroughHost, FlythroughStartOptions, WorkingEnvironment, MutableEnvironment } from './FlythroughCameraSystemTypes';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * `?near=<metres>`, read once per call.
@@ -117,7 +118,7 @@ function readNearOverride(): number | null {
   if (raw === null) return null;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0.05 || parsed > 100) {
-    console.warn(`[Flythrough] ?near=${raw} is not a usable near plane; ignoring it.`);
+    getEngineLogger().warn('Flythrough', `?near=${raw} is not a usable near plane; ignoring it.`);
     return null;
   }
   return parsed;
@@ -337,7 +338,7 @@ export class FlythroughCameraSystem {
       if (event.key !== 'F9') return;
       if (event.repeat) return;
       if (!this.host.isHotkeyAllowed()) {
-        console.warn('[Flythrough] F9 is only available outside a live game session — use the main menu entry.');
+        getEngineLogger().warn('Flythrough', 'F9 is only available outside a live game session — use the main menu entry.');
         return;
       }
       event.preventDefault();
@@ -422,7 +423,7 @@ export class FlythroughCameraSystem {
       case '0':
         event.preventDefault();
         this.applyShowcaseLoad(DEFAULT_SHOWCASE_LOAD);
-        console.info(`[Flythrough] Field reset to ${DEFAULT_SHOWCASE_LOAD.sizeMetres} m.`);
+        getEngineLogger().info('Flythrough', `Field reset to ${DEFAULT_SHOWCASE_LOAD.sizeMetres} m.`);
         break;
       case 'w':
       case 'W':
@@ -550,10 +551,8 @@ export class FlythroughCameraSystem {
     // fired. Better a console line at boot.
     const collisions = findEngineKeyCollisions();
     for (const collision of collisions) {
-      console.warn(
-        `[Flythrough] "${collision.keys}" is bound to "${collision.action}" and to an engine hotkey. ` +
-          'Both handlers will fire. Pick a different key — see the header of FlythroughKeymap.ts.',
-      );
+      getEngineLogger().warn('Flythrough', `"${collision.keys}" is bound to "${collision.action}" and to an engine hotkey. ` +
+          'Both handlers will fire. Pick a different key — see the header of FlythroughKeymap.ts.', );
     }
   }
 
@@ -586,7 +585,7 @@ export class FlythroughCameraSystem {
     const camera = this.host.getCamera();
     const scene = this.host.getScene();
     if (camera === null || scene === null) {
-      console.warn('[Flythrough] No camera or scene — the runtime is not booted far enough.');
+      getEngineLogger().warn('Flythrough', 'No camera or scene — the runtime is not booted far enough.');
       return false;
     }
 
@@ -618,7 +617,7 @@ export class FlythroughCameraSystem {
       this.disposeStage();
       this.environmentSnapshot = null;
       this.restoreCamera = null;
-      console.warn('[Flythrough] No shots available for this stage.');
+      getEngineLogger().warn('Flythrough', 'No shots available for this stage.');
       return false;
     }
 
@@ -646,10 +645,8 @@ export class FlythroughCameraSystem {
     this.buildExtras();
     this.active = true;
     this.overlay.mount();
-    console.info(
-      `[Flythrough] Stage "${this.stage}" · ${this.tracks.length} shots · ` +
-        `seed ${this.landscape?.field.seed ?? 'n/a'} · F9 or ESC to exit`,
-    );
+    getEngineLogger().info('Flythrough', `Stage "${this.stage}" · ${this.tracks.length} shots · ` +
+        `seed ${this.landscape?.field.seed ?? 'n/a'} · F9 or ESC to exit`, );
     return true;
   }
 
@@ -727,7 +724,7 @@ export class FlythroughCameraSystem {
     this.host.endGpuCapture();
 
     this.overlay.dispose();
-    console.info('[Flythrough] Stopped — camera, lighting and fog restored.');
+    getEngineLogger().info('Flythrough', 'Stopped — camera, lighting and fog restored.');
     // Last, so the handler sees a fully restored engine rather than a camera
     // still mid-flight.
     this.exitHandler?.();
@@ -821,7 +818,7 @@ export class FlythroughCameraSystem {
     this.shotProgress = 0;
     this.snapEnvironmentToShot(this.tracks[this.shotIndex].shot.env);
     this.paused = wasPaused;
-    console.info(`[Flythrough] Stage switched to "${stage}".`);
+    getEngineLogger().info('Flythrough', `Stage switched to "${stage}".`);
   }
 
   /**
@@ -1100,7 +1097,7 @@ export class FlythroughCameraSystem {
  */
 stepFieldSize(direction: number): void {
   if (this.stage !== 'showcase') {
-    console.warn('[Flythrough] The field size only applies to the showcase stage — press W first.');
+    getEngineLogger().warn('Flythrough', 'The field size only applies to the showcase stage — press W first.');
     return;
   }
   const current = this.showcaseConfig.sizeMetres;
@@ -1131,21 +1128,17 @@ setFieldSize(sizeMetres: number): void {
 
   const bytes = estimateVertexBytes(candidate);
   if (bytes > MAX_VERTEX_BYTES) {
-    console.warn(
-      `[Flythrough] ${target} m refused: ~${(bytes / (1024 * 1024)).toFixed(0)} MB of vertex data in one ` +
+    getEngineLogger().warn('Flythrough', `${target} m refused: ~${(bytes / (1024 * 1024)).toFixed(0)} MB of vertex data in one ` +
         `mesh exceeds the ${(MAX_VERTEX_BYTES / (1024 * 1024)).toFixed(0)} MB budget. This is the point where ` +
-        'a world has to be streamed in sectors instead of held as one mesh.',
-    );
+        'a world has to be streamed in sectors instead of held as one mesh.', );
     return;
   }
 
 this.applyShowcaseLoad(candidate);
     this.applyProjectionForField();
-    console.info(
-      `[Flythrough] Field ${(target / 1000).toFixed(1)} km · ${segments} segments ` +
+    getEngineLogger().info('Flythrough', `Field ${(target / 1000).toFixed(1)} km · ${segments} segments ` +
         `(${metresPerVertex(target, segments).toFixed(1)} m/vertex) · ` +
-        `relief ${scaledPeakMetres(target)} m · ~${(bytes / (1024 * 1024)).toFixed(0)} MB`,
-    );
+        `relief ${scaledPeakMetres(target)} m · ~${(bytes / (1024 * 1024)).toFixed(0)} MB`, );
   }
 
 /**
@@ -1243,7 +1236,7 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
       return;
     }
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] The geometry benchmark needs the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'The geometry benchmark needs the showcase stage — press W first.');
       return;
     }
     this.activeSweep = this.geometrySweep;
@@ -1269,7 +1262,7 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     // the ladder does. Captured once and restored once, not per rung.
     const live = this.host.getPipelineConfig();
     if (live === null) {
-      console.warn('[Flythrough] No PS1 pipeline is registered — nothing to benchmark.');
+      getEngineLogger().warn('Flythrough', 'No PS1 pipeline is registered — nothing to benchmark.');
       return;
     }
     this.savedPipelineConfig = live;
@@ -1388,10 +1381,8 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
       : `draw distance ${(report.config.farMetres / 1000).toFixed(1)} km, CAPPED (asked for ` +
         `${(report.requestedFarMetres / 1000).toFixed(1)} km)`;
     if (report.clampReason !== null) {
-      console.warn(
-        `[Flythrough] ${report.clampReason}. ` +
-          'Add ?near=0.5 to the URL to override the weapon check, or ?logdepth=1 for an unbounded plane.',
-      );
+      getEngineLogger().warn('Flythrough', `${report.clampReason}. ` +
+          'Add ?near=0.5 to the URL to override the weapon check, or ?logdepth=1 for an unbounded plane.', );
     }
   }
 
@@ -1565,19 +1556,19 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
    */
   stepDwellerCount(direction: number): void {
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] Island dwellers belong to the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'Island dwellers belong to the showcase stage — press W first.');
       return;
     }
     const next = Math.max(0, Math.min(4096, this.dwellerConfig.count + direction * 128));
     this.dwellerConfig = { ...this.dwellerConfig, count: next };
     this.buildExtras();
-    console.info(`[Flythrough] Island dwellers: ${next}`);
+    getEngineLogger().info('Flythrough', `Island dwellers: ${next}`);
   }
 
   /** Step the tree density along {@link TREE_STEPS}, wrapping at both ends. */
   stepTreeCount(direction: number): void {
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] Trees belong to the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'Trees belong to the showcase stage — press W first.');
       return;
     }
     const count = TREE_STEPS.length;
@@ -1585,13 +1576,13 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     const applied = TREE_STEPS[this.treeStepIndex];
     this.showcaseConfig = { ...this.showcaseConfig, treeCount: applied };
     this.applyShowcaseLoad(this.showcaseConfig);
-    console.info(`[Flythrough] Trees: ${applied}`);
+    getEngineLogger().info('Flythrough', `Trees: ${applied}`);
   }
 
   /** Step the rock density along {@link ROCK_STEPS}, wrapping at both ends. */
   stepRockCount(direction: number): void {
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] Rocks belong to the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'Rocks belong to the showcase stage — press W first.');
       return;
     }
     const count = ROCK_STEPS.length;
@@ -1599,7 +1590,7 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     const applied = ROCK_STEPS[this.rockStepIndex];
     this.showcaseConfig = { ...this.showcaseConfig, rockCount: applied };
     this.applyShowcaseLoad(this.showcaseConfig);
-    console.info(`[Flythrough] Rocks: ${applied}`);
+    getEngineLogger().info('Flythrough', `Rocks: ${applied}`);
   }
 
   /** Enter or leave the free camera. Returns the new state. */
@@ -1612,16 +1603,14 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
       // rather than at wherever the user wandered to. Leaving it wherever it is
       // would mean the next frame snaps the camera kilometres sideways.
       this.snapCameraToShot(camera);
-      console.info('[Flythrough] Free camera off.');
+      getEngineLogger().info('Flythrough', 'Free camera off.');
       return false;
     }
     if (this.activeSweep !== null) this.activeSweep.cancel();
     this.freeCamera.enter(camera);
-    console.info(
-      '[Flythrough] Free camera ON — arrow keys to move, PageUp/PageDown to climb, mouse to look ' +
+    getEngineLogger().info('Flythrough', 'Free camera ON — arrow keys to move, PageUp/PageDown to climb, mouse to look ' +
         '(click to capture the pointer), Shift to sprint, wheel for speed. G gives the camera back at ' +
-        'the current point of the shot; Esc ends the whole demo.',
-    );
+        'the current point of the shot; Esc ends the whole demo.', );
     return true;
   }
 
@@ -1820,25 +1809,23 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
    */
   stepSwarmSize(direction: number): void {
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] The swarm belongs to the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'The swarm belongs to the showcase stage — press W first.');
       return;
     }
     const count = SWARM_STEPS.length;
     this.swarmStepIndex = (((this.swarmStepIndex + (direction >= 0 ? 1 : -1)) % count) + count) % count;
     this.buildExtras();
     const applied = SWARM_STEPS[this.swarmStepIndex];
-    console.info(
-      `[Flythrough] Swarm: ${applied} birds` +
+    getEngineLogger().info('Flythrough', `Swarm: ${applied} birds` +
         (applied > 0
           ? ` · ${(applied * BIRD_TRIANGLES).toLocaleString('en-US')} triangles in one draw call`
-          : ' (off)'),
-    );
+          : ' (off)'), );
   }
 
   /** Step the sky-island count, for the overlap/overdraw rung. */
   stepIslandCount(direction: number): void {
     if (this.stage !== 'showcase') {
-      console.warn('[Flythrough] Sky islands belong to the showcase stage — press W first.');
+      getEngineLogger().warn('Flythrough', 'Sky islands belong to the showcase stage — press W first.');
       return;
     }
     const count = ISLAND_STEPS.length;
@@ -1846,7 +1833,7 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     const next = ISLAND_STEPS[this.islandStepIndex];
     this.islandConfig = { ...this.islandConfig, count: next };
     this.buildExtras();
-    console.info(`[Flythrough] Sky islands: ${next}`);
+    getEngineLogger().info('Flythrough', `Sky islands: ${next}`);
   }
 
   private advance(delta: number): void {

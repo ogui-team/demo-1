@@ -61,6 +61,7 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type * as THREE from 'three';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Affixes
@@ -704,7 +705,7 @@ export class FrontierBossControllerSystem {
     });
 
     if (this.log) {
-      console.log(`[frontier.boss] handle=${handle} ${record.name} — ${definition.label}`);
+      getEngineLogger().debug('frontier.boss', `handle=${handle} ${record.name} — ${definition.label}`);
     }
     return true;
   }
@@ -835,7 +836,7 @@ export class FrontierBossControllerSystem {
       targetPolicy: BOSS_PHASE_POLICIES[phase],
     });
     if (this.log) {
-      console.log(`[frontier.boss] handle=${record.handle} phase ${from} → ${phase}`);
+      getEngineLogger().debug('frontier.boss', `handle=${record.handle} phase ${from} → ${phase}`);
     }
   }
 

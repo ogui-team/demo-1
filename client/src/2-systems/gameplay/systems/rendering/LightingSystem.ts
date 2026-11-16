@@ -3,6 +3,7 @@ import type { Entity } from '../../../../1-kernel/core/Entity';
 import { EntityManager } from '../../../../1-kernel/core/EntityManager';
 import type { LightComponentData } from '../components/LightComponent';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface LightingSystemConfig {
   shadowCastDistance?: number;
@@ -262,10 +263,8 @@ case 'directional': {
       default: {
         // The black hole, made observable. Returning SOME light here is what
         // produced six cube shadow faces for a sun.
-        console.warn(
-          `[LightingSystem] Unknown light type "${String(data.type)}" on an entity; no light created. `
-          + 'Known types are point, spot and directional.',
-        );
+        getEngineLogger().warn('LightingSystem', `Unknown light type "${String(data.type)}" on an entity; no light created. `
+          + 'Known types are point, spot and directional.', );
         return null;
       }
     }

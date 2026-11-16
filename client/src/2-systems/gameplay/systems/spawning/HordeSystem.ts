@@ -10,6 +10,7 @@ import type { SpawnSystem } from '@engine/2-systems/gameplay/systems/spawning/Sp
 import { isSpawnFallbackPosition } from '@engine/2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { DummyEnemyVariantId } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { GameModeSystem } from '../../game/GameModeSystem';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Runtime surface consumed by this system. Declared locally so the 2-systems
@@ -310,9 +311,7 @@ export class HordeSystem {
       // Surfaced rather than swallowed: a wave that keeps losing enemies to
       // crowding is an arena too small for the wave size, and that is worth
       // seeing rather than inferring from a short fight.
-      console.warn(
-        `[HordeSystem] Wave ${this.waveIndex}: ${skipped}/${count} enemies skipped — no free position.`,
-      );
+      getEngineLogger().warn('HordeSystem', `Wave ${this.waveIndex}: ${skipped}/${count} enemies skipped — no free position.`, );
     }
 
     this.nextWaveTimer = 0;

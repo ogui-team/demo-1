@@ -307,11 +307,38 @@ export function assertRenderBudgets(
     readonly maxTriangles: number;
     readonly maxShadowCasters: number;
     readonly maxMaterials: number;
-  } = RENDER_PERFORMANCE_BUDGETS,
+  } = getRenderBudgets(),
 ): void {
   const violations = evaluateRenderBudgets(sample, budgets);
   if (violations.length === 0) return;
   throw new RenderBudgetExceededError(violations);
+}
+
+/** The four limits a frame is held to. */
+export type RenderBudgetLimits = {
+  readonly maxDrawCalls: number;
+  readonly maxTriangles: number;
+  readonly maxShadowCasters: number;
+  readonly maxMaterials: number;
+};
+
+let activeRenderBudgetOverride: RenderBudgetLimits | null = null;
+
+/**
+ * Temporarily replace the render budget.
+ *
+ * The tech demos and the hub's dense forest are deliberately heavier than the
+ * gameplay budget; a tech demo that aborts its own frame on the guard it was
+ * written to showcase is not a tech demo. The override is explicit, logged by
+ * the caller, and restored on teardown — it is not a silent global raise.
+ */
+export function setRenderBudgetOverride(override: RenderBudgetLimits | null): void {
+  activeRenderBudgetOverride = override;
+}
+
+/** The live limits: the override while one is installed, otherwise the defaults. */
+export function getRenderBudgets(): RenderBudgetLimits {
+  return activeRenderBudgetOverride ?? RENDER_PERFORMANCE_BUDGETS;
 }
 
 /** One line per violation, for a log or an error message. */

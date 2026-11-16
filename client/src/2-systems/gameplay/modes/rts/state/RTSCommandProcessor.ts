@@ -1,5 +1,6 @@
 import type { CommandContext, ICommandDefinition, RTSCommand } from './RTSCommandTypes';
 import type { DeepReadonly } from './HermeticStateStore';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class RTSCommandProcessor<TState extends object> {
   private readonly registeredCommands = new Map<string, ICommandDefinition<any, TState>>();
@@ -21,7 +22,7 @@ export class RTSCommandProcessor<TState extends object> {
 
     const validation = definition.validate(command.payload, store.view, context);
     if (!validation.isValid) {
-      console.warn(`RTS command rejected: ${validation.reason ?? 'invalid command'}`);
+      getEngineLogger().warn('RTSCommandProcessor', `RTS command rejected: ${validation.reason ?? 'invalid command'}`);
       return;
     }
 

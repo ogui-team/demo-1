@@ -33,6 +33,7 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 
 import { FrontierTag } from './FrontierTags';
 import { FRONTIER_COMBAT_LOCK, FRONTIER_SAFE_ZONES } from './FrontierContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Runtime surface (structural — 2-systems never imports 3-network/4-runtime)
@@ -295,7 +296,7 @@ export class FrontierCombatLockSystem {
       }
     }
     if (this.log) {
-      console.log(`[${SYSTEM_ID}] installed ${this.barrierIds.size} gate barrier segments`);
+      getEngineLogger().debug(SYSTEM_ID, `installed ${this.barrierIds.size} gate barrier segments`);
     }
   }
 
@@ -473,7 +474,7 @@ export class FrontierCombatLockSystem {
     if (!this.isInCombat(entityId)) return false;
     this.deserters.set(entityId, FRONTIER_COMBAT_LOCK.desertionPenaltySeconds);
     if (this.log) {
-      console.log(`[${SYSTEM_ID}] ${entityId} abandoned a fight; flagged for 30s`);
+      getEngineLogger().debug(SYSTEM_ID, `${entityId} abandoned a fight; flagged for 30s`);
     }
     return true;
   }

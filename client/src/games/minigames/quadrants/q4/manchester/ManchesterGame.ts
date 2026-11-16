@@ -29,6 +29,13 @@ export class ManchesterGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.goalie = null;
+    this.ball = null;
+    this.kickTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.scriptedOpponent = null;
 
     // ── Environment: trees around the pitch ──
     const treePositions: [number, number][] = [];

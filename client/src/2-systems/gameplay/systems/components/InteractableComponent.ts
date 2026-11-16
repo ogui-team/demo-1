@@ -118,6 +118,12 @@ export interface InteractableComponent {
     leftPanelName?: string;
     /** Right panel name for double doors. */
     rightPanelName?: string;
+    /** Additional named parts that move rigidly with the primary panel/leaf. */
+    panelParts?: string[];
+    /** Additional named parts that move rigidly with the left leaf (double doors). */
+    leftParts?: string[];
+    /** Additional named parts that move rigidly with the right leaf (double doors). */
+    rightParts?: string[];
     /** Optional local pivot point for swing rotation (mesh-local offset from panel origin). */
     hinge?: { x: number; y: number; z: number };
     /** Optional local pivot point for right/double-swing leaf. */
@@ -134,11 +140,17 @@ export interface InteractableComponent {
     mode?: 'swing' | 'slide' | 'double_swing';
     /** Initial open state. */
     open?: boolean;
+    /** Locked doors cannot be toggled open by interaction. */
+    locked?: boolean;
+    /** Prompt shown when interaction is attempted while locked. */
+    lockedPrompt?: string;
     /** Prompt when closed/open overrides. */
     promptClosed?: string;
     promptOpen?: string;
     /** Optional animation speed multiplier hint (runtime-defined). */
     speed?: number;
+    /** Optional: auto-close delay in milliseconds after opening (0/undefined = stay open). */
+    autoCloseMs?: number;
     /** Optional: also toggle collider blocking when supported by runtime/physics wiring. */
     toggleCollision?: boolean;
   };

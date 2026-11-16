@@ -17,6 +17,7 @@
 import { SimulationKernel } from '../../1-kernel/core/kernel/SimulationKernel';
 import { TickManager } from '../../1-kernel/core/kernel/TickManager';
 import { getVisualTimeScale } from './BulletTimeClock';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface InterpolationConfig {
   enableExtrapolation: boolean;
@@ -210,8 +211,6 @@ export class InterpolationSystem {
     }
 
     const msUntilNext = this.tickManager.msUntilNextTick();
-    console.debug(
-      `[InterpolationSystem] Alpha=${alpha.toFixed(3)}, VisualScale=${getVisualTimeScale().toFixed(2)}, Entities=${activeCount}, NextTickIn=${msUntilNext.toFixed(1)}ms | ${samples.join(' | ')}`,
-    );
+    getEngineLogger().debug('InterpolationSystem', `Alpha=${alpha.toFixed(3)}, VisualScale=${getVisualTimeScale().toFixed(2)}, Entities=${activeCount}, NextTickIn=${msUntilNext.toFixed(1)}ms | ${samples.join(' | ')}`, );
   }
 }

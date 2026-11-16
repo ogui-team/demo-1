@@ -34,6 +34,7 @@ import {
   isEntitySimulationActive,
   isEntityStreamLoaded,
 } from '@engine/2-systems/gameplay/systems/world/RuntimeLifecycle';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface ColliderLike {
   shape: 'box' | 'sphere' | 'capsule';
@@ -524,7 +525,7 @@ export class PathfindingSystem {
         );
       } else {
         this.staticGridDirty = false;
-        console.info('[PathfindingSystem] Static grid rebuild', { reason: this.pendingDirtyReason });
+        getEngineLogger().info('PathfindingSystem', 'Static grid rebuild', { reason: this.pendingDirtyReason });
         this.rebuildFromStaticColliders();
         this.pendingDirtyReason = null;
       }

@@ -1,0 +1,52 @@
+{
+  "name": "Double Doors",
+  "entityType": "Prefab_Prop",
+  "color": 7368816,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 3.2, "height": 2.8, "depth": 0.3 }, "isStatic": true },
+  "interactable": {
+    "interactionType": "door",
+    "pickupable": false,
+    "highlightable": true,
+    "prompt": "Open",
+    "door": {
+      "mode": "double_swing",
+      "axis": "y",
+      "leftPanelName": "door_left",
+      "rightPanelName": "door_right",
+      "leftParts": ["handle_left"],
+      "rightParts": ["handle_right"],
+      "hinge": { "x": -1.45, "y": 1.25, "z": 0 },
+      "hingeRight": { "x": 1.45, "y": 1.25, "z": 0 },
+      "openAngle": -1.5707963267948966,
+      "openAngleRight": 1.5707963267948966,
+      "open": false,
+      "promptClosed": "Open Double Doors",
+      "promptOpen": "Close Double Doors",
+      "toggleCollision": true
+    }
+  },
+  "compositeMesh": [
+    { "name": "frame_left", "type": "box", "color": "#5d4037", "scale": [0.15, 2.8, 0.28], "position": [-1.525, 1.4, 0] },
+    { "name": "frame_right", "type": "box", "color": "#5d4037", "scale": [0.15, 2.8, 0.28], "position": [1.525, 1.4, 0] },
+    { "name": "frame_top", "type": "box", "color": "#5d4037", "scale": [3.2, 0.15, 0.28], "position": [0, 2.725, 0] },
+    { "name": "door_left", "type": "box", "color": "#8d6e63", "scale": [1.4, 2.5, 0.12], "position": [-0.75, 1.25, 0] },
+    { "name": "door_right", "type": "box", "color": "#8d6e63", "scale": [1.4, 2.5, 0.12], "position": [0.75, 1.25, 0] },
+    { "name": "handle_left", "type": "box", "color": "#d7ccc8", "scale": [0.05, 0.24, 0.14], "position": [-0.2, 1.2, 0.1] },
+    { "name": "handle_right", "type": "box", "color": "#d7ccc8", "scale": [0.05, 0.24, 0.14], "position": [0.2, 1.2, 0.1] }
+  ],
+  "tags": ["prop", "door", "double_door", "interactable", "architecture"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Architecture",
+      "displayName": "Double Doors",
+      "description": "Editor-placeable double swing doors with outer-edge hinges and data-driven interaction."
+    },
+    "runtimeMetadata": {
+      "collisionClass": "static",
+      "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+      "streamingCost": 1,
+      "gameplay": { "static": true, "door": true }
+    }
+  }
+}

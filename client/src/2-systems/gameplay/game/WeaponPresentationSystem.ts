@@ -1728,10 +1728,37 @@ export class WeaponPresentationSystem {
     return this.adsActive;
   }
 
+  /**
+   * The current recoil impulse, 0..1, as the weapon presentation sees it.
+   *
+   * This is the fire signal for the crosshair bloom. It is a normalised impulse
+   * that each weapon raises by its own `recoilKick` and recovers by its own
+   * `recoilRecovery`, so a HUD that re-derived "did we just shoot" from a timer
+   * would disagree with the model that actually moves the gun.
+   */
+  getRecoil01(): number {
+    return this.recoil;
+  }
+
   /** Show or hide the first-person weapon view model. Used when switching between first- and third-person camera modes. */
   setViewModelVisible(visible: boolean): void {
     this.viewModelSuppressed = !visible;
     this.viewModelRoot.visible = visible;
+  }
+
+  /**
+   * Remove every live tracer.
+   *
+   * Tracers age out in `update()`, which is gated by the engine time scale.
+   * The editor sets the time scale to 0, so the last shot's beam would otherwise
+   * hang in the air for the whole editor session.
+   */
+  clearTracers(): void {
+    for (const tracer of this.activeTracers) {
+      tracer.mesh.visible = false;
+      this.tracerPool.release(tracer.mesh);
+    }
+    this.activeTracers.length = 0;
   }
 
   handleImpact(event: HitEvent): void {

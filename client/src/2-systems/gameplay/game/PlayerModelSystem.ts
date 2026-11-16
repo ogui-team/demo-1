@@ -21,6 +21,7 @@ import {
   setAvatarEquippedItem,
 } from './AvatarBuilder';
 import { ReplicatedPlayerState } from './ReplicatedPlayerState';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type CharacterDashboardPanel = { sync(): void; getElement(): HTMLElement; destroy(): void };
 type CharacterDashboardSource = any;
@@ -727,7 +728,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       position: { ...position },
     });
 
-    console.log(`[PlayerModelSystem] Spawned PS1 character model for remote player: ${playerId}`);
+    getEngineLogger().debug('PlayerModelSystem', `Spawned PS1 character model for remote player: ${playerId}`);
   }
 
   // ─── Sync / update from network ────────────────────────────────────────────
@@ -865,7 +866,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           this.queueDelayedTransformUpdate(we.id, pos, rot, we.dead ?? false, snapshotTimestamp);
         }
       } catch (error) {
-        console.error(`[PlayerModelSystem] Skipping snapshot sync for "${we.id ?? 'unknown'}"`, error);
+        getEngineLogger().error('PlayerModelSystem', `Skipping snapshot sync for "${we.id ?? 'unknown'}"`, error);
       }
     }
 
@@ -1018,14 +1019,14 @@ export class PlayerModelSystem implements CharacterDashboardSource {
         rec.entity.setPosition({ x: ix, y: iy, z: iz });
         rec.entity.setRotation({ x: 0, y: iry, z: 0 });
       } catch (error) {
-        console.error(`[PlayerModelSystem] Skipping remote player update for "${playerId}"`, error);
+        getEngineLogger().error('PlayerModelSystem', `Skipping remote player update for "${playerId}"`, error);
       }
     }
 
     try {
       this.syncLocalAvatarTransform();
     } catch (error) {
-      console.error('[PlayerModelSystem] Failed to sync local avatar transform', error);
+      getEngineLogger().error('PlayerModelSystem', 'Failed to sync local avatar transform', error);
     }
   }
 

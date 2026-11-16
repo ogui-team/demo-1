@@ -27,6 +27,14 @@ export class MicroMikeGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.sub = null;
+    this.subTrail = null;
+    this.floor = null;
+    this.cells = [];
+    this.score = 0;
+    this.time = 0;
+    this.hitFlash = null;
+    this.fluidDrag = null;
 
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);

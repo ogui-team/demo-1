@@ -125,8 +125,8 @@ export class FreeCamera {
       case 'KeyS': this.held.back = true; break;
       case 'KeyA': this.held.left = true; break;
       case 'KeyD': this.held.right = true; break;
-      case 'PageUp': this.held.up = true; break;
-      case 'PageDown': this.held.down = true; break;
+      case 'PageUp': case 'KeyE': this.held.up = true; break;
+      case 'PageDown': case 'KeyQ': this.held.down = true; break;
       case 'ShiftLeft': case 'ShiftRight': this.held.sprint = true; break;
       default: handled = false;
     }
@@ -148,8 +148,8 @@ export class FreeCamera {
       case 'KeyS': this.held.back = false; break;
       case 'KeyA': this.held.left = false; break;
       case 'KeyD': this.held.right = false; break;
-      case 'PageUp': this.held.up = false; break;
-      case 'PageDown': this.held.down = false; break;
+      case 'PageUp': case 'KeyE': this.held.up = false; break;
+      case 'PageDown': case 'KeyQ': this.held.down = false; break;
       case 'ShiftLeft': case 'ShiftRight': this.held.sprint = false; break;
       default: break;
     }

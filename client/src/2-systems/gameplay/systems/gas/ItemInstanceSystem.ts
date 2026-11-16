@@ -39,6 +39,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
  */
 const EQUIPPABLE_SLOTS: EquipSlot[] = ['Primary', 'Secondary', 'Spellbook'];
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface ItemEffectsAdapter {
   apply(playerId: string, effectId: string, source: string, rollMultiplier: number): void;
@@ -201,7 +202,7 @@ export class ItemInstanceSystem {
   ): ItemInstance | null {
     const template = this.registry.getItem(templateId);
     if (!template) {
-      console.warn(`[ItemInstanceSystem] Unknown item template: ${templateId}`);
+      getEngineLogger().warn('ItemInstanceSystem', `Unknown item template: ${templateId}`);
       return null;
     }
 
@@ -258,7 +259,7 @@ export class ItemInstanceSystem {
   addToBackpack(playerId: string, uuid: UUID): boolean {
     const inv = this.inventories.get(playerId);
     if (!inv) {
-      console.warn(`[ItemInstanceSystem] No inventory for player: ${playerId}`);
+      getEngineLogger().warn('ItemInstanceSystem', `No inventory for player: ${playerId}`);
       return false;
     }
     if (inv.backpack.length >= inv.maxBackpackSize) return false;

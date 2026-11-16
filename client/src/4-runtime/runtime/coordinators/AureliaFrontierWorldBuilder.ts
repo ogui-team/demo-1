@@ -57,6 +57,7 @@ import {
   CITADEL_TERRACE,
   getAureliaForestDensity,
   getAureliaTerrainHeight,
+  getRoadDistance,
   isAureliaOcean,
   isAureliaDeepForest,
   isAureliaWalkable,
@@ -172,14 +173,6 @@ function distanceSquared(a: WorldPoint, b: WorldPoint): number {
   return dx * dx + dz * dz;
 }
 
-/** Distance to the nearest authored road centre line. Memoised per build cell. */
-export function getRoadDistance(x: number, z: number): number {
-  // AURELIA_ROADS was moved to shared-contracts; the road-distance function
-  // was removed from AureliaFrontierTerrain as part of the Kemnader terrain
-  // refactor. Return 0 as a placeholder until road-aware placement is re-added.
-  return 0;
-}
-
 function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
   if (typeof document === 'undefined') return new THREE.Sprite();
   const canvas = document.createElement('canvas');
@@ -243,7 +236,7 @@ function lowestGroundUnder(x: number, z: number, halfWidth: number, halfDepth: n
  * Tag every mesh in a subtree with a `staticLevelCategory`, which is what the
  * editor's Scene Hierarchy groups rows by.
  *
- * Without this the Aurelia level produced a single bare "Static Level" row: the
+ * Without this the frontier level produced a single bare "Static Level" row: the
  * only builder that ever set `staticLevelCategory` was the flat test map, so
  * `summarizeGroup()` found nothing to group and every settlement, tree, and
  * rock stayed invisible to the panel.
@@ -282,7 +275,20 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     console.log(`[AureliaBuild] ${(progress * 100).toFixed(0).padStart(3)}% ${label} (+${deltaMs.toFixed(0)} ms since previous stage)`);
     const notify = context.reportBuildProgress;
     if (notify) {
-      await notify(label, progress);
+      let notifyTimeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          Promise.resolve(notify(label, progress)),
+          new Promise<void>((resolve) => {
+            notifyTimeout = setTimeout(() => {
+              console.warn(`[AureliaBuild] Progress callback timed out at ${(progress * 100).toFixed(0)}% "${label}"`);
+              resolve();
+            }, 1500);
+          }),
+        ]);
+      } finally {
+        if (notifyTimeout !== null) clearTimeout(notifyTimeout);
+      }
       return;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -542,35 +548,35 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   });
 
   const terrainReady = initPromise.then(async () => {
-    // Build only the chunks near the player's starting spawn FIRST, so the
-    // ground underfoot appears immediately while the rest of the world build
-    // continues. Distant chunks stream in the background via
-    // `streamRemainingChunks()` below.
-    const spawnX = AURELIA_STARTING_SPAWN.x;
-    const spawnZ = AURELIA_STARTING_SPAWN.z;
-    // Radius 2 (up to 25 chunks) gets playable ground underfoot much faster than
-    // radius 3 (49 chunks) on the per-chunk sampling path; remaining chunks stream in.
-    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 2);
+    const yieldMainThread = async (): Promise<void> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    };
 
-    // Remove the placeholder and add the near chunks.
-    root.remove(placeholderGround);
-    for (const chunk of nearChunkData) {
-      const { chunkX, chunkZ, positions, colors, uvs, indices } = chunk;
-      const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
-      const worldHalf = AURELIA_WORLD_HALF;
-      const centreX = -worldHalf + (chunkX + 0.5) * terrainChunkMetres;
-      const centreZ = -worldHalf + (chunkZ + 0.5) * terrainChunkMetres;
+    const terrainChunkMetres = AURELIA_WORLD_SIZE / TERRAIN_CHUNKS;
+    const addedChunkKeys = new Set<string>();
+    const addChunkMesh = (chunk: {
+      chunkX: number;
+      chunkZ: number;
+      positions: Float32Array;
+      colors: Float32Array;
+      uvs: Float32Array;
+      indices: Uint32Array;
+    }): void => {
+      const key = `${chunk.chunkX},${chunk.chunkZ}`;
+      if (addedChunkKeys.has(key)) return;
+      const centreX = -AURELIA_WORLD_HALF + (chunk.chunkX + 0.5) * terrainChunkMetres;
+      const centreZ = -AURELIA_WORLD_HALF + (chunk.chunkZ + 0.5) * terrainChunkMetres;
 
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.setAttribute('position', new THREE.BufferAttribute(chunk.positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(chunk.uvs, 2));
+      geometry.setAttribute('color', new THREE.BufferAttribute(chunk.colors, 3));
+      geometry.setIndex(new THREE.BufferAttribute(chunk.indices, 1));
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
 
       const chunkMesh = new THREE.Mesh(geometry, terrainMaterial);
-      chunkMesh.name = `aurelia_terrain__`;
+      chunkMesh.name = `aurelia_terrain_${chunk.chunkX}_${chunk.chunkZ}`;
       chunkMesh.userData.isStaticLevelGround = true;
       chunkMesh.userData.aureliaTerrain = true;
       chunkMesh.userData.staticLevelCategory = 'Terrain';
@@ -579,13 +585,46 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       chunkMesh.receiveShadow = true;
       setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
       root.add(chunkMesh);
+      addedChunkKeys.add(key);
+    };
+
+    const spawnX = AURELIA_STARTING_SPAWN.x;
+    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 2);
+
+    // Remove the placeholder and add the near chunks.
+    root.remove(placeholderGround);
+    for (const chunk of nearChunkData) {
+      addChunkMesh(chunk);
+      await yieldMainThread();
     }
     console.log(`[AureliaBuild] Swapped in ${nearChunkData.length} near-spawn terrain chunks`);
 
-    // Stream the remaining chunks in the background so they don't block the
-    // rest of the world build. Resolves when all 256 chunks are built.
-    const streamRemaining = terrainWorker.streamRemainingChunks();
+    // Stream remaining chunks in small batches so distant terrain appears
+    // without monopolizing the main thread for seconds at a time.
+    const streamRemaining = (async () => {
+      const allCoords: Array<{ x: number; z: number }> = [];
+      for (let chunkZ = 0; chunkZ < TERRAIN_CHUNKS; chunkZ += 1) {
+        for (let chunkX = 0; chunkX < TERRAIN_CHUNKS; chunkX += 1) {
+          const key = `${chunkX},${chunkZ}`;
+          if (addedChunkKeys.has(key)) continue;
+          allCoords.push({ x: chunkX, z: chunkZ });
+        }
+      }
+
+      const batchSize = 2;
+      for (let i = 0; i < allCoords.length; i += batchSize) {
+        const batch = allCoords.slice(i, i + batchSize);
+        const chunks = await Promise.all(batch.map(({ x, z }) => terrainWorker.buildChunk(x, z)));
+        for (const chunk of chunks) {
+          addChunkMesh(chunk);
+          await yieldMainThread();
+        }
+      }
+    })();
+
     void streamRemaining.then(() => {
+      console.log(`[AureliaBuild] Terrain streaming complete (${addedChunkKeys.size} chunks)`);
       terrainWorker.dispose();
     }).catch((error) => {
       console.warn('[AureliaFrontierWorldBuilder] Terrain chunk streaming failed:', error);
@@ -1101,7 +1140,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // THE AUTHORED XZ IS THE STANDING SPOT, NOT THE BUILDING FOOTPRINT
   // ---------------------------------------------------------------------
   // `(x, z)` is the outpost's anchor: it is what `AURELIA_ANCHORS` publishes,
-  // what `AURELIA_STARTING_SPAWN` is derived from (`sunwell-meadow` is zone 0),
+  // what the starting spawn is derived from (`sunwell-meadow` is zone 0),
   // and what `AURELIA_RESPAWN_ANCHORS` sends a dead player back to. Building the
   // tower ON that point is a soft-lock, and not a subtle one.
   //
@@ -1765,7 +1804,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     });
 
   for (const wp of FRONTIER_WAYPOINTS) {
-    const base = groundAt(wp.x, wp.z);
+    // Verdant Hollow waypoint sits inside the raised fort; place it on the platform.
+    const base = wp.id === 'waypoint_verdant_hollow'
+      ? groundAt(wp.x, wp.z) + 8 + 1.6
+      : groundAt(wp.x, wp.z);
     const stand = new THREE.Group();
     stand.name = wp.id;
     stand.position.set(wp.x, base, wp.z);
@@ -2154,7 +2196,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // The body is a cap cylinder plus an inverted cone below it, which is what
   // makes it read as a torn piece of ground rather than a platform on a pillar.
   //
-  // Both caps are land by construction: isAureliaOceanAt reads the height
+  // Both caps are land by construction: ocean classification reads the height
   // function, and an island cap returns its authored y, so the walkability gate
   // admits them without the noise ever getting a vote.
   await report('Raising the floating islands', 0.735);
@@ -2248,6 +2290,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const dz = z - station.z;
       if (dx * dx + dz * dz < 8 * 8) return false;
     }
+    // Keep the starting meadow/camp clear (hand-edited later).
+    const sdx = x - AURELIA_STARTING_SPAWN.x;
+    const sdz = z - AURELIA_STARTING_SPAWN.z;
+    if (sdx * sdx + sdz * sdz < 26 * 26) return false;
     return true;
   };
 
@@ -2263,7 +2309,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Colliders stay gated on height > 16 — blocking is expensive (broadphase + nav raster),
   // seeing is cheap.
   await report('Growing the Verdant Deep', 0.84);
-  const TREE_COUNT = 20000;
+  const TREE_COUNT = 32000;
   for (let index = 0; index < TREE_COUNT; index += 1) {
     const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
@@ -2299,7 +2345,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         random() * Math.PI,
       );
     }
-    const treeChance = Math.max(0.04, density * 0.8);
+    const treeChance = Math.max(0.055, density * 0.8);
     if (random() > treeChance) continue;
     if (!isPlacementClear(x, z, 6)) continue;
 
@@ -2314,7 +2360,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // visible consequence, so the threshold is where the cost goes.
     //
     // A collider here is not a physics proxy — it is a full ECS entity with
-    // components (`AureliaFrontierWorldBuilder.ts:1295`), created in the 95–99 %
+    // components (world builder, ~1295), created in the 95-99 %
     // phase, which is the phase that looks like a hang. The nav mesh is rasterised
     // from every one of them afterwards, off the progress bar entirely.
     //
@@ -2482,14 +2528,22 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         cumY += segH;
       }
 
-      const canopyBase = y + height * (species === 'willow' ? 0.58 : species === 'gnarled' ? 0.62 : 0.66);
-      const canopyR = (species === 'gnarled' ? 2.8 : species === 'willow' ? 2.9 : 2.5) + treeRand() * 1.3;
-      const blobCount = species === 'willow' ? (4 + Math.floor(treeRand() * 2)) : (3 + Math.floor(treeRand() * 3));
+      const canopyBase = y + height * (species === 'willow' ? 0.55 : species === 'gnarled' ? 0.62 : 0.64);
+      const canopyR = (species === 'gnarled' ? 2.8 : species === 'willow' ? 3.2 : 2.8) + treeRand() * 1.4;
+      const blobCount = species === 'willow'
+        ? (5 + Math.floor(treeRand() * 3))
+        : species === 'broadleaf'
+          ? (4 + Math.floor(treeRand() * 3))
+          : (3 + Math.floor(treeRand() * 3));
       for (let b = 0; b < blobCount; b += 1) {
-        const ang = (b / blobCount) * Math.PI * 2 + treeRand() * 0.6;
-        const dist = canopyR * (0.12 + treeRand() * 0.48);
-        const by = canopyBase + (treeRand() - (species === 'willow' ? 0.65 : 0.35)) * canopyR * 0.55;
+        const ang = (b / blobCount) * Math.PI * 2 + treeRand() * 0.8;
+        const dist = canopyR * (0.1 + treeRand() * 0.52);
+        const verticalBias = species === 'willow' ? 0.78 : species === 'broadleaf' ? 0.38 : 0.35;
+        const by = canopyBase + (treeRand() - verticalBias) * canopyR * (species === 'willow' ? 0.7 : 0.55);
         const mat = b % 3 === 1 ? leafDarkMaterial : canopyMat;
+        const sx = canopyR * (0.36 + treeRand() * 0.3);
+        const sy = canopyR * (species === 'willow' ? 0.22 + treeRand() * 0.18 : 0.28 + treeRand() * 0.22);
+        const sz = canopyR * (0.36 + treeRand() * 0.3);
         instancedProps.addRockScaled(
           'tree_canopy',
           unitRockGeometry,
@@ -2497,12 +2551,12 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
           x + Math.cos(ang) * dist,
           by,
           z + Math.sin(ang) * dist,
-          canopyR * (0.38 + treeRand() * 0.28),
-          canopyR * (0.3 + treeRand() * 0.22),
-          canopyR * (0.38 + treeRand() * 0.28),
-          treeRand() * 0.5,
+          sx,
+          sy,
+          sz,
+          treeRand() * 0.6,
           treeRand() * Math.PI,
-          treeRand() * 0.5,
+          treeRand() * 0.6,
         );
       }
       // Crown cap for a readable silhouette.
@@ -2510,11 +2564,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         'tree_canopy',
         unitConeGeometry,
         canopyMat,
-        x + (treeRand() - 0.5) * 0.2,
-        canopyBase + canopyR * (species === 'willow' ? 0.25 : 0.55),
-        z + (treeRand() - 0.5) * 0.2,
-        canopyR * 0.55,
-        canopyR * 0.75,
+        x + (treeRand() - 0.5) * 0.25,
+        canopyBase + canopyR * (species === 'willow' ? 0.18 : 0.5),
+        z + (treeRand() - 0.5) * 0.25,
+        canopyR * (species === 'willow' ? 0.65 : 0.6),
+        canopyR * (species === 'willow' ? 0.55 : 0.7),
       );
     }
 
@@ -3364,7 +3418,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   await report('Ready', 1);
 
-  // ── Debug/QoL test interactable door near Aurelia spawn ───────────────────
+  // ── Debug/QoL test interactable door near starting spawn ──────────────────
   // Prefab/system path: places an editor-authored interactable door prefab so the
   // data-driven DoorRuntimeSystem + PickupSystem handle open/close behavior.
   try {

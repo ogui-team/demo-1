@@ -642,9 +642,17 @@ export class ClientWorldRuntimeCoordinator {
     // first-person weapon view model is hidden. In first-person it is the
     // reverse: the body stays hidden (unless free-look is active) and the
     // weapon view model is shown.
-    this.playerModelSystem?.setLocalAvatarVisible(isThirdPerson);
+    //
+    // WHICH of the two is drawn is decided AFTER the camera has moved, from the
+    // boom length the camera was actually placed with (`getBoomBlend`), not from
+    // the settings enum. The smooth zoom passes through first person on its way
+    // out, and a visibility flag read before that move would draw the avatar at
+    // the camera's near plane for the frames in between.
     const weaponPresentation = getWeaponPresentationSystem();
-    if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
+    if (weaponPresentation) {
+      // ADS owns the zoom target; the camera owns the smoothing.
+      this.unifiedCameraSystem.setAds(weaponPresentation.isAdsActive());
+    }
 
     if (isThirdPerson) {
       const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
@@ -655,6 +663,10 @@ export class ClientWorldRuntimeCoordinator {
         this.unifiedCameraSystem.update(dt, playerPosition, playViewRotation);
       }
     }
+
+    const firstPersonView = !isThirdPerson || this.unifiedCameraSystem.getBoomBlend() <= 0.35;
+    this.playerModelSystem?.setLocalAvatarVisible(!firstPersonView);
+    if (weaponPresentation) weaponPresentation.setViewModelVisible(firstPersonView);
 
     if (!this.pendingMultiplayerHordeAutostart) return;
 
@@ -1784,9 +1796,16 @@ export class ClientWorldRuntimeCoordinator {
     // first-person weapon view model is hidden. In first-person it is the
     // reverse: the body stays hidden (unless free-look is active) and the
     // weapon view model is shown.
-    this.playerModelSystem?.setLocalAvatarVisible(isThirdPerson);
+    //
+    // This is a placement pass (spawn, possession), not the per-frame loop, so
+    // it advances the camera by dt = 0: the boom target is recorded and the
+    // position is written, but nothing is interpolated. Visibility still comes
+    // from the boom length afterwards, so a spawn that lands inside ADS does not
+    // draw the avatar at the near plane.
     const weaponPresentation = getWeaponPresentationSystem();
-    if (weaponPresentation) weaponPresentation.setViewModelVisible(!isThirdPerson);
+    if (weaponPresentation) {
+      this.unifiedCameraSystem.setAds(weaponPresentation.isAdsActive());
+    }
 
     if (isThirdPerson) {
       const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
@@ -1810,8 +1829,15 @@ export class ClientWorldRuntimeCoordinator {
         debugForward,
         150,
       );
+
+      const firstPersonView = this.unifiedCameraSystem.getBoomBlend() <= 0.35;
+      this.playerModelSystem?.setLocalAvatarVisible(!firstPersonView);
+      weaponPresentation?.setViewModelVisible(firstPersonView);
       return;
     }
+
+    this.playerModelSystem?.setLocalAvatarVisible(false);
+    weaponPresentation?.setViewModelVisible(true);
 
     syncCameraToLocalPlayerEntityHelper({
       engineController: this.engineController,

@@ -45,6 +45,7 @@
 
 import { SECTOR_SIZE_METRES, type SectorCoordinate } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
 import { RenderOriginShift, type RenderOriginShiftOptions } from './RenderOriginShift';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const SYSTEM_ID = 'render.origin-rebase';
 
@@ -101,13 +102,14 @@ function readRebaseBandMetres(): number {
   if (raw === null) return 512;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    console.warn(`[OriginRebaseSystem] ?rebase=${raw} is not a usable band; using 512 m.`);
+    getEngineLogger().warn('OriginRebaseSystem', `?rebase=${raw} is not a usable band; using 512 m.`);
     return 512;
   }
-  console.info(
+  getEngineLogger().info(
+    'OriginRebaseSystem',
     parsed === 0
-      ? '[OriginRebaseSystem] ?rebase=0 — floating origin DISABLED for this session.'
-      : `[OriginRebaseSystem] rebase band set to ${parsed} m.`,
+      ? '?rebase=0 — floating origin DISABLED for this session.'
+      : `rebase band set to ${parsed} m.`,
   );
   return parsed;
 }
@@ -139,6 +141,38 @@ export interface OriginRebaseOptions {
 }
 
 export class OriginRebaseSystem {
+  /**
+   * Floating-origin rebasing is OFF by default.
+   *
+   * It was introduced for a 10 km world, but in the hub/editor it makes the
+   * camera jump, the fog reset and the benchmark's origin math wrong. It is
+   * opt-in with `?rebase=1` for anyone who needs the old behaviour.
+   */
+  private static originRebaseEnabled = (() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('rebase') === '1';
+    } catch {
+      return false;
+    }
+  })();
+
+  /**
+   * Enable or disable floating-origin rebasing.
+   *
+   * The editor's flycam can travel far beyond the gameplay band; rebasing there
+   * snaps the camera back to the spawn and reads as "the editor teleported me".
+   * The editor disables this for its session and restores it on exit.
+   */
+  static setOriginRebaseEnabled(enabled: boolean): void {
+    OriginRebaseSystem.originRebaseEnabled = enabled;
+    RenderOriginShift.setOriginRebaseEnabled(enabled);
+  }
+
+  static isOriginRebaseEnabled(): boolean {
+    return OriginRebaseSystem.originRebaseEnabled;
+  }
+
   private readonly origin: RenderOriginShift;
   private readonly logRebases: boolean;
   private targets: OriginRebaseTargets | null;
@@ -311,7 +345,7 @@ export class OriginRebaseSystem {
     const delta = total - this.boundRebaseCount;
     this.boundRebaseCount = total;
     if (delta > 0 && this.logRebases) {
-      console.log(`[${SYSTEM_ID}] re-based ${delta}x, now in sector`, this.getSector(), this.formatDebugLine());
+      getEngineLogger().debug(SYSTEM_ID, `re-based ${delta}x, now in sector`, [this.getSector(), this.formatDebugLine()]);
     }
     return delta;
   }

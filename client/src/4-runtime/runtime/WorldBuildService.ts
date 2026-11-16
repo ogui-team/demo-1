@@ -710,6 +710,19 @@ export class WorldBuildService {
     await Promise.resolve();
   }
 
+  /**
+   * Re-bind the entity renderer to the live scene root.
+   *
+   * The generated-world editor handoff keeps the generated level alive, so it
+   * never runs `restoreEditorWorldFromBuffer` — which is the only other caller
+   * of `rebindWorldVisuals`. Without this, spawn-library placement writes into
+   * the gameplay scene root and the object appears in the hierarchy but not the
+   * editor viewport.
+   */
+  rebindEditorVisuals(): void {
+    this.rebindWorldVisuals();
+  }
+
   private rebindWorldVisuals(): void {
     this.rebindEntityRendererToLiveScene('rebindWorldVisuals');
 

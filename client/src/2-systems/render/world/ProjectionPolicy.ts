@@ -44,6 +44,7 @@
 // ZERO LEAK: no listeners, no GPU objects, no timers. `dispose()` exists so it
 // matches the engine's disposal contract uniformly.
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 /**
  * Depth strategy.
  *  - `classic`      : plain perspective projection, bounded far plane.
@@ -211,7 +212,7 @@ function readFarMetres(): number {
   if (raw === null) return 5000;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 100) {
-    console.warn(`[ProjectionPolicy] ?far=${raw} is not a usable draw distance; using 5000 m.`);
+    getEngineLogger().warn('ProjectionPolicy', `?far=${raw} is not a usable draw distance; using 5000 m.`);
     return 5000;
   }
   return Math.min(parsed, 200_000);
@@ -285,11 +286,9 @@ export function resolveBootProjectionPolicy(): ProjectionPolicyReport {
     nearMetres: LOG_NEAR,
     farMetres: LOG_FAR,
   });
-  console.info(
-    `[ProjectionPolicy] ${LOG_DEPTH_QUERY_PARAM}=1 active: ${describe(report)}. ` +
+  getEngineLogger().info('ProjectionPolicy', `${LOG_DEPTH_QUERY_PARAM}=1 active: ${describe(report)}. ` +
       'The renderer was constructed with logarithmicDepthBuffer. Note that losing early-Z ' +
-      'recompiles every material and costs frame time against ~9000 alpha-tested foliage cards.',
-  );
+      'recompiles every material and costs frame time against ~9000 alpha-tested foliage cards.', );
   return report;
 }
 

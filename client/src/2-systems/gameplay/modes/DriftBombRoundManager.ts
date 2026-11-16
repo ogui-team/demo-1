@@ -16,11 +16,12 @@
  */
 
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const DRIFT_BOMB_DEBUG = false;
 function debugDriftBomb(...args: unknown[]): void {
   if (DRIFT_BOMB_DEBUG) {
-    console.log(...args);
+    getEngineLogger().debug('DriftBombRoundManager', args.join(' ').replace('[DriftBombRoundManager] ', ''));
   }
 }
 
@@ -242,15 +243,15 @@ export class DriftBombRoundManager {
    */
   plantBomb(plantedBy: string, bombPosition: DriftBombPosition): boolean {
     if (this._state.phase !== 'action_phase') {
-      console.warn('[DriftBombRoundManager] Cannot plant outside action phase');
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot plant outside action phase');
       return false;
     }
     if (this.getTeam(plantedBy) !== 'attacker') {
-      console.warn('[DriftBombRoundManager] Cannot plant — not an attacker:', plantedBy);
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot plant — not an attacker:', plantedBy);
       return false;
     }
     if (!this.isPlayerAlive(plantedBy)) {
-      console.warn('[DriftBombRoundManager] Cannot plant — player is eliminated:', plantedBy);
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot plant — player is eliminated:', plantedBy);
       return false;
     }
 
@@ -290,15 +291,15 @@ export class DriftBombRoundManager {
    */
   startDefuse(defusingBy: string): boolean {
     if (this._state.phase !== 'drifting' && this._state.phase !== 'action_phase') {
-      console.warn('[DriftBombRoundManager] Cannot defuse outside action/drifting phase');
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot defuse outside action/drifting phase');
       return false;
     }
     if (this.getTeam(defusingBy) !== 'defender') {
-      console.warn('[DriftBombRoundManager] Cannot defuse — not a defender:', defusingBy);
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot defuse — not a defender:', defusingBy);
       return false;
     }
     if (!this.isPlayerAlive(defusingBy)) {
-      console.warn('[DriftBombRoundManager] Cannot defuse — player is eliminated:', defusingBy);
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot defuse — player is eliminated:', defusingBy);
       return false;
     }
 
@@ -327,11 +328,11 @@ export class DriftBombRoundManager {
    */
   cancelDefuse(defuserId: string): boolean {
     if (this._state.phase !== 'defusing') {
-      console.warn('[DriftBombRoundManager] No active defuse to cancel');
+      getEngineLogger().warn('DriftBombRoundManager', 'No active defuse to cancel');
       return false;
     }
     if (this._state.defusingBy !== defuserId) {
-      console.warn('[DriftBombRoundManager] Cannot cancel another player\'s defuse:', defuserId);
+      getEngineLogger().warn('DriftBombRoundManager', 'Cannot cancel another player\'s defuse:', defuserId);
       return false;
     }
     this._state.phase = this._phaseBeforeDefuse;
@@ -352,7 +353,7 @@ export class DriftBombRoundManager {
    */
   completeBombDefusal(): void {
     if (!this._state.defusingBy) {
-      console.warn('[DriftBombRoundManager] No active defuser');
+      getEngineLogger().warn('DriftBombRoundManager', 'No active defuser');
       return;
     }
 
@@ -395,7 +396,7 @@ export class DriftBombRoundManager {
    */
   eliminatePlayer(playerId: string): void {
     if (!this._state.alivePlayers.has(playerId)) {
-      console.warn(`[DriftBombRoundManager] Player ${playerId} already eliminated`);
+      getEngineLogger().warn('DriftBombRoundManager', `Player ${playerId} already eliminated`);
       return;
     }
 

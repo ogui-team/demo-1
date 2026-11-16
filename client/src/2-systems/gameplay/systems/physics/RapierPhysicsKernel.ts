@@ -7,6 +7,7 @@ import type {
   RaycastHit,
 } from '@engine/2-systems/gameplay/systems/physics/PhysicsSystem';
 import { CollisionGroupRegistry } from '@engine/2-systems/gameplay/systems/physics/CollisionGroups';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface RapierWorld {
   createRigidBody: (desc: unknown) => unknown;
@@ -139,12 +140,12 @@ export class RapierPhysicsKernel {
       this.rapier = rapier;
       this.world = new rapier.World({ x: this.gravity.x, y: this.gravity.y, z: this.gravity.z });
       this.initialized = true;
-      console.log('[RapierPhysicsKernel] Initialized');
+      getEngineLogger().debug('RapierPhysicsKernel', 'Initialized');
     } catch (error) {
       this.initialized = false;
       this.rapier = null;
       this.world = null;
-      console.warn('[RapierPhysicsKernel] Initialization failed; staying passive.', error);
+      getEngineLogger().warn('RapierPhysicsKernel', 'Initialization failed; staying passive.', error);
     }
   }
 
@@ -389,7 +390,7 @@ z: typeof hit?.normal?.z === 'number' ? hit.normal.z : 0,
         },
       );
     } catch (error) {
-      console.warn('[RapierPhysicsKernel] Raycast failed; falling back to legacy raycast.', error);
+      getEngineLogger().warn('RapierPhysicsKernel', 'Raycast failed; falling back to legacy raycast.', error);
       return null;
     }
 

@@ -16,6 +16,7 @@
 
 import { SkillProgression } from './SkillProgression'
 import type { SkillId, EvolutionNodeId, SkillProgress } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const _progression = new SkillProgression({ pointsPerLevel: 1, masteryPerLevel: 10 })
 
@@ -44,7 +45,7 @@ export function grantXP(skillId: SkillId, xp: number): SkillProgress | null {
   const result = _progression.addExperience(skillId, xp)
   const progress = _progression.get(skillId)
   if (!progress) return null
-  console.debug(`[skillDebug] ${skillId}: +${xp} XP → level ${progress.level}, ${progress.allocatedPoints} points`)
+  getEngineLogger().debug('skillDebug', `${skillId}: +${xp} XP → level ${progress.level}, ${progress.allocatedPoints} points`)
   return progress
 }
 
@@ -54,10 +55,10 @@ export function unlockNode(skillId: SkillId, nodeId: EvolutionNodeId): string | 
   const nodes = graph?.nodes ?? []
   const err = _progression.unlockNode(skillId, nodeId, nodes as any)
   if (err) {
-    console.debug(`[skillDebug] ${skillId}: unlock ${nodeId} refused — ${err}`)
+    getEngineLogger().debug('skillDebug', `${skillId}: unlock ${nodeId} refused — ${err}`)
     return err
   }
-  console.debug(`[skillDebug] ${skillId}: unlocked ${nodeId}`)
+  getEngineLogger().debug('skillDebug', `${skillId}: unlocked ${nodeId}`)
   return null
 }
 
@@ -65,10 +66,10 @@ export function unlockNode(skillId: SkillId, nodeId: EvolutionNodeId): string | 
 export function selectModifier(skillId: SkillId, modifierId: string): string | null {
   const err = _progression.selectModifier(skillId, modifierId)
   if (err) {
-    console.debug(`[skillDebug] ${skillId}: select ${modifierId} refused — ${err}`)
+    getEngineLogger().debug('skillDebug', `${skillId}: select ${modifierId} refused — ${err}`)
     return err
   }
-  console.debug(`[skillDebug] ${skillId}: selected ${modifierId}`)
+  getEngineLogger().debug('skillDebug', `${skillId}: selected ${modifierId}`)
   return null
 }
 
@@ -76,17 +77,17 @@ export function selectModifier(skillId: SkillId, modifierId: string): string | n
 export function deselectModifier(skillId: SkillId, modifierId: string): string | null {
   const err = _progression.deselectModifier(skillId, modifierId)
   if (err) {
-    console.debug(`[skillDebug] ${skillId}: deselect ${modifierId} refused — ${err}`)
+    getEngineLogger().debug('skillDebug', `${skillId}: deselect ${modifierId} refused — ${err}`)
     return err
   }
-  console.debug(`[skillDebug] ${skillId}: deselected ${modifierId}`)
+  getEngineLogger().debug('skillDebug', `${skillId}: deselected ${modifierId}`)
   return null
 }
 
 /** Respec a skill: clear all selections and unlocks, refund all points. */
 export function respec(skillId: SkillId): void {
   _progression.respec(skillId)
-  console.debug(`[skillDebug] ${skillId}: respec complete`)
+  getEngineLogger().debug('skillDebug', `${skillId}: respec complete`)
 }
 
 /** Get the current progress for a skill. */
@@ -124,5 +125,5 @@ export function installSkillDebug(): void {
     getEvolutionGraph,
     getProgression,
   }
-  console.debug('[skillDebug] installed on window.__skillDebug')
+  getEngineLogger().debug('skillDebug', 'installed on window.__skillDebug')
 }

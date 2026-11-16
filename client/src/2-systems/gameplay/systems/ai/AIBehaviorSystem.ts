@@ -2,6 +2,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { isEntitySimulationActive } from '@engine/2-systems/gameplay/systems/world/RuntimeLifecycle';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Legacy note:
@@ -144,7 +145,7 @@ export class AIBehaviorSystem {
       }),
       (gameBus as any).on('HORDE_START_CONFIRMED', () => {
         this.hordeActive = true;
-        console.log('[AIBehaviorSystem] Horde mode active — damage authority transferred to server');
+        getEngineLogger().debug('AIBehaviorSystem', 'Horde mode active — damage authority transferred to server');
       }),
     );
   }

@@ -44,6 +44,7 @@ import {
   ridgedFbm2D,
   smoothstep,
 } from './ShowcaseNoise';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Side length of the generated terrain, in metres. */
 export const SHOWCASE_SIZE_METRES = 4608;
@@ -550,7 +551,7 @@ export function buildShowcaseLandscape(
         try {
           item.dispose();
         } catch (error) {
-          console.warn('[ShowcaseLandscape] dispose failed', error);
+          getEngineLogger().warn('ShowcaseLandscape', 'dispose failed', error);
         }
       }
       disposables.length = 0;

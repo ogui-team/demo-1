@@ -2,6 +2,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type { ActorLifecycleState, ActorMotionProfile } from './ActorContract';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface CharacterEntityManagerAdapter {
   getEntities(): Entity[];
@@ -184,7 +185,7 @@ export class CharacterActorSystem {
           record.syncCooldown = profile.syncInterval;
         }
       } catch (error) {
-        console.error(`[CharacterActorSystem] Skipping actor update for "${entityId}"`, error);
+        getEngineLogger().error('CharacterActorSystem', `Skipping actor update for "${entityId}"`, error);
       }
     }
 

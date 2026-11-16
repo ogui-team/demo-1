@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { GrabRelease } from '../../../../../2-systems/gameplay/systems/interaction/GrabRelease';
 
 export class JigsawGame implements Minigame {
@@ -28,6 +28,7 @@ export class JigsawGame implements Minigame {
   private complete = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private grabRelease: GrabRelease | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
@@ -37,6 +38,7 @@ export class JigsawGame implements Minigame {
     this.time = 0;
     this.complete = false;
     this.burstEntries = [];
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -130,6 +132,12 @@ export class JigsawGame implements Minigame {
         this.pieces.push(piece);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonCyan, 0.22);
+    this.statusBeacon.position.set(0, 2.2, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -185,24 +193,35 @@ export class JigsawGame implements Minigame {
         this.pieces = this.pieces.filter(p => p !== this.held);
         this.placed++;
         this.held = null;
-        const { meshes, geo } = spawnBurst(
+        const burstFn = (this.complete || this.pieces.length === 0) ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           this.zone.position.x,
           this.zone.position.y,
           this.zone.position.z,
-          PALETTE.neonCyan,
-          10,
+          (this.pieces.length === 0) ? PALETTE.neonGreen : PALETTE.neonCyan,
+          (this.pieces.length === 0) ? 18 : 10,
         );
         this.burstEntries.push({ meshes, geo });
         if (!this.complete && this.pieces.length === 0) {
           this.complete = true;
-          const { meshes: m2, geo: g2 } = spawnBurst(ctx.scene, this.zone.position.x, 0.8, this.zone.position.z, PALETTE.neonGreen, 16);
+          const { meshes: m2, geo: g2 } = spawnBigBurst(ctx.scene, this.zone.position.x, 0.8, this.zone.position.z, PALETTE.gold, 22);
           this.burstEntries.push({ meshes: m2, geo: g2 });
         }
       }
     }
     if (this.cursor) spin(this.cursor, dt, 2);
     for (const p of this.pieces) spin(p, dt, 1);
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.2 + bob(this.time, 2.1, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, this.complete ? 1.3 : 1.0, 0.35, 4);
+      const c = this.complete ? PALETTE.gold : (this.held ? PALETTE.neonYellow : PALETTE.neonCyan);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
 
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
@@ -216,9 +235,13 @@ export class JigsawGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.cursor) { ctx.scene?.remove(this.cursor); this.cursor = null; }
     if (this.zone) { ctx.scene?.remove(this.zone); this.zone = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const p of this.pieces) ctx.scene?.remove(p);
     this.pieces = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

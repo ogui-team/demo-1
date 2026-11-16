@@ -5,6 +5,7 @@ import { createSpotLightComponent } from '../components/LightComponent';
 import type { EntityHandle } from '@engine/1-kernel/core/public-api';
 import type { DummyEnemyVariantId } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { PlayerRespawnAnchor } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface SpawnEntityRecord {
   getPosition(): Vector3;
@@ -316,8 +317,9 @@ export class SpawnSystem {
       this.lastKnownPlayerPosition = { ...(this.playerSpawnResolver() as Vector3) };
     }
     if (!options.preferredPosition && this.lastKnownPlayerPosition === null) {
-      console.warn(
-        '[SpawnSystem] findSpawnPosition called with no preferredPosition and no '
+      getEngineLogger().warn(
+        'SpawnSystem',
+        'findSpawnPosition called with no preferredPosition and no '
         + 'installed player spawn resolver; falling back to the world origin. On '
         + 'Aurelia that is inside the citadel keep.',
         { tag: options.tag, useRegisteredPoints: options.useRegisteredPoints },
@@ -430,7 +432,7 @@ export class SpawnSystem {
         name: 'light',
         data: createSpotLightComponent({ castShadow: true }).data,
       });
-      console.log(`[SpawnSystem] Local player spawned: ${playerId}, entity ID: ${entity.id}, light component added`);
+      getEngineLogger().debug('SpawnSystem', `Local player spawned: ${playerId}, entity ID: ${entity.id}, light component added`);
     }
 
     return entity;
@@ -438,7 +440,7 @@ export class SpawnSystem {
 
   spawnEnemy(options: SpawnEnemyOptions = {}): EntityHandle | null {
     if (!this.enemySpawner) {
-      console.warn('[SpawnSystem] Enemy spawn requested without an enemy spawner');
+      getEngineLogger().warn('SpawnSystem', 'Enemy spawn requested without an enemy spawner');
       return null;
     }
 
@@ -454,7 +456,7 @@ export class SpawnSystem {
     } else {
       const found = this.findSpawnPosition(options);
       if (isSpawnFallbackPosition(found, options.preferredPosition)) {
-        console.warn('[SpawnSystem] Enemy spawn could not find a free position; caller must handle');
+        getEngineLogger().warn('SpawnSystem', 'Enemy spawn could not find a free position; caller must handle');
         return null;
       }
       position = found;

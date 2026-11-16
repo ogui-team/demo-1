@@ -28,6 +28,12 @@ export class DedantGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.ant = null;
+    this.sugars = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.pathfindingSystem = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

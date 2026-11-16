@@ -417,4 +417,48 @@ describe('camera ownership follows the screen', () => {
       expect(onResume).toHaveBeenCalledTimes(1)
     })
   })
+
+  /**
+   * The forest benchmark is a root item, not a mode behind a hidden panel.
+   *
+   * The start path is pinned through the REAL system (its start handler is the
+   * one registered in the constructor) but `start()` itself is mocked: building a
+   * 55k-leaf forest inside a UI test would measure the test runner, not the menu.
+   */
+  describe('Verdant Hollow benchmark', () => {
+    it('offers the forest benchmark and hands it the front-end camera', () => {
+      menu.show()
+      const ids = menu['items'].map(item => item.id)
+      expect(ids).toContain('verdant')
+      const item = menu['items'].find(entry => entry.id === 'verdant')
+      expect(item?.label).toMatch(/VERDANT HOLLOW/)
+
+      const system = menu['verdant'] as unknown as {
+        start: () => boolean
+        startHandler: (() => void) | null
+      }
+      const start = vi.spyOn(system, 'start').mockImplementation(() => {
+        system.startHandler?.()
+        return true
+      })
+
+      menu.clickIndex(ids.indexOf('verdant'))
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(menu.isVisible()).toBe(false)
+      expect(getFrontEndCameraMode()).toBe('verdant')
+
+      menu.show()
+      expect(menu.isVisible()).toBe(true)
+    })
+
+    it('re-opens the menu when the demo asks to exit', () => {
+      menu.show()
+      const system = menu['verdant'] as unknown as { exitHandler: (() => void) | null }
+      const exit = system.exitHandler
+      expect(typeof exit).toBe('function')
+      menu.hide()
+      exit?.()
+      expect(menu.isVisible()).toBe(true)
+    })
+  })
 })

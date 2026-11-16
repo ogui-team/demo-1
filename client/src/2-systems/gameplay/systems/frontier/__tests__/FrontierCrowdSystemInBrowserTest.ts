@@ -49,6 +49,7 @@
 
 import { FrontierCrowdSystem } from '../FrontierCrowdSystem';
 import { FRONTIER_CROWD } from '../FrontierContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface Check {
   readonly name: string;
@@ -683,10 +684,10 @@ export function runFrontierCrowdBrowserSuite(): FrontierCrowdSuiteResult {
       : Date.now();
 
   const checks: Check[] = [];
-  console.groupCollapsed('%c[CROWD_SUITE] FrontierCrowdSystem invariant suite', 'color:#4fc3f7;font-weight:bold');
+  getEngineLogger().group('CROWD_SUITE', 'FrontierCrowdSystem invariant suite');
 
   for (const test of TESTS) {
-    console.group(`%c${test.label}`, 'color:#90a4ae');
+    getEngineLogger().group('CROWD_SUITE', test.label);
     let produced: Check[];
     try {
       produced = test.run();
@@ -703,13 +704,11 @@ export function runFrontierCrowdBrowserSuite(): FrontierCrowdSuiteResult {
     }
     for (const check of produced) {
       checks.push(check);
-      const tag = check.passed ? '%cPASS' : '%cFAIL';
-      const color = check.passed ? 'color:#66bb6a' : 'color:#ef5350';
-      // eslint-disable-next-line no-console
-      console.log(`${tag} ${check.name}`, `${color} — ${check.detail}`);
-      if (!check.passed) console.assert(false, `[CROWD_SUITE] ${check.name}: ${check.detail}`);
+      const tag = check.passed ? 'PASS' : 'FAIL';
+      getEngineLogger().debug('CROWD_SUITE', `${tag} ${check.name}`);
+      if (!check.passed) getEngineLogger().error('CROWD_SUITE', `Assertion failed: ${check.name}: ${check.detail}`);
     }
-    console.groupEnd();
+    getEngineLogger().groupEnd();
   }
 
   const passed = checks.every((check) => check.passed);
@@ -719,22 +718,20 @@ export function runFrontierCrowdBrowserSuite(): FrontierCrowdSuiteResult {
       ? performance.now()
       : Date.now()) - startedAt;
 
-  console.groupEnd();
+  getEngineLogger().groupEnd();
 
   if (passed) {
-    console.log(
-      '%c[CROWD_SUITE: PASS] All invariants verified deterministically.',
-      'color:#66bb6a;font-weight:bold',
+    getEngineLogger().debug(
+      'CROWD_SUITE',
+      '[CROWD_SUITE: PASS] All invariants verified deterministically.',
       `${checks.length} checks in ${durationMs.toFixed(1)} ms`,
     );
   } else {
-    console.log(
-      '%c[CROWD_SUITE: FAIL] %d of %d invariants failed.',
-      'color:#ef5350;font-weight:bold',
-      failed.length,
-      checks.length,
+    getEngineLogger().debug(
+      'CROWD_SUITE',
+      `[CROWD_SUITE: FAIL] ${failed.length} of ${checks.length} invariants failed.`,
     );
-    for (const check of failed) console.error(`  ✗ ${check.name} — ${check.detail}`);
+    for (const check of failed) getEngineLogger().error('CROWD_SUITE', `  ✗ ${check.name} — ${check.detail}`);
   }
 
   return { passed, checks, durationMs };

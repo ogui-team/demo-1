@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getCameraAuthority as getKernelCameraAuthority, setCameraAuthority as setKernelCameraAuthority, type CameraAuthority } from '@engine/1-kernel/core/CameraState';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export type { CameraAuthority };
 
 /**
@@ -92,7 +93,7 @@ export class CameraStateAdapter {
     this.stateManager = stateManagerProvider();
 
     if (!this.camera || !this.stateManager) {
-      console.error('[CameraStateAdapter] Camera or state manager not initialized');
+      getEngineLogger().error('CameraStateAdapter', 'Camera or state manager not initialized');
       return;
     }
 
@@ -359,7 +360,7 @@ export class CameraStateAdapter {
       try {
         unsub();
       } catch (e) {
-        console.warn('[CameraStateAdapter] Error unsubscribing:', e);
+        getEngineLogger().warn('CameraStateAdapter', 'Error unsubscribing:', e);
       }
     });
     this.unsubscribers = [];

@@ -3,6 +3,7 @@ import type { Entity, Transform, Vector3 } from '@engine/1-kernel/core/public-ap
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import type { RenderCompositePart } from './components/RenderComponent';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type PhysicsSystemAdapter = {
   addBody(entityId: string, config: { shape: 'aabb' | 'sphere'; radius?: number; halfExtents?: Vector3; layer?: string; isStatic?: boolean; isTrigger?: boolean; isSensor?: boolean }): void;
@@ -195,7 +196,7 @@ function sanitizeCompositeParts(value: unknown): RenderCompositePart[] | null {
   }
   const overCap = value.length - scanned;
   if (parts.length > 0 && rejected + overCap > 0) {
-    console.warn('[WorldObjectAuthorityService] Dropped unusable remote composite parts', {
+    getEngineLogger().warn('WorldObjectAuthorityService', 'Dropped unusable remote composite parts', {
       rejected,
       overCap,
       kept: parts.length,
@@ -254,7 +255,7 @@ function buildDropRenderData(renderData: WorldObjectData['renderData']): DropRen
       // `sanitizeCompositeParts` stays silent when it returns null — every
       // entry rejected is still a "no usable parts" outcome from here, and
       // this is the branch that decides what the drop looks like instead.
-      console.warn('[WorldObjectAuthorityService] Composite drop has no usable parts; rendering a box instead', {
+      getEngineLogger().warn('WorldObjectAuthorityService', 'Composite drop has no usable parts; rendering a box instead', {
         received: Array.isArray(rawParts) ? `array(${rawParts.length})` : typeof rawParts,
       });
       result.meshType = 'box';
@@ -902,7 +903,7 @@ export class WorldObjectAuthorityService {
     // says "the server placed something this client cannot read", which is the
     // truth. Silently spawning nothing is the failure this branch exists to end.
     if (itemId.length === 0) {
-      console.warn('[WorldObjectAuthorityService] Server drop has no item id; shown but not pickupable', {
+      getEngineLogger().warn('WorldObjectAuthorityService', 'Server drop has no item id; shown but not pickupable', {
         authorityId: obj.id,
         entityId: entity.id,
       });
@@ -933,8 +934,9 @@ export class WorldObjectAuthorityService {
         && rawAvailableAt < MAX_ABSOLUTE_AVAILABLE_AT;
 
       if (rawAvailableAt !== undefined && !hasCooldown) {
-        console.warn(
-          '[WorldObjectAuthorityService] Server drop carried an implausible availableAt; ignoring it',
+        getEngineLogger().warn(
+          'WorldObjectAuthorityService',
+          'Server drop carried an implausible availableAt; ignoring it',
           { authorityId: obj.id, availableAt: rawAvailableAt },
         );
       }
@@ -1020,7 +1022,7 @@ export class WorldObjectAuthorityService {
       // authoritative state rather than dropping every subsequent movement.
       const recovered = this.spawnServerActorFallback(obj);
       if (recovered) return true;
-      console.warn('[WorldObjectAuthorityService] Remote update dropped; no mapping for authorityId', obj.id);
+      getEngineLogger().warn('WorldObjectAuthorityService', 'Remote update dropped; no mapping for authorityId', obj.id);
       return false;
     }
     const entity = this.getEntityManager().getEntity(localEntityId);

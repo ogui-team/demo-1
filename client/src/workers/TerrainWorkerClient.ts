@@ -177,7 +177,7 @@ export class TerrainWorkerClient {
   }
 
   /** Returns cached chunk data if present, otherwise requests it from the worker. */
-  private async buildChunk(chunkX: number, chunkZ: number): Promise<ChunkData> {
+  async buildChunk(chunkX: number, chunkZ: number): Promise<ChunkData> {
     const key = `${chunkX},${chunkZ}`;
 
     const cached = this.chunkCache.get(key);

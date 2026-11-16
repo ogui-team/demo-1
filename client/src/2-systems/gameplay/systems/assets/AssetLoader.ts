@@ -48,6 +48,7 @@ import {
 } from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
 import type { AssetCache, AssetCacheManifest } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
 import { contentHash } from '@engine/2-systems/gameplay/systems/assets/AssetCache';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -146,7 +147,7 @@ function notifyAssetReady(name: string): void {
     try {
       callback();
     } catch (error) {
-      console.error(`[AssetLoader] onReady callback failed for '${name}'`, error);
+      getEngineLogger().error('AssetLoader', `onReady callback failed for '${name}'`, error);
     }
   }
 }
@@ -336,9 +337,7 @@ export async function loadGLTF(name: string, url?: string, prefabId?: string): P
       return await parseGLTFBuffer(name, result.bytes, requestUrl);
     },
     fallback: (failure) => {
-      console.warn(
-        `[AssetLoader] GLB load failed for '${name}' (${requestUrl}) — ${failure.reason}. Caching primitive fallback; the failure is recorded and the player is told.`,
-      );
+      getEngineLogger().warn('AssetLoader', `GLB load failed for '${name}' (${requestUrl}) — ${failure.reason}. Caching primitive fallback; the failure is recorded and the player is told.`, );
       const fallback = createPlaceholderGLTF(src, prefabId ?? name);
       _registry.set(name, { kind: 'gltf', data: fallback });
       notifyAssetReady(name);
@@ -418,9 +417,7 @@ export async function loadTexture(
       return await parseTextureBuffer(result.bytes, requestUrl, nearestFilter);
     },
     fallback: (failure) => {
-      console.warn(
-        `[AssetLoader] Texture load failed for '${name}' (${requestUrl}) — ${failure.reason}. Using the missing-texture fallback; the failure is recorded and the player is told.`,
-      );
+      getEngineLogger().warn('AssetLoader', `Texture load failed for '${name}' (${requestUrl}) — ${failure.reason}. Using the missing-texture fallback; the failure is recorded and the player is told.`, );
       const fallback = createMissingTexture();
       _registry.set(name, { kind: 'texture', data: fallback });
       notifyAssetReady(name);
@@ -486,7 +483,7 @@ export async function parseTextureBuffer(
  */
 export function register(name: string, asset: THREE.Object3D | THREE.Texture | GLTF): void {
   if (_registry.has(name)) {
-    console.warn(`[AssetLoader] '${name}' is already in the registry — skipping register().`);
+    getEngineLogger().warn('AssetLoader', `'${name}' is already in the registry — skipping register().`);
     return;
   }
 

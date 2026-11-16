@@ -31,6 +31,7 @@
 
 import type { VoiceSignalKind } from '@shared/contracts';
 import { registerAudioContext, unregisterAudioContext } from '../audio/AudioUnlock';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Outbound signal, as handed to the injected transport (usually mpClient). */
 export interface VoiceChatSignalOut {
@@ -202,7 +203,7 @@ export class VoiceChatSystem {
     } catch (error) {
       // Receive-only is a valid degradation: pending work still drains below,
       // so a player without a mic can still hear a teammate.
-      console.warn('[VoiceChat] Microphone unavailable; voice stays receive-only:', error);
+      getEngineLogger().warn('VoiceChat', 'Microphone unavailable; voice stays receive-only:', error);
     }
     this.drainPendingWork();
   }
@@ -227,7 +228,7 @@ export class VoiceChatSystem {
     const payload = signal?.payload;
     if (!from || typeof payload !== 'string'
       || (kind !== 'offer' && kind !== 'answer' && kind !== 'candidate')) {
-      console.warn('[VoiceChat] Dropped malformed voice signal', {
+      getEngineLogger().warn('VoiceChat', 'Dropped malformed voice signal', {
         kind: kind ?? null,
         hasFrom: !!from,
         payloadType: typeof payload,
@@ -238,7 +239,7 @@ export class VoiceChatSystem {
     try {
       parsed = JSON.parse(payload);
     } catch {
-      console.warn('[VoiceChat] Dropped voice signal with unparseable payload', { kind, from });
+      getEngineLogger().warn('VoiceChat', 'Dropped voice signal with unparseable payload', { kind, from });
       return;
     }
     if (kind === 'offer') {
@@ -267,7 +268,7 @@ export class VoiceChatSystem {
       const localId = this.ports.getLocalPeerId();
       const polite = !!localId && localId > from;
       if (!polite) {
-        console.warn('[VoiceChat] Ignoring remote offer during glare (impolite peer)', { from });
+        getEngineLogger().warn('VoiceChat', 'Ignoring remote offer during glare (impolite peer)', { from });
         return;
       }
       try {
@@ -287,7 +288,7 @@ export class VoiceChatSystem {
       await activePc.setLocalDescription(answer);
       this.ports.sendSignal({ kind: 'answer', to: from, payload: JSON.stringify(answer) });
     } catch (error) {
-      console.warn('[VoiceChat] Failed to answer offer from', from, error);
+      getEngineLogger().warn('VoiceChat', `Failed to answer offer from ${from}`, error);
     }
   }
 
@@ -295,14 +296,14 @@ export class VoiceChatSystem {
     if (this.disposed) return;
     const peer = this.peers.get(from);
     if (!peer) {
-      console.warn('[VoiceChat] Answer from a peer we never offered to; dropped', { from });
+      getEngineLogger().warn('VoiceChat', 'Answer from a peer we never offered to; dropped', { from });
       return;
     }
     try {
       await peer.pc.setRemoteDescription(answer as RTCSessionDescriptionInit);
       await this.flushCandidates(from, peer.pc);
     } catch (error) {
-      console.warn('[VoiceChat] Failed to apply answer from', from, error);
+      getEngineLogger().warn('VoiceChat', `Failed to apply answer from ${from}`, error);
     }
   }
 
@@ -321,7 +322,7 @@ export class VoiceChatSystem {
     try {
       await peer.pc.addIceCandidate(candidate as RTCIceCandidateInit);
     } catch (error) {
-      console.warn('[VoiceChat] Rejected ICE candidate from', from, error);
+      getEngineLogger().warn('VoiceChat', `Rejected ICE candidate from ${from}`, error);
     }
   }
 
@@ -333,7 +334,7 @@ export class VoiceChatSystem {
       try {
         await pc.addIceCandidate(candidate as RTCIceCandidateInit);
       } catch (error) {
-        console.warn('[VoiceChat] Rejected queued ICE candidate from', from, error);
+        getEngineLogger().warn('VoiceChat', `Rejected queued ICE candidate from ${from}`, error);
       }
     }
   }
@@ -371,7 +372,7 @@ export class VoiceChatSystem {
       await peer.pc.setLocalDescription(offer);
       this.ports.sendSignal({ kind: 'offer', to: peerId, payload: JSON.stringify(offer) });
     } catch (error) {
-      console.warn('[VoiceChat] Failed to create offer for', peerId, error);
+      getEngineLogger().warn('VoiceChat', `Failed to create offer for ${peerId}`, error);
     }
   }
 
@@ -399,7 +400,7 @@ export class VoiceChatSystem {
   private ensureAudioContext(): AudioContext | null {
     if (this.audioContext) return this.audioContext;
     if (typeof AudioContext === 'undefined') {
-      console.warn('[VoiceChat] AudioContext unavailable; remote voice cannot be played');
+      getEngineLogger().warn('VoiceChat', 'AudioContext unavailable; remote voice cannot be played');
       return null;
     }
     const ctx = new AudioContext();
@@ -421,7 +422,7 @@ export class VoiceChatSystem {
     try {
       peer.pc.close();
     } catch (error) {
-      console.warn('[VoiceChat] Failed to close peer connection for', peerId, error);
+      getEngineLogger().warn('VoiceChat', `Failed to close peer connection for ${peerId}`, error);
     }
   }
 

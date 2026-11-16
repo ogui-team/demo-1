@@ -116,6 +116,7 @@ import {
   DeathFlight,
   DummyEnemy,
 } from './DummyEnemyTypes';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // Re-exported constants and types, now in dedicated modules so the
 // simulation file is not a wall of numbers. Existing importers are
@@ -861,7 +862,7 @@ export class DummyEnemySystem {
       this.clearAll();
     });
 
-    console.log('[DummyEnemySystem] Initialized', { kernelInitialized: this.kernelInitialized });
+    getEngineLogger().debug('DummyEnemySystem', 'Initialized', { kernelInitialized: this.kernelInitialized });
   }
 
   setEntityManager(entityManager: EntityManager): void {
@@ -1549,9 +1550,7 @@ let fired = false;
       // continues, and a stack trace per cast would drown the log. Once per
       // caster per ability would be nicer and is not worth a Set on the hot path.
       thrownMessage = error instanceof Error ? error.message : String(error);
-      console.warn(
-        `[DummyEnemySystem] cast port threw for ${abilityId} (caster ${casterId}): ${thrownMessage}`,
-      );
+      getEngineLogger().warn('DummyEnemySystem', `cast port threw for ${abilityId} (caster ${casterId}): ${thrownMessage}`, );
       fired = false;
     }
     if (thrownMessage !== null) {
@@ -1931,14 +1930,14 @@ let fired = false;
     const spawnY = typeof groundY === 'number' && Number.isFinite(groundY) ? groundY : y;
     // WATCHDOG: Safety check for kernel readiness
     if (!this.kernelInitialized || !this.kernel.positions || !this.kernel.velocities) {
-      console.error('[DummyEnemySystem] Kernel not initialized');
+      getEngineLogger().error('DummyEnemySystem', 'Kernel not initialized');
       return null;
     }
 
     // Create entity in kernel
     const handle = this.kernel.createEntity(x, spawnY, z);
     if (handle === null) {
-      console.error('[DummyEnemySystem] Failed to create entity');
+      getEngineLogger().error('DummyEnemySystem', 'Failed to create entity');
       return null;
     }
 
@@ -1986,7 +1985,7 @@ let fired = false;
     // `DummyDiag` channel that used to sit here was a temporary repro aid for
     // "zombies stand still" and has served its purpose.
     if (this.devLoggingEnabled) {
-      console.log('[DummyEnemySystem] Dummy spawned:', {
+      getEngineLogger().debug('DummyEnemySystem', 'Dummy spawned:', {
         handle,
       position: { x, y: spawnY, z },
         baseY: spawnY,
@@ -3409,7 +3408,7 @@ let fired = false;
     // Status sampling is dev-only for the same reason as spawn logging: in a
     // busy zone this fires roughly once a second and was drowning the console.
     if (this.devLoggingEnabled && engineRandom.next() < 0.016 && updateCount > 0) {
-      console.log(`[DummyEnemySystem] Updated ${updateCount}/${this.dummies.size} dummies with idle-bob (offset: ${yOffset.toFixed(3)})`);
+      getEngineLogger().debug('DummyEnemySystem', `Updated ${updateCount}/${this.dummies.size} dummies with idle-bob (offset: ${yOffset.toFixed(3)})`);
     }
 
     // Presentation only: ECS transform, Three.js mesh, physics body, and the
@@ -4041,7 +4040,7 @@ let fired = false;
     // distinguish "a replacement appeared where the last one died" (a cooldown
     // or cap bug) from a genuinely new spawn elsewhere. Dev-only.
     if (this.devLoggingEnabled) {
-      console.log('[DummyEnemySystem] Dummy died:', {
+      getEngineLogger().debug('DummyEnemySystem', 'Dummy died:', {
         handle,
         type: dummy.enemyType,
         source: dummy.sourceSpawnerId ?? null,
@@ -4163,7 +4162,7 @@ let fired = false;
   ): EntityHandle[] {
     // WATCHDOG: Safety check before batch spawn
     if (!this.kernelInitialized || !this.kernel.spawnFromBlob) {
-      console.error('[DummyEnemySystem] Cannot spawn army: kernel not initialized');
+      getEngineLogger().error('DummyEnemySystem', 'Cannot spawn army: kernel not initialized');
       return [];
     }
 
@@ -4220,7 +4219,7 @@ let fired = false;
 
     const elapsedMs = (performance.now() - startTime).toFixed(2);
 
-    console.log('[DummyEnemySystem] Army spawned (FROSTBITE):', {
+    getEngineLogger().debug('DummyEnemySystem', 'Army spawned (FROSTBITE):', {
       requested: count,
       actual: spawnedHandles.length,
       grid: `${Math.ceil(Math.sqrt(count))}x${Math.ceil(Math.sqrt(count))}`,
@@ -4513,9 +4512,9 @@ let fired = false;
               effect.variantId,
               effect.damageType,
             );
-            console.log('[DummyEnemySystem] Ranged impact hit → targetId:', effect.targetPlayerId, 'damage dealt:', dealt);
+            getEngineLogger().debug('DummyEnemySystem', `Ranged impact hit → targetId: ${effect.targetPlayerId}, damage dealt: ${dealt}`);
           } else {
-            console.log('[DummyEnemySystem] Ranged impact missed');
+            getEngineLogger().debug('DummyEnemySystem', 'Ranged impact missed');
           }
         }
 
@@ -4704,7 +4703,7 @@ let fired = false;
       // Cache the scene object for the per-frame transform push.
       dummy.visualMesh = mesh ?? null;
     } catch (error) {
-      console.warn('[DummyEnemySystem] Failed to create visual entity:', error);
+      getEngineLogger().warn('DummyEnemySystem', 'Failed to create visual entity:', error);
     }
   }
 
@@ -4744,7 +4743,7 @@ let fired = false;
       }
     }
 
-    console.log('[DummyEnemySystem] Army spawned (circle):', {
+    getEngineLogger().debug('DummyEnemySystem', 'Army spawned (circle):', {
       count: spawnedHandles.length,
       center: [centerX, centerZ],
       radius,

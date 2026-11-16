@@ -53,6 +53,7 @@ import {
   type FrontierEliteAffixDefinition,
 } from '../FrontierEliteModifierSystem';
 import { FALLBACK_ITEM_CATALOG } from '../../inventory/InventoryGridManager';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface Check {
   readonly name: string;
@@ -227,12 +228,12 @@ export function runFrontierLootSuite(): FrontierLootSuiteResult {
     for (const check of checks) {
       const mark = check.passed ? 'PASS' : 'FAIL';
       const line = `[LOOT_SUITE: ${mark}] ${check.name} — ${check.detail}`;
-      if (check.passed) console.log(line);
-      else console.error(line);
+      if (check.passed) getEngineLogger().debug('LOOT_SUITE', line);
+      else getEngineLogger().error('LOOT_SUITE', line);
     }
     const summary = `[LOOT_SUITE: ${passed ? 'PASS' : 'FAIL'}] ${checks.filter((c) => c.passed).length}/${checks.length} checks in ${durationMs.toFixed(1)}ms`;
-    if (passed) console.log(summary);
-    else console.error(summary);
+    if (passed) getEngineLogger().debug('LOOT_SUITE', summary);
+    else getEngineLogger().error('LOOT_SUITE', summary);
   }
 
   return { passed, checks, durationMs };

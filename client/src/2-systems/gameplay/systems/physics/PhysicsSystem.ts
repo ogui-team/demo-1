@@ -25,6 +25,7 @@ import {
   CollisionGroupRegistry,
   type CollisionLayer,
 } from './CollisionGroups';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Collision layers ─────────────────────────────────────────────────────────
 
@@ -1359,6 +1360,6 @@ export class PhysicsSystem {
     this.lastTriggerExitCount = 0;
     this.lastDynamicBodyCount = 0;
 
-    console.log('[PhysicsSystem] Cleared all physics state (TIER 0B cleanup)');
+    getEngineLogger().debug('PhysicsSystem', 'Cleared all physics state (TIER 0B cleanup)');
   }
 }

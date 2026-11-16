@@ -25,6 +25,7 @@ import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSk
 import { ENEMY_MODELS as TROPICAL_ENEMY_MODELS } from '@engine/assets/models/tropical_dark_fantasy_bundle';
 import type { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
 import type { AdaptiveQualityState } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Every enemy model key the engine can render — variants plus every procedural
  * model in the tropical bundle. New models added to the bundle show up here
@@ -888,7 +889,7 @@ export class AdminPanelController {
       try {
         listener();
       } catch (err) {
-        console.warn('[AdminPanel] state listener threw', err);
+        getEngineLogger().warn('AdminPanel', 'state listener threw', err);
       }
     }
   }
@@ -899,7 +900,7 @@ export class AdminPanelController {
       try {
         listener(snapshot);
       } catch (err) {
-        console.warn('[AdminPanel] log listener threw', err);
+        getEngineLogger().warn('AdminPanel', 'log listener threw', err);
       }
     }
   }
@@ -939,7 +940,7 @@ export class AdminPanelController {
     try {
       return (this.deps.registry.getSystem(id) as T | null) ?? null;
     } catch (err) {
-      console.warn(`[AdminPanel] system "${id}" unavailable`, err);
+      getEngineLogger().warn('AdminPanel', `system "${id}" unavailable`, err);
       return null;
     }
   }

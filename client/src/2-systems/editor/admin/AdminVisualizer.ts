@@ -16,6 +16,7 @@
  */
 
 import * as THREE from 'three';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export type VisualizerId = 'collision' | 'playerHitbox' | 'navmesh' | 'spatialGrid' | 'lightGizmos' | 'cameraFrustum';
 
@@ -277,9 +278,7 @@ export class AdminVisualizer {
     this.collisionGroup = group;
 
     if (boxes.length > limit) {
-      console.info(
-        `[AdminVisualizer] Collision overlay truncated to ${limit}/${boxes.length} boxes.`,
-      );
+      getEngineLogger().info('AdminVisualizer', `Collision overlay truncated to ${limit}/${boxes.length} boxes.`, );
     }
   }
 
@@ -621,7 +620,7 @@ export class AdminVisualizer {
     root.add(group);
     this.lightGroup = group;
     if (count === 0) {
-      console.info('[AdminVisualizer] No lights found in the active scene.');
+      getEngineLogger().info('AdminVisualizer', 'No lights found in the active scene.');
     }
   }
 

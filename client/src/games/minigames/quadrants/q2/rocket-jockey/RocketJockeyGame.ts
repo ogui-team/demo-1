@@ -27,6 +27,14 @@ export class RocketJockeyGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.rocket = null;
+    this.rocketTrail = null;
+    this.floor = null;
+    this.targets = [];
+    this.score = 0;
+    this.time = 0;
+    this.hitFlash = null;
+    this.fovImpulse = null;
 
     const floorGeo = new THREE.PlaneGeometry(40, 40);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);

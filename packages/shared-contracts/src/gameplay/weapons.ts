@@ -39,6 +39,12 @@ export interface WeaponDefinition {
   fireMode: FireMode;
   damage: number;
   damageType?: WeaponDamageType;
+  /**
+   * Blunt / pierce / slash split. When present it REPLACES `damage` as the
+   * physical packet (a scalar cannot say which class a point belongs to), and
+   * the target's per-class armour is the authority for mitigation.
+   */
+  physical?: PhysicalDamageSplit;
   fireRate: number;
   recoil?: number;
   /** Stagger inflicted on hit � how hard the target's aim/flinch is interrupted. Melee weights differ here. */
@@ -112,6 +118,29 @@ export interface AuthoritativeWeaponRule {
   range: number;
   projectileSpeed: number | null;
   projectileLifetime: number | null;
+  /**
+   * Physical damage split (blunt / pierce / slash) when the weapon has one.
+   *
+   * A weapon that omits it deals its `damage` through the legacy single-channel
+   * path. A weapon that sets it deals this packet instead, and the target's
+   * per-class armour (see `HealthConfig.physicalArmor`) is what mitigates it.
+   * Declared here rather than in the client only so the server and the client
+   * read the same weapon table if either ever needs to resolve damage.
+   */
+  physical?: PhysicalDamageSplit;
+}
+
+/**
+ * The three physical damage classes.
+ *
+ * Lives in the shared contract because it is part of a WEAPON DEFINITION, and
+ * the client kernel's resolver consumes exactly this shape. Declaring it twice
+ * would let the two drift the first time a class is added.
+ */
+export interface PhysicalDamageSplit {
+  blunt: number;
+  pierce: number;
+  slash: number;
 }
 
 export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
@@ -1406,5 +1435,6 @@ export function getAuthoritativeWeaponRule(weaponId: string): AuthoritativeWeapo
     range: resolveWeaponReach(definition),
     projectileSpeed: definition.projectile?.speed ?? null,
     projectileLifetime: definition.projectile?.lifetime ?? null,
+    physical: definition.physical,
   };
 }

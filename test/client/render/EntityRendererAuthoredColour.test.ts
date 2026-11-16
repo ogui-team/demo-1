@@ -121,7 +121,12 @@ describe('authored .glb bodies keep their own palette', () => {
 
     renderer.applyEntityMaterialSettings('e1', PREFAB_SETTINGS);
 
-    expect(materials[0].color.getHex()).toBe(0xff0000);
-    expect(materials[1].color.getHex()).toBe(0xff0000);
+    // Colours are applied per-mesh through the scene graph; check the actual
+    // mesh materials (a shared-material clone may replace the original reference).
+    expect((root.children[0] as THREE.Mesh).material.color.getHex()).toBe(0xff0000);
+    expect((root.children[1] as THREE.Mesh).material.color.getHex()).toBe(0xff0000);
+    // And the two are still DIFFERENT material objects — each part gets its own
+    // clone, so repainting one part never touches the other.
+    expect((root.children[0] as THREE.Mesh).material).not.toBe((root.children[1] as THREE.Mesh).material);
   });
 });

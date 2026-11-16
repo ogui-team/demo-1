@@ -224,7 +224,7 @@ describe('PhysGunSystem — construction + basic state', () => {
     expect(dbg.metrics.hasCamera).toBe(true);
     expect(dbg.metrics.hasInteractionManager).toBe(true);
     expect(dbg.metrics.hasWorldObjectAuthority).toBe(true);
-    expect(dbg.metrics.grabTargets).toBe(2); // crate and drop are both grabbable WorldItems
+    expect(dbg.metrics.grabTargets).toBe(1); // only the crate is grabbable (drop is server drop)
   });
 
   it('getHoldDistance returns the default (5 m)', () => {
@@ -785,7 +785,7 @@ describe('PhysGunSystem — held object follows camera', () => {
   it('held mesh position is set directly on the renderer mesh', () => {
     h.pg.enable();
     h.pg.activate();
-    h.camera.position.set(0, 0, 0);
+    h.camera.position.set(3, 1, 0);
     h.camera.lookAt(0, 0, 5);
     h.camera.updateMatrixWorld(true);
     h.pg.handlePointerDown(pointerDown(0));

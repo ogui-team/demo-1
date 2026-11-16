@@ -314,14 +314,58 @@ export function getAureliaForestDensity(x: number, z: number): number {
 
 /**
  * Distance from (x, z) to the nearest authored road centre line, minus half the
- * road width. Same 18-segment loop as the builder's old `getRoadDistance`, but
- * memoised on the build scope under an `r` key so every placement candidate that
- * lands in the same 0.5 m cell reuses one computation instead of re-walking all
- * 18 road segments.
+ * road width. Memoised on the build scope under an `r` prefix so every placement
+ * candidate in the same 0.5 m cell reuses one 18-segment walk instead of
+ * re-walking all roads.
  *
- * SHARED MEMO, SEPARATE KEY PREFIX � `r` keeps road distance from colliding
- * with the un-prefixed height keys and the `d` density keys.
+ * SHARED MEMO, SEPARATE KEY PREFIX. `r` keeps road distance from colliding with
+ * the un-prefixed height keys and the `d` density keys.
+ *
+ * The builder's old `getRoadDistance` stub returned 0 unconditionally, which made
+ * `isPlacementClear` reject every candidate (`0 < roadClearance`) and so placed no
+ * forest props at all. This is the real implementation.
  */
+export function getRoadDistance(x: number, z: number): number {
+  const memo = heightMemo;
+  const key = `r${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+  if (memo !== null) {
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+  }
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const road of AURELIA_ROADS) {
+    const distance = pointToSegmentDistance(x, z, road.a.x, road.a.z, road.b.x, road.b.z);
+    nearest = Math.min(nearest, Math.max(0, distance - road.width * 0.5));
+  }
+  const result = nearest;
+  if (memo !== null) memo.set(key, result);
+  return result;
+}
+
+/** Euclidean distance from (px, pz) to the segment (ax, az)-(bx, bz). */
+function pointToSegmentDistance(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const denominator = abx * abx + abz * abz;
+  if (denominator === 0) {
+    const dx = px - ax;
+    const dz = pz - az;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+  let t = ((px - ax) * abx + (pz - az) * abz) / denominator;
+  if (t < 0) t = 0;
+  if (t > 1) t = 1;
+  const dx = px - (ax + abx * t);
+  const dz = pz - (az + abz * t);
+  return Math.sqrt(dx * dx + dz * dz);
+}
 
 /**
  * The single source of truth for "may the player stand here?". Open ocean, the

@@ -87,6 +87,7 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 import { FRONTIER_CROWD } from './FrontierContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Internal, mutable twin of the public audit record.
@@ -931,9 +932,7 @@ export class FrontierCrowdSystem {
     }
 
     if (this.log && this.statMoved > 0) {
-      console.log(
-        `[FrontierCrowd] ${this.statMoved}/${this.statActive} moved, ${this.statPairs} contacts`,
-      );
+      getEngineLogger().debug('FrontierCrowd', `${this.statMoved}/${this.statActive} moved, ${this.statPairs} contacts`, );
     }
   }
 }

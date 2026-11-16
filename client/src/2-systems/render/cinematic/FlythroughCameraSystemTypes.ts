@@ -15,6 +15,7 @@ import type { SwarmOptions } from './Swarm';
 import type { IslandDwellerOptions } from './IslandDwellers';
 import type { FlythroughEnvironment } from './FlythroughShots';
 import type { PipelinePreset } from './PipelinePresets';
+import type { RenderLook } from '../world/CompositeLooks';
 
 /** Which landscape the shots are flown over. */
 export type FlythroughStage = 'showcase' | 'streamed' | 'world';
@@ -95,6 +96,8 @@ export interface FlythroughEnvironmentSnapshot {
 export interface FlythroughHost {
   getCamera(): THREE.PerspectiveCamera | null;
   getScene(): THREE.Scene | null;
+  /** The engine's WebGL renderer, for pointer-lock on the free camera. */
+  getRenderer(): THREE.WebGLRenderer | null;
   getFrameStats(): FlythroughFrameStats;
   /** Draw calls and triangles from the last completed render. */
   getGpuCounters(): FlythroughGpuCounters;
@@ -119,6 +122,12 @@ export interface FlythroughHost {
   getPipelineConfig(): PipelinePreset | null;
   /** Apply pipeline overrides. Returns false when there is no live pipeline. */
   applyPipelineConfig(overrides: PipelinePreset): boolean;
+  /** Enable/disable the live PS1 pipeline (plain world render when off). */
+  setPipelineEnabled(enabled: boolean): boolean;
+  /** Select the live composite look (raw/ps1/crunchy/modern/ps2). */
+  setPipelineLook(look: RenderLook): boolean;
+  /** The live composite look, or null when there is no live pipeline. */
+  getPipelineLook(): RenderLook | null;
   /**
    * Start accumulating `renderer.info` across every pass of the coming frame.
    *

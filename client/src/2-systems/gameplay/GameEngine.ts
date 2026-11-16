@@ -25,6 +25,7 @@
  */
 
 import type { ProjectConfig } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Engine adapter consumed by GameEngine. Declared locally so the 2-systems
@@ -67,12 +68,12 @@ export class GameEngine {
    */
   boot(canvas: HTMLCanvasElement, config: ProjectConfig): void {
     if (this.booted) {
-      console.warn('[GameEngine] boot() called more than once — ignoring.');
+      getEngineLogger().warn('GameEngine', 'boot() called more than once — ignoring.');
       return;
     }
     this.booted = true;
 
-    console.log(`[GameEngine] Booting "${config.gameName}" v${config.version}`);
+    getEngineLogger().debug('GameEngine', `Booting "${config.gameName}" v${config.version}`);
     document.title = config.gameName;
 
     // ── 1. Core engine init ────────────────────────────────────────────────
@@ -99,7 +100,7 @@ export class GameEngine {
       const dataRegistry = this.engine.getGasDataRegistry?.();
       if (dataRegistry) {
         dataRegistry.loadPack(config.gasDataPack as Parameters<typeof dataRegistry.loadPack>[0]);
-        console.log('[GameEngine] GAS data pack loaded.');
+        getEngineLogger().debug('GameEngine', 'GAS data pack loaded.');
       }
     }
 
@@ -114,7 +115,7 @@ export class GameEngine {
     // ── 8. Start the game loop ─────────────────────────────────────────────
     this.engine.start();
 
-    console.log(`[GameEngine] "${config.gameName}" is running.`);
+    getEngineLogger().debug('GameEngine', `"${config.gameName}" is running.`);
   }
 
   // ── Theme application ──────────────────────────────────────────────────────

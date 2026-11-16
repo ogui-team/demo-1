@@ -48,6 +48,7 @@
 
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { PickupResult, PickupSettle } from '../interaction/PickupSystem';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** What a pickup grant can report back. */
 export type PickupOutcome = 'granted' | 'refused' | 'no-handler';
@@ -238,7 +239,7 @@ export class InventoryPickupService {
       },
       (error: unknown) => {
         clearTimeout(timer);
-        console.warn('[InventoryPickupService] Pickup intent failed', error);
+        getEngineLogger().warn('InventoryPickupService', 'Pickup intent failed', error);
         once('refused', 'Pickup failed. The item is still there.');
       },
     );
@@ -268,7 +269,7 @@ export class InventoryPickupService {
       // distinction is the whole ballgame.
       remaining = this._inventory.addItemLocal(itemId, quantity);
     } catch (error) {
-      console.warn('[InventoryPickupService] Local grant threw', error);
+      getEngineLogger().warn('InventoryPickupService', 'Local grant threw', error);
       finish('refused', 'Could not collect that.');
       return;
     }
@@ -287,9 +288,7 @@ export class InventoryPickupService {
       // is still on the ground. Reporting it as a refusal would be a lie, and
       // settling false would leave a stack the player already owns on the ground.
       finish('granted', '');
-      console.warn(
-        `[InventoryPickupService] Partial pickup: took ${taken} of ${quantity} for ${itemId}`,
-      );
+      getEngineLogger().warn('InventoryPickupService', `Partial pickup: took ${taken} of ${quantity} for ${itemId}`, );
       return;
     }
     finish('granted', '');

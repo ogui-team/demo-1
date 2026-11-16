@@ -43,4 +43,105 @@ describe('editor scene runtime-player exclusion', () => {
     expect(entityManager.getEntities().map(entity => entity.type).sort()).toEqual(['AuthoredLight', 'PlayerSpawnPoint']);
     expect(serializer.serializeScene('object').entityCount).toBe(2);
   });
+
+  it('preserves source entity ids for prefab restores when placement supports preferred ids', () => {
+    const entityManager = new EntityManager();
+    const recreatedIds: string[] = [];
+    const prefabPlacementSystem = {
+      placePrefab: vi.fn((prefabId: string, options?: { entityId?: string; position?: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) => {
+        const transform = {
+          position: options?.position ?? { x: 0, y: 0, z: 0 },
+          rotation: options?.rotation ?? { x: 0, y: 0, z: 0 },
+          scale: options?.scale ?? { x: 1, y: 1, z: 1 },
+        };
+        const entity = options?.entityId
+          ? entityManager.createEntityFromData({ id: options.entityId, type: 'PrefabInstance', active: true, transform, components: {} }, options.entityId)
+          : entityManager.createEntity('PrefabInstance', transform);
+        entity.addComponent({ name: 'prefab', data: { prefabId } });
+        entity.addComponent({ name: 'editorPlacement', data: { serialize: true, prefabId } });
+        recreatedIds.push(entity.id);
+        return entity;
+      }),
+      finalizePlacedEntity: vi.fn(),
+    } as any;
+
+    const serializer = new SceneSerializationSystem({
+      entityManager,
+      entityRenderer: { syncEntity: vi.fn() } as any,
+      prefabPlacementSystem,
+    });
+
+    const map = {
+      version: 'editor-scene-v1',
+      savedAt: 1,
+      entityCount: 1,
+      entities: [{
+        sourceEntityId: 'prefab_keep_me',
+        kind: 'prefab',
+        entityType: 'PrefabInstance',
+        prefabId: 'GrassPatch',
+        authority: 'local',
+        transform: { position: { x: 2, y: 0, z: -3 }, rotation: { x: 0, y: 0.5, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+        components: { prefab: { prefabId: 'GrassPatch' }, editorPlacement: { serialize: true, prefabId: 'GrassPatch' } },
+      }],
+    } as any;
+
+    const result = serializer.deserializeScene(map);
+    expect(result.recreated).toBe(1);
+    expect(recreatedIds).toEqual(['prefab_keep_me']);
+    expect(entityManager.getEntities().map((entity) => entity.id)).toEqual(['prefab_keep_me']);
+    expect(prefabPlacementSystem.placePrefab).toHaveBeenCalledWith('GrassPatch', expect.objectContaining({ entityId: 'prefab_keep_me' }));
+  });
+
+
+  it('preserves source entity ids for prefab restores in batched deserialization', async () => {
+    const entityManager = new EntityManager();
+    const recreatedIds: string[] = [];
+    const prefabPlacementSystem = {
+      placePrefab: vi.fn((prefabId: string, options?: { entityId?: string; position?: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) => {
+        const transform = {
+          position: options?.position ?? { x: 0, y: 0, z: 0 },
+          rotation: options?.rotation ?? { x: 0, y: 0, z: 0 },
+          scale: options?.scale ?? { x: 1, y: 1, z: 1 },
+        };
+        const entity = options?.entityId
+          ? entityManager.createEntityFromData({ id: options.entityId, type: 'PrefabInstance', active: true, transform, components: {} }, options.entityId)
+          : entityManager.createEntity('PrefabInstance', transform);
+        entity.addComponent({ name: 'prefab', data: { prefabId } });
+        entity.addComponent({ name: 'editorPlacement', data: { serialize: true, prefabId } });
+        recreatedIds.push(entity.id);
+        return entity;
+      }),
+      finalizePlacedEntity: vi.fn(),
+    } as any;
+
+    const serializer = new SceneSerializationSystem({
+      entityManager,
+      entityRenderer: { syncEntity: vi.fn() } as any,
+      prefabPlacementSystem,
+    });
+
+    const map = {
+      version: 'editor-scene-v1',
+      savedAt: 1,
+      entityCount: 1,
+      entities: [{
+        sourceEntityId: 'prefab_batched',
+        kind: 'prefab',
+        entityType: 'PrefabInstance',
+        prefabId: 'GrassPatch',
+        authority: 'local',
+        transform: { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+        components: { prefab: { prefabId: 'GrassPatch' }, editorPlacement: { serialize: true, prefabId: 'GrassPatch' }, customTag: { value: 42 } },
+      }],
+    } as any;
+
+    const result = await serializer.deserializeSceneBatched(map);
+    expect(result.recreated).toBe(1);
+    expect(recreatedIds).toEqual(['prefab_batched']);
+    const entity = entityManager.getEntities()[0];
+    expect(entity?.id).toBe('prefab_batched');
+    expect(entity?.getComponent('customTag')?.data).toEqual({ value: 42 });
+  });
+
 });

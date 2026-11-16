@@ -31,6 +31,16 @@ export class MeongGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.head = null;
+    this.body = [];
+    this.food = null;
+    this.dirX = 0;
+    this.dirZ = 1;
+    this.moveTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.gridChain = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

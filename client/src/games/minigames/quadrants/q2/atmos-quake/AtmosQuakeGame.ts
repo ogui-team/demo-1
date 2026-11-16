@@ -116,24 +116,25 @@ export class AtmosQuakeGame implements Minigame {
     const keys = input.keys;
 
     this.shake += dt * (3 + Math.min(this.time * 0.08, 2.5));
-    const prevX = this.movingPlatform.position.x;
-    const prevZ = this.movingPlatform.position.z;
-    this.movingPlatform.position.x = Math.sin(this.shake) * 0.7;
-    this.movingPlatform.position.z = Math.cos(this.shake * 1.3) * 0.7;
-    this.movingPlatform.position.y = 0.4 + Math.sin(this.shake * 2) * 0.12;
-    this.movingPlatform.velocity.x = (this.movingPlatform.position.x - prevX) / Math.max(dt, 1e-4);
-    this.movingPlatform.velocity.z = (this.movingPlatform.position.z - prevZ) / Math.max(dt, 1e-4);
+    const prev = this.movingPlatform.getState().position;
+    const target = {
+      x: Math.sin(this.shake) * 0.7,
+      y: 0.4 + Math.sin(this.shake * 2) * 0.12,
+      z: Math.cos(this.shake * 1.3) * 0.7,
+    };
+    this.movingPlatform.setVelocity({
+      x: (target.x - prev.x) / Math.max(dt, 1e-4),
+      y: (target.y - prev.y) / Math.max(dt, 1e-4),
+      z: (target.z - prev.z) / Math.max(dt, 1e-4),
+    });
+    this.movingPlatform.step(dt);
+    const state = this.movingPlatform.getState();
 
-    this.platform.position.set(
-      this.movingPlatform.position.x,
-      this.movingPlatform.position.y,
-      this.movingPlatform.position.z,
-    );
+    this.platform.position.set(state.position.x, state.position.y, state.position.z);
     spin(this.platform, dt, 0.5);
 
-    const delta = this.movingPlatform.getCarryDelta();
-    this.player.position.x += delta.x;
-    this.player.position.z += delta.z;
+    this.player.position.x += state.carryDelta.x;
+    this.player.position.z += state.carryDelta.z;
 
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');

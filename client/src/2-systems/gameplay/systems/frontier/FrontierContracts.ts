@@ -83,15 +83,13 @@ function readPlayableHalfMetres(): number {
   }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    console.warn(
-      `[FrontierContracts] ?world=${raw} is not a positive number; ` +
-        'keeping the default playable radius of 496 m.',
-    );
+    getEngineLogger().warn('FrontierContracts', `?world=${raw} is not a positive number; ` +
+        'keeping the default playable radius of 496 m.', );
     return AURELIA_PLAYABLE_HALF;
   }
   const clamped = Math.min(Math.max(parsed, 512), 100_000_000);
   if (clamped !== parsed) {
-    console.warn(`[FrontierContracts] ?world=${parsed} clamped to ${clamped} m of radius.`);
+    getEngineLogger().warn('FrontierContracts', `?world=${parsed} clamped to ${clamped} m of radius.`);
   }
   return clamped;
 }
@@ -1183,6 +1181,7 @@ import {
   type FrontierAttributeAllocation,
   type FrontierJobId,
 } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export {
   FRONTIER_ARCHETYPES,
@@ -1496,7 +1495,7 @@ export function saveSelectedCharacterId(characterId: string | null): void {
       window.localStorage.removeItem(FRONTIER_SELECTED_CHARACTER_KEY);
     }
   } catch (error) {
-    console.warn('[Character] Could not persist the selected character.', error);
+    getEngineLogger().warn('Character', 'Could not persist the selected character.', error);
   }
 }
 

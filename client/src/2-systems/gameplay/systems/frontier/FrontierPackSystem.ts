@@ -107,6 +107,7 @@ import type {
   FrontierPackSystemConfig,
   FrontierPackSnapshot,
 } from './FrontierPackSystemTypes';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Sizing
@@ -2296,11 +2297,9 @@ export class FrontierPackSystem {
     }
 
     if (this.log && this.tick % 60 === 0) {
-      console.log(
-        `[FrontierPack] t=${this.tick} mobs=${this.mobCount} packs=${this.packCount} ` +
+      getEngineLogger().debug('FrontierPack', `t=${this.tick} mobs=${this.mobCount} packs=${this.packCount} ` +
         `passive=${this.countPassive} sentinel=${this.countSentinel} ` +
-        `alerting=${this.countAlerting} chasing=${this.countChasing} tokens=${this.countTokens}`,
-      );
+        `alerting=${this.countAlerting} chasing=${this.countChasing} tokens=${this.countTokens}`, );
     }
   }
 
@@ -2867,9 +2866,7 @@ export class FrontierPackSystem {
     }
 
     if (this.log && healed > 0) {
-      console.log(
-        `[FrontierPack] shaman pulse slot ${slot}: healed ${healed} over ${dt.toFixed(2)}s`,
-      );
+      getEngineLogger().debug('FrontierPack', `shaman pulse slot ${slot}: healed ${healed} over ${dt.toFixed(2)}s`, );
     }
   }
 
@@ -2958,7 +2955,7 @@ export class FrontierPackSystem {
 
     if (woken > 0) this.countRipplesServed += 1;
     if (this.log && woken > 0) {
-      console.log(`[FrontierPack] ripple from ${entityId}: woke ${woken}, tokens left ${this.packTokens[packId]}`);
+      getEngineLogger().debug('FrontierPack', `ripple from ${entityId}: woke ${woken}, tokens left ${this.packTokens[packId]}`);
     }
     return woken;
   }

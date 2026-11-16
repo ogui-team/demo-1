@@ -16,10 +16,11 @@
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
 import {
-  PALETTE, mat, glowMaterial, bob, pulse, spin,
+  PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse,
 } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
 import { VFXMaker } from '@engine/2-systems/gameplay/systems/rendering/VFXMaker';
+import { createStatusBeacon } from '../../../minigameHelpers';
 
 export class FireBreathersGame implements Minigame {
   readonly id = minigameId('q1_fire_breathers');
@@ -32,8 +33,19 @@ export class FireBreathersGame implements Minigame {
   private score = 0;
   private time = 0;
   private vfx: VFXMaker | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
+    this.dragon = null;
+    this.fire = null;
+    this.targets = [];
+    this.fireActive = false;
+    this.fireTimer = 0;
+    this.score = 0;
+    this.time = 0;
+    this.vfx = null;
+    this.statusBeacon = null;
+
     // One VFXMaker per game instance, parented to the harness content group.
     // `camera = null` is deliberate: the stage owns the camera and hands it to
     // the game nowhere, and VFXMaker falls back to identity orientation for
@@ -120,6 +132,12 @@ export class FireBreathersGame implements Minigame {
         this.targets.push(target);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonOrange, 0.22);
+    this.statusBeacon.position.set(0, 2.5, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -174,6 +192,16 @@ export class FireBreathersGame implements Minigame {
       }
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.5 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.5;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, this.fireActive ? 1.3 : 0.9, 0.4, 5);
+      const c = this.fireActive ? PALETTE.neonYellow : (this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonOrange);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Retire spent emitters and advance the live ones.
     this.vfx?.update(dt);
   }
@@ -186,6 +214,7 @@ export class FireBreathersGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.dragon) { ctx.scene?.remove(this.dragon); this.dragon = null; }
     if (this.fire) { ctx.scene?.remove(this.fire); this.fire = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const target of this.targets) ctx.scene?.remove(target);
     this.targets = [];
     // Emitters were added to ctx.scene, so they leave with the group even if

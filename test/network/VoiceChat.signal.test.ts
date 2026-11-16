@@ -5,6 +5,27 @@ import {
   type VoiceChatSignalIn,
   type VoiceChatSignalOut,
 } from '@engine/gameplay/systems/voice/VoiceChatSystem'
+import { getEngineLogger } from '../../client/src/0-foundation/logging/EngineLogger'
+
+// The logger owns the console sink now. Raw console spies cannot assert on
+// it: the sink prepends %c styling args, and the one-second dedup window
+// collapses identical lines process-wide — a repeat emits nothing, then an
+// (xN) line when the window flushes. These helpers read the logger's own
+// ring buffer and flush the window first, so a count is a count.
+function warnTotal(category: string): number {
+  getEngineLogger().flushDedup()
+  return getEngineLogger()
+    .getRecentLogs(250)
+    .filter((line) => line.includes(`] WARN [${category}]`))
+    .reduce((sum, line) => {
+      const count = Number(/\(x(\d+)\)\s*$/.exec(line)?.[1] ?? 1)
+      // A message that repeats inside the dedup window emits its first
+      // occurrence live as `(x1)`, then a `(xN)` tally whose N counts that
+      // first occurrence too. Add N-1 for a tally line so a repeat adds one,
+      // not two — otherwise three identical warns read as four.
+      return sum + (count > 1 ? count - 1 : count)
+    }, 0)
+}
 
 /**
  * VOICE CHAT WO-1 — signaling + first audible remote stream (2D).
@@ -453,6 +474,7 @@ describe('voice chat WO-1: shutdown disposal', () => {
 
     expect(pcInstances).toHaveLength(2)
 
+    const warnBaseline = warnTotal('VoiceChat')
     a.sys.shutdown()
 
     // pc.close() — both connections, one shutdown each.
@@ -467,7 +489,7 @@ describe('voice chat WO-1: shutdown disposal', () => {
     // Idempotent — a second shutdown must not re-close or throw.
     a.sys.shutdown()
     expect(pcA.closed).toBe(1)
-    expect(warnSpy).not.toHaveBeenCalled()
+    expect(warnTotal('VoiceChat')).toBe(warnBaseline)
 
     b.sys.shutdown()
     expect(pcB.closed).toBe(1)
@@ -480,6 +502,7 @@ describe('voice chat WO-1: shutdown disposal', () => {
   it('ignores a signal that arrives after shutdown (state cannot move again)', async () => {
     const [a, b] = await handshake()
     const pcCount = pcInstances.length
+    const warnBaseline = warnTotal('VoiceChat')
     a.sys.shutdown()
     b.sys.shutdown()
 
@@ -492,7 +515,7 @@ describe('voice chat WO-1: shutdown disposal', () => {
 
     expect(pcInstances).toHaveLength(pcCount)
     expect(a.sys.getConnectedPeerIds()).toEqual([])
-    expect(warnSpy).not.toHaveBeenCalled()
+    expect(warnTotal('VoiceChat')).toBe(warnBaseline)
   })
 })
 
@@ -507,6 +530,7 @@ describe('voice chat WO-1: malformed signals', () => {
 
     const pcCount = pcInstances.length
     const sentCount = a.sent.length
+    const warnBaseline = warnTotal('VoiceChat')
 
     await expect(
       a.sys.handleSignal({ kind: 'offer', from: 'peer_bbb', payload: '{not json' }),
@@ -521,7 +545,7 @@ describe('voice chat WO-1: malformed signals', () => {
       a.sys.handleSignal({ kind: 'offer', from: 'peer_bbb', payload: 42 as never }),
     ).resolves.toBeUndefined()
 
-    expect(warnSpy).toHaveBeenCalledTimes(4)
+    expect(warnTotal('VoiceChat')).toBe(warnBaseline + 4)
     expect(pcInstances).toHaveLength(pcCount)
     expect(a.sys.getConnectedPeerIds()).toEqual([])
     expect(a.sent).toHaveLength(sentCount)

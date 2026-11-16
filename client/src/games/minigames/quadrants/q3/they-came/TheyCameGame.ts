@@ -23,6 +23,13 @@ export class TheyCameGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.floor = null;
+    this.turret = null;
+    this.invaders = [];
+    this.shots = [];
+    this.shotTimer = 0;
+    this.score = 0;
+    this.time = 0;
 
     const floorGeo = new THREE.PlaneGeometry(40, 40);
     const floorMat = ghostMat(PALETTE.deepBlack, 0.6);

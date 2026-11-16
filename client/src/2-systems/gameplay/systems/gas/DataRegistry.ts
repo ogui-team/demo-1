@@ -34,6 +34,7 @@ import { ABILITIES } from './data/abilities';
 
 
 import { ITEMS } from './data/items';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4.  RAW REGISTRY OBJECT
@@ -142,8 +143,8 @@ export function demonstrateGAS(): void {
     lastModified: Engine.time.now(),
   };
 
-  console.groupCollapsed('[GAS Demo] Level 5 Savage Pistol');
-  console.log('Instance:', savagePistol);
+  getEngineLogger().group('GAS Demo', 'Level 5 Savage Pistol');
+  getEngineLogger().debug('GAS Demo', 'Instance:', savagePistol);
 
   // ── Step 4: resolve all passive effects this item contributes ─────────────
   const baseEffects   = pistolTemplate.passiveEffectIds.map((id) => registry.getEffect(id)!);
@@ -152,8 +153,8 @@ export function demonstrateGAS(): void {
     return { affix: a, template: tpl };
   });
 
-  console.log('Base passive effects:', baseEffects.map((e) => e.label));
-  console.log('Affix effects:', affixEffects.map(({ template, affix }) =>
+  getEngineLogger().debug('GAS Demo', 'Base passive effects:', baseEffects.map((e) => e.label));
+  getEngineLogger().debug('GAS Demo', 'Affix effects:', affixEffects.map(({ template, affix }) =>
     `${template.label} ×${affix.rollMultiplier} [${affix.tier}]`
   ));
 
@@ -185,8 +186,8 @@ export function demonstrateGAS(): void {
   const ability    = registry.getAbility(savagePistol.abilityIdOverride ?? pistolTemplate.activeAbilityId)!;
   const finalDmg   = Math.round(ability.damage * dmgMul);
 
-  console.log(`Active ability: ${ability.label} (base ${ability.damage} damage)`);
-  console.log(`Final DamageMultiplier: ${dmgMul.toFixed(4)}`);
-  console.log(`→ Effective damage per shot: ${finalDmg}`);
-  console.groupEnd();
+  getEngineLogger().debug('GAS Demo', `Active ability: ${ability.label} (base ${ability.damage} damage)`);
+  getEngineLogger().debug('GAS Demo', `Final DamageMultiplier: ${dmgMul.toFixed(4)}`);
+  getEngineLogger().debug('GAS Demo', `→ Effective damage per shot: ${finalDmg}`);
+  getEngineLogger().groupEnd();
 }

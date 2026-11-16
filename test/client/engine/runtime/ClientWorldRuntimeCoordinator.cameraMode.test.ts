@@ -32,6 +32,10 @@ function makeCoordinator(): ClientWorldRuntimeCoordinator {
     unifiedCameraSystem: {
       update: vi.fn(),
       setTerrainHeightProvider: vi.fn(),
+      setAds: vi.fn(),
+      // A full boom, so the visibility rule keeps the avatar drawn: that is the
+      // state this suite was written against (third-person/hybrid body visible).
+      getBoomBlend: vi.fn(() => 1),
     },
   }) as unknown as ClientWorldRuntimeCoordinator;
 

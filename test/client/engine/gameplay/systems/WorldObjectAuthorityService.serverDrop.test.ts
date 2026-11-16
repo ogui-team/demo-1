@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { buildLootChestParts, buildLootChestRenderData, LOOT_CHEST_COLOR } from '@shared/contracts'
 import { WorldObjectAuthorityService } from '@engine/gameplay/game/WorldObjectAuthorityService'
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger'
 
 /**
  * A server-placed drop must arrive as a thing the player can walk up to and take.
@@ -155,6 +156,10 @@ function serverDrop(overrides: Record<string, unknown> = {}) {
 describe('WorldObjectAuthorityService — server-placed drops', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    // The logger is a process-wide singleton with a one-second dedup window, and
+    // two of these tests warn the SAME message. Without a clean slate the second
+    // warn collapses into the first and never reaches the console.warn spy.
+    getEngineLogger().resetForTest()
   })
 
   it('spawns a drop instead of dropping it as a stale snapshot entity', () => {
@@ -390,10 +395,15 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     expect(render.meshType).toBe('box');
     expect(render.compositeParts).toBeUndefined();
     expect(render.geometry.width).toBe(0.76);
-    expect(warn).toHaveBeenCalledWith(
-      '[WorldObjectAuthorityService] Composite drop has no usable parts; rendering a box instead',
-      { received: 'string' },
-    );
+    // The logger owns the console sink now: the structured payload arrives as
+    // the final console.warn argument (the sink prepends `%c` styling args), and
+    // `resetForTest()` in beforeEach keeps this warn from collapsing into
+    // another test's identical message.
+    const call = warn.mock.calls.find((c) =>
+      String(c[0]).includes('Composite drop has no usable parts; rendering a box instead'),
+    )
+    expect(call).toBeDefined()
+    expect(call![call!.length - 1]).toEqual({ received: 'string' })
   })
 
   it('rejects malformed composite parts and keeps the valid ones', () => {
@@ -428,10 +438,11 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     expect(render.meshType).toBe('composite');
     expect(render.compositeParts).toHaveLength(1);
     expect(render.compositeParts![0].position).toEqual([0, 0.22, 0]);
-    expect(warn).toHaveBeenCalledWith(
-      '[WorldObjectAuthorityService] Dropped unusable remote composite parts',
-      { rejected: 4, overCap: 0, kept: 1 },
-    );
+    const call = warn.mock.calls.find((c) =>
+      String(c[0]).includes('Dropped unusable remote composite parts'),
+    )
+    expect(call).toBeDefined()
+    expect(call![call!.length - 1]).toEqual({ rejected: 4, overCap: 0, kept: 1 })
   })
 
   it('caps the part count so one packet cannot allocate a mesh storm', () => {
@@ -462,10 +473,11 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
 
     expect(render.compositeParts!.length).toBeLessThanOrEqual(24);
     expect(render.compositeParts!.length).toBeGreaterThan(0);
-    expect(warn).toHaveBeenCalledWith(
-      '[WorldObjectAuthorityService] Dropped unusable remote composite parts',
-      { rejected: 0, overCap: 476, kept: 24 },
-    );
+    const call = warn.mock.calls.find((c) =>
+      String(c[0]).includes('Dropped unusable remote composite parts'),
+    )
+    expect(call).toBeDefined()
+    expect(call![call!.length - 1]).toEqual({ rejected: 0, overCap: 476, kept: 24 })
   })
 
   it('caps a quantity that would become a per-unit allocation loop', () => {

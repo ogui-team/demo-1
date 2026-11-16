@@ -65,6 +65,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { HighlightSystem, type HighlightMode, RaycastInteraction, type RaycastTarget, ProximityInteraction, type ProximityTarget } from './InteractionRuntime';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { INTERACTION_PRIORITY } from './InteractionContracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Priority constants ───────────────────────────────────────────────────────
 
@@ -241,7 +242,7 @@ export class InteractionManager {
   update(dt: number): void {
     if (!this.systemContext && !this.warnedBeforeInit) {
       this.warnedBeforeInit = true;
-      console.debug('[InteractionManager] update() called before SystemContext init (will activate when context is ready)');
+      getEngineLogger().debug('InteractionManager', 'update() called before SystemContext init (will activate when context is ready)');
     }
 
     const previousActive = this._active;

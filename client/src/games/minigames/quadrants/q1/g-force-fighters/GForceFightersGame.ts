@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { SpatialHashGrid } from '@engine/2-systems/gameplay/systems/world/SpatialHashGrid';
 
 
@@ -27,10 +27,19 @@ private scene: THREE.Group | null = null;
   private score = 0;
   private time = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
 
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this._grid = null;
+    this.jet = null;
+    this.enemies = [];
+    this.locked = null;
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -104,6 +113,12 @@ private scene: THREE.Group | null = null;
         this.enemies.push(enemy);
       }
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonRed, 0.22);
+    this.statusBeacon.position.set(0, 2.4, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -144,13 +159,14 @@ private scene: THREE.Group | null = null;
         this.score++;
         this.locked = null;
         // Hit feedback: particle burst at destroyed enemy
-        const { meshes, geo } = spawnBurst(
+        const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           this.jet.position.x,
           this.jet.position.y,
           this.jet.position.z,
-          PALETTE.neonOrange,
-          10,
+          this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonOrange,
+          this.score % 5 === 0 ? 18 : 10,
         );
         this.burstEntries.push({ meshes, geo });
 
@@ -179,6 +195,16 @@ private scene: THREE.Group | null = null;
       e.position.y = 1 + Math.sin(this.time + e.position.x) * 0.3;
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.4 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.6;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.4, 4);
+      const c = this.locked ? PALETTE.neonYellow : (this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonRed);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -190,10 +216,14 @@ private scene: THREE.Group | null = null;
   }
   teardown(ctx: MinigameContext): void {
     if (this.jet) { ctx.scene?.remove(this.jet); this.jet = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const e of this.enemies) ctx.scene?.remove(e);
     this.enemies = [];
     this.locked = null;
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

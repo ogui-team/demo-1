@@ -57,7 +57,10 @@ import type {
   AnimationEventSink,
   HitscanResolver,
   FireContextResolver,
+  HitLocationResolver,
 } from './WeaponSystemTypes';
+import { resolveHitLocationEffect } from '@engine/1-kernel/combat/HitLocationEffects';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 function toPlayerId(player: PlayerRef): string {
   if (typeof player === 'string') return player;
@@ -227,9 +230,19 @@ export class WeaponSystem {
   private multiplayer: GameplayCommandTransport | null = null;
   private systemContext: SystemContext | null = null;
   private hitscanResolver: HitscanResolver | null = null;
+  /** Where on the target a ray landed. Absent means every hit is a torso hit. */
+  private hitLocationResolver: HitLocationResolver | null = null;
   private fireContextResolver: FireContextResolver | null = null;
   private animationSink: AnimationEventSink | null = null;
   private fireCallbacks: FireCallback[] = [];
+  /**
+   * Dynamic cone (radians) for the current frame, published by the runtime.
+   *
+   * Added to the weapon's authored `spread` at fire time. The same number the
+   * HUD uses to size the reticle, so the reticle is a statement about the cone
+   * and not a decoration: `CrosshairSpread.dynamicSpreadRadiansForGap`.
+   */
+  private dynamicSpreadRadians = 0;
   private hitCallbacks: HitCallback[] = [];
   private missCallbacks: MissCallback[] = [];
   private reloadCallbacks: ReloadCallback[] = [];
@@ -411,7 +424,7 @@ export class WeaponSystem {
       const definition = this.definitions.get(weaponId)!;
       return `${weaponId} -> ${definition.fireMode} dmg:${definition.damage} mag:${definition.magazineSize ?? -1}`;
     }).join('\n');
-    if (summary) console.log(summary);
+    if (summary) getEngineLogger().debug('WeaponSystem', summary);
     return summary;
   }
 
@@ -427,12 +440,39 @@ export class WeaponSystem {
     this.hitscanResolver = resolver;
   }
 
+  /**
+   * Install the hit-zone resolver.
+   *
+   * Without one, every hitscan hit resolves to the torso row — which is the
+   * correct DEGRADE (a shot that cannot be localised is a body shot), not a
+   * silent zero. The runtime installs the real one from the entity mesh bounds.
+   */
+  setHitLocationResolver(resolver: HitLocationResolver | null): void {
+    this.hitLocationResolver = resolver;
+  }
+
   setFireContextResolver(resolver: FireContextResolver | null): void {
     this.fireContextResolver = resolver;
   }
 
   setAnimationSink(sink: AnimationEventSink | null): void {
     this.animationSink = sink;
+  }
+
+  /**
+   * Publish this frame's dynamic cone (radians).
+   *
+   * Called by the runtime from the same `CrosshairSpread` state the HUD draws.
+   * Negative or non-finite input is clamped to zero: a broken feed must make the
+   * weapon MORE accurate, never invert the cone into a spread of NaN.
+   */
+  setDynamicSpread(radians: number): void {
+    this.dynamicSpreadRadians = Number.isFinite(radians) ? Math.max(0, radians) : 0;
+  }
+
+  /** This frame's dynamic cone (radians), for diagnostics and tests. */
+  getDynamicSpreadRadians(): number {
+    return this.dynamicSpreadRadians;
   }
 
   getCapabilities(): SystemCapabilities {
@@ -1952,16 +1992,21 @@ export class WeaponSystem {
     // One scratch per branch, reused across pellets. `applySpreadInto` writes
     // into it and returns the same object every time, so the loop below allocates
     // nothing beyond what the physics query itself costs.
+    //
+    // `totalSpread` is the authored accuracy PLUS the dynamic cone the runtime
+    // published this frame. The reticle is drawn from the same number, so a
+    // tight reticle and a tight group are the same statement rather than two.
+    const totalSpread = stats.spread + this.dynamicSpreadRadians;
     if (definition.fireMode === 'projectile') {
       const spreadDirection: Vector3 = { x: 0, y: 0, z: -1 };
       for (let index = 0; index < pellets; index += 1) {
-        applySpreadInto(spreadDirection, normalizedDirection, stats.spread);
+        applySpreadInto(spreadDirection, normalizedDirection, totalSpread);
         this.spawnProjectile(playerId, weaponId, definition, weaponState, origin, spreadDirection);
       }
     } else {
       const hitDirection: Vector3 = { x: 0, y: 0, z: -1 };
       for (let index = 0; index < pellets; index += 1) {
-        applySpreadInto(hitDirection, normalizedDirection, stats.spread);
+        applySpreadInto(hitDirection, normalizedDirection, totalSpread);
         this.fireHitscan(playerId, weaponId, definition, weaponState, origin, hitDirection, layerMask);
       }
     }
@@ -2009,17 +2054,28 @@ export class WeaponSystem {
         });
 
     if (resolved) {
+      // Zone first, then damage: the head row multiplies, the limb row reduces.
+      // The zone travels WITH the damage so `HealthSystem`, the hit marker and
+      // the damage number all describe the same hit.
+      const hitLocation = this.hitLocationResolver
+        ? this.hitLocationResolver(resolved.entityId, resolved.point)
+        : 'torso';
+      const zone = resolveHitLocationEffect(hitLocation);
+      const amount = stats.damage * zone.damageMultiplier;
+
       this.health.applyDamage(resolved.entityId, {
-        amount: stats.damage,
+        amount,
         type: definition.damageType ?? 'bullet',
         sourceId: playerId,
+        physical: definition.physical,
+        hitLocation,
       });
       this.hitCallbacks.forEach((callback) => callback({
         shooterId: playerId,
         weaponId,
         targetId: resolved.entityId,
         point: resolved.point,
-        damage: stats.damage,
+        damage: amount,
       }));
       // The hitscan path emitted NO `ENTITY_HIT` at all until now, which is not an
       // oversight in the sense of "nobody noticed" — it is an omission that only
@@ -2042,7 +2098,7 @@ export class WeaponSystem {
       gameBus.emit('ENTITY_HIT', {
         targetId: resolved.entityId,
         sourceId: playerId,
-        amount: stats.damage,
+        amount,
         position: { ...resolved.point },
         // Marked so a listener can tell "a bullet arrived here" from "a rocket
         // detonated near here". The projectile path sends the projectile's own

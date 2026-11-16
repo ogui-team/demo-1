@@ -7,6 +7,15 @@
 // two of them want `scene.background`. This module is the single authority for which of
 // them is writing.
 //
+// 'verdant' IS A SECOND DEMO, NOT A SECOND CAMERA
+// ----------------------------------------------
+// The forest benchmark needs the same exclusive ownership as the fly-through, and a
+// boolean "is the fly-through running" would have made the two demos fight over the
+// same flag. A mode per demo is the same reasoning as a mode per screen: exactly one
+// writer exists at a time, and moving between them is one assignment instead of a
+// negotiation. The engine's F9/F10 hotkeys both consult this stage before starting, so
+// neither demo can be launched on top of the other.
+//
 // WHY A MODE AND NOT A FLAG PER WRITER
 // ------------------------------------
 // The arrangement this replaces was one exported boolean per writer —
@@ -46,7 +55,7 @@
 
 import { gameBus } from '@engine/1-kernel/core/public-api';
 
-export type FrontEndCameraMode = 'menu' | 'vista' | 'flythrough' | 'game';
+export type FrontEndCameraMode = 'menu' | 'vista' | 'flythrough' | 'verdant' | 'game';
 
 /** The modes in which something outside the game loop is writing the camera. */
 export type FrontEndCameraOwner = Exclude<FrontEndCameraMode, 'game'>;

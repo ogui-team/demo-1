@@ -27,6 +27,12 @@ export class SlashersGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.sword = null;
+    this.enemies = [];
+    this.score = 0;
+    this.time = 0;
+    this.burstEntries = [];
+    this.meleeSweep = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];

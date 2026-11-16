@@ -392,7 +392,10 @@ export class PhysGunSystem implements RoutedInputHandler {
     // Re-resolve the camera BEFORE anything reads `this.camera`. See the field
     // comment: the P-editor replaces the engine camera, and a stale one aims the
     // grab at the abandoned frustum.
-    this.camera = this.getCamera?.() ?? this.camera;
+    const resolvedCamera = this.getCamera?.();
+    if (resolvedCamera !== undefined) {
+      this.camera = resolvedCamera;
+    }
     if (!this.camera) {
       // No camera yet (world mid-rebuild). Hold nothing rather than raycasting
       // from the origin, which is how a physgun ends up grabbing the floor.

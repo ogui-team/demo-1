@@ -364,10 +364,14 @@ export class EditorController {
 
   handlePointerDown(e: MouseEvent): boolean {
     if (!this.enabled) return false;
-    if (e.button === 0 || e.button === 2) {
+    // Only right-click drives the flycam look; left-click must fall through to
+    // the selection system so objects can be selected. Returning `true` for
+    // left-click consumed the event before `editorSelection` could see it,
+    // which made clicking in the viewport do nothing.
+    if (e.button === 2) {
       e.preventDefault();
       this.mouseDown = true;
-      if (e.button === 2) this.rightMouseDown = true;
+      this.rightMouseDown = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       gameBus.emit('stateMutation', {
@@ -382,13 +386,11 @@ export class EditorController {
 
   handlePointerUp(e: MouseEvent): boolean {
     if (!this.enabled) return false;
-    if (e.button === 0 || e.button === 2) {
+    if (e.button === 2) {
       const wasRotating = this.mouseDown;
       this.mouseDown = false;
-      if (e.button === 2) {
-        this.rightMouseDown = false;
-        for (const key of ['w', 'a', 's', 'd', 'q', 'e', 'shift', 'space']) this.keys.delete(key);
-      }
+      this.rightMouseDown = false;
+      for (const key of ['w', 'a', 's', 'd', 'q', 'e', 'shift', 'space']) this.keys.delete(key);
       if (wasRotating) {
         gameBus.emit('stateMutation', {
           source: 'EditorController',

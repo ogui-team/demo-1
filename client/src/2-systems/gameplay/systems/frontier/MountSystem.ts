@@ -50,6 +50,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts';
 import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG, getMountGear } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /** Adapter for entity manager operations. */
 interface EntityManagerAdapter {
@@ -717,7 +718,7 @@ export class MountSystem {
         this.config.onMountSummoned?.(snapshot.variantId);
       }
     } catch (error) {
-      console.error('[MountSystem] Failed to create mount visual:', error);
+      getEngineLogger().error('MountSystem', 'Failed to create mount visual:', error);
     }
   }
 
@@ -744,7 +745,7 @@ export class MountSystem {
 
   /** Handle mount action error from server. */
   private handleMountError(action: string, reason: string, cooldownMs?: number): void {
-    console.warn(`[MountSystem] ${action} refused: ${reason}`);
+    getEngineLogger().warn('MountSystem', `${action} refused: ${reason}`);
     this.config.onMountError?.(action, reason, cooldownMs);
 
     if (cooldownMs && cooldownMs > 0) {

@@ -1402,6 +1402,26 @@ export function applyActivePipelineOverrides(overrides: PS1PipelineConfig): bool
   return true;
 }
 
+/**
+ * Enable or disable the live pipeline.
+ *
+ * Disabling it is not "turn the crunchy look off": `renderFrame()` then takes the
+ * plain `renderWorldFrameInto` path, which draws the world at the drawing-buffer
+ * resolution with no quantiser, dither, grain or composite. That is the switch a
+ * full-quality tech demo needs, and it is the only one that does not require the
+ * demo to re-implement the frame.
+ */
+export function setActivePipelineEnabled(enabled: boolean): boolean {
+  if (activePipeline === null) return false;
+  activePipeline.setEnabled(enabled);
+  return true;
+}
+
+/** Whether the live pipeline is currently enabled. */
+export function getActivePipelineEnabled(): boolean | null {
+  return activePipeline === null ? null : activePipeline.isEnabled();
+}
+
 /** The live pipeline's effective settings, or null when there is none. */
 export function getActivePipelineConfig(): Readonly<Required<PS1PipelineConfig>> | null {
   if (activePipeline === null) return null;

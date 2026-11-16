@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { ProximityLasso } from '../../../../../2-systems/gameplay/systems/interaction/ProximityLasso';
 
 export class BillyBobGame implements Minigame {
@@ -26,6 +26,7 @@ export class BillyBobGame implements Minigame {
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private proximityLasso: ProximityLasso | null = null;
   private lassoCooldown = 0;
+  private statusBeacon: THREE.Mesh | null = null;
 
   private disposeBurstEntry(entry: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }): void {
     this.scene?.remove(...entry.meshes);
@@ -58,11 +59,13 @@ export class BillyBobGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.cowboy = null;
     this.targets = [];
     this.score = 0;
     this.time = 0;
     this.lassoCooldown = 0;
     this.burstEntries = [];
+    this.proximityLasso = null;
 
     // ── Environment: trees around the frontier ──
     const treePositions: [number, number][] = [];
@@ -119,6 +122,12 @@ export class BillyBobGame implements Minigame {
 
     // ── Targets: tiki witchdoctor models ──
     for (let i = 0; i < 6; i++) this.spawnTarget(ctx);
+
+    this.statusBeacon = createStatusBeacon(PALETTE.gold, 0.22);
+    this.statusBeacon.position.set(0, 2.2, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
   tick(ctx: MinigameContext, dt: number, input?: { keys: ReadonlySet<string>; pointerDown: boolean }): void {
@@ -174,7 +183,8 @@ export class BillyBobGame implements Minigame {
         this.scene?.remove(t);
         this.targets.splice(i, 1);
         this.score += points;
-        const { meshes, geo } = spawnBurst(ctx.scene, t.position.x, t.position.y, t.position.z, burstColor, burstCount);
+        const fn = (points >= 3 && this.score % 6 < 3) ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = fn(ctx.scene, t.position.x, t.position.y, t.position.z, burstColor, burstCount + (points >= 3 ? 4 : 0));
         this.burstEntries.push({ meshes, geo });
         this.spawnTarget(ctx);
       }
@@ -192,6 +202,16 @@ export class BillyBobGame implements Minigame {
         this.burstEntries.splice(i, 1);
       }
     }
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.2 + bob(this.time, 2.0, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.35, 4);
+      const c = action && this.lassoCooldown <= 0 ? PALETTE.neonYellow : PALETTE.gold;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
   }
 
   
@@ -201,6 +221,7 @@ export class BillyBobGame implements Minigame {
   }
   teardown(ctx: MinigameContext): void {
     if (this.cowboy) { ctx.scene?.remove(this.cowboy); this.cowboy = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const t of this.targets) ctx.scene?.remove(t);
     this.targets = [];
     for (const e of this.burstEntries) this.disposeBurstEntry(e);

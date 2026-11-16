@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob, pulse, spin } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, pulse, spin, glowPulse } from '../../../visuals';
 import { createBestAvailableInstance } from '../../../../../2-systems/gameplay/systems/assets/GltfModelCache';
-import { spawnBurst, updateBursts } from '../../../minigameHelpers';
+import { spawnBurst, spawnBigBurst, updateBursts, createStatusBeacon } from '../../../minigameHelpers';
 import { SpringDamper } from '../../../../../2-systems/gameplay/systems/feel/SpringDamper';
 
 export class OozeGame implements Minigame {
@@ -26,9 +26,18 @@ export class OozeGame implements Minigame {
   private score = 0;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
   private springDamper: SpringDamper | null = null;
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.ooze = null;
+    this.blobs = [];
+    this.time = 0;
+    this.size = 1;
+    this.score = 0;
+    this.burstEntries = [];
+    this.springDamper = null;
+    this.statusBeacon = null;
 
     // ── Environment: trees around the arena ──
     const treePositions: [number, number][] = [];
@@ -135,13 +144,14 @@ export class OozeGame implements Minigame {
           this.ooze.scale.setScalar(targetSize);
         }
         // Hit feedback: particle burst
-        const { meshes, geo } = spawnBurst(
+        const burstFn = this.score % 5 === 0 ? spawnBigBurst : spawnBurst;
+        const { meshes, geo } = burstFn(
           ctx.scene,
           blob.position.x,
           blob.position.y,
           blob.position.z,
-          PALETTE.neonPink,
-          8,
+          this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonPink,
+          this.score % 5 === 0 ? 16 : 8,
         );
         this.burstEntries.push({ meshes, geo });
 
@@ -165,6 +175,16 @@ export class OozeGame implements Minigame {
       }
     }
 
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.3 + bob(this.time, 2.0, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.4;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, 1.0, 0.35, 4);
+      const c = this.score > 0 && this.score % 5 === 0 ? PALETTE.gold : PALETTE.neonGreen;
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
     // Particle burst updates.
     updateBursts(this.scene, this.burstEntries, dt);
   }
@@ -176,9 +196,13 @@ export class OozeGame implements Minigame {
   }
   teardown(ctx: MinigameContext): void {
     if (this.ooze) { ctx.scene?.remove(this.ooze); this.ooze = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const b of this.blobs) ctx.scene?.remove(b);
     this.blobs = [];
-    for (const e of this.burstEntries) ctx.scene?.remove(...e.meshes);
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
   }
 }

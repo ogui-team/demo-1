@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  COMMERCE_LEDGER_SCHEMA_VERSION,
   CommerceLedgerStore,
   migrateCommerceLedger,
 } from '../../server/src/persistence/CommerceLedgerStore';
@@ -51,17 +52,38 @@ describe('CommerceLedgerStore', () => {
     migrateCommerceLedger(database!);
 
     expect(database!.prepare('SELECT version FROM schema_migrations ORDER BY version').all())
-      .toEqual([{ version: 1 }, { version: 2 }]);
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
     expect(database!.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(database!.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?')
       .get('table', 'financial_ledger_entries')).toBeDefined();
+  });
+
+  // REGRESSION (npm run dev died on every start after the first): migration 3 shipped
+  // while the guard above still read `> 2`. A fresh database therefore applied 1-3 and
+  // committed version 3, and the NEXT boot rejected the database the previous boot had
+  // just written. The reopen is the case that fails when the ceiling is a hand-kept
+  // number instead of the maximum of the migration list.
+  it('reopens a database already migrated to the newest version', () => {
+    temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'commerce-ledger-'));
+    const databasePath = path.join(temporaryDirectory, 'commerce.sqlite');
+
+    database = createCommerceLedgerDatabase(databasePath);
+    new CommerceLedgerStore(database);
+    database.close();
+
+    database = createCommerceLedgerDatabase(databasePath);
+    expect(() => new CommerceLedgerStore(database!)).not.toThrow();
+    expect(database.prepare('SELECT MAX(version) AS version FROM schema_migrations').get())
+      .toEqual({ version: COMMERCE_LEDGER_SCHEMA_VERSION });
+    expect(database.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?')
+      .get('table', 'commerce_reconciliation_drift')).toBeDefined();
   });
 
   it('refuses to open a database created by a newer schema version', () => {
     database = createCommerceLedgerDatabase(':memory:');
     database.exec(`
       CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
-      INSERT INTO schema_migrations (version, applied_at) VALUES (3, 1);
+      INSERT INTO schema_migrations (version, applied_at) VALUES (${COMMERCE_LEDGER_SCHEMA_VERSION + 1}, 1);
     `);
 
     expect(() => migrateCommerceLedger(database!))

@@ -28,6 +28,15 @@ export class UndergroundGame implements Minigame {
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
+    this.digger = null;
+    this.diggerTrail = null;
+    this.floor = null;
+    this.dirt = [];
+    this.gems = [];
+    this.score = 0;
+    this.time = 0;
+    this.hitFlash = null;
+    this.blockGrid = null;
 
     const floorGeo = new THREE.PlaneGeometry(24, 24);
     const floorMat = ghostMat(PALETTE.slateGray, 0.4);

@@ -6,8 +6,9 @@
  */
 import * as THREE from 'three';
 import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '../../../types';
-import { PALETTE, mat, glowMaterial, bob } from '../../../visuals';
+import { PALETTE, mat, glowMaterial, bob, glowPulse } from '../../../visuals';
 import { RotatingSweep } from '../../../../../2-systems/gameplay/systems/hazard/RotatingSweep';
+import { spawnBurst, spawnBigBurst, createStatusBeacon } from '../../../minigameHelpers';
 
 const rnd = (): number => (globalThis as any).Engine?.random?.next?.() ?? Math.random();
 
@@ -26,23 +27,22 @@ export class LaserLeagueGame implements Minigame {
   private invuln = 0;
   private gameOver = false;
   private burstEntries: { meshes: THREE.Mesh[]; geo: THREE.BufferGeometry }[] = [];
+  private statusBeacon: THREE.Mesh | null = null;
 
   setup(ctx: MinigameContext): void {
     this.scene = ctx.scene;
-    this.lasers = [];
-    this.score = 0;
-    this.time = 0;
+    this.arena = null;
+    this.player = null;
+    this.beams = [];
+    this.sweeps = [];
     this.score = 0;
     this.time = 0;
     this.survived = 0;
     this.hits = 0;
     this.invuln = 0;
     this.gameOver = false;
-    this.beams = [];
-    this.sweeps = [];
     this.burstEntries = [];
-    this.player = null;
-    this.arena = null;
+    this.statusBeacon = null;
 
     const aGeo = new THREE.CylinderGeometry(5.5, 5.5, 0.3, 24);
     const aMat = mat(PALETTE.slateGray);
@@ -74,11 +74,17 @@ export class LaserLeagueGame implements Minigame {
       ctx.registerTeardown(bMat);
       this.beams.push(beam);
     }
+
+    this.statusBeacon = createStatusBeacon(PALETTE.neonCyan, 0.24);
+    this.statusBeacon.position.set(0, 2.2, 0);
+    ctx.scene.add(this.statusBeacon);
+    ctx.registerTeardown((this.statusBeacon.geometry as THREE.BufferGeometry));
+    ctx.registerTeardown((this.statusBeacon.material as THREE.Material));
   }
 
-  tick(ctx: MinigameContext, dt: number, input: MinigameInput): void {
+  tick(ctx: MinigameContext, dt: number, input?: MinigameInput): void {
     this.time += dt;
-    const keys = input.keys;
+    const keys = input?.keys ?? new Set<string>();
     this.invuln = Math.max(0, this.invuln - dt);
 
     if (this.player) {
@@ -136,9 +142,49 @@ export class LaserLeagueGame implements Minigame {
             this.invuln = 0.8;
             this.survived = Math.max(0, this.survived - 2);
             this.score = Math.floor(this.survived);
-            if (this.hits >= 5) this.gameOver = true;
+            const { meshes, geo } = spawnBurst(ctx.scene, this.player.position.x, this.player.position.y, this.player.position.z, PALETTE.neonRed, 10);
+            this.burstEntries.push({ meshes, geo });
+            if (this.hits >= 5) {
+              this.gameOver = true;
+              const { meshes: m2, geo: g2 } = spawnBigBurst(ctx.scene, this.player.position.x, this.player.position.y, this.player.position.z, PALETTE.neonOrange, 18);
+              this.burstEntries.push({ meshes: m2, geo: g2 });
+            }
           }
         }
+      }
+    }
+
+    if (this.statusBeacon) {
+      this.statusBeacon.position.y = 2.2 + bob(this.time, 2.2, 0.1);
+      this.statusBeacon.rotation.y += dt * 1.6;
+      const sm = this.statusBeacon.material as THREE.MeshPhongMaterial & { emissiveIntensity?: number };
+      if ('emissiveIntensity' in sm) sm.emissiveIntensity = glowPulse(this.time, this.gameOver ? 0.5 : 1.1, 0.4, 4);
+      const c = this.gameOver ? PALETTE.neonRed : (this.invuln > 0 ? PALETTE.neonOrange : PALETTE.neonCyan);
+      sm.color?.setHex?.(c);
+      (sm as any).emissive?.setHex?.(c);
+    }
+
+    // Update burst particles
+    for (let i = this.burstEntries.length - 1; i >= 0; i--) {
+      const e = this.burstEntries[i];
+      if (!e.meshes.length) { this.burstEntries.splice(i, 1); continue; }
+      let alive = false;
+      for (let j = e.meshes.length - 1; j >= 0; j--) {
+        const m = e.meshes[j];
+        const ud = m.userData as { vx?: number; vy?: number; vz?: number; life?: number };
+        m.position.x += (ud.vx ?? 0) * dt;
+        m.position.y += (ud.vy ?? 0) * dt;
+        m.position.z += (ud.vz ?? 0) * dt;
+        ud.life = (ud.life ?? 1) - dt * 2;
+        m.scale.setScalar(Math.max(0, ud.life ?? 0));
+        if ((ud.life ?? 0) <= 0) {
+          ctx.scene.remove(m);
+          e.meshes.splice(j, 1);
+        } else alive = true;
+      }
+      if (!alive) {
+        e.geo.dispose();
+        this.burstEntries.splice(i, 1);
       }
     }
   }
@@ -148,9 +194,14 @@ export class LaserLeagueGame implements Minigame {
   teardown(ctx: MinigameContext): void {
     if (this.arena) { ctx.scene?.remove(this.arena); this.arena = null; }
     if (this.player) { ctx.scene?.remove(this.player); this.player = null; }
+    if (this.statusBeacon) { ctx.scene?.remove(this.statusBeacon); this.statusBeacon = null; }
     for (const b of this.beams) ctx.scene?.remove(b);
     this.beams = [];
     this.sweeps = [];
+    for (const e of this.burstEntries) {
+      for (const m of e.meshes) ctx.scene?.remove(m);
+      e.geo.dispose();
+    }
     this.burstEntries = [];
     this.scene = null;
   }

@@ -14,7 +14,7 @@
  * Usage:
  *   const mgr = new InventoryGridManager();
  *   await mgr.init(playerId);
- *   mgr.onChange(inv => console.log(inv));
+ *   mgr.onChange(inv => getEngineLogger().debug('InventoryGridManager', 'onChange', inv));
  */
 
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -30,6 +30,7 @@ import {
   type EquipmentSlot,
   type ItemCategory,
 } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // â”€â”€â”€ Gold: a counter, not a cell â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
@@ -457,18 +458,18 @@ export class InventoryGridManager {
     impulse: { x: number; y: number; z: number } | null,
   ): void {
     if (!itemId) {
-      console.warn('[InventoryGridManager.dropItem] Refusing to spawn a local drop with no item id.', { position });
+      getEngineLogger().warn('InventoryGridManager.dropItem', 'Refusing to spawn a local drop with no item id.', { position });
       return;
     }
 
     if (!this.localDropSpawner) {
-      console.warn('[InventoryGridManager.dropItem] No local drop spawner wired Ã¢â‚¬â€ the item left the bag and nothing was spawned in its place.', { itemId, position });
+      getEngineLogger().warn('InventoryGridManager.dropItem', 'No local drop spawner wired Ã¢â‚¬â€ the item left the bag and nothing was spawned in its place.', { itemId, position });
       return;
     }
     try {
       this.localDropSpawner(itemId, position, impulse);
     } catch (error) {
-      console.warn('[InventoryGridManager.dropItem] Local drop spawn failed:', error);
+      getEngineLogger().warn('InventoryGridManager.dropItem', 'Local drop spawn failed:', error);
     }
   }
 
@@ -543,18 +544,18 @@ export class InventoryGridManager {
     this.playerId = playerId;
     this.inventory = null;
     try {
-      console.log(`[InventoryGridManager.init] Starting initialization for player: ${playerId}`);
+      getEngineLogger().debug('InventoryGridManager.init', `Starting initialization for player: ${playerId}`);
       await this._fetchCatalog();
       // A concurrent initOffline() may have set offlineMode while we were fetching the catalog.
       if (this.offlineMode) {
-        console.log(`[InventoryGridManager.init] Offline mode set externally during catalog fetch, aborting server init`);
+        getEngineLogger().debug('InventoryGridManager.init', `Offline mode set externally during catalog fetch, aborting server init`);
         return;
       }
-      console.log(`[InventoryGridManager.init] Catalog loaded, attempting server inventory fetch`);
+      getEngineLogger().debug('InventoryGridManager.init', `Catalog loaded, attempting server inventory fetch`);
       await this._fetchInventory();
       // Check again Ã¢â‚¬â€ initOffline() may have won the race during _fetchInventory.
       if (this.offlineMode) {
-        console.log(`[InventoryGridManager.init] Offline mode set externally during inventory fetch, aborting server init`);
+        getEngineLogger().debug('InventoryGridManager.init', `Offline mode set externally during inventory fetch, aborting server init`);
         return;
       }
       this.offlineMode = false;
@@ -562,16 +563,16 @@ export class InventoryGridManager {
       // If inventory is still null after fetch attempt, server was unreachable
       if (!this.inventory) {
         if (this.inventoryRequestTimedOut) {
-          console.error('[InventoryGridManager.init] Server inventory request timed out; refusing to replace it with an offline starter inventory.');
+          getEngineLogger().error('InventoryGridManager.init', 'Server inventory request timed out; refusing to replace it with an offline starter inventory.');
           return;
         }
-        console.log(`[InventoryGridManager.init] Server inventory unavailable, initializing offline mode`);
+        getEngineLogger().debug('InventoryGridManager.init', `Server inventory unavailable, initializing offline mode`);
         await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'torch', 'health_small', 'stim_pack', 'ammo_9mm']);
         return;
       }
 
       const inventory = this.getInventory();
-      console.log(`[InventoryGridManager.init] Inventory loaded successfully with ${inventory?.items.length ?? 0} items`);
+      getEngineLogger().debug('InventoryGridManager.init', `Inventory loaded successfully with ${inventory?.items.length ?? 0} items`);
       // Bridge equipped items to the rest of the engine via gameBus.
       // SessionLifecycleCoordinator (or bootstrapClientRuntime) must subscribe
       // to INVENTORY_READY and call weaponSystem.equip() + mark the phase.
@@ -582,11 +583,11 @@ export class InventoryGridManager {
         items: inventory?.items ?? [],
       });
     } catch (err) {
-      console.error(`[InventoryGridManager.init] Unexpected error during initialization:`, err);
+      getEngineLogger().error('InventoryGridManager.init', `Unexpected error during initialization:`, err);
       if (this.inventoryRequestTimedOut) return;
       // Attempt offline fallback on any error
       if (!this.inventory) {
-        console.log(`[InventoryGridManager.init] Initializing offline mode due to error`);
+        getEngineLogger().debug('InventoryGridManager.init', `Initializing offline mode due to error`);
         await this.initOffline(playerId, ['physgun_tool', 'weapon_pistol', 'torch', 'health_small', 'stim_pack', 'ammo_9mm']);
       }
     } finally {
@@ -599,17 +600,17 @@ export class InventoryGridManager {
     this.offlineMode = true;
     if (this.initInProgressForPlayer === playerId) {
       // init() holds the lock for this player. Release it so we can proceed with the loadout.
-      console.log(`[InventoryGridManager.initOffline] Overriding in-progress server init for ${playerId}`);
+      getEngineLogger().debug('InventoryGridManager.initOffline', `Overriding in-progress server init for ${playerId}`);
       this.initInProgressForPlayer = null;
     }
     this.initInProgressForPlayer = playerId;
     this.playerId = playerId;
     this.offlineMode = true;
     try {
-      console.log(`[InventoryGridManager.initOffline] Initializing OFFLINE inventory for ${playerId} with items: ${itemIds.join(',')}`);
+      getEngineLogger().debug('InventoryGridManager.initOffline', `Initializing OFFLINE inventory for ${playerId} with items: ${itemIds.join(',')}`);
       this.ensureFallbackCatalog(itemIds);
       this.inventory = this.buildOfflineInventory(playerId, itemIds);
-      console.log(`[InventoryGridManager.initOffline] Built offline inventory with ${this.inventory.items.length} items`);
+      getEngineLogger().debug('InventoryGridManager.initOffline', `Built offline inventory with ${this.inventory.items.length} items`);
       this._notify();
       gameBus.emit('INVENTORY_READY', {
         playerId,
@@ -715,7 +716,7 @@ export class InventoryGridManager {
       try {
         cb(instanceId);
       } catch (error) {
-        console.warn('[InventoryGridManager] onDropCommitted subscriber threw:', error);
+        getEngineLogger().warn('InventoryGridManager', 'onDropCommitted subscriber threw:', error);
       }
     }
   }
@@ -750,8 +751,9 @@ export class InventoryGridManager {
           this.pendingToolbarPins = null;
         } else if (!this.pendingToolbarPinsWarned) {
           this.pendingToolbarPinsWarned = true;
-          console.warn(
-            '[InventoryGridManager] Server did not accept the toolbar pins; they will reset on reload',
+          getEngineLogger().warn(
+            'InventoryGridManager',
+            'Server did not accept the toolbar pins; they will reset on reload',
             { sent: this.pendingToolbarPins, authoritative: migrated.toolbarPins },
           );
         }
@@ -791,7 +793,7 @@ export class InventoryGridManager {
     if (msg['type'] === 'INVENTORY_ERROR') {
       const reason = typeof msg['reason'] === 'string' ? msg['reason'] : 'unknown';
       this.lastServerError = reason;
-      console.warn(`[InventoryGridManager] Server refused the change: ${reason}`);
+      getEngineLogger().warn('InventoryGridManager', `Server refused the change: ${reason}`);
     }
   }
 
@@ -1178,7 +1180,7 @@ export class InventoryGridManager {
       this._notify();
       return true;
     } catch (err) {
-      console.log('[InventoryGridManager.equipItem] Sync failed:', (err as Error).message);
+      getEngineLogger().debug('InventoryGridManager.equipItem', 'Sync failed:', (err as Error).message);
       if (this.offlineMode) return true;
       // Roll back to exactly what was there, rather than to "no equipment" Ã¢â‚¬â€ the
       // player had a helmet on before they clicked, and they should still have it.
@@ -1331,7 +1333,7 @@ export class InventoryGridManager {
    */
   async dropItem(instanceId: string): Promise<boolean> {
     if (!this.playerId || !this.inventory) {
-      console.warn('[InventoryGridManager.dropItem] Cannot drop - no playerId or inventory');
+      getEngineLogger().warn('InventoryGridManager.dropItem', 'Cannot drop - no playerId or inventory');
       return false;
     }
 
@@ -1346,13 +1348,13 @@ export class InventoryGridManager {
     const dropImpulse  = this.resolveDropImpulse();
     const droppedItemId = this.inventory.items.find((i) => i.instanceId === instanceId)?.itemId ?? instanceId;
 
-    console.log(`[InventoryGridManager.dropItem] Attempting to drop item: ${instanceId}`);
+    getEngineLogger().debug('InventoryGridManager.dropItem', `Attempting to drop item: ${instanceId}`);
 
     // Optimistic remove
     const prevItems = [...this.inventory.items];
     const idx       = this.inventory.items.findIndex((i) => i.instanceId === instanceId);
     if (idx === -1) {
-      console.warn(`[InventoryGridManager.dropItem] Item not found in inventory: ${instanceId}`);
+      getEngineLogger().warn('InventoryGridManager.dropItem', `Item not found in inventory: ${instanceId}`);
       return false;
     }
 
@@ -1405,9 +1407,9 @@ export class InventoryGridManager {
         },
       );
       if (!res.ok) {
-        console.warn(`[InventoryGridManager.dropItem] Server rejected drop with status ${res.status}`);
+        getEngineLogger().warn('InventoryGridManager.dropItem', `Server rejected drop with status ${res.status}`);
         if (this.offlineMode) {
-          console.log(`[InventoryGridManager.dropItem] Server rejected drop with status ${res.status} in offline mode - accepting local removal`);
+          getEngineLogger().debug('InventoryGridManager.dropItem', `Server rejected drop with status ${res.status} in offline mode - accepting local removal`);
           // The item leaves the bag, so SOMETHING has to put it back in the
           // world. Offline mode accepts the removal but used to spawn nothing,
           // which made "drop" read as "destroy": the item vanished and the
@@ -1439,14 +1441,14 @@ export class InventoryGridManager {
     } catch (err) {
       const errMsg = (err as Error).message;
       if (this.offlineMode) {
-        console.log(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - accepting offline drop`);
+        getEngineLogger().debug('InventoryGridManager.dropItem', `Server unreachable (${errMsg}) - accepting offline drop`);
         // Same reason as the 404 branch above: the removal is accepted, so the
         // ground entity is this module's responsibility, not the server's.
         this.spawnLocalDropEntity(droppedItemId, dropPosition, dropImpulse);
         this._notifyDropCommitted(instanceId);
         return true;
       }
-      console.warn(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - reverting drop`);
+      getEngineLogger().warn('InventoryGridManager.dropItem', `Server unreachable (${errMsg}) - reverting drop`);
       // REVERTED Ã¢â‚¬â€ no `_notifyDropCommitted`. Same reason as the 404 branch.
       this.inventory.items = prevItems;
       this.inventory.equipment = prevEquipment;
@@ -1474,18 +1476,18 @@ export class InventoryGridManager {
     // would revert the grant.
     if (isGoldItemId(itemId)) return this.addGold(quantity) > 0;
     if (!this.playerId) {
-      console.warn('[InventoryGridManager.giveItem] playerId not set - inventory not initialized yet');
+      getEngineLogger().warn('InventoryGridManager.giveItem', 'playerId not set - inventory not initialized yet');
       return false;
     }
     if (!this.inventory) {
-      console.warn('[InventoryGridManager.giveItem] inventory is null - server fetch may have failed. Attempting offline fallback.');
+      getEngineLogger().warn('InventoryGridManager.giveItem', 'inventory is null - server fetch may have failed. Attempting offline fallback.');
       // Auto-initialize offline if inventory is null
       this.inventory = this.buildOfflineInventory(this.playerId, ['weapon_pistol', 'health_small', 'stim_pack', 'ammo_9mm']);
       this.offlineMode = true;
       this._notify();
     }
 
-    console.log(`[InventoryGridManager.giveItem] Adding item: ${itemId}, qty: ${quantity} to player: ${this.playerId}`);
+    getEngineLogger().debug('InventoryGridManager.giveItem', `Adding item: ${itemId}, qty: ${quantity} to player: ${this.playerId}`);
 
     // Ensure we can display unknown fallback items in offline mode.
     this.ensureFallbackCatalog([itemId]);
@@ -1534,9 +1536,9 @@ export class InventoryGridManager {
       return true;
     } catch (err) {
       const errMsg = (err as Error).message;
-      console.log(`[InventoryGridManager.giveItem] Server sync failed (${errMsg})`);
+      getEngineLogger().debug('InventoryGridManager.giveItem', `Server sync failed (${errMsg})`);
       if (this.offlineMode) {
-        console.log('[InventoryGridManager.giveItem] Offline mode active, keeping optimistic item state');
+        getEngineLogger().debug('InventoryGridManager.giveItem', 'Offline mode active, keeping optimistic item state');
         return true;
       }
 
@@ -1844,14 +1846,14 @@ export class InventoryGridManager {
       // and treat anything non-JSON as "no server", not as a parse failure.
       const contentType = res.headers.get('content-type') ?? '';
       if (!contentType.includes('application/json')) {
-        console.info('[InventoryGridManager] Catalog endpoint is not JSON (offline demo mode) Ã¢â‚¬â€ using fallback catalog');
+        getEngineLogger().info('InventoryGridManager', 'Catalog endpoint is not JSON (offline demo mode) Ã¢â‚¬â€ using fallback catalog');
         this._seedFallbackCatalog();
         return;
       }
 
       const data = (await res.json()) as { catalog?: ItemInfo[] };
       if (!Array.isArray(data?.catalog) || data.catalog.length === 0) {
-        console.warn('[InventoryGridManager] Server returned an empty catalog Ã¢â‚¬â€ using fallback catalog');
+        getEngineLogger().warn('InventoryGridManager', 'Server returned an empty catalog Ã¢â‚¬â€ using fallback catalog');
         this._seedFallbackCatalog();
         return;
       }
@@ -1867,7 +1869,7 @@ export class InventoryGridManager {
         this._notify();
       }
     } catch (err) {
-      console.warn('[InventoryGridManager] Catalog fetch failed, using fallback catalog:', (err as Error).message);
+      getEngineLogger().warn('InventoryGridManager', 'Catalog fetch failed, using fallback catalog:', (err as Error).message);
       this._seedFallbackCatalog();
     }
   }
@@ -1996,7 +1998,7 @@ export class InventoryGridManager {
         timeout = setTimeout(() => {
           this.pendingInventorySync = null;
           this.inventoryRequestTimedOut = true;
-          console.error('[InventoryGridManager] Timed out waiting for the server inventory sync.');
+          getEngineLogger().error('InventoryGridManager', 'Timed out waiting for the server inventory sync.');
           resolve();
         }, 3000);
       });

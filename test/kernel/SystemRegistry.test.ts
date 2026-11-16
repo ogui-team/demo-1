@@ -105,7 +105,12 @@ describe('SystemRegistry', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     registry.removeSystem('missing-system')
 
-    expect(warn).toHaveBeenCalledWith('[SystemRegistry] System "missing-system" not found')
+    // The registry's warn is routed through the engine logger now, whose sink
+    // prepends `%c` styling args; match the text, not the exact argument list.
+    const call = warn.mock.calls.find((c) =>
+      String(c[0]).includes('System "missing-system" not found'),
+    )
+    expect(call).toBeDefined()
     expect(registry.getSystemIds()).toEqual([])
     warn.mockRestore()
   })

@@ -17,6 +17,10 @@ import { Vec3, aabb, sweptAABB, capsuleAABB } from '@engine/1-kernel/core/public
 import { SpatialHashGrid3D } from '@engine/1-kernel/core/public-api';
 import { DamageCalculator, type HitResult, type ElementalType, type DamageInput } from '../gameplay/DamageCalculator';
 import { GameplayTagSystem } from '../gameplay/GameplayTagSystem';
+import { classifyHitLocation, resolveHitLocationEffect, type HitLocation, type HitZoneEffect } from './HitLocationEffects';
+
+export type { HitLocation } from './HitLocationEffects';
+
 export type CombatTextType =
   | 'normal_damage'
   | 'critical_hit'
@@ -24,8 +28,6 @@ export type CombatTextType =
   | 'heal'
   | 'miss'
   | 'block';
-
-export type HitLocation = 'head' | 'torso' | 'limb';
 
 export interface HurtBox {
   readonly entityId: string;
@@ -62,6 +64,8 @@ export interface HitResolutionResult {
   readonly hit: boolean;
   readonly targetId: string;
   readonly hitLocation: HitLocation | null;
+  /** The zone's damage/stagger/status row. Null when the attack missed. */
+  readonly hitZone: HitZoneEffect | null;
   readonly hitResult: HitResult | null;
   readonly knockback: { x: number; y: number; z: number };
   readonly staggerDurationMs: number;
@@ -178,13 +182,18 @@ export class CombatExecutionEngine {
       return this.missResult(input.targetId, input, nowMs);
     }
 
-    // 3. Hit location from overlap center.
+    // 3. Hit location from overlap center, then what that location MEANS.
     const hitLocation = this.computeHitLocation(hitBoxAABB, aabb(bestHurt.min, bestHurt.max));
+    const hitZone = resolveHitLocationEffect(hitLocation);
 
-    // 4. Damage calculation.
+    // 4. Damage calculation. The zone multiplier is folded into the attack's
+    // BONUS, because `damageMultiplier` is a bonus (0 = none, 0.2 = +20%) and
+    // the calculator adds 1 itself: multiplying the bonus directly would make a
+    // head multiplier invisible on an attack that carries no bonus at all.
+    // (1 + bonus) * zone - 1 is the bonus that produces the intended total.
     const damageInput: DamageInput = {
       baseDamage: input.baseDamage,
-      damageMultiplier: input.damageMultiplier,
+      damageMultiplier: (1 + input.damageMultiplier) * hitZone.damageMultiplier - 1,
       armor: input.armor,
       resistance: input.resistance,
       elementalType: input.elementalType,
@@ -204,8 +213,11 @@ export class CombatExecutionEngine {
       z: knockbackDir.z * input.knockbackForce,
     };
 
-    // 6. Stagger duration (scaled by damage fraction of target max HP — caller supplies).
-    const staggerDurationMs = input.staggerDurationMs > 0 ? input.staggerDurationMs : 500;
+    // 6. Stagger duration (scaled by damage fraction of target max HP — caller supplies),
+    //    then by the hit zone: a head hit staggers longer than the same hit to a limb.
+    const staggerDurationMs = input.staggerDurationMs > 0
+      ? input.staggerDurationMs * hitZone.staggerMultiplier
+      : 500 * hitZone.staggerMultiplier;
 
     // 7. Floating combat text event.
     const combatText = this.buildCombatText(hitResult, targetCenter, nowMs, input.isCrit, hitLocation);
@@ -214,6 +226,7 @@ export class CombatExecutionEngine {
       hit: true,
       targetId: input.targetId,
       hitLocation,
+      hitZone,
       hitResult,
       knockback,
       staggerDurationMs,
@@ -262,6 +275,7 @@ export class CombatExecutionEngine {
       hit: false,
       targetId,
       hitLocation: null,
+      hitZone: null,
       hitResult: null,
       knockback: { x: 0, y: 0, z: 0 },
       staggerDurationMs: 0,
@@ -278,12 +292,8 @@ export class CombatExecutionEngine {
   }
 
   private computeHitLocation(hitBox: { min: Vec3; max: Vec3 }, hurtBox: { min: Vec3; max: Vec3 }): HitLocation {
-    const overlapY = Math.min(hitBox.max.y, hurtBox.max.y) - Math.max(hitBox.min.y, hurtBox.min.y);
-    const hurtCenterY = (hurtBox.min.y + hurtBox.max.y) * 0.5;
     const overlapCenterY = (Math.max(hitBox.min.y, hurtBox.min.y) + Math.min(hitBox.max.y, hurtBox.max.y)) * 0.5;
-    if (overlapCenterY > hurtCenterY + (hurtBox.max.y - hurtBox.min.y) * 0.25) return 'head';
-    if (overlapCenterY < hurtCenterY - (hurtBox.max.y - hurtBox.min.y) * 0.25) return 'limb';
-    return 'torso';
+    return classifyHitLocation(overlapCenterY, hurtBox.min.y, hurtBox.max.y);
   }
 
   /** Number of registered hurt-boxes. */

@@ -77,6 +77,7 @@ import type {
   AbilityMovementIntentSink,
   GameplayCommandTransport,
 } from './AbilitySystemTypes';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Horizontal impulses for movement abilities.
@@ -1106,7 +1107,7 @@ export class AbilitySystem {
    */
   grantClassAbility(casterId: string, abilityId: string): boolean {
     if (!this.registry.getAbility(abilityId)) {
-      if (this.log) console.warn(`[AbilitySystem] Unknown class ability: ${abilityId}`);
+      if (this.log) getEngineLogger().warn('AbilitySystem', `Unknown class ability: ${abilityId}`);
       return false;
     }
     const granted = this.classGrants.get(casterId) ?? [];
@@ -1128,7 +1129,7 @@ export class AbilitySystem {
   ): boolean {
     const ability = this.registry.getAbility(abilityId);
     if (!ability) {
-      if (this.log) console.warn(`[AbilitySystem] Unknown ability: ${abilityId}`);
+      if (this.log) getEngineLogger().warn('AbilitySystem', `Unknown ability: ${abilityId}`);
       return false;
     }
 
@@ -3466,7 +3467,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         };
       }
       default:
-        console.warn(`buildMovementIntent: unknown abilityId "${abilityId}", no movement intent`);
+        getEngineLogger().warn('AbilitySystem', `buildMovementIntent: unknown abilityId "${abilityId}", no movement intent`);
         return null;
     }
   }
@@ -3553,7 +3554,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         this._spawnImpactVFX(hit.point, ability as unknown as {
           damageType: DamageType; visual?: AbilityVisual;
         }, 0, finalDamage + extra);
-        if (this.log) console.log(`[AbilitySystem] Hitscan hit ${hit.entityId} for ${finalDamage}`);
+        if (this.log) getEngineLogger().debug('AbilitySystem', `Hitscan hit ${hit.entityId} for ${finalDamage}`);
       } else {
         for (const cb of this.missCallbacks) {
           try { cb({ casterId, abilityId, origin, direction: dir }); } catch { /**/ }
@@ -4213,7 +4214,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     this.summons.set(casterId, list);
 
     if (this.log) {
-      console.log(`[AbilitySystem] Summon spawned: ${summonEntity.id} for ${casterId}`);
+      getEngineLogger().debug('AbilitySystem', `Summon spawned: ${summonEntity.id} for ${casterId}`);
     }
   }
 

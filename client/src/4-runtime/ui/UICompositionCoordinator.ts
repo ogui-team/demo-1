@@ -1,6 +1,8 @@
 import type { Group } from 'three';
 import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
@@ -134,6 +136,8 @@ interface UICompositionCoordinatorConfig {
   rendererRebind?: {
     bindSceneRootToViewport: (sceneRootId: string, viewportId: string) => Promise<boolean>;
   };
+  /** Re-bind the entity renderer to the live scene root. */
+  rebindEditorVisuals?: () => void;
   /**
    * UI-002 pause-menu hooks. Invoked when Escape opens/closes the menu DURING a
    * live match so the runtime pauses the game loop and hides the first-person
@@ -145,6 +149,10 @@ interface UICompositionCoordinatorConfig {
   inGamePanel: {
     client: MultiplayerClient;
   };
+  /** Hide the gameplay HUD without closing the session. */
+  hideGameplayHud?: () => void;
+  /** Stop the verdant hub atmosphere (grass/fog/lake) when entering the editor. */
+  stopVerdantAtmosphere?: () => void;
   mainMenu: {
     onFreeplay: (fromEditor?: boolean) => Promise<void> | void;
     onHorde: () => void;
@@ -249,6 +257,7 @@ interface UICompositionCoordinatorConfig {
 export class UICompositionCoordinator {
   private readonly config: UICompositionCoordinatorConfig;
   private readonly builtInMaps: Set<string>;
+  private hideGameplayHudFn: (() => void) | null = null;
   private mainMenu: MainMenu | null = null;
   private mainMenuPromise: Promise<MainMenu> | null = null;
   private wantsMainMenuVisible = false;
@@ -949,7 +958,7 @@ export class UICompositionCoordinator {
       const captured = await (this.config.mainMenu.buildActiveWorldBuffer?.('open_mode_in_editor')
         ?? Promise.resolve({ success: false }));
       this.config.mainMenu.log(`[App] Editor handoff capture: ${captured?.success ? 'ok' : 'failed'}`);
-      await this.openEditor();
+      await this.openEditor({ preserveActiveLevel: true });
     } catch (error) {
       this.config.mainMenu.log(`[App] Editor handoff failed: ${String(error)}`);
       throw error;
@@ -968,27 +977,85 @@ export class UICompositionCoordinator {
     return this.config.mainMenu.getHasActiveLevel();
   }
 
-  public async openEditor(): Promise<void> {
+  /** Installed by the runtime overlay coordinator to hide the gameplay HUD. */
+  setGameplayHudHider(fn: (() => void) | null): void {
+    this.hideGameplayHudFn = fn;
+  }
+
+  public async openEditor(options: { preserveActiveLevel?: boolean } = {}): Promise<void> {
     this.transitionGuard.arm(500);
+    // The verdant atmosphere is a play-time layer: grass, fireflies, lake fog.
+    // In the editor it is expensive, resets fog on movement, and hides the lake
+    // the player is trying to edit. Remove it for the editor session.
+    this.config.stopVerdantAtmosphere?.();
+    // The editor flycam is not a gameplay camera: rebasing it snaps the view
+    // back to the spawn and reads as "the editor teleported me". Re-enabled on
+    // editor→play and on exit.
+    OriginRebaseSystem.setOriginRebaseEnabled(false);
     const t0 = performance.now();
     try {
+      const preserve = options.preserveActiveLevel === true;
+      // The editor is a frozen diorama: gameplay updates (mobs, player movement,
+      // combat) must not run while the player is placing objects. Time scale 0
+      // stops them without tearing down the generated level.
+      Engine.setEngineTimeScale(0);
+      // Stop the player controller and tell the frontier director to stand
+      // down: this hides quest/gold/affiliation/compass and despawns packs,
+      // but it does NOT clear the generated level. Without it the player keeps
+      // shooting/zooming and the HUD stays over the editor.
+      Engine.getPlayController()?.disable();
+      const weaponPresentation = Engine.getWeaponPresentationSystem();
+      weaponPresentation?.setAds(false);
+      weaponPresentation?.clearTracers();
+      weaponPresentation?.setViewModelVisible(false);
+      gameBus.emit('gameModeEnded', { modeName: 'aurelia_frontier', winnerId: null, reason: 'editor' });
+      // Hide the local player avatar: the editor flycam owns the camera, and a
+      // third-person avatar standing in front of it reads as "spawned in as the
+      // player with the editor UI on top".
+      const sceneForAvatar = Engine.getEngineScene();
+      sceneForAvatar?.traverse((object) => {
+        if (object.userData?.isLocalPlayerAvatar) object.visible = false;
+      });
       // Coming from live gameplay, clear runtime session first so editor opens with a clean state.
-      if (this.config.keyboard.isInGame()) {
+      // When the caller wants to keep the generated level (the Aurelia frontier
+      // handoff), do NOT close the session: that would clear the terrain and
+      // leave the editor's empty default map. Hide the gameplay HUD instead and
+      // switch the input context below.
+      if (!preserve && this.config.keyboard.isInGame()) {
         this.config.mainMenu.closeSessionForEditorTransition();
+        this.hide();
+      }
+      if (preserve) {
+        // Remove a leftover editor_preview flat map: it is a previous editor
+        // session's default ground, and it would paint over the generated
+        // terrain we are deliberately keeping.
+        const scene = Engine.getEngineScene();
+        const preview = scene?.getObjectByName('editor_preview');
+        preview?.removeFromParent();
+        (this.hideGameplayHudFn ?? this.config.hideGameplayHud)?.();
         this.hide();
       }
       this.releaseDockRootPointerEvents();
       this.config.mainMenu.configureEditorFeatures();
       this.config.mainMenu.stopMusic();
       const t1 = performance.now();
-      const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
-      const t2 = performance.now();
-      if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
-        this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
+      if (!preserve) {
+        const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
+        const t2 = performance.now();
+        if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
+          this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
+        }
       }
       const t3 = performance.now();
       this.rebindSpawnLibraryDragDelegates();
       await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID);
+      if (preserve) {
+        // The generated level was kept, so the entity renderer was never
+        // rebound by restoreEditorWorldFromBuffer. Without this, spawn-library
+        // placement writes into the gameplay scene root and the placed object is
+        // in the hierarchy but not the viewport.
+        this.config.rebindEditorVisuals?.();
+      }
       const t4 = performance.now();
       // Show the dock/toolbar only after the scene root is rebound so the
       // toolbar does not pop in mid-transition while the world is still
@@ -998,7 +1065,7 @@ export class UICompositionCoordinator {
 
       this.config.keyboard.setEngineMode('editor');
       this.config.mainMenu.setEngineMode('editor');
-      this.config.mainMenu.log(`[App] Editor mode entered in ${(t5 - t0).toFixed(0)}ms (prep=${(t1 - t0).toFixed(0)}ms, restore=${(t2 - t1).toFixed(0)}ms, preview=${(t3 - t2).toFixed(0)}ms, rebind=${(t4 - t3).toFixed(0)}ms, show=${(t5 - t4).toFixed(0)}ms)`);
+      this.config.mainMenu.log(`[App] Editor mode entered in ${(t5 - t0).toFixed(0)}ms (preserve=${preserve}, restore=${(t3 - t1).toFixed(0)}ms, rebind=${(t4 - t3).toFixed(0)}ms, show=${(t5 - t4).toFixed(0)}ms)`);
     } finally {
       this.transitionGuard.releaseInputLock();
     }
@@ -1048,6 +1115,15 @@ export class UICompositionCoordinator {
       } else {
         // Hiding the menu restores the current (still editor) input context.
         // Do that before capture so it cannot release the P gesture's lock.
+        Engine.setEngineTimeScale(1);
+        Engine.getPlayController()?.enable();
+        const weaponPresentation = Engine.getWeaponPresentationSystem();
+        weaponPresentation?.setViewModelVisible(true);
+        gameBus.emit('gameModeStarted', { modeName: 'aurelia_frontier' });
+        const sceneForAvatar = Engine.getEngineScene();
+        sceneForAvatar?.traverse((object) => {
+          if (object.userData?.isLocalPlayerAvatar) object.visible = true;
+        });
         this.hide();
         // Reparent synchronously before capture: moving a locked canvas drops
         // its lock. Request within the P gesture, without waiting for the

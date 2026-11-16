@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from '@engine/1-kernel/core/public-api';
 import type { TropicalHorrorDamageTheme } from '@engine/2-systems/ArchetypeDefinitions';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface FloatingDamageNumber {
   id: string;
@@ -53,7 +54,7 @@ export class DamageNumberUISystem {
       this.onEntityTookDamage(payload);
     });
 
-    console.log('[DamageNumberUISystem] Initialized');
+    getEngineLogger().debug('DamageNumberUISystem', 'Initialized');
   }
 
   setCamera(camera: THREE.Camera | null): void {
@@ -89,7 +90,7 @@ export class DamageNumberUISystem {
 
     this.floatingNumbers.set(id, floatingNumber);
 
-    console.log('[DamageNumberUISystem] Damage number created:', id, damageAmount);
+    getEngineLogger().debug('DamageNumberUISystem', `Damage number created: ${id}, ${damageAmount}`);
   }
 
   /**

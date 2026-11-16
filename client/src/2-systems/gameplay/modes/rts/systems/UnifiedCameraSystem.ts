@@ -62,6 +62,15 @@ export interface UnifiedCameraSettings {
   hybridFov: number;
   /** First-person: FOV while in first-person mode. */
   firstPersonFov: number;
+  /**
+   * Third-person: how fast the boom length follows the target, per second.
+   *
+   * This is the OpenMW-style smooth zoom: the boom is a DISTANCE, not a mode, so
+   * pulling it to zero is first person and letting it out is third person. The
+   * rate is exponential (frame-rate independent) and the target is set by ADS,
+   * so the camera never cuts between two poses.
+   */
+  zoomBlendRate: number;
 }
 
 const DEFAULT_SETTINGS: UnifiedCameraSettings = {
@@ -76,6 +85,7 @@ const DEFAULT_SETTINGS: UnifiedCameraSettings = {
   thirdPersonFov: 60,
   hybridFov: 70,
   firstPersonFov: 60,
+  zoomBlendRate: 10,
 };
 
 /**
@@ -108,6 +118,16 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
   // Third-person smoothing state (lerped toward the boom target).
   private smoothedPosition = new THREE.Vector3();
   private hasSmoothedPosition = false;
+  /** True while the player holds aim-down-sights (right mouse). */
+  private adsActive = false;
+  /**
+   * Current boom length in metres. Null until the first third-person update.
+   *
+   * Held as a length rather than a 0..1 blend because the length is what the
+   * placement maths wants, and `getBoomBlend()` is a read of it for the caller
+   * that decides whether the avatar should be drawn.
+   */
+  private currentBoom: number | null = null;
   /** Clamp limits for the view pitch (radians). */
   private readonly minPitch = -Math.PI / 3;
   private readonly maxPitch = Math.PI / 6;
@@ -142,6 +162,36 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
 
   getMode(): UnifiedCameraMode {
     return this.mode;
+  }
+
+  /**
+   * Aim-down-sights: the target the boom length is pulled toward.
+   *
+   * The caller owns the input gate (PlayController's right mouse); this system
+   * only turns it into a distance and smooths it. Writing the target here rather
+   * than moving the camera directly is what makes the transition continuous:
+   * there is no branch where the camera is suddenly at a different distance.
+   */
+  setAds(active: boolean): void {
+    this.adsActive = active;
+  }
+
+  isAdsActive(): boolean {
+    return this.adsActive;
+  }
+
+  /**
+   * 0 = the camera is at the player's eye (first person), 1 = full boom.
+   *
+   * Exists so the coordinator can decide avatar and view-model visibility from
+   * the SAME number the camera is placed with. Two sources for "are we in first
+   * person" is how a body ends up drawn at the camera's near plane.
+   */
+  getBoomBlend(): number {
+    if (this.currentBoom === null) return 1;
+    const full = this.settings.boomDistance;
+    if (full <= 0) return 0;
+    return Math.max(0, Math.min(1, this.currentBoom / full));
   }
 
   setTerrainHeightProvider(provider: (x: number, z: number) => number): void {
@@ -293,10 +343,23 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
     const forwardY = sinPitch;
     const forwardZ = -cosYaw * cosPitch;
 
+    // ── Smooth zoom (3rd → 1st person) ────────────────────────────────────
+    // The boom is a DISTANCE. ADS pulls it to zero, release lets it back out,
+    // and the exponential step means the pose is continuous in both directions.
+    // A hard `if (ads)` branch would cut the camera between two positions, which
+    // is exactly the "mode switch" this replaces.
+    const targetBoom = this.adsActive ? 0 : this.settings.boomDistance;
+    if (this.currentBoom === null) {
+      this.currentBoom = targetBoom;
+    } else {
+      this.currentBoom += (targetBoom - this.currentBoom) * (1 - Math.exp(-this.settings.zoomBlendRate * dt));
+    }
+    const boom = Math.max(0, this.currentBoom);
+
     const targetPosition = new THREE.Vector3(
-      headPivot.x - forwardX * this.settings.boomDistance,
-      headPivot.y - forwardY * this.settings.boomDistance,
-      headPivot.z - forwardZ * this.settings.boomDistance,
+      headPivot.x - forwardX * boom,
+      headPivot.y - forwardY * boom,
+      headPivot.z - forwardZ * boom,
     );
 
     // Camera collision vs terrain: keep the camera above the ground.

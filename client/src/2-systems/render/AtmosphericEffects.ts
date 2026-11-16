@@ -6,6 +6,7 @@ import { LightingEffects } from './effects/LightingEffects';
 import { PostProcessing } from './postprocessing/PostProcessing';
 import { CameraEffects } from './effects/CameraEffects';
 import { RenderingEffects } from './RenderingEffects';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Atmospheric Effects module
@@ -46,7 +47,7 @@ class AtmosphereManager {
     const renderer = getRenderer();
 
     if (!scene || !renderer) {
-      console.error('Cannot initialize atmospheric effects: scene or renderer not ready');
+      getEngineLogger().error('AtmosphericEffects', 'Cannot initialize atmospheric effects: scene or renderer not ready');
       return;
     }
 
@@ -75,7 +76,7 @@ class AtmosphereManager {
       this.renderingEffects = new RenderingEffects(renderer);
     }
 
-    console.log('Atmospheric effects initialized');
+    getEngineLogger().debug('AtmosphericEffects', 'Atmospheric effects initialized');
   }
 
   private update(deltaTime: number): void {
@@ -167,7 +168,7 @@ export function initAtmosphericEffects(
   config: AtmosphericConfig = {}
 ): AtmosphereManager {
   if (atmosphereInstance) {
-    console.warn('Atmospheric effects already initialized');
+    getEngineLogger().warn('AtmosphericEffects', 'Atmospheric effects already initialized');
     return atmosphereInstance;
   }
 
