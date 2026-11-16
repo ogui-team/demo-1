@@ -14,6 +14,7 @@
  */
 
 import type { IEventBus, IDisposable } from '@shared/contracts';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Whitelisted events that plugins can subscribe to
@@ -240,7 +241,7 @@ export class PublicEventBus implements IEventBus, IDisposable {
     }
 
     this.pluginSubscriptions.delete(pluginId);
-    console.log(`[SDK] Event subscriptions cleared for plugin: ${pluginId}`);
+    getEngineLogger().debug('SDK', `Event subscriptions cleared for plugin: ${pluginId}`);
   }
 
   /**
@@ -306,7 +307,7 @@ export class PublicEventBus implements IEventBus, IDisposable {
     this.pluginSubscriptions.clear();
     this.disposed = true;
 
-    console.log('[SDK] Event bus disposed');
+    getEngineLogger().debug('SDK', 'Event bus disposed');
   }
 
   /**

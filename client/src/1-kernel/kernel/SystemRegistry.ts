@@ -42,6 +42,7 @@
 import { System } from '../core/types';
 import { SystemContractStore } from '../core/SystemContract';
 import type { RegistryPort, RegistryAdminPort } from '../core/RegistryPort';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -136,19 +137,19 @@ export class SystemRegistry implements RegistryAdminPort {
     this.logger =
       options.logger ??
       ({
-        // Legacy B console contract: warn/error are unconditional
-        // (tests spy on console.warn directly); debug/info are noise-gated.
+        // Legacy B logger contract, routed through the engine logger:
+        // warn/error are unconditional; debug/info are noise-gated.
         debug: (msg) => {
-          if (isDebugSystemsEnabled()) console.debug(msg);
+          if (isDebugSystemsEnabled()) getEngineLogger().debug('SystemRegistry', msg);
         },
         info: (msg) => {
-          if (isDebugSystemsEnabled()) console.info(msg);
+          if (isDebugSystemsEnabled()) getEngineLogger().info('SystemRegistry', msg);
         },
         warn: (msg) => {
-          console.warn(msg);
+          getEngineLogger().warn('SystemRegistry', msg);
         },
         error: (msg, err) => {
-          console.error(msg, err);
+          getEngineLogger().error('SystemRegistry', msg, err);
         },
       } satisfies SystemRegistryLogger);
   }
@@ -611,12 +612,12 @@ export class SystemRegistry implements RegistryAdminPort {
   /** Debug output to console (legacy shape). */
   printDiagnostics(): void {
     const diag = this.getDiagnostics();
-    console.group(`${this.messagePrefix} Diagnostics`);
-    console.log(`Total Systems: ${diag.totalSystems}`);
-    console.table(diag.systemsByPhase);
-    console.table(diag.metrics);
-    console.log(`Registration Order:`, diag.registrationOrder);
-    console.groupEnd();
+    getEngineLogger().group('SystemRegistry', `${this.messagePrefix} Diagnostics`);
+    getEngineLogger().debug('SystemRegistry', `Total Systems: ${diag.totalSystems}`);
+    getEngineLogger().debug('SystemRegistry', 'systemsByPhase', diag.systemsByPhase);
+    getEngineLogger().debug('SystemRegistry', 'metrics', diag.metrics);
+    getEngineLogger().debug('SystemRegistry', 'Registration Order:', diag.registrationOrder);
+    getEngineLogger().groupEnd();
   }
 
   // ─── Internals ─────────────────────────────────────────────────────────────

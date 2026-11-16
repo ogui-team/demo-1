@@ -3,6 +3,7 @@ import { VelocityStorage } from './VelocityStorage';
 import { InventoryStorage } from './InventoryStorage';
 import { HealthStorage } from './HealthStorage';
 import { AbilityStorage } from './AbilityStorage';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface ComponentMapperConfig {
   positions: PositionStorage;
@@ -56,7 +57,7 @@ export class ComponentMapper {
       }
       return true;
     } catch (error) {
-      console.error('ComponentMapper: Failed to copy components', error);
+      getEngineLogger().error('ComponentMapper', 'Failed to copy components', error);
       return false;
     }
   }

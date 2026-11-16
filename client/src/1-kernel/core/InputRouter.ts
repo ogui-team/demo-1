@@ -5,6 +5,7 @@ import { time } from '@engine/0-foundation/foundation/EngineGlobals';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { isInputTraceLogEnabled } from '@engine/0-foundation/foundation/DiagnosticLogFlags';
 import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type InputResult = boolean | void;
 
@@ -461,7 +462,7 @@ export class InputRouter {
     // moves and reads as a stuck key. `?inputtrace=1` (or INPUT_TRACE_LOG=1)
     // restores the stream for a debug session.
     if (isInputTraceLogEnabled() && (this._keyCount % 50 === 0 || event.key === 'w' || event.key === 'a' || event.key === 's' || event.key === 'd')) {
-      console.log(`[InputRouter.handleKeyDown] key=${event.key}, context=${this.currentContext}, count=${this._keyCount}`);
+      getEngineLogger().debug('InputRouter.handleKeyDown', `key=${event.key}, context=${this.currentContext}, count=${this._keyCount}`);
     }
 
     if (this.isInputBlocked(event)) {
@@ -474,7 +475,7 @@ export class InputRouter {
       // Same gate, same reason: one warning per keystroke typed into any
       // non-game input is the loudest line in the console during normal chat.
       if (isInputTraceLogEnabled()) {
-        console.warn(`[InputRouter] Keyboard blocked: isTypingTarget=true for key ${event.key}, currentContext=${this.currentContext}`);
+        getEngineLogger().warn('InputRouter', `Keyboard blocked: isTypingTarget=true for key ${event.key}, currentContext=${this.currentContext}`);
       }
       this.renderDebugOverlay();
       return false;
@@ -767,7 +768,7 @@ export class InputRouter {
     // CRITICAL: Clear keyboard state from previous context to prevent stale key presses
     // This prevents rapid Ctrl+Shift+WASD from creating inconsistent key state
     // when switching between editor and play modes
-      console.warn('[InputRouter] Draining keyboard state for context switch', {
+      getEngineLogger().warn('InputRouter', 'Draining keyboard state for context switch', {
         context: this.currentContext,
         timestamp: time.now(),
       });
@@ -777,7 +778,7 @@ export class InputRouter {
     const playCtrl = this.playController as any;
     
     if (editorCtrl?.keys instanceof Set && editorCtrl.keys.size > 0) {
-      console.warn('[InputRouter.drain] Clearing EditorController stale keys', {
+      getEngineLogger().warn('InputRouter.drain', 'Clearing EditorController stale keys', {
         count: editorCtrl.keys.size,
         keys: Array.from(editorCtrl.keys),
       });
@@ -785,7 +786,7 @@ export class InputRouter {
     }
     
     if (playCtrl?.keys instanceof Set && playCtrl.keys.size > 0) {
-      console.warn('[InputRouter.drain] Clearing PlayController stale keys', {
+      getEngineLogger().warn('InputRouter.drain', 'Clearing PlayController stale keys', {
         count: playCtrl.keys.size,
         keys: Array.from(playCtrl.keys),
       });
@@ -793,7 +794,7 @@ export class InputRouter {
     }
     
     if (playCtrl?.keyCodes instanceof Set && playCtrl.keyCodes.size > 0) {
-      console.warn('[InputRouter.drain] Clearing PlayController stale keyCodes', {
+      getEngineLogger().warn('InputRouter.drain', 'Clearing PlayController stale keyCodes', {
         count: playCtrl.keyCodes.size,
         codes: Array.from(playCtrl.keyCodes),
       });
@@ -841,7 +842,7 @@ export class InputRouter {
       return;
     }
     this.pointerTraceCount += 1;
-    console.log(`[InputRouter.editor] ${phase} button=${event.button}`, {
+    getEngineLogger().debug('InputRouter.editor', `${phase} button=${event.button}`, {
       context: this.currentContext,
       handled,
       onCanvas: event.target === this.canvas,
@@ -928,7 +929,7 @@ export class InputRouter {
     try {
       return Boolean(handler.call(scope, event));
     } catch (error) {
-      console.error('[InputRouter] Handler error (gracefully caught)', {
+      getEngineLogger().error('InputRouter', 'Handler error (gracefully caught)', {
         handlerName: handler.name || 'anonymous',
         scopeName: scope.constructor?.name || 'unknown',
         eventType: event.type,

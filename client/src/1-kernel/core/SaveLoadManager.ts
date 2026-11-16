@@ -17,6 +17,7 @@ import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
 import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface SaveLoadEntityManagerAdapter {
   serialize(): EntityData[];
@@ -109,7 +110,7 @@ export class SaveLoadManager {
     };
 
     if (this.config.enableLogging) {
-      console.log('[SaveLoadManager] Initialized');
+      getEngineLogger().debug('SaveLoadManager', 'Initialized');
     }
   }
 
@@ -219,7 +220,7 @@ export class SaveLoadManager {
     };
 
     if (this.config.enableLogging) {
-      console.log(`[SaveLoadManager] Serialized world: ${saved.entities.length} entities`);
+      getEngineLogger().debug('SaveLoadManager', `Serialized world: ${saved.entities.length} entities`);
     }
 
     gameBus.emit('persistenceLifecycle', {
@@ -406,7 +407,7 @@ export class SaveLoadManager {
       }
 
       if (this.config.enableLogging) {
-        console.log(`[SaveLoadManager] Deserialized world: ${entitiesCreated} entities, ${settingsApplied} settings`);
+        getEngineLogger().debug('SaveLoadManager', `Deserialized world: ${entitiesCreated} entities, ${settingsApplied} settings`);
       }
 
       gameBus.emit('persistenceLifecycle', {
@@ -418,7 +419,7 @@ export class SaveLoadManager {
 
       return { entitiesCreated, settingsApplied };
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to deserialize world:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to deserialize world:', error);
       gameBus.emit('persistenceLifecycle', {
         action: 'deserialize',
         success: false,
@@ -444,7 +445,7 @@ export class SaveLoadManager {
       localStorage.setItem(key, json);
 
       if (this.config.enableLogging) {
-        console.log(`[SaveLoadManager] Saved map: "${name}" (${(json.length / 1024).toFixed(2)} KB)`);
+        getEngineLogger().debug('SaveLoadManager', `Saved map: "${name}" (${(json.length / 1024).toFixed(2)} KB)`);
       }
 
       gameBus.emit('persistenceLifecycle', {
@@ -455,7 +456,7 @@ export class SaveLoadManager {
 
       return true;
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to save map:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to save map:', error);
       gameBus.emit('persistenceLifecycle', {
         action: 'save',
         name,
@@ -475,7 +476,7 @@ export class SaveLoadManager {
       const json = localStorage.getItem(key);
 
       if (!json) {
-        console.warn(`[SaveLoadManager] Map not found: "${name}"`);
+        getEngineLogger().warn('SaveLoadManager', `Map not found: "${name}"`);
         return { success: false, entitiesCreated: 0, settingsApplied: 0 };
       }
 
@@ -483,7 +484,7 @@ export class SaveLoadManager {
       const result = this.deserializeWorld(saved);
 
       if (this.config.enableLogging) {
-        console.log(`[SaveLoadManager] Loaded map: "${name}"`);
+        getEngineLogger().debug('SaveLoadManager', `Loaded map: "${name}"`);
       }
 
       gameBus.emit('persistenceLifecycle', {
@@ -496,7 +497,7 @@ export class SaveLoadManager {
 
       return { success: true, ...result };
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to load map:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to load map:', error);
       gameBus.emit('persistenceLifecycle', {
         action: 'load',
         name,
@@ -535,7 +536,7 @@ export class SaveLoadManager {
         localStorage.removeItem(key);
 
         if (this.config.enableLogging) {
-          console.log(`[SaveLoadManager] Deleted map: "${name}"`);
+          getEngineLogger().debug('SaveLoadManager', `Deleted map: "${name}"`);
         }
       }
 
@@ -547,7 +548,7 @@ export class SaveLoadManager {
 
       return existed;
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to delete map:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to delete map:', error);
       return false;
     }
   }
@@ -565,17 +566,17 @@ export class SaveLoadManager {
         localStorage.setItem(this.config.storagePrefix + name, JSON.stringify(serialized));
 
         if (this.config.enableLogging) {
-          console.log(`[SaveLoadManager] Exported and saved map: "${name}"`);
+          getEngineLogger().debug('SaveLoadManager', `Exported and saved map: "${name}"`);
         }
       } else {
         if (this.config.enableLogging) {
-          console.log(`[SaveLoadManager] Exported map as JSON (${(json.length / 1024).toFixed(2)} KB)`);
+          getEngineLogger().debug('SaveLoadManager', `Exported map as JSON (${(json.length / 1024).toFixed(2)} KB)`);
         }
       }
 
       return json;
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to export map:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to export map:', error);
       gameBus.emit('persistenceLifecycle', {
         action: 'export',
         name,
@@ -609,7 +610,7 @@ export class SaveLoadManager {
       gameBus.emit('persistenceLifecycle', { action: 'download', name, success: true });
       return true;
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to download world:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to download world:', error);
       gameBus.emit('persistenceLifecycle', { action: 'download', name, success: false });
       return false;
     }
@@ -635,11 +636,11 @@ export class SaveLoadManager {
         localStorage.setItem(this.config.storagePrefix + name, JSON.stringify(saved));
 
         if (this.config.enableLogging) {
-          console.log(`[SaveLoadManager] Imported and saved map: "${name}"`);
+          getEngineLogger().debug('SaveLoadManager', `Imported and saved map: "${name}"`);
         }
       } else {
         if (this.config.enableLogging) {
-          console.log(`[SaveLoadManager] Imported map from JSON`);
+          getEngineLogger().debug('SaveLoadManager', `Imported map from JSON`);
         }
       }
 
@@ -653,7 +654,7 @@ export class SaveLoadManager {
 
       return { success: true, ...result };
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to import map:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to import map:', error);
       gameBus.emit('persistenceLifecycle', {
         action: 'import',
         name,
@@ -677,7 +678,7 @@ export class SaveLoadManager {
 
       return JSON.parse(json) as SavedWorldState;
     } catch (error) {
-      console.error('[SaveLoadManager] Failed to get map info:', error);
+      getEngineLogger().error('SaveLoadManager', 'Failed to get map info:', error);
       return null;
     }
   }

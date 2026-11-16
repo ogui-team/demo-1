@@ -1,6 +1,7 @@
 import { EntityManager } from './EntityManager';
 import { logEvent } from './EventLogger';
 import { disableSystem, listSystems } from './SystemRegistry';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class SystemWatchdog {
   private entityManager: EntityManager;
@@ -79,7 +80,7 @@ export class SystemWatchdog {
     if (now - last < this.warningCooldownMs) return;
 
     this.lastWarningAt.set(key, now);
-    console.warn(`[Watchdog] ${message}`);
+    getEngineLogger().warn('Watchdog', message);
     logEvent('engine', `[watchdog] ${message}`);
 
     if (message.includes('has not updated')) {

@@ -1,4 +1,5 @@
 import { SimulationKernel } from './kernel/SimulationKernel';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * BITE Binary Export Utility
@@ -12,7 +13,7 @@ export class BinaryTraceExporter {
   static exportTrace(kernel: SimulationKernel): void {
     const buffer = kernel.getBiteBuffer();
     if (!buffer) {
-      console.error('[BinaryTraceExporter] No BITE buffer available');
+      getEngineLogger().error('BinaryTraceExporter', 'No BITE buffer available');
       return;
     }
 
@@ -38,7 +39,7 @@ export class BinaryTraceExporter {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    console.log('[BinaryTraceExporter] Trace exported:', {
+    getEngineLogger().debug('BinaryTraceExporter', 'Trace exported:', {
       filename: link.download,
       sizeKB: (buffer.byteLength / 1024).toFixed(1),
       frames: buffer.byteLength / 1024,
@@ -190,7 +191,7 @@ export class TraceParser {
   }
 
   /**
-   * Print last N frames as console.table()
+   * Print last N frames as a debug table (via the engine logger)
    * Development utility for quick inspection
    */
   printLastFrames(count = 10): void {
@@ -213,7 +214,7 @@ export class TraceParser {
       });
     }
 
-    console.table(frames);
+    getEngineLogger().debug('BinaryTraceExporter', 'Last frames', frames);
 
     // Print detailed events for last frame
     if (frames.length > 0) {
@@ -222,11 +223,11 @@ export class TraceParser {
       const gizmoEvents = this.getGizmoEvents(lastFrame);
 
       if (reconcEvents.length > 0) {
-        console.log(`\n[Last Frame ${lastFrame}] Reconciliation Events:`, reconcEvents);
+        getEngineLogger().debug('BinaryTraceExporter', `\n[Last Frame ${lastFrame}] Reconciliation Events:`, reconcEvents);
       }
 
       if (gizmoEvents.length > 0) {
-        console.log(`[Last Frame ${lastFrame}] Gizmo Override Events:`, gizmoEvents);
+        getEngineLogger().debug('BinaryTraceExporter', `[Last Frame ${lastFrame}] Gizmo Override Events:`, gizmoEvents);
       }
     }
   }

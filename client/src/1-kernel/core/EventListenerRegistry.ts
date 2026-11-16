@@ -15,6 +15,7 @@
  */
 
 import { EventBus } from './EventBus';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type EventListenerOrEventListenerObject = 
   | EventListener 
@@ -43,7 +44,7 @@ export class EventListenerRegistry {
     options?: AddEventListenerOptions | boolean
   ): void {
     if (this.disposed) {
-      console.warn('[EventListenerRegistry] Registry is disposed, ignoring new listener');
+      getEngineLogger().warn('EventListenerRegistry', 'Registry is disposed, ignoring new listener');
       return;
     }
 
@@ -68,7 +69,7 @@ export class EventListenerRegistry {
     callback: (payload: T[K]) => void
   ): void {
     if (this.disposed) {
-      console.warn('[EventListenerRegistry] Registry is disposed, ignoring new subscription');
+      getEngineLogger().warn('EventListenerRegistry', 'Registry is disposed, ignoring new subscription');
       return;
     }
 
@@ -102,7 +103,7 @@ export class EventListenerRegistry {
         }
         removedCount++;
       } catch (error) {
-        console.error(`[EventListenerRegistry] Failed to remove listener for ${record.eventType}:`, error);
+        getEngineLogger().error('EventListenerRegistry', `Failed to remove listener for ${record.eventType}:`, error);
       }
     }
 
@@ -117,7 +118,7 @@ export class EventListenerRegistry {
   clear(): void {
     const removedCount = this.removeAllListeners();
     if (removedCount > 0) {
-      console.log(`[EventListenerRegistry] Cleared ${removedCount} listeners`);
+      getEngineLogger().debug('EventListenerRegistry', `Cleared ${removedCount} listeners`);
     }
   }
 
@@ -131,7 +132,7 @@ export class EventListenerRegistry {
     const removedCount = this.removeAllListeners();
     this.disposed = true;
 
-    console.log(`[EventListenerRegistry] Disposed ${removedCount} listeners`);
+    getEngineLogger().debug('EventListenerRegistry', `Disposed ${removedCount} listeners`);
   }
 
   /**

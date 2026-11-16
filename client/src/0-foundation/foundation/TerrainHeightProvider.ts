@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getEngineLogger } from '../logging/EngineLogger';
 
 interface TerrainHeightGrid {
   minX: number;
@@ -79,8 +80,9 @@ export const TerrainHeightProvider = {
       return;
     }
     if (hasFloatingOriginOffset(mesh)) {
-      console.warn(
-        '[TerrainHeightProvider] setActiveMesh refused: this mesh is under the floating-origin '
+      getEngineLogger().warn(
+        'TerrainHeightProvider',
+        'setActiveMesh refused: this mesh is under the floating-origin '
         + 'shift, so a world-space bake would answer in render space while every caller samples '
         + 'world XZ. The grid cannot be corrected at query time because the offset moves on every '
         + 'rebase. Using the base height provider instead.',

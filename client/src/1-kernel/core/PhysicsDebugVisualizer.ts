@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import type { SimulationKernel } from './kernel/SimulationKernel';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class PhysicsDebugVisualizer {
   private readonly kernel: SimulationKernel;
@@ -36,7 +37,7 @@ export class PhysicsDebugVisualizer {
     const entityRegistry = this.kernel.entities;
     
     if (!positionBuffer || !entityRegistry) {
-      console.warn('[PhysicsDebugViz] Missing kernel position buffer or entity registry');
+      getEngineLogger().warn('PhysicsDebugViz', 'Missing kernel position buffer or entity registry');
       return;
     }
 
@@ -69,7 +70,7 @@ export class PhysicsDebugVisualizer {
       this.debugMeshes.push(debugMesh);
     });
 
-    console.log(`[PhysicsDebugViz] Rendered ${this.debugMeshes.length} debug collider boxes`);
+    getEngineLogger().debug('PhysicsDebugViz', `Rendered ${this.debugMeshes.length} debug collider boxes`);
   }
 
   /**
@@ -106,7 +107,7 @@ export class PhysicsDebugVisualizer {
       this.debugMeshes.push(mesh);
     });
 
-    console.log(`[PhysicsDebugViz] Rendered ${staticBoxes.length} static collision boxes`);
+    getEngineLogger().debug('PhysicsDebugViz', `Rendered ${staticBoxes.length} static collision boxes`);
   }
 
   /**

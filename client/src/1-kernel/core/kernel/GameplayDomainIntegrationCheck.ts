@@ -10,6 +10,7 @@
 
 import { SimulationKernel } from './SimulationKernel';
 import type { EntityHandle } from './types';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface IntegrationCheckResult {
   passed: boolean;
@@ -36,28 +37,28 @@ export class GameplayDomainIntegrationCheck {
 
     try {
       // Test 1: HealthSystem buffer mutation
-      console.log('[IntegrationCheck] Test 1: HealthSystem buffer mutation...');
+      getEngineLogger().debug('IntegrationCheck', 'Test 1: HealthSystem buffer mutation...');
       const healthErr = this.checkHealthSystemMutation();
       if (healthErr) errors.push(healthErr);
-      else console.log('  ✓ HealthSystem mutation OK');
+      else getEngineLogger().debug('IntegrationCheck', '  ✓ HealthSystem mutation OK');
 
       // Test 2: WeaponSystem state tracking
-      console.log('[IntegrationCheck] Test 2: WeaponSystem ammo tracking...');
+      getEngineLogger().debug('IntegrationCheck', 'Test 2: WeaponSystem ammo tracking...');
       const weaponErr = this.checkWeaponSystemTracking();
       if (weaponErr) errors.push(weaponErr);
-      else console.log('  ✓ WeaponSystem tracking OK');
+      else getEngineLogger().debug('IntegrationCheck', '  ✓ WeaponSystem tracking OK');
 
       // Test 3: Data consistency after tick
-      console.log('[IntegrationCheck] Test 3: Post-tick data consistency...');
+      getEngineLogger().debug('IntegrationCheck', 'Test 3: Post-tick data consistency...');
       const consistencyErr = await this.checkPostTickConsistency();
       if (consistencyErr) errors.push(consistencyErr);
-      else console.log('  ✓ Consistency OK');
+      else getEngineLogger().debug('IntegrationCheck', '  ✓ Consistency OK');
 
       // Test 4: Buffer alignment
-      console.log('[IntegrationCheck] Test 4: Buffer alignment...');
+      getEngineLogger().debug('IntegrationCheck', 'Test 4: Buffer alignment...');
       const alignmentErr = this.checkBufferAlignment();
       if (alignmentErr) warnings.push(alignmentErr);
-      else console.log('  ✓ Alignment OK');
+      else getEngineLogger().debug('IntegrationCheck', '  ✓ Alignment OK');
 
     } catch (e) {
       errors.push(`Uncaught exception during integration check: ${e}`);
@@ -228,19 +229,19 @@ export class GameplayDomainIntegrationCheck {
    */
   private logResult(result: IntegrationCheckResult): void {
     const status = result.passed ? '✓ PASSED' : '✗ FAILED';
-    console.log(`\n[IntegrationCheck] ${status} (${result.duration_ms.toFixed(2)}ms)`);
+    getEngineLogger().debug('IntegrationCheck', `\n${status} (${result.duration_ms.toFixed(2)}ms)`);
 
     if (result.errors.length > 0) {
-      console.error('[IntegrationCheck] Errors:');
+      getEngineLogger().error('IntegrationCheck', 'Errors:');
       for (const err of result.errors) {
-        console.error(`  • ${err}`);
+        getEngineLogger().error('IntegrationCheck', `  • ${err}`);
       }
     }
 
     if (result.warnings.length > 0) {
-      console.warn('[IntegrationCheck] Warnings:');
+      getEngineLogger().warn('IntegrationCheck', 'Warnings:');
       for (const warn of result.warnings) {
-        console.warn(`  • ${warn}`);
+        getEngineLogger().warn('IntegrationCheck', `  • ${warn}`);
       }
     }
   }

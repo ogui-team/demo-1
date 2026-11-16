@@ -5,6 +5,8 @@
  * Zero dependencies on higher engine layers.
  */
 
+import { getEngineLogger } from '../logging/EngineLogger';
+
 export interface DisposableLike {
   dispose(): void;
 }
@@ -67,7 +69,7 @@ export class TeardownRegistry {
         try {
           cleanup();
         } catch (e) {
-          console.error('[TeardownRegistry] Error during teardown execution:', e);
+          getEngineLogger().error('TeardownRegistry', 'Error during teardown execution:', e);
         }
       }
     }
@@ -85,7 +87,7 @@ export class TeardownRegistry {
         target.destroy();
       }
     } catch (e) {
-      console.error('[TeardownRegistry] Error executing teardown target:', e);
+      getEngineLogger().error('TeardownRegistry', 'Error executing teardown target:', e);
     }
   }
 }

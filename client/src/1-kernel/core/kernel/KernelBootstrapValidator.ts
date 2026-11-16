@@ -8,7 +8,7 @@
  *   const validator = new KernelBootstrapValidator(kernel);
  *   const result = await validator.validateBeforeGameplay();
  *   if (!result.passed) {
- *     console.error('Kernel validation failed:', result.errors);
+ *     getEngineLogger().error('KernelBootstrapValidator', 'Kernel validation failed:', result.errors);
  *     // Do not start game
  *     return;
  *   }
@@ -16,6 +16,7 @@
 
 import { SimulationKernel } from './SimulationKernel';
 import { GameplayDomainIntegrationCheck, type IntegrationCheckResult } from './GameplayDomainIntegrationCheck';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class KernelBootstrapValidator {
   private kernel: SimulationKernel;
@@ -29,23 +30,23 @@ export class KernelBootstrapValidator {
    * Returns true only if all checks pass.
    */
   async validateBeforeGameplay(): Promise<IntegrationCheckResult> {
-    console.log('[KernelBootstrapValidator] Starting Gameplay Domain validation...');
+    getEngineLogger().debug('KernelBootstrapValidator', 'Starting Gameplay Domain validation...');
 
     const check = new GameplayDomainIntegrationCheck(this.kernel);
     const result = await check.validate();
 
     if (!result.passed) {
-      console.error('[KernelBootstrapValidator] FATAL: Kernel validation failed');
-      console.error('[KernelBootstrapValidator] Errors:');
+      getEngineLogger().error('KernelBootstrapValidator', 'FATAL: Kernel validation failed');
+      getEngineLogger().error('KernelBootstrapValidator', 'Errors:');
       for (const error of result.errors) {
-        console.error(`  [FATAL] ${error}`);
+        getEngineLogger().error('KernelBootstrapValidator', `  [FATAL] ${error}`);
       }
       throw new Error(
         `Kernel bootstrap validation failed with ${result.errors.length} error(s). See console for details.`
       );
     }
 
-    console.log('[KernelBootstrapValidator] ✓ All checks passed. Kernel ready for gameplay.');
+    getEngineLogger().debug('KernelBootstrapValidator', '✓ All checks passed. Kernel ready for gameplay.');
     return result;
   }
 }

@@ -2,6 +2,7 @@ import { EntityRegistry } from './EntityRegistry';
 import { InventoryStorage } from './InventoryStorage';
 import type { BufferSystem, EntityHandle, KernelCommandConsumer } from './types';
 import { gameBus } from '../EventBus';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface UseItemCommandPayload {
   handle?: unknown;
@@ -61,18 +62,18 @@ export class InventorySystem implements BufferSystem {
         const handle = this.resolveHandleByPlayerId?.(playerId) ?? null;
         if (handle == null) {
           this.flushPendingSnapshotData(playerId);
-          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle missing for playerId=${playerId})`);
+          getEngineLogger().warn('InventorySystem', `InventoryBuffer[handle] = 0 (handle missing for playerId=${playerId})`);
           return;
         }
 
         const dense = this.entityRegistry.getDenseIndex(handle);
         if (dense < 0) {
-          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (invalid dense index for handle=${handle})`);
+          getEngineLogger().warn('InventorySystem', `InventoryBuffer[handle] = 0 (invalid dense index for handle=${handle})`);
           return;
         }
 
         if (this.inventoryStorage.getAmmo(dense) === 0) {
-          console.warn(`[InventorySystem] InventoryBuffer[handle] = 0 (handle=${handle}, dense=${dense})`);
+          getEngineLogger().warn('InventorySystem', `InventoryBuffer[handle] = 0 (handle=${handle}, dense=${dense})`);
         }
 
         this.forceUpdateBuffer(playerId);
@@ -329,7 +330,7 @@ export class InventorySystem implements BufferSystem {
     const ammoBuffer = this.inventoryStorage.getAmmoBuffer();
     const hudAmmo = this.latestHudAmmoByPlayerId.get(playerId) ?? 0;
     if (ammoBuffer[dense] > 0 && hudAmmo === 0) {
-      console.error('HUD-DOD-Sync-Break', {
+      getEngineLogger().error('InventorySystem', 'HUD-DOD-Sync-Break', {
         playerId,
         handle,
         dense,

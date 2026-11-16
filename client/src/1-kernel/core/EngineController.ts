@@ -35,6 +35,7 @@ import { getRuntimePerformanceMode, RuntimePerformanceMode } from './RuntimePerf
 import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 import { getCameraAuthority, setCameraAuthority as applyCameraAuthority, type CameraAuthority } from './CameraState';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export type { CameraAuthority };
 export type PlayerHUDMode = 'minimal' | 'full' | 'hidden' | 'editor' | 'play' | 'loading' | 'spectator';
 
@@ -293,7 +294,7 @@ export class EngineController {
     }
     this._runtimeMode = next;
     this.writeStateValue('mode', next);
-    console.log(`[Mode] resolved: ${previous} -> ${next} (${reason})`);
+    getEngineLogger().debug('Mode', `resolved: ${previous} -> ${next} (${reason})`);
     this.syncRuntimeMode(reason);
     return true;
   }
@@ -310,19 +311,19 @@ export class EngineController {
     const previous = this._gameMode;
     this._gameMode = normalized;
     this.writeStateValue('game.mode', normalized);
-    console.log(`[Mode] game mode: ${previous ?? 'none'} -> ${normalized ?? 'none'} (${reason})`);
+    getEngineLogger().debug('Mode', `game mode: ${previous ?? 'none'} -> ${normalized ?? 'none'} (${reason})`);
     this.syncGameMode(reason);
     return true;
   }
 
   setHudMode(mode: PlayerHUDMode, reason = 'external'): void {
     this.writeStateValue('ui.hud.mode', mode);
-    console.log(`[HUD] mode: ${mode} (${reason})`);
+    getEngineLogger().debug('HUD', `mode: ${mode} (${reason})`);
   }
 
   setHudVisible(visible: boolean, reason = 'external'): void {
     this.writeStateValue('hud.visible', visible);
-    console.log(`[HUD] visible: ${visible ? 'shown' : 'hidden'} (${reason})`);
+    getEngineLogger().debug('HUD', `visible: ${visible ? 'shown' : 'hidden'} (${reason})`);
   }
 
   // ─── State transitions ────────────────────────────────────────────────────
@@ -337,7 +338,7 @@ export class EngineController {
    */
   transition(next: AppState): boolean {
     if (this._transitionLock) {
-      console.warn(`[EngineController] Transition locked: ${this._state} → ${next}`);
+      getEngineLogger().warn('EngineController', `Transition locked: ${this._state} → ${next}`);
       return false;
     }
     if (next === this._state) {
@@ -346,7 +347,7 @@ export class EngineController {
 
     const allowed = TRANSITIONS[this._state] as ReadonlyArray<string>;
     if (!allowed.includes(next)) {
-      console.warn(`[EngineController] Blocked: ${this._state} → ${next}`);
+      getEngineLogger().warn('EngineController', `Blocked: ${this._state} → ${next}`);
       return false;
     }
 
@@ -363,7 +364,7 @@ export class EngineController {
         path: 'engine.appState',
         changedCount: 1,
       });
-      console.log(`[AppState] transition: ${prev} -> ${next}`);
+      getEngineLogger().debug('AppState', `transition: ${prev} -> ${next}`);
       logEvent('engine', `App state ${prev} → ${next}`);
       return true;
     } finally {
@@ -393,7 +394,7 @@ export class EngineController {
 
     // DEBUG: Log state transitions
     if (!this._lastLoggedState || this._lastLoggedState !== this._state || this._lastLoggedMode !== this._runtimeMode) {
-      console.log(`[EngineController.update] state=${this._state}, runtimeMode=${this._runtimeMode}`);
+      getEngineLogger().debug('EngineController.update', `state=${this._state}, runtimeMode=${this._runtimeMode}`);
       this._lastLoggedState = this._state;
       this._lastLoggedMode = this._runtimeMode;
     }
@@ -541,7 +542,7 @@ export class EngineController {
       system.update(dt);
       markSystemUpdated(name);
     } catch (error) {
-      console.error(`[EngineController] Disabled system "${name}" after update failure`, error);
+      getEngineLogger().error('EngineController', `Disabled system "${name}" after update failure`, error);
       markSystemError(name, error);
       logEvent('engine', `System ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
       disableSystem(name, 'update failure');
@@ -563,7 +564,7 @@ export class EngineController {
     } else if (this._runtimeMode === 'play' && this._state === 'in_game') {
       inputContext = 'game';    // Play mode during gameplay
     }
-    console.log(`[EngineController] syncRuntimeMode: mode=${this._runtimeMode}, state=${this._state}, inputContext=${inputContext} (reason: ${reason})`);
+    getEngineLogger().debug('EngineController', `syncRuntimeMode: mode=${this._runtimeMode}, state=${this._state}, inputContext=${inputContext} (reason: ${reason})`);
     setInputContext(inputContext);
     // Apply authority synchronously; ModeManager listeners may complete later.
     this.setCameraAuthority(cameraAuthority);
@@ -577,7 +578,7 @@ export class EngineController {
     const activeGameMode = this._state === 'in_game' ? this._gameMode : null;
     this.writeStateValue('game.mode', this._gameMode);
     this._systems.gameModeSystem?.syncFromController(activeGameMode);
-    console.log(`[Mode] resolved game mode: ${activeGameMode ?? 'none'} (${reason})`);
+    getEngineLogger().debug('Mode', `resolved game mode: ${activeGameMode ?? 'none'} (${reason})`);
   }
 
   private syncGameplayActivation(reason: string): void {
@@ -599,7 +600,7 @@ export class EngineController {
       this._systems.playController?.disable();
     }
 
-    console.log(`[Systems] gameplay ${gameplayActive ? 'enabled' : 'disabled'} (${reason})`);
+    getEngineLogger().debug('Systems', `gameplay ${gameplayActive ? 'enabled' : 'disabled'} (${reason})`);
   }
 
   private syncHudVisibility(reason: string): void {

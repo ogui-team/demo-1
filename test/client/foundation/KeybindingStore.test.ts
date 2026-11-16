@@ -14,6 +14,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger'
+
 import {
   KEYBINDING_ACTIONS,
   describeBinding,
@@ -244,7 +246,10 @@ describe('KeybindingStore — mutation and persistence', () => {
     invalidateKeybindingCache()
     // The LOAD is what merges; without a read the store never looks.
     loadKeybindingMap()
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('teleport_to_moon'))
+    // The warning goes through the central EngineLogger now; its ring buffer
+    // is the testable view of what was said (a raw console spy would also
+    // race the logger's one-second dedup window across suites).
+    expect(getEngineLogger().getRecentLogs(8).some((line) => line.includes('teleport_to_moon'))).toBe(true)
     // And the defaults are all still there.
     expect(getPrimaryBinding('interact')?.code).toBe('KeyE')
   })

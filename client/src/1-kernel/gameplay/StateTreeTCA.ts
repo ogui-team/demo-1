@@ -21,6 +21,7 @@
  */
 
 import { EventBus, type Listener } from '@engine/0-foundation/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface TCAContext {
   /** Entity the rule is evaluating for. */
@@ -168,7 +169,7 @@ export class StateTreeTCA<TContext extends TCAContext = TCAContext> {
       try {
         if (!active.rule.condition(ctx)) continue;
       } catch (error) {
-        console.error(`[StateTreeTCA] condition threw for rule '${active.rule.id}':`, error);
+        getEngineLogger().error('StateTreeTCA', `condition threw for rule '${active.rule.id}':`, error);
         continue;
       }
       active.fired = true;
@@ -176,7 +177,7 @@ export class StateTreeTCA<TContext extends TCAContext = TCAContext> {
       try {
         active.rule.action(ctx);
       } catch (error) {
-        console.error(`[StateTreeTCA] action threw for rule '${active.rule.id}':`, error);
+        getEngineLogger().error('StateTreeTCA', `action threw for rule '${active.rule.id}':`, error);
       }
       if (active.rule.transitionTo && transitionTarget === null) {
         transitionTarget = active.rule.transitionTo;

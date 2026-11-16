@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { InputContext } from './InputContext';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export type RaycastLayer = 'editor' | 'player' | 'world' | 'noninteractive';
 
@@ -73,7 +74,7 @@ export function getContextRaycastLayers(context: InputContext): RaycastLayer[] {
       // Intentional: UI/loading contexts have no world raycast targets.
       return [];
     default:
-      console.warn(`getContextRaycastLayers: unknown InputContext "${context}", returning no layers`);
+      getEngineLogger().warn('RaycastLayers', `getContextRaycastLayers: unknown InputContext "${context}", returning no layers`);
       return [];
   }
 }

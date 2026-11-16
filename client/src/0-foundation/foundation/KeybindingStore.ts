@@ -30,6 +30,8 @@
  * AND the store, so a read after a write can never be a stale snapshot.
  */
 
+import { getEngineLogger } from '../logging/EngineLogger';
+
 // ── Key catalogue ────────────────────────────────────────────────────────
 
 /**
@@ -432,7 +434,7 @@ function mergeWithDefaults(bindings: Record<string, KeyCombo[]> | undefined): Ke
     for (const [id, combos] of Object.entries(bindings)) {
       const action = ACTIONS_BY_ID.get(id);
       if (!action) {
-        console.warn(`[Keybindings] Stored binding for unknown action "${id}" ignored.`);
+        getEngineLogger().warn('Keybindings', `Stored binding for unknown action "${id}" ignored.`);
         continue;
       }
       if (!Array.isArray(combos)) continue;

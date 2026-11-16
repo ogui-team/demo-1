@@ -14,6 +14,7 @@
 import type { ISystemRegistry, IDisposable } from '@shared/contracts';
 import type { RegistryAdminPort } from './RegistryPort';
 import type { SystemRegistry } from '../kernel/SystemRegistry';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * PublicSystemRegistry wraps a RegistryAdminPort (the kernel's canonical
@@ -132,7 +133,8 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
 
     // Warn if not using plugin prefix (optional)
     if (!id.includes('plugin_') && !id.includes('-')) {
-      console.warn(
+      getEngineLogger().warn(
+        'PublicSystemRegistry',
         `System "${id}" registered by plugin. ` +
         `Consider using prefix: "plugin_${id}" or namespace convention.`
       );
@@ -142,7 +144,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     this.internal.register(id, system);
     this.pluginSystems.add(id);
 
-    console.log(`[SDK] Plugin system registered: ${id}`);
+    getEngineLogger().debug('SDK', `Plugin system registered: ${id}`);
   }
 
   /**
@@ -157,7 +159,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
 
     const system = this.internal.getSystem(id);
     if (!system) {
-      console.warn(`System "${id}" not found for unregistration`);
+      getEngineLogger().warn('PublicSystemRegistry', `System "${id}" not found for unregistration`);
       return;
     }
 
@@ -166,7 +168,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       try {
         (system as any).dispose();
       } catch (err) {
-        console.error(`Error disposing system "${id}":`, err);
+        getEngineLogger().error('PublicSystemRegistry', `Error disposing system "${id}":`, err);
       }
     }
 
@@ -175,7 +177,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
 
     this.pluginSystems.delete(id);
 
-    console.log(`[SDK] Plugin system unregistered: ${id}`);
+    getEngineLogger().debug('SDK', `Plugin system unregistered: ${id}`);
   }
 
   /**
@@ -185,7 +187,7 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
    */
   getSystem(id: string): any | undefined {
     if (this.disposed) {
-      console.warn('Accessing system from disposed PublicSystemRegistry');
+      getEngineLogger().warn('PublicSystemRegistry', 'Accessing system from disposed PublicSystemRegistry');
       return undefined;
     }
 
@@ -300,20 +302,20 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
 
     const systemsToClean = Array.from(this.pluginSystems);
     
-    console.log(`[SDK] Disposing ${systemsToClean.length} plugin systems...`);
+    getEngineLogger().debug('SDK', `Disposing ${systemsToClean.length} plugin systems...`);
 
     for (const id of systemsToClean) {
       try {
         this.unregisterSystem(id);
       } catch (err) {
-        console.error(`Error during plugin system cleanup (${id}):`, err);
+        getEngineLogger().error('PublicSystemRegistry', `Error during plugin system cleanup (${id}):`, err);
       }
     }
 
     this.pluginSystems.clear();
     this.disposed = true;
     
-    console.log('[SDK] Plugin system registry disposed');
+    getEngineLogger().debug('SDK', 'Plugin system registry disposed');
   }
 
   /**

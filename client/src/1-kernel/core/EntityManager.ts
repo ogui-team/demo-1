@@ -15,6 +15,7 @@ import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
 import { IdPool } from '@engine/0-foundation/ecs/IdPool';
 import { SlotMap } from '@engine/0-foundation/ecs/SlotMap';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface EntityManagerConfig {
   enableLogging?: boolean;
@@ -111,12 +112,12 @@ export class EntityManager {
     };
 
     if (this.config.enableLogging) {
-      console.log('[EntityManager] Initialized');
+      getEngineLogger().debug('EntityManager', 'Initialized');
       if (this.config.transformSystem) {
-        console.log('[EntityManager] Transform System integration enabled');
+        getEngineLogger().debug('EntityManager', 'Transform System integration enabled');
       }
       if (this.config.sceneGraph) {
-        console.log('[EntityManager] Scene Graph integration enabled');
+        getEngineLogger().debug('EntityManager', 'Scene Graph integration enabled');
       }
     }
   }
@@ -262,7 +263,7 @@ export class EntityManager {
     mirrorState: boolean = true,
   ): Entity {
     if (this.activeEntities.size >= this.config.maxEntities) {
-      console.warn('[EntityManager] Max entity limit reached');
+      getEngineLogger().warn('EntityManager', 'Max entity limit reached');
       throw new Error('Max entity limit reached');
     }
 
@@ -304,7 +305,7 @@ export class EntityManager {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[EntityManager] Created entity: ${id} (${type})`);
+      getEngineLogger().debug('EntityManager', `Created entity: ${id} (${type})`);
     }
 
     // Notify listeners
@@ -328,7 +329,7 @@ export class EntityManager {
 
     if (!entity) {
       if (this.config.enableLogging) {
-        console.warn(`[EntityManager] Entity not found: ${id}`);
+        getEngineLogger().warn('EntityManager', `Entity not found: ${id}`);
       }
       return false;
     }
@@ -358,7 +359,7 @@ export class EntityManager {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[EntityManager] Destroyed entity: ${id}`);
+      getEngineLogger().debug('EntityManager', `Destroyed entity: ${id}`);
     }
 
     // Notify listeners
@@ -565,7 +566,7 @@ export class EntityManager {
       }
 
       if (this.config.enableLogging) {
-        console.log(`[EntityManager] Deserialized entity: ${entity.id} (${entity.type})`);
+        getEngineLogger().debug('EntityManager', `Deserialized entity: ${entity.id} (${entity.type})`);
       }
 
       this.createListeners.forEach((listener) => listener(entity));
@@ -588,7 +589,7 @@ export class EntityManager {
     this.playerReadiness.clear();
 
     if (this.config.enableLogging) {
-      console.log('[EntityManager] Cleared all entities');
+      getEngineLogger().debug('EntityManager', 'Cleared all entities');
     }
   }
 
@@ -609,10 +610,10 @@ export class EntityManager {
       this.deserialize(data);
 
       if (this.config.enableLogging) {
-        console.log(`[EntityManager] Scene loaded with ${data.length} entities`);
+        getEngineLogger().debug('EntityManager', `Scene loaded with ${data.length} entities`);
       }
     } catch (error) {
-      console.error('[EntityManager] Failed to load scene:', error);
+      getEngineLogger().error('EntityManager', 'Failed to load scene:', error);
       throw error;
     }
   }
@@ -712,7 +713,7 @@ export class EntityManager {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[EntityManager] Transform System set, registered ${this.activeEntities.size} existing entities`);
+      getEngineLogger().debug('EntityManager', `Transform System set, registered ${this.activeEntities.size} existing entities`);
     }
   }
 
@@ -730,7 +731,7 @@ export class EntityManager {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[EntityManager] Scene Graph set, registered ${this.activeEntities.size} existing entities`);
+      getEngineLogger().debug('EntityManager', `Scene Graph set, registered ${this.activeEntities.size} existing entities`);
     }
   }
 

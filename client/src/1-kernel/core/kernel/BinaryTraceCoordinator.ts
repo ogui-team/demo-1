@@ -3,6 +3,7 @@ import { PositionStorage } from './PositionStorage';
 import { VelocityStorage } from './VelocityStorage';
 import { HealthStorage } from './HealthStorage';
 import { EntityRegistry } from './EntityRegistry';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Binary Flight Recorder (BITE-System) - High-Performance Trace Coordinator
@@ -46,13 +47,13 @@ export class BinaryTraceCoordinator {
       } else {
         this.buffer = new ArrayBuffer(bufferSize);
         this.useSharedBuffer = false;
-        console.warn('[BinaryTraceCoordinator] SharedArrayBuffer not available, using ArrayBuffer fallback');
+        getEngineLogger().warn('BinaryTraceCoordinator', 'SharedArrayBuffer not available, using ArrayBuffer fallback');
       }
     } catch (e) {
       // SharedArrayBuffer disabled or restricted by headers
       this.buffer = new ArrayBuffer(bufferSize);
       this.useSharedBuffer = false;
-      console.warn('[BinaryTraceCoordinator] SharedArrayBuffer creation failed, using ArrayBuffer fallback:', e);
+      getEngineLogger().warn('BinaryTraceCoordinator', 'SharedArrayBuffer creation failed, using ArrayBuffer fallback:', e);
     }
     
     this.dataView = new DataView(this.buffer);
@@ -61,7 +62,7 @@ export class BinaryTraceCoordinator {
     // Pre-fill with zeros
     this.uint8View.fill(0);
     
-    console.log('[BinaryTraceCoordinator] Initialized with', this.useSharedBuffer ? 'SharedArrayBuffer' : 'ArrayBuffer');
+    getEngineLogger().debug('BinaryTraceCoordinator', 'Initialized with', this.useSharedBuffer ? 'SharedArrayBuffer' : 'ArrayBuffer');
   }
 
   /**

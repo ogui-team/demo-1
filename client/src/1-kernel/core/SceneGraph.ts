@@ -20,6 +20,7 @@
 import { Entity, Vector3, Transform } from './Entity';
 type StateManager = any;
 import { getPosition, setPosition, getRotation, setRotation, getScale, setScale } from './Transform';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -57,7 +58,7 @@ export class SceneGraph {
   constructor(stateManager: StateManager, enableLogging = false) {
     this.stateManager = stateManager;
     this.enableLogging = enableLogging;
-    if (this.enableLogging) console.log('[SceneGraph] Initialized');
+    if (this.enableLogging) getEngineLogger().debug('SceneGraph', 'Initialized');
   }
 
   // -------------------------------------------------------------------------
@@ -83,7 +84,7 @@ export class SceneGraph {
 
   private emit(event: HierarchyChangedEvent): void {
     for (const cb of this.hierarchyListeners) {
-      try { cb(event); } catch (err) { console.error('[SceneGraph] Listener error', err); }
+      try { cb(event); } catch (err) { getEngineLogger().error('SceneGraph', 'Listener error', err); }
     }
   }
 
@@ -98,7 +99,7 @@ export class SceneGraph {
   /** Called by EntityManager when an entity is created. */
   registerEntity(entity: Entity): void {
     if (this.nodes.has(entity.id)) {
-      console.warn(`[SceneGraph] Entity already registered: ${entity.id}`);
+      getEngineLogger().warn('SceneGraph', `Entity already registered: ${entity.id}`);
       return;
     }
 
@@ -108,7 +109,7 @@ export class SceneGraph {
     this.stateManager.set(`entities.${entity.id}.parentId`, null);
     this.stateManager.set(`entities.${entity.id}.children`, []);
 
-    if (this.enableLogging) console.log(`[SceneGraph] Registered: ${entity.id}`);
+    if (this.enableLogging) getEngineLogger().debug('SceneGraph', `Registered: ${entity.id}`);
     this.emit({ type: 'registered', entityId: entity.id });
   }
 
@@ -126,7 +127,7 @@ export class SceneGraph {
     this.nodes.delete(entityId);
     this.entities.delete(entityId);
 
-    if (this.enableLogging) console.log(`[SceneGraph] Unregistered: ${entityId}`);
+    if (this.enableLogging) getEngineLogger().debug('SceneGraph', `Unregistered: ${entityId}`);
     this.emit({ type: 'unregistered', entityId });
   }
 
@@ -142,10 +143,10 @@ export class SceneGraph {
     const parentNode = this.nodes.get(parentId);
     const childNode  = this.nodes.get(childId);
 
-    if (!parentNode) { console.error(`[SceneGraph] Parent not found: ${parentId}`); return; }
-    if (!childNode)  { console.error(`[SceneGraph] Child not found: ${childId}`);  return; }
+    if (!parentNode) { getEngineLogger().error('SceneGraph', `Parent not found: ${parentId}`); return; }
+    if (!childNode)  { getEngineLogger().error('SceneGraph', `Child not found: ${childId}`);  return; }
     if (this.wouldCreateCycle(parentId, childId)) {
-      console.error(`[SceneGraph] Cycle detected: ${parentId} â†’ ${childId}`); return;
+      getEngineLogger().error('SceneGraph', `Cycle detected: ${parentId} â†’ ${childId}`); return;
     }
 
     // Remove from previous parent if any
@@ -160,7 +161,7 @@ export class SceneGraph {
       this.stateManager.set(`entities.${parentId}.children`, [...parentNode.children]);
       this.stateManager.set(`entities.${childId}.parentId`, parentId);
 
-      if (this.enableLogging) console.log(`[SceneGraph] Parented ${childId} â†’ ${parentId}`);
+      if (this.enableLogging) getEngineLogger().debug('SceneGraph', `Parented ${childId} â†’ ${parentId}`);
       this.emit({ type: 'parented', entityId: childId, parentId });
 
       // Push transforms down from the new parent
@@ -186,7 +187,7 @@ export class SceneGraph {
     this.stateManager.set(`entities.${parentId}.children`, [...parentNode.children]);
     this.stateManager.set(`entities.${childId}.parentId`, null);
 
-    if (this.enableLogging) console.log(`[SceneGraph] Unparented ${childId} from ${parentId}`);
+    if (this.enableLogging) getEngineLogger().debug('SceneGraph', `Unparented ${childId} from ${parentId}`);
     this.emit({ type: 'unparented', entityId: childId, parentId });
   }
 
@@ -222,7 +223,7 @@ export class SceneGraph {
         // A cycle in the parent chain would otherwise recurse forever and
         // overflow the stack. Deserialization bypasses addChild's cycle check,
         // so defend here rather than crashing the whole frame loop.
-        console.error(`[SceneGraph] Cycle detected in parent chain at ${current}`);
+        getEngineLogger().error('SceneGraph', `Cycle detected in parent chain at ${current}`);
         return _identityTransform();
       }
       visited.add(current);
@@ -231,7 +232,7 @@ export class SceneGraph {
       const parentEntity = this.entities.get(parentId);
       if (!parentEntity) {
         // Dangling parent reference: stop climbing rather than crash.
-        console.error(`[SceneGraph] Parent ${parentId} has no entity record`);
+        getEngineLogger().error('SceneGraph', `Parent ${parentId} has no entity record`);
         return _identityTransform();
       }
       const parentLocal = _readTransform(parentEntity, this.stateManager);
@@ -402,12 +403,12 @@ export class SceneGraph {
 
   /** Print the full hierarchy to the console (for debugging). */
   debugPrintHierarchy(): void {
-    console.log('[SceneGraph] Hierarchy:');
+    getEngineLogger().debug('SceneGraph', 'Hierarchy:');
     for (const root of this.getRoots()) this.debugPrintNode(root, 0);
   }
 
   private debugPrintNode(node: SceneNode, depth: number): void {
-    console.log(`${'  '.repeat(depth)}- ${node.entityId}`);
+    getEngineLogger().debug('SceneGraph', `${'  '.repeat(depth)}- ${node.entityId}`);
     for (const childId of node.children) {
       const child = this.nodes.get(childId);
       if (child) this.debugPrintNode(child, depth + 1);

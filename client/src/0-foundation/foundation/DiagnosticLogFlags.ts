@@ -42,6 +42,8 @@
  * `test/client/engine/runtime/KernelMovementIntegration.dodStatusFlag.test.ts`.
  */
 
+import { getEngineLogger } from '../logging/EngineLogger';
+
 /** `=1` / `=true`, mirroring the server's `SNAPSHOT_AUDIT` comparison exactly. */
 function envFlagOn(name: 'DOD_STATUS_LOG' | 'INPUT_TRACE_LOG'): boolean {
   if (typeof process === 'undefined' || typeof process.env !== 'object' || process.env === null) {
@@ -59,6 +61,16 @@ function urlFlagOn(param: 'dodstatus' | 'inputtrace'): boolean {
 
 const DOD_STATUS_LOG_ON = envFlagOn('DOD_STATUS_LOG') || urlFlagOn('dodstatus');
 const INPUT_TRACE_LOG_ON = envFlagOn('INPUT_TRACE_LOG') || urlFlagOn('inputtrace');
+
+// The INPUT trace is emitted through the central EngineLogger at `debug`
+// level, whose default gate is `warn`. Without this raise the flag would be
+// a control that reads nothing: `isInputTraceLogEnabled()` would let the
+// caller through and the gate would discard the line. Raising to `debug`
+// here is the flag's documented meaning — "restores the stream" — the same
+// level a `?loglevel=debug` session runs at.
+if (INPUT_TRACE_LOG_ON) {
+  getEngineLogger().setLevel('debug');
+}
 
 /**
  * The per-second kernel status line (`[DOD_STATUS] Ammo … Pos …`) and the

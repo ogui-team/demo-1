@@ -13,6 +13,7 @@
 import type { DODBufferProxyConfig } from './DODBufferProxy';
 import { Float32BufferProxy, Int32BufferProxy } from './DODBufferProxy';
 import { KernelStateHash, type KernelHashReference } from './KernelStateHash';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Audit result: pass or fail with diagnostics.
@@ -122,13 +123,13 @@ export class KernelAuditSystem {
   private _panic(result: KernelAuditResult): never {
     const DiagnosticReport = this._buildDiagnosticReport(result);
 
-    console.error('🔥 KERNEL CORRUPTION PANIC 🔥');
-    console.error(DiagnosticReport);
+    getEngineLogger().error('KernelAuditSystem', '🔥 KERNEL CORRUPTION PANIC 🔥');
+    getEngineLogger().error('KernelAuditSystem', DiagnosticReport);
 
     if (this.lastValidHash) {
-      console.error(`📍 Last valid hash: Tick ${this.lastValidHash.tick}, Hash 0x${this.lastValidHash.stateHash.toString(16)}`);
-      console.error(`⏳ Timestamp: ${new Date(this.lastValidHash.timestamp).toISOString()}`);
-      console.error(`\n📜 Last valid hash acquired from:\n${this.lastValidHashStack}`);
+      getEngineLogger().error('KernelAuditSystem', `📍 Last valid hash: Tick ${this.lastValidHash.tick}, Hash 0x${this.lastValidHash.stateHash.toString(16)}`);
+      getEngineLogger().error('KernelAuditSystem', `⏳ Timestamp: ${new Date(this.lastValidHash.timestamp).toISOString()}`);
+      getEngineLogger().error('KernelAuditSystem', `\n📜 Last valid hash acquired from:\n${this.lastValidHashStack}`);
     }
 
     throw new Error(

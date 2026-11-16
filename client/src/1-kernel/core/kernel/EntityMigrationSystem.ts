@@ -3,6 +3,7 @@ import { ComponentMapper } from './ComponentMapper';
 import type { EntityHandle, KernelCommandConsumer } from './types';
 import { gameBus } from '../EventBus';
 import type { GameEvents } from '../types';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface MigrateEntityCommandPayload {
   entityId?: number;
@@ -68,39 +69,39 @@ export class EntityMigrationSystem {
     const mask = migratePayload.statePreservationMask ?? 31; // Default all
 
     if (!entityId || !targetPrefab) {
-      console.error('EntityMigrationSystem: Missing entityId or targetPrefab');
+      getEngineLogger().error('EntityMigrationSystem', 'Missing entityId or targetPrefab');
       return;
     }
 
     const oldHandle = this.entityRegistry.getHandleByNetworkId(entityId);
     if (!oldHandle) {
-      console.error(`EntityMigrationSystem: No handle for entityId ${entityId}`);
+      getEngineLogger().error('EntityMigrationSystem', `No handle for entityId ${entityId}`);
       return;
     }
 
     const oldDense = this.entityRegistry.getDenseIndex(oldHandle);
     if (oldDense < 0) {
-      console.error(`EntityMigrationSystem: Invalid old handle for entityId ${entityId}`);
+      getEngineLogger().error('EntityMigrationSystem', `Invalid old handle for entityId ${entityId}`);
       return;
     }
 
     // Create new entity
     const newHandle = this.createEntityForPrefab(targetPrefab);
     if (!newHandle) {
-      console.error(`EntityMigrationSystem: Failed to create entity for prefab ${targetPrefab}`);
+      getEngineLogger().error('EntityMigrationSystem', `Failed to create entity for prefab ${targetPrefab}`);
       return;
     }
 
     const newDense = this.entityRegistry.getDenseIndex(newHandle);
     if (newDense < 0) {
-      console.error(`EntityMigrationSystem: Invalid new handle for prefab ${targetPrefab}`);
+      getEngineLogger().error('EntityMigrationSystem', `Invalid new handle for prefab ${targetPrefab}`);
       return;
     }
 
     // Copy components
     const success = this.componentMapper.copyComponents(oldDense, newDense, mask);
     if (!success) {
-      console.error('EntityMigrationSystem: Component copy failed');
+      getEngineLogger().error('EntityMigrationSystem', 'Component copy failed');
       // Destroy new entity
       this.destroyEntity(newHandle);
       return;

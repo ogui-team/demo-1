@@ -28,6 +28,7 @@
 
 /** Simple 32-bit LCG — fast, seedable, same output on every platform. */
 import { gameBus } from './EventBus';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class SeededRandom {
   private state: number;
@@ -174,7 +175,7 @@ export class ReplaySystem {
   /** Begin (or resume) replay playback. */
   playReplay(): void {
     if (!this.currentRecording) {
-      console.warn('[ReplaySystem] No recording loaded.');
+      getEngineLogger().warn('ReplaySystem', 'No recording loaded.');
       return;
     }
     if (this.state === 'playing') return;

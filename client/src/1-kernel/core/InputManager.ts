@@ -1,6 +1,7 @@
 import { EventListenerRegistry } from './EventListenerRegistry';
 import { InputRouter } from './InputRouter';
 import { gameBus } from './EventBus';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export class InputManager {
   private router: InputRouter;
@@ -33,7 +34,7 @@ export class InputManager {
 
   enable(): void {
     if (this.disposed) {
-      console.warn('[InputManager] Cannot enable a disposed input manager');
+      getEngineLogger().warn('InputManager', 'Cannot enable a disposed input manager');
       return;
     }
     if (this.enabled) return;

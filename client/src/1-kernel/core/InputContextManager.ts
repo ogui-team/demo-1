@@ -11,16 +11,17 @@
  */
 
 import { onContextChange } from './InputContext';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 const INPUT_CONTEXT_MANAGER_DEBUG = false;
 function debugInputContextManager(...args: unknown[]): void {
   if (INPUT_CONTEXT_MANAGER_DEBUG) {
-    console.debug(...args);
+    getEngineLogger().debug('InputContextManager', args[0] as string, args.length > 1 ? args.slice(1) : undefined);
   }
 }
 function infoInputContextManager(...args: unknown[]): void {
   if (INPUT_CONTEXT_MANAGER_DEBUG) {
-    console.info(...args);
+    getEngineLogger().info('InputContextManager', args[0] as string, args.length > 1 ? args.slice(1) : undefined);
   }
 }
 
@@ -166,7 +167,7 @@ export class InputContextManager {
    * This ensures input is never blocked due to stale context state
    */
   forceSetContext(context: InputContext): void {
-    console.warn('[InputContextManager] ⚠️  forceSetContext called - bypassing normal stack mechanics', {
+    getEngineLogger().warn('InputContextManager', '⚠️  forceSetContext called - bypassing normal stack mechanics', {
       targetContext: context,
       previousActiveContext: this.getActiveContext(),
       timestamp: Date.now(),
@@ -222,7 +223,7 @@ export class InputContextManager {
     if (!activeContext) {
       // ─ GRACEFUL FALLBACK: No context active - defer and log instead of crash ─
       if (INPUT_CONTEXT_MANAGER_DEBUG) {
-        console.warn('[Input] Lock deferred: No active context', {
+        getEngineLogger().warn('Input', 'Lock deferred: No active context', {
           contextStack: this.contextStack.map((e) => ({ context: e.context, isActive: e.isActive })),
           timestamp: Date.now(),
         });
@@ -234,7 +235,7 @@ export class InputContextManager {
     const now = this.getLockTimestamp();
     if (now - this.lastLockChangeTime < this.MIN_LOCK_CHANGE_INTERVAL_MS) {
       if (INPUT_CONTEXT_MANAGER_DEBUG) {
-        console.warn('[InputContextManager] Lock request rejected: debounced', {
+        getEngineLogger().warn('InputContextManager', 'Lock request rejected: debounced', {
           lastChangeAge: now - this.lastLockChangeTime,
           threshold: this.MIN_LOCK_CHANGE_INTERVAL_MS,
         });
@@ -274,7 +275,7 @@ export class InputContextManager {
       const isHeadless = /HeadlessChrome/.test(navigator.userAgent);
       
       if (isAutomated || isHeadless) {
-        console.warn('[InputContextManager] ⚠️  AUTOMATION DETECTED - pointer lock disabled', {
+        getEngineLogger().warn('InputContextManager', '⚠️  AUTOMATION DETECTED - pointer lock disabled', {
           webdriver: (navigator as any).webdriver,
           playwright: !!(window as any).playwright,
           headless: isHeadless,
@@ -304,7 +305,7 @@ export class InputContextManager {
           this.setFsmState('IN_GAME_LOCKED');
         }).catch((error: unknown) => {
           if (INPUT_CONTEXT_MANAGER_DEBUG) {
-            console.warn('[InputContextManager] Pointer lock request rejected by browser', {
+            getEngineLogger().warn('InputContextManager', 'Pointer lock request rejected by browser', {
               context: activeContext,
               error: error instanceof Error ? error.message : String(error),
             });
@@ -317,7 +318,7 @@ export class InputContextManager {
       return true;
     } catch (error: unknown) {
       if (INPUT_CONTEXT_MANAGER_DEBUG) {
-        console.warn('[InputContextManager] Pointer lock request threw', {
+        getEngineLogger().warn('InputContextManager', 'Pointer lock request threw', {
           context: activeContext,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -340,7 +341,7 @@ export class InputContextManager {
       try {
         listener(state);
       } catch (err) {
-        console.error('[InputContextManager] FSM listener threw', err);
+        getEngineLogger().error('InputContextManager', 'FSM listener threw', err);
       }
     }
   }
@@ -371,7 +372,7 @@ export class InputContextManager {
     const now = this.getLockTimestamp();
     if (now - this.lastLockChangeTime < this.MIN_LOCK_CHANGE_INTERVAL_MS) {
       if (INPUT_CONTEXT_MANAGER_DEBUG) {
-        console.warn('[InputContextManager] Release rejected: debounced', {
+        getEngineLogger().warn('InputContextManager', 'Release rejected: debounced', {
           lastChangeAge: now - this.lastLockChangeTime,
         });
       }
@@ -395,7 +396,7 @@ export class InputContextManager {
       document.exitPointerLock();
       return true;
     } catch (error: unknown) {
-      console.error('[InputContextManager] exitPointerLock threw', {
+      getEngineLogger().error('InputContextManager', 'exitPointerLock threw', {
         context: activeContext,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -461,7 +462,7 @@ export class InputContextManager {
         // Remove from queue and reject
         this.contextWaitQueue = this.contextWaitQueue.filter((w) => w.timeoutHandle !== timeoutHandle);
         if (INPUT_CONTEXT_MANAGER_DEBUG) {
-          console.warn('[InputContextManager] Context wait timeout', {
+          getEngineLogger().warn('InputContextManager', 'Context wait timeout', {
             desiredContext,
             actualContext: this.getActiveContext(),
             timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,

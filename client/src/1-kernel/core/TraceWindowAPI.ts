@@ -1,5 +1,6 @@
 import { BinaryTraceExporter, TraceParser } from './BinaryTraceExporter';
 import type { SimulationKernel } from './kernel/SimulationKernel';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * BITE Trace Window API
@@ -51,7 +52,7 @@ export function initializeTraceAPI(kernel: SimulationKernel): void {
   // Export trace command
   window.exportTrace = () => {
     if (!window.__kernelInstance) {
-      console.error('Kernel not initialized');
+      getEngineLogger().error('TraceWindowAPI', 'Kernel not initialized');
       return;
     }
     BinaryTraceExporter.exportTrace(window.__kernelInstance);
@@ -62,22 +63,22 @@ export function initializeTraceAPI(kernel: SimulationKernel): void {
     try {
       const parser = await TraceParser.fromFile(file);
       const validation = parser.validate();
-      console.log('[TraceParser] Validation:', validation);
+      getEngineLogger().debug('TraceParser', 'Validation:', validation);
       parser.printLastFrames(10);
     } catch (error) {
-      console.error('[TraceParser] Error parsing file:', error);
+      getEngineLogger().error('TraceParser', 'Error parsing file:', error);
     }
   };
 
   // Hex dump
   window.dumpTraceHex = () => {
     if (!window.__kernelInstance) {
-      console.error('Kernel not initialized');
+      getEngineLogger().error('TraceWindowAPI', 'Kernel not initialized');
       return;
     }
     const hex = BinaryTraceExporter.exportHexDump(window.__kernelInstance, 10);
-    console.log(hex);
+    getEngineLogger().debug('TraceWindowAPI', hex);
   };
 
-  console.log('[BITE API] Trace export enabled - use window.exportTrace() to download .trace file');
+  getEngineLogger().debug('BITE API', 'Trace export enabled - use window.exportTrace() to download .trace file');
 }

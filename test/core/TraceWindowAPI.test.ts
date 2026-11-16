@@ -13,6 +13,7 @@
 // directions.
 
 import { initializeTraceAPI } from '../../client/src/1-kernel/core/TraceWindowAPI'
+import { getEngineLogger } from '../../client/src/0-foundation/logging/EngineLogger'
 
 describe('TraceWindowAPI', () => {
   it('initializes global trace API and exposes export/dump functions', () => {
@@ -25,10 +26,19 @@ describe('TraceWindowAPI', () => {
     expect(typeof window.exportTrace).toBe('function')
     expect(typeof window.dumpTraceHex).toBe('function')
 
-    const spyLog = vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    window.dumpTraceHex()
-    expect(spyLog).toHaveBeenCalled()
-    spyLog.mockRestore()
+    // The hex dump is a debug-level line through the central logger; raise
+    // the gate for this call and read the ring buffer (the sink's %c styling
+    // makes a raw console spy unmatchable).
+    const logger = getEngineLogger()
+    const originalLevel = logger.getLevel()
+    logger.setLevel('debug')
+    try {
+      const before = logger.getRecentLogCount()
+      window.dumpTraceHex()
+      expect(logger.getRecentLogCount()).toBeGreaterThan(before)
+    } finally {
+      logger.setLevel(originalLevel)
+    }
   })
 
   it('exportTrace logs an error when kernel is missing', () => {
@@ -36,7 +46,9 @@ describe('TraceWindowAPI', () => {
     const spyError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     initializeTraceAPI({ getBiteBuffer: () => null } as any)
     window.exportTrace()
-    expect(spyError).toHaveBeenCalledWith('[BinaryTraceExporter] No BITE buffer available')
+    // The logger sink carries %c styling args, so the exact-args assertion
+    // moved to the ring buffer, which is the logger's own formatted view.
+    expect(getEngineLogger().getRecentLogs(8).some((line) => line.includes('No BITE buffer available'))).toBe(true)
     spyError.mockRestore()
   })
 })

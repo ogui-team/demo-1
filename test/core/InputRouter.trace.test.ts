@@ -27,6 +27,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setContext } from '../../client/src/1-kernel/core/InputContext';
+import { getEngineLogger } from '../../client/src/0-foundation/logging/EngineLogger';
 
 type RouterModule = typeof import('../../client/src/engine/core/InputRouter');
 
@@ -69,13 +70,21 @@ describe('InputRouter keydown trace', () => {
   it('traces movement keys again with INPUT_TRACE_LOG=1', async () => {
     process.env.INPUT_TRACE_LOG = '1';
     const { InputRouter } = await loadRouter();
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // The trace goes through the central EngineLogger at debug level; the
+    // flag's module raise (DiagnosticLogFlags) opens that gate. The logger
+    // MUST be resolved after `loadRouter()`: resetModules built a fresh
+    // module graph, so the file-level import holds a DIFFERENT singleton
+    // than the one the fresh InputRouter and its fresh flag module write to.
+    const { getEngineLogger } = await import('../../client/src/0-foundation/logging/EngineLogger');
+    const logger = getEngineLogger();
+    const before = logger.getRecentLogCount();
     const router = new InputRouter({ canvas, editorController: {}, enableDebugOverlay: false });
 
     router.handleKeyDown(new KeyboardEvent('keydown', { key: 'w' }));
 
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(String(log.mock.calls[0]?.[0])).toContain('[InputRouter.handleKeyDown]');
+    const recent = logger.getRecentLogs(logger.getRecentLogCount() - before);
+    expect(recent).toHaveLength(1);
+    expect(recent[0]).toContain('[InputRouter.handleKeyDown]');
   });
 
   it('stays silent when a text field has focus, unless the trace is on', async () => {

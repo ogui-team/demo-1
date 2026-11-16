@@ -85,6 +85,7 @@ export interface FixedStepAdvance {
 export type FixedStepRunner = (fixedDeltaSeconds: number) => void;
 
 import type { TickPort } from './TickPort'; // Sprint 1: breaks TickManager cycle
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export class TickManager {
   private tickRate: number;           // Ticks per second (60)
   private msPerTick: number;          // Milliseconds per tick (16.67)
@@ -301,8 +302,8 @@ export class TickManager {
   logDiagnostics(): void {
     const alpha = this.calculateRenderAlpha();
     const lag = this.isTickLagging();
-    console.log(
-      `[TickManager] Tick=${this.currentTick}, SimTick=${this.simulationTick}, SimTime=${this.getSimulationTime().toFixed(3)}s, `
+    getEngineLogger().debug(
+      'TickManager', `Tick=${this.currentTick}, SimTick=${this.simulationTick}, SimTime=${this.getSimulationTime().toFixed(3)}s, `
       + `Alpha=${alpha.toFixed(3)}, Accum=${this.accumulator.toFixed(4)}s, ${this.getTimeSinceLastTick().toFixed(2)}ms/${this.msPerTick.toFixed(2)}ms${lag ? ' ⚠️ LAGGING' : ''}`,
     );
   }

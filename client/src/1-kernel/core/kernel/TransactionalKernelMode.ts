@@ -45,6 +45,7 @@ import { KernelAuditSystem, type KernelAuditResult } from './KernelAuditSystem';
 import { Float32BufferProxy, Int32BufferProxy } from './DODBufferProxy';
 import type { EntityRegistry } from './EntityRegistry';
 import type { KernelCommandQueue } from './KernelCommandQueue';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Command validation schema: what we check before applying mutations.
@@ -195,7 +196,7 @@ export class TransactionalKernelMode {
           errorMessage,
         });
 
-        console.error(`[TransactionalKernelMode] Command ${traceId} (${type}) failed: ${errorMessage}`);
+        getEngineLogger().error('TransactionalKernelMode', `Command ${traceId} (${type}) failed: ${errorMessage}`);
       }
     });
 

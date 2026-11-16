@@ -12,6 +12,7 @@
  */
 
 import { MetadataStore, type IPropertyMetadata } from './ReflectionSystem';
+import { getEngineLogger } from '../logging/EngineLogger';
 
 // ── Editor Details Panel ──────────────────────────────────────────────────────
 
@@ -37,7 +38,7 @@ export interface EditorPropertyCategory {
  * ```ts
  * const props = getEditorProperties(enemy);
  * for (const p of props) {
- *   console.log(p.label, '=', p.currentValue);
+ *   getEngineLogger().info('Serialization', `${p.label} = ${p.currentValue}`);
  * }
  * ```
  */
@@ -93,9 +94,10 @@ export function setEditorProperty(
   const meta      = MetadataStore.getProperty(className, propertyKey);
 
   if (!meta) {
-    console.warn(
-      `[SerializationUtils] setEditorProperty: property "${propertyKey}" ` +
-      `is not registered for class "${className}".`,
+    getEngineLogger().warn(
+      'SerializationUtils',
+      `setEditorProperty: property "${propertyKey}" `
+      + `is not registered for class "${className}".`,
     );
     return;
   }

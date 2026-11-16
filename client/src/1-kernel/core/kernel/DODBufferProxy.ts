@@ -16,6 +16,7 @@
 
 import type { EntityHandle } from './types';
 import type { EntityRegistry } from './EntityRegistry';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface DODBufferProxyConfig {
   /**
@@ -35,7 +36,7 @@ export interface DODBufferProxyConfig {
  */
 function softAssert(condition: boolean, message: string): void {
   if (!condition) {
-    console.warn(`[DODBufferProxy] ${message}`);
+    getEngineLogger().warn('DODBufferProxy', message);
   }
 }
 

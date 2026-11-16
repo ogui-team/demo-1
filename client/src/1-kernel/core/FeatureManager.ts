@@ -10,7 +10,7 @@
  *
  *   if (FeatureManager.isEnabled('enemyAI')) { ... }
  *   FeatureManager.toggle('fog');
- *   FeatureManager.onChanged('weapons', (enabled) => console.log('weapons:', enabled));
+ *   FeatureManager.onChanged('weapons', (enabled) => getEngineLogger().info('FeatureManager', `weapons: ${enabled}`));
  */
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -43,6 +43,7 @@ export type ChangeCallback = (enabled: boolean, key: FeatureKey) => void;
 
 import { gameBus } from './EventBus';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Default state ────────────────────────────────────────────────────────────
 

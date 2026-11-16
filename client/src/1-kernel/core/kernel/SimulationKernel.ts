@@ -14,6 +14,7 @@ import { BinaryTraceCoordinator } from './BinaryTraceCoordinator';
 import { TraceStrideOffset } from './TraceStrideLayout';
 import { TickManager } from './TickManager';
 import { gameBus } from '../EventBus';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type ReconciliationEventRecorderLike = { exportFrameData: () => Uint8Array };
 import type { BufferSystem, EntityHandle, KernelCommandConsumer, SimulationCommandSource, AuthoritativeSnapshot, IKernelSystem } from './types';
@@ -384,7 +385,7 @@ private dummyEnemySystem: unknown = null; // TITAN: Idle-Bob animation system
         failureCount++;
         // LOG but continue (don't break) to spawn as many as possible
         if (failureCount === 1) {
-          console.error('[Kernel.spawnFromBlob] Entity creation failed', {
+          getEngineLogger().error('Kernel.spawnFromBlob', 'Entity creation failed', {
             entityIndex: i,
             totalRequested: count,
             activeCount: this.entities.activeCount,
@@ -420,8 +421,9 @@ private dummyEnemySystem: unknown = null; // TITAN: Idle-Bob animation system
       freeSlots: this.entities.maxCapacity - this.entities.activeCount,
     };
 
-    console.log(
-      `[Kernel.spawnFromBlob] Spawn complete: requested=${count}, successful=${handles.length}, failed=${failureCount}, spawn=${((handles.length / count) * 100).toFixed(1)}%`,
+    getEngineLogger().debug(
+      'Kernel.spawnFromBlob',
+      `Spawn complete: requested=${count}, successful=${handles.length}, failed=${failureCount}, spawn=${((handles.length / count) * 100).toFixed(1)}%`,
       { registryBefore, registryAfter }
     );
 
@@ -579,7 +581,7 @@ const activeCount = this.entities.activeCount;
           const driftY = Math.abs(localY - entity.position.y);
           const driftZ = Math.abs(localZ - entity.position.z);
           if (driftX > 0.001 || driftY > 0.001 || driftZ > 0.001) {
-            console.error(`SYNC_ERROR: Entity ${entity.networkEntityId} position drift: (${driftX}, ${driftY}, ${driftZ})`);
+            getEngineLogger().error('SimulationKernel', `SYNC_ERROR: Entity ${entity.networkEntityId} position drift: (${driftX}, ${driftY}, ${driftZ})`);
           }
           // Similarly for velocity, health, etc.
         }
@@ -748,6 +750,6 @@ const activeCount = this.entities.activeCount;
     // Reset tick counter
     this.tickValue = 0;
 
-    console.log('[SimulationKernel] Cleared all DOD buffers and entity data (TIER 0B cleanup)');
+    getEngineLogger().debug('SimulationKernel', 'Cleared all DOD buffers and entity data (TIER 0B cleanup)');
   }
 }
