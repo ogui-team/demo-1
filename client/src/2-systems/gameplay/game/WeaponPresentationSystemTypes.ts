@@ -100,6 +100,16 @@ export interface WeaponPresentationConfig {
    * exists — the only thing ever asked of it is `add`/`remove`.
    */
   scene: THREE.Object3D;
+  /**
+   * Resolves the LIVE parent for tracers and the torch light.
+   *
+   * The boot-time `entityRoot` reference is detached by `replaceSceneRoot` on
+   * every editor↔play transition; the mounted clone keeps the name. Without
+   * this, every tracer spawned after a transition is added to a group that is
+   * no longer in the scene graph — the same shape as the 2026-10-29 rebind.
+   * Omit only in tests that never swap roots.
+   */
+  resolveParent?: () => THREE.Object3D;
   getCamera: () => THREE.Camera | null;
   getLocalPlayerId: () => string | null;
   weaponSystem: WeaponPresentationWeaponAdapter;

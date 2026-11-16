@@ -214,7 +214,7 @@ const REMOTE_STALE_PRUNE_MS = 2000;
 // ─── PlayerModelSystem ───────────────────────────────────────────────────────
 
 export class PlayerModelSystem implements CharacterDashboardSource {
-  private scene:          THREE.Object3D;
+  private readonly resolveParent: () => THREE.Object3D;
   private entityManager:  PlayerModelEntityManagerAdapter;
   private entityRenderer: PlayerModelRendererAdapter;
   private stateManager:   PlayerModelStateStoreAdapter;
@@ -266,13 +266,29 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     entityRenderer: PlayerModelRendererAdapter,
     stateManager: PlayerModelStateStoreAdapter,
     entityRoot?: THREE.Group,
+    /**
+     * Resolves the LIVE parent for every mesh this system adds or removes.
+     *
+     * The boot-time `entityRoot` reference is detached by `replaceSceneRoot` on
+     * every editor→play and play→editor transition (the mounted clone keeps the
+     * name; the held reference does not). Without this, every model added after
+     * the first transition lands in a detached group: present in the ECS, absent
+     * from the viewport — the same shape as the 2026-10-29 `EntityRenderer`
+     * rebind, one system over.
+     */
+    resolveParent?: () => THREE.Object3D,
   ) {
-    this.scene          = entityRoot ?? scene;
     this.entityManager  = entityManager;
     this.entityRenderer  = entityRenderer;
     this.stateManager   = stateManager;
+    this.resolveParent  = resolveParent ?? (() => entityRoot ?? scene);
     this.localAppearance = this.readPendingLocalAppearance();
     this.bindLocalAppearanceSubscription();
+  }
+
+  /** The live group player meshes belong under. Never the detached boot root. */
+  private parent(): THREE.Object3D {
+    return this.resolveParent();
   }
 
   init(ctx: SystemContext): void {
@@ -333,7 +349,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private countVisibleGroups(): number {
     let visible = 0;
     for (const group of this.playerGroups.values()) {
-      if (group.visible && group.parent === this.scene) visible += 1;
+      if (group.visible && group.parent === this.parent()) visible += 1;
     }
     return visible;
   }
@@ -449,7 +465,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
      // the main view does not remove its shadow.
      if (enabled) {
        try {
-         this.scene.traverse((obj: any) => {
+         this.parent().traverse((obj: any) => {
            if (obj && obj.isCamera) obj.layers.enable(HEAD_LAYER);
          });
        } catch { /* ignore */ }
@@ -674,7 +690,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     group.userData.playerId = playerId;
     group.userData.isPlayerModel = true;
     setRaycastLayersRecursive(group, 'player');
-    this.scene.add(group);
+    this.parent().add(group);
     this.playerGroups.set(playerId, group);
 
     const record: PlayerRecord = {
@@ -1047,7 +1063,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
     const group = this.playerGroups.get(playerId);
     if (group) {
-      this.scene.remove(group);
+      this.parent().remove(group);
       this._disposeGroup(group);
       this.playerGroups.delete(playerId);
     }
@@ -1169,7 +1185,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.localAvatarGroup.userData.playerId = this.localPlayerId || 'local';
     this.localAvatarGroup.userData.isLocalPlayerAvatar = true;
     this.localAvatarGroup.visible = this.localAvatarVisible;
-    this.scene.add(this.localAvatarGroup);
+    this.parent().add(this.localAvatarGroup);
     const transform = this.localPlayerEntity.getTransform();
     this.localAvatarLastX = transform.position.x;
     this.localAvatarLastZ = transform.position.z;
@@ -1181,7 +1197,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   private disposeLocalAvatarGroup(): void {
     if (!this.localAvatarGroup) return;
-    this.scene.remove(this.localAvatarGroup);
+    this.parent().remove(this.localAvatarGroup);
     this._disposeGroup(this.localAvatarGroup);
     this.localAvatarGroup = null;
   }

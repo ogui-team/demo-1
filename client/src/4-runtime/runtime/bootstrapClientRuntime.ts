@@ -8,6 +8,7 @@ import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 import type { QuestView } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { resolveEntityRoot } from '@engine/2-systems/render/world/EntityRootOriginOffset';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
 import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
@@ -1325,6 +1326,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // `getEngineScene()` two lines up has already asserted that.
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,
+    resolveParent: () => resolveEntityRoot(Engine.getEngineScene()!),
     prefabSystem,
     materialManager,
     vfxMaker,
@@ -1379,6 +1381,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   
   const weaponPresentationSystem = new WeaponPresentationSystem({
     scene: entityRoot,
+    resolveParent: () => resolveEntityRoot(Engine.getEngineScene()!),
     getCamera: () => Engine.getEngineCamera(),
     getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId(),
     weaponSystem,

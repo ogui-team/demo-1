@@ -113,21 +113,24 @@ describe('what happens when SIGTERM actually fires', () => {
     }
   })
 
-  it('exits 0 explicitly rather than waiting for the event loop to drain', () => {
+  it('exits 0 explicitly rather than waiting for the event loop to drain', async () => {
     // A WebSocket server holds open handles indefinitely. There is nothing to drain to, so
     // without the explicit exit the process hangs until Render kills it — losing whatever the
     // next snapshot would have written. This is the whole reason the handler ends in `exit`.
     installShutdownHandler()
     process.emit('SIGTERM' as never)
 
-    expect(exitStub).toHaveBeenCalledWith(0)
+    // shutdownServer() is async (it awaits the MQTT gateway stop), so the exit lands a
+    // microtask after the signal is emitted.
+    await vi.waitFor(() => expect(exitStub).toHaveBeenCalledWith(0))
   })
 
-  it('says what it did, in a line an operator can grep for', () => {
+  it('says what it did, in a line an operator can grep for', async () => {
     // Silent shutdown handling is indistinguishable from a crash in the logs, and the log is the
     // only evidence a player has that their world was saved on the way down.
     installShutdownHandler()
     process.emit('SIGTERM' as never)
+    await vi.waitFor(() => expect(exitStub).toHaveBeenCalled())
 
     const lines = logStub.mock.calls.map((call) => String(call[0]))
     expect(lines.some((l) => l.includes('SIGTERM: saving frontier worlds'))).toBe(true)

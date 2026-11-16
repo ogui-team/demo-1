@@ -128,6 +128,14 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
    * that decides whether the avatar should be drawn.
    */
   private currentBoom: number | null = null;
+  /**
+   * Player-adjusted boom distance in metres, or null to use the configured one.
+   *
+   * Kept as an override rather than written into `settings` so the settings
+   * object stays the authored default and the player's live value is one field
+   * with one writer. The runtime persists it; this system only reports it.
+   */
+  private userBoomDistance: number | null = null;
   /** Clamp limits for the view pitch (radians). */
   private readonly minPitch = -Math.PI / 3;
   private readonly maxPitch = Math.PI / 6;
@@ -189,9 +197,29 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
    */
   getBoomBlend(): number {
     if (this.currentBoom === null) return 1;
-    const full = this.settings.boomDistance;
+    const full = this.getBoomDistance();
     if (full <= 0) return 0;
     return Math.max(0, Math.min(1, this.currentBoom / full));
+  }
+
+  /** The boom distance in force, player override included. */
+  getBoomDistance(): number {
+    return this.userBoomDistance ?? this.settings.boomDistance;
+  }
+
+  /**
+   * Nudge the boom distance by `delta` metres and return the new value.
+   *
+   * Clamped to 0.5 m at the near end — a camera inside the capsule renders the
+   * inside of the avatar's head — and 12 m at the far end. This is the OpenMW
+   * zoom the mode switch used to replace: the distance is continuous and the
+   * camera blends along it.
+   */
+  adjustBoomTarget(delta: number): number {
+    const base = this.getBoomDistance();
+    const next = Math.max(0.5, Math.min(12, base + (Number.isFinite(delta) ? delta : 0)));
+    this.userBoomDistance = next;
+    return next;
   }
 
   setTerrainHeightProvider(provider: (x: number, z: number) => number): void {
@@ -348,7 +376,7 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
     // and the exponential step means the pose is continuous in both directions.
     // A hard `if (ads)` branch would cut the camera between two positions, which
     // is exactly the "mode switch" this replaces.
-    const targetBoom = this.adsActive ? 0 : this.settings.boomDistance;
+    const targetBoom = this.adsActive ? 0 : this.getBoomDistance();
     if (this.currentBoom === null) {
       this.currentBoom = targetBoom;
     } else {

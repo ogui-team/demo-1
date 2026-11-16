@@ -114,4 +114,7 @@ export function estimateTriangleCount(config: ShowcaseLoadConfig): number {
  * into the finding it actually is — a world that size cannot be one draw call,
  * which is what the terrain chunk pipeline exists to solve.
  */
-export const MAX_VERTEX_BYTES = 1024 * 1024 * 1024;
+// 256 MB, not 1 GiB: a 49 km rung estimates ~400 MB, and catching it is the
+// whole point (see above). It was bumped to 1 GiB in an unrelated commit and
+// reverted — that value let the exact rung this guards against through.
+export const MAX_VERTEX_BYTES = 256 * 1024 * 1024;

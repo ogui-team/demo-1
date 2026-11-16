@@ -240,7 +240,7 @@ describe('the server tick rate travels in the handshake', () => {
       'utf8',
     );
     // PROVE THE SCAN MATCHED, again.
-    expect(source).toContain('getProtocolHandshake()');
+    expect(source).toContain('getProtocolHandshake(');
     expect(source).toContain('withSimulationProfile(');
   });
 });

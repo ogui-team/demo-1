@@ -3,7 +3,7 @@
 // THE HUB, IN THE VERDANT STYLE
 // -----------------------------
 // The tech demo proved a look; the hub is the place the player actually spends
-// time. This module applies that look to the live Aurelia hub without rebuilding
+// time. This module applies that look to the live hub without rebuilding
 // the world:
 //
 //   * the renderer / pipeline style (ACES, full resolution, ps2 grade);

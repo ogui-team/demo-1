@@ -57,7 +57,7 @@ export class WeaponPresentationSystem {
    * `entityRoot` group, not into the scene itself. Only `add`/`remove` are
    * called on this.
    */
-  private readonly scene: THREE.Object3D;
+  private readonly resolveParent: () => THREE.Object3D;
   private readonly getCamera: () => THREE.Camera | null;
   private readonly getLocalPlayerId: () => string | null;
   private weaponSystem: WeaponPresentationWeaponAdapter;
@@ -1617,7 +1617,7 @@ export class WeaponPresentationSystem {
   private systemContext: SystemContext | null = null;
 
   constructor(config: WeaponPresentationConfig) {
-    this.scene = config.scene;
+    this.resolveParent = config.resolveParent ?? (() => config.scene);
     this.getCamera = config.getCamera;
     this.getLocalPlayerId = config.getLocalPlayerId;
     this.weaponSystem = config.weaponSystem;
@@ -1638,11 +1638,11 @@ export class WeaponPresentationSystem {
         initialSize: 12,
         onAcquire: (mesh) => {
           mesh.visible = true;
-          this.scene.add(mesh);
+          this.resolveParent().add(mesh);
         },
         onRelease: (mesh) => {
           mesh.visible = false;
-          this.scene.remove(mesh);
+          this.resolveParent().remove(mesh);
         },
       },
     );
@@ -1883,11 +1883,12 @@ export class WeaponPresentationSystem {
     this.torchWorldLight.distance = distance;
     this.torchWorldLight.intensity = intensity;
 
-    if (this.torchWorldLight.parent !== this.scene) {
-      this.scene.add(this.torchWorldLight);
+    const parent = this.resolveParent();
+    if (this.torchWorldLight.parent !== parent) {
+      parent.add(this.torchWorldLight);
     }
     camera.localToWorld(this.torchLightPosition.set(0.32, -0.02, -0.42));
-    this.scene.worldToLocal(this.torchLightPosition);
+    parent.worldToLocal(this.torchLightPosition);
     this.torchWorldLight.position.copy(this.torchLightPosition);
     this.torchWorldLight.visible = true;
   }

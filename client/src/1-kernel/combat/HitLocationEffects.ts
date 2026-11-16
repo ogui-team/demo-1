@@ -15,6 +15,8 @@
  * engine's category enum, and a caller that wants a status builds one.
  */
 
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
+
 export type HitLocation = 'head' | 'torso' | 'limb';
 
 export type HitZoneEffectKind = 'headshot' | 'body' | 'limb_cripple';
@@ -104,7 +106,10 @@ export function resolveHitLocationEffect(location: HitLocation | string): HitZon
     case 'limb':
       return LIMB;
     case 'torso':
+      return TORSO;
     default:
+      // Observable: an unrecognised location is logged, never silently filed as a body hit.
+      getEngineLogger().warn('HitLocationEffects', `Unknown hit location '${String(location)}'; treated as torso.`);
       return TORSO;
   }
 }

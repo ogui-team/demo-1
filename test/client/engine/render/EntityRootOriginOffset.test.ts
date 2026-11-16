@@ -41,6 +41,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   offsetEntityRootForRenderWindow,
+  resolveEntityRoot,
   restoreEntityRootAfterRenderWindow,
 } from '@engine/2-systems/render/world/EntityRootOriginOffset';
 import { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
@@ -195,5 +196,29 @@ describe('all three render entry points apply the entity root offset', () => {
     const finallyIndex = closure.lastIndexOf('} finally {');
     expect(finallyIndex).toBeGreaterThan(-1);
     expect(closure.slice(finallyIndex)).toContain('restoreEntityRootAfterRenderWindow(displaced)');
+  });
+});
+
+describe('resolveEntityRoot follows a scene-root swap', () => {
+  it('returns the MOUNTED clone, not the reference the caller held', () => {
+    const scene = new THREE.Scene();
+    const boot = new THREE.Group();
+    boot.name = 'entityRoot';
+    scene.add(boot);
+
+    // What `replaceSceneRoot` does: swap the children for clones. The boot
+    // reference is detached; the clone keeps the name.
+    scene.clear();
+    const mounted = new THREE.Group();
+    mounted.name = 'entityRoot';
+    scene.add(mounted);
+
+    expect(resolveEntityRoot(scene)).toBe(mounted);
+    expect(resolveEntityRoot(scene)).not.toBe(boot);
+  });
+
+  it('falls back to the scene when there is no entity root at all', () => {
+    const scene = new THREE.Scene();
+    expect(resolveEntityRoot(scene)).toBe(scene);
   });
 });

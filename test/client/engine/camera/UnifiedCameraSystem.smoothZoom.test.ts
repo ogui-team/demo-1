@@ -145,3 +145,45 @@ describe('UnifiedCameraSystem smooth zoom', () => {
     expect(at30).toBeCloseTo(at60, 1)
   })
 })
+
+describe('UnifiedCameraSystem user boom distance', () => {
+  it('defaults to the configured distance', () => {
+    expect(makeSystem().getBoomDistance()).toBe(4)
+  })
+
+  it('nudges, clamps at both ends, and reports the new value', () => {
+    const system = makeSystem()
+
+    expect(system.adjustBoomTarget(2)).toBe(6)
+    expect(system.getBoomDistance()).toBe(6)
+
+    // Far clamp: 12 m.
+    system.adjustBoomTarget(100)
+    expect(system.getBoomDistance()).toBe(12)
+
+    // Near clamp: 0.5 m, never inside the capsule's head.
+    system.adjustBoomTarget(-100)
+    expect(system.getBoomDistance()).toBe(0.5)
+  })
+
+  it('places the camera at the nudged distance', () => {
+    const system = makeSystem()
+    system.adjustBoomTarget(2) // 4 -> 6
+    system.update(STEP, PLAYER, VIEW)
+
+    expect(lastPosition().distanceTo(headPivot())).toBeCloseTo(6, 3)
+  })
+
+  it('scales the blend against the nudged distance, not the configured one', () => {
+    const system = makeSystem()
+    system.adjustBoomTarget(2) // full boom is now 6
+    system.update(STEP, PLAYER, VIEW)
+
+    expect(system.getBoomBlend()).toBeCloseTo(1, 3)
+
+    system.setAds(true)
+    for (let i = 0; i < 120; i++) system.update(STEP, PLAYER, VIEW)
+
+    expect(system.getBoomBlend()).toBeLessThan(0.01)
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveHitLocationEffect } from '@engine/1-kernel/combat/HitLocationEffects'
+import { classifyHitLocation, resolveHitLocationEffect } from '@engine/1-kernel/combat/HitLocationEffects'
 
 describe('HitLocationEffects', () => {
   it('multiplies damage and stagger for a head hit', () => {
@@ -39,5 +39,20 @@ describe('HitLocationEffects', () => {
 
     expect(unknown.location).toBe('torso')
     expect(unknown.damageMultiplier).toBe(1)
+  })
+
+  it('classifies by the 25/75 height bands', () => {
+    // A 2 m body standing on y=0.
+    expect(classifyHitLocation(1.8, 0, 2)).toBe('head')
+    expect(classifyHitLocation(1.0, 0, 2)).toBe('torso')
+    expect(classifyHitLocation(0.2, 0, 2)).toBe('limb')
+    // The band edges are strict: exactly on the line is the row below.
+    expect(classifyHitLocation(1.5, 0, 2)).toBe('torso')
+    expect(classifyHitLocation(0.5, 0, 2)).toBe('torso')
+  })
+
+  it('degrades a degenerate box to the torso instead of inventing a head', () => {
+    expect(classifyHitLocation(1, 1, 1)).toBe('torso')
+    expect(classifyHitLocation(1, Number.NaN, 2)).toBe('torso')
   })
 })

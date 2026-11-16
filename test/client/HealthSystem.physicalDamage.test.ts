@@ -71,6 +71,17 @@ describe('HealthSystem physical damage split', () => {
     expect(dealt).toBe(3)
   })
 
+  it('reports the zone on the damage event', () => {
+    const health = new HealthSystem()
+    health.register('target_1', { maxHp: 100 })
+    let seen: string | undefined
+    health.onDamage((event) => { seen = event.hitLocation })
+
+    health.applyDamage('target_1', { amount: 5, hitLocation: 'head' })
+
+    expect(seen).toBe('head')
+  })
+
   it('returns false when the entity is not registered', () => {
     const health = new HealthSystem()
     expect(health.setPhysicalArmor('nobody', {

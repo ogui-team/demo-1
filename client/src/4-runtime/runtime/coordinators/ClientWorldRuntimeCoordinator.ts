@@ -43,7 +43,7 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
-import { loadSettingsState } from '../../ui/SettingsPanel';
+import { loadSettingsState, saveSettingsState } from '../../ui/SettingsPanel';
 // `beginHeightMemo` is a VALUE import, unlike the `import type` lines above it.
 // It opens a build-scoped cache and has to be called, not merely referenced.
 import { beginHeightMemo, setWorldSeed } from './AureliaFrontierTerrain';
@@ -624,6 +624,7 @@ export class ClientWorldRuntimeCoordinator {
     // zones; bounds are unused in those modes but required by the constructor.
     this.unifiedCameraSystem = new UnifiedCameraSystem({
       bounds: { minX: -1024, minZ: -1024, maxX: 1024, maxZ: 1024 },
+      settings: { boomDistance: loadSettingsState().cameraBoomDistance },
     });
     this.unifiedCameraSystem.setTerrainHeightProvider(() => 0);
   }
@@ -1782,6 +1783,22 @@ export class ClientWorldRuntimeCoordinator {
     // firstperson — unless the player has chosen a camera mode in settings.
     if (getControllerGameModeHelper() === 'rts') return 'thirdperson';
     return loadSettingsState().cameraMode;
+  }
+
+  /**
+   * Nudge the third-person boom distance and persist it.
+   *
+   * The zoom bindings are continuous (each press, or each key-repeat, moves the
+   * distance), so the settings value has to survive a reload or every session
+   * restarts at the default. Returns the new distance in metres.
+   */
+  adjustCameraBoom(delta: number): number {
+    const next = this.unifiedCameraSystem.adjustBoomTarget(delta);
+    const settings = loadSettingsState();
+    if (settings.cameraBoomDistance !== next) {
+      saveSettingsState({ ...settings, cameraBoomDistance: next });
+    }
+    return next;
   }
 
   syncCameraToLocalPlayerEntity(): void {

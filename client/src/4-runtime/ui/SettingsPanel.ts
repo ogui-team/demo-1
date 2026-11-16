@@ -66,6 +66,11 @@ export interface SettingsState {
   /** 'firstperson' | 'thirdperson' | 'hybrid'. Consumed by
    *  ClientWorldRuntimeCoordinator.resolveLocalCameraMode. */
   cameraMode: 'firstperson' | 'thirdperson' | 'hybrid';
+  /**
+   * Third-person boom distance in metres, 1–12. Consumed by
+   * `UnifiedCameraSystem`; adjusted continuously with the zoom bindings.
+   */
+  cameraBoomDistance: number;
   // ── Touch ──
   invertTouchYAxis: boolean;
   touchSensitivity: number;
@@ -93,6 +98,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   invertMouseY: false,
   invertMouseX: false,
   cameraMode: 'firstperson',
+  cameraBoomDistance: 4,
   invertTouchYAxis: false,
   touchSensitivity: 1.0,
   joystickStyle: 'Fixed',
@@ -171,6 +177,7 @@ export function loadSettingsState(): SettingsState {
   if (state.cameraMode !== 'firstperson' && state.cameraMode !== 'thirdperson' && state.cameraMode !== 'hybrid') {
     state.cameraMode = 'firstperson';
   }
+  state.cameraBoomDistance = clampNumber(state.cameraBoomDistance, 1, 12, 4);
 
   cachedSettings = state;
   return { ...state };

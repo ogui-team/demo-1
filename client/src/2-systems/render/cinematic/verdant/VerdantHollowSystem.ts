@@ -113,7 +113,7 @@ const VERDANT_ENVIRONMENT: FlythroughEnvironment = {
 
 export interface VerdantHollowSystemOptions {
   readonly overlay?: VerdantHollowOverlay;
-  /** The player's saved appearance; the walk uses the real Aurelia avatar. */
+  /** The player's saved appearance; the walk uses the real frontier avatar. */
   readonly appearance?: AvatarAppearanceInput;
 }
 

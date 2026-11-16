@@ -14,7 +14,9 @@ import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../..
 
 const prefabDefinition = {
   entityType: 'tree_oak',
-  assetKey: 'tree_oak',
+  // No assetKey: this suite is about registration idempotency, and an
+  // assetKey with no real model behind it makes ModelIntegrity warn for a
+  // reason that has nothing to do with what is under test here.
   color: 0x88aa44,
   pickup: false,
 }

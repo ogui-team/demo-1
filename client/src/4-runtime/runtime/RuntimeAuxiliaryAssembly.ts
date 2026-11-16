@@ -1046,6 +1046,16 @@ export class RuntimeAuxiliaryAssembly {
       handleKeyDown: (event: KeyboardEvent): boolean => {
         const runtimePlayerId = this.worldRuntime.getActiveRuntimePlayerId();
         if (!this.combatEnabled || !runtimePlayerId) return false;
+        // Continuous zoom. Each press (and each key-repeat while held) nudges the
+        // boom; the settings value is persisted by the coordinator.
+        if (isActionBindingActive(event, 'camera_zoom_in')) {
+          this.worldRuntime.adjustCameraBoom(0.5);
+          return true;
+        }
+        if (isActionBindingActive(event, 'camera_zoom_out')) {
+          this.worldRuntime.adjustCameraBoom(-0.5);
+          return true;
+        }
         if (isActionBindingActive(event, 'reload')) {
           return this.tryManualReload(runtimePlayerId);
         }

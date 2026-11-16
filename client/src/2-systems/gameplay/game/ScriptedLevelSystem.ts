@@ -100,11 +100,19 @@ export class ScriptedLevelSystem {
    * moment the player walks out of the spawn area. Only `add`/`remove` are
    * ever called on this.
    */
-  private readonly scene: THREE.Object3D;
   private prefabSystem: ScriptedLevelPrefabAdapter;
   private materialManager: ScriptedLevelMaterialAdapter;
   private readonly vfxMaker: VFXMaker;
   private audioManager: ScriptedLevelAudioAdapter;
+  /**
+   * Resolves the LIVE level parent.
+   *
+   * The boot-time `entityRoot` reference is detached by `replaceSceneRoot` on
+   * every editor↔play transition; the mounted clone keeps the name. A level
+   * added to the held reference is present in the hierarchy and absent from the
+   * viewport — the same shape as the 2026-10-29 rebind.
+   */
+  private readonly resolveParent: () => THREE.Object3D;
 
   private levels = new Map<string, LevelDefinition>();
   private currentRoot: THREE.Group | null = null;
@@ -116,12 +124,14 @@ export class ScriptedLevelSystem {
   constructor(config: {
     /** Where the level root is added. See the field: a group, not the scene. */
     scene: THREE.Object3D;
+    /** Resolves the live `entityRoot`. Omit only in tests that never swap roots. */
+    resolveParent?: () => THREE.Object3D;
     prefabSystem: ScriptedLevelPrefabAdapter;
     materialManager: ScriptedLevelMaterialAdapter;
     vfxMaker: VFXMaker;
     audioManager: ScriptedLevelAudioAdapter;
   }) {
-    this.scene = config.scene;
+    this.resolveParent = config.resolveParent ?? (() => config.scene);
     this.prefabSystem = config.prefabSystem;
     this.materialManager = config.materialManager;
     this.vfxMaker = config.vfxMaker;
@@ -218,7 +228,7 @@ export class ScriptedLevelSystem {
       root.add(this._buildPrimitive(primitive));
     }
 
-    this.scene.add(root);
+    this.resolveParent().add(root);
     this.currentRoot = root;
     this.currentLevelId = id;
 
@@ -249,7 +259,7 @@ export class ScriptedLevelSystem {
   unloadCurrent(): void {
     const hadLevel = this.currentLevelId !== null;
     if (this.currentRoot) {
-      this.scene.remove(this.currentRoot);
+      this.resolveParent().remove(this.currentRoot);
       this.currentRoot.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.geometry.dispose();

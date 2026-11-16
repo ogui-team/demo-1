@@ -49,6 +49,16 @@ export interface BiomeBlendConfig {
   readonly grassHeight?: number;
   /** Slope (0..1) above which rock appears. Default 0.6. */
   readonly rockSlope?: number;
+  /**
+   * Climate fields (0..1). Default 0.5 = neutral, which reproduces the
+   * height/slope-only behaviour exactly.
+   *
+   * Daggerfall's blend is a temperature × moisture rectangle, not a height
+   * ramp: colder air LOWERS the snow line, wetter ground LOWERS the grass line.
+   * See `BiomeInterpolation.ts` for the CPU side.
+   */
+  readonly temperature?: number;
+  readonly moisture?: number;
   /** Noise strength for anti-tiling UV jitter. Default 0.05. */
   readonly noiseStrength?: number;
   /** LOD fade factor (0..1), shared with LODCrossFadeShader. Default 1. */
@@ -64,6 +74,8 @@ export interface BiomeBlendMaterial {
   setSnowHeight(height: number): void;
   /** Set the rock slope threshold. */
   setRockSlope(slope: number): void;
+  /** Set the climate fields (0..1). 0.5/0.5 is neutral. */
+  setClimate(temperature: number, moisture: number): void;
 }
 
 /** Vertex shader: pass world position, normal, UV. */
@@ -96,6 +108,8 @@ uniform float uGrassHeight;
 uniform float uRockSlope;
 uniform float uNoiseStrength;
 uniform float uLODFadeFactor;
+uniform float uTemperature;
+uniform float uMoisture;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -125,18 +139,27 @@ void main() {
   vec4 rock = texture2D(uRockTex, vUv * uRockUV + noiseOffset);
   vec4 snow = texture2D(uSnowTex, vUv * uSnowUV + noiseOffset);
 
-  // Blend weights based on height and slope.
-  float wGrass = smoothstep(uGrassHeight, uGrassHeight + 5.0, height);
+  // Blend weights based on height, slope and the climate fields.
+  //
+  // Daggerfall's interpolation: temperature and moisture MOVE the lines, they
+  // do not add a fourth and fifth layer. A cold climate lowers the snow line
+  // (snow creeps down the mountain), a wet one lowers the grass line (grass
+  // climbs the dirt), and both leave rock to slope alone. At 0.5/0.5 the two
+  // shifts are zero and this is the original height/slope blend exactly.
+  float snowLine = uSnowHeight + (uTemperature - 0.5) * 40.0;
+  float grassLine = uGrassHeight + (uMoisture - 0.5) * 6.0;
+
+  float wGrass = smoothstep(grassLine, grassLine + 5.0, height);
   wGrass *= (1.0 - smoothstep(uRockSlope - 0.1, uRockSlope, slope));
-  wGrass *= (1.0 - smoothstep(uSnowHeight - 5.0, uSnowHeight, height));
+  wGrass *= (1.0 - smoothstep(snowLine - 5.0, snowLine, height));
 
   float wDirt = (1.0 - wGrass) * (1.0 - smoothstep(uRockSlope - 0.1, uRockSlope, slope));
-  wDirt *= (1.0 - smoothstep(uSnowHeight - 5.0, uSnowHeight, height));
+  wDirt *= (1.0 - smoothstep(snowLine - 5.0, snowLine, height));
 
   float wRock = smoothstep(uRockSlope - 0.1, uRockSlope + 0.1, slope);
-  wRock *= (1.0 - smoothstep(uSnowHeight - 5.0, uSnowHeight, height));
+  wRock *= (1.0 - smoothstep(snowLine - 5.0, snowLine, height));
 
-  float wSnow = smoothstep(uSnowHeight - 5.0, uSnowHeight, height);
+  float wSnow = smoothstep(snowLine - 5.0, snowLine, height);
 
   // Normalize weights.
   float total = wGrass + wDirt + wRock + wSnow + 0.001;
@@ -167,11 +190,15 @@ export function buildBiomeBlendMaterial(
   const rockSlope = config.rockSlope ?? 0.6;
   const noiseStrength = config.noiseStrength ?? 0.05;
   const lodFade = config.lodFadeFactor ?? 1;
+  const temperature = config.temperature ?? 0.5;
+  const moisture = config.moisture ?? 0.5;
 
   const snowUniform = { value: snowHeight };
   const grassUniform = { value: grassHeight };
   const rockUniform = { value: rockSlope };
   const lodUniform = { value: lodFade };
+  const temperatureUniform = { value: temperature };
+  const moistureUniform = { value: moisture };
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -188,6 +215,8 @@ export function buildBiomeBlendMaterial(
       uRockSlope: rockUniform,
       uNoiseStrength: { value: noiseStrength },
       uLODFadeFactor: lodUniform,
+      uTemperature: temperatureUniform,
+      uMoisture: moistureUniform,
     },
     vertexShader: BIOME_VERT,
     fragmentShader: BIOME_FRAG,
@@ -209,5 +238,9 @@ export function buildBiomeBlendMaterial(
     setLODFadeFactor(f: number) { lodUniform.value = Math.max(0, Math.min(1, f)); },
     setSnowHeight(h: number) { snowUniform.value = h; },
     setRockSlope(s: number) { rockUniform.value = Math.max(0, Math.min(1, s)); },
+    setClimate(t: number, m: number) {
+      temperatureUniform.value = Math.max(0, Math.min(1, t));
+      moistureUniform.value = Math.max(0, Math.min(1, m));
+    },
   };
 }

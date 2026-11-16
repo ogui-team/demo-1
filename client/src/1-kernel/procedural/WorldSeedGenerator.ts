@@ -14,6 +14,7 @@
 
 import { SeededRNG } from '@engine/0-foundation/math/SeededRNG';
 import { WorldSeed } from '@engine/0-foundation/foundation/WorldSeed';
+import { resolveBiomeWeights, type BiomeWeights } from './BiomeInterpolation';
 
 export type Vec2Like = { x: number; y: number };
 export type Vec3Like = { x: number; y: number; z: number };
@@ -92,6 +93,12 @@ export interface ChunkLayout {
   readonly treeDensity: number; // 0..1
   readonly rockDensity: number; // 0..1
   readonly featureSeed: number; // for scatter/structure placement
+  /**
+   * Daggerfall's climate blend: the splat weights temperature × moisture imply.
+   * Height and slope are NOT inputs — they are the terrain's job, not the
+   * climate's (see `BiomeInterpolation.ts`).
+   */
+  readonly biomeWeights: BiomeWeights;
 }
 
 /**
@@ -234,6 +241,7 @@ export class WorldSeedGenerator {
       (this.noise2D(cx * 0.03, cz * 0.03, 2, 0.8, 2.0) * 7)
     );
     const featureSeed = this.deriveSubSeed('chunk_feature', chunkX * 7919 + chunkZ);
+    const biomeWeights = resolveBiomeWeights({ temperature, moisture });
     return {
       chunkX,
       chunkZ,
@@ -244,6 +252,7 @@ export class WorldSeedGenerator {
       treeDensity,
       rockDensity,
       featureSeed,
+      biomeWeights,
     };
   }
 

@@ -8,7 +8,7 @@
 //
 // It is a MOVING PATCH, not a world-space field: a fixed set of instanced grass
 // tufts is rebuilt around the camera whenever the player has walked far enough.
-// The patch is 90 m across and the rebuild is 12k samples of the shared Aurelia
+// The patch is 90 m across and the rebuild is 12k samples of the shared frontier
 // height function, which is the same function the terrain mesh uses — so the
 // grass stands on the visible ground rather than on an approximation of it.
 //

@@ -4,7 +4,7 @@
 // -------------------------------
 // The tech demo's look is not a set of materials: it is the renderer's tone
 // mapping, the live pipeline's resolution/quantisation settings, and the
-// composite look. The Aurelia hub needs the same three, applied to the live
+// composite look. The hub needs the same three, applied to the live
 // engine rather than to a private scene, so this module owns the save/restore.
 //
 // WHY IT IS NOT A SECOND PIPELINE

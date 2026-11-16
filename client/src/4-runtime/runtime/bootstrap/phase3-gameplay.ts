@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { BootstrapPhaseContext } from './phase1-core';
 import { EntityRenderer } from '../../../2-systems/render/EntityRenderer';
+import { resolveEntityRoot } from '../../../2-systems/render/world/EntityRootOriginOffset';
 import { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
@@ -197,6 +198,10 @@ export function Phase3_GameplayRuntime(
     Engine.getEntityRenderer()!,
     stateManager,
     (Engine.getEntityRenderer() as any)?.scene as THREE.Group | undefined,
+    // Resolve the LIVE entity root: `replaceSceneRoot` detaches the boot
+    // reference on every editor↔play transition, and the mounted clone keeps
+    // the name (AGENTS.md §3, 2026-10-29).
+    () => resolveEntityRoot(Engine.getEngineScene()!),
   );
   playerModelSystem.setSnapshotInterpolationDelayMs(50);
 

@@ -272,7 +272,7 @@ function buildRockGeometry(): THREE.BufferGeometry {
 /**
  * A butterfly/moth: a dark body and two broad, warm wings.
  *
- * Same recipe as the Aurelia frontier's ambient critters — one body, two wings,
+ * Same recipe as the frontier's ambient critters — one body, two wings,
  * lit by the scene rather than painted with an unlit emissive — but with a
  * tapered body and a rounded wing instead of two boxes, because the boxes read as
  * yellow VFX at any distance.
