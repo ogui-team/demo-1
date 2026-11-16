@@ -363,7 +363,7 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
     const entityIds = snapshot.entities.map((e) => e.entityId);
     for (let i = 0; i < 5; i += 1) {
       expect(entityIds).toContain(`entity_${i}`);
-    });
+    }
 
     netcode!.broadcastBinary = originalBroadcast;
   });

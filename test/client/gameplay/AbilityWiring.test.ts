@@ -64,6 +64,7 @@ vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal
       // which is the same shape the existing assembly suite documents.
       onActiveSlotChange: vi.fn(() => () => {}),
       setCooldownProvider: vi.fn(),
+      setSatchelProvider: vi.fn(),
     })),
     getInputRouter: vi.fn(() => ({ setCombatSystem: vi.fn() })),
     getEngineCamera: vi.fn(() => ({
@@ -174,6 +175,7 @@ function makeConfig(mountVariant: string | null = null): Record<string, unknown>
       setAnimationSink: vi.fn(),
       setFireContextResolver: vi.fn(),
       setHitscanResolver: vi.fn(),
+      setHitLocationResolver: vi.fn(),
       onChange: vi.fn(),
       getDiagnostics: vi.fn(() => ({ health: 1 })),
       getEquipped: vi.fn(() => null),
