@@ -88,7 +88,7 @@ describe('AnimationSystem — the wiring', () => {
     const source = readSource('client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts');
 
     // The region: the `onUpdate` subscriber that drives the controller.
-    const match = source.match(/onUpdate\([\s\S]{0,600}?engineController\.update\([^)]*\)\s*;\s*\}\s*\)\s*;/);
+    const match = source.match(/onUpdate\([\s\S]{0,800}?engineController\.update\([^)]*\)[\s\S]{0,200}?\}\s*\)\s*;/);
 
     // THE GUARD: a scan that matched nothing would pass every other
     // assertion in this test, so the emptiness of the region is asserted

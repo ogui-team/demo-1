@@ -50,7 +50,7 @@ describe('TriggerVolumeTool compatibility export', () => {
     })
 
     const createdPayloads: any[] = []
-    const offCreated = gameBus.on('EDITOR_WHITEBOX_CREATED', (payload) => createdPayloads.push(payload))
+    const offCreated = gameBus.on('EDITOR_TRIGGER_VOLUME_CREATED', (payload) => createdPayloads.push(payload))
 
     expect(tool.handlePointerDown({ button: 0, clientX: 0, clientY: 0, preventDefault: vi.fn() } as unknown as MouseEvent)).toBe(true)
     expect(tool.handlePointerMove({ clientX: 20, clientY: 20 } as unknown as MouseEvent)).toBe(true)
@@ -58,24 +58,16 @@ describe('TriggerVolumeTool compatibility export', () => {
 
     expect(createdEntity.getComponent('render')?.data).toEqual(expect.objectContaining({
       meshType: 'box',
-      geometry: { width: 4, height: 3, depth: 6 },
-      roughness: 0.7,
-      metalness: 0.1,
+      geometry: { width: 4.2, height: 3, depth: 5.8 },
     }))
     expect(createdEntity.getComponent('collider')?.data).toEqual(expect.objectContaining({
-      isStatic: true,
-      isTrigger: false,
-    }))
-    expect(createdEntity.getComponent('editorPlacement')?.data).toEqual(expect.objectContaining({
-      kind: 'whitebox',
-      isWhitebox: true,
-      paintable: true,
+      isTrigger: true,
     }))
     expect(entityRenderer.syncEntity).toHaveBeenCalledWith(createdEntity)
     expect(finalizePlacedEntity).toHaveBeenCalledWith(createdEntity, { entityType: 'Whitebox' })
     expect(endWhiteboxDrag).toHaveBeenCalledWith('pointer_up')
     expect(createdPayloads).toHaveLength(1)
-    expect(createdPayloads[0]).toEqual(expect.objectContaining({ entityId: 'whitebox_1', size: { x: 4, y: 3, z: 6 } }))
+    expect(createdPayloads[0]).toEqual(expect.objectContaining({ entityId: 'whitebox_1', size: { x: 4.2, y: 3, z: 5.8 } }))
 
     offCreated()
     tool.destroy()

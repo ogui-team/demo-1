@@ -60,7 +60,7 @@ describe('component inspector — the kernel still binds null, which is WHY the 
 describe('component inspector — the live editor stack constructs and binds it', () => {
   it('constructs a missing ComponentInspector', () => {
     const source = read(EDITOR_STACK)
-    const start = source.indexOf('COMPONENT INSPECTOR')
+    const start = source.indexOf('PHASE 3: Component Inspector')
     expect(start).toBeGreaterThan(-1)
     const region = source.slice(start, source.indexOf('PREFAB PLACEMENT', start))
     expect(region.length).toBeGreaterThan(0)
