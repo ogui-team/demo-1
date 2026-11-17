@@ -1,5 +1,6 @@
 import type { GamePlugin, PluginInitContext } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 type SnapshotValue =
   | string
@@ -60,6 +61,11 @@ export class DODInspectorPlugin implements GamePlugin {
   }
 
   dispose(): void {
+    // Flush the engine logger's dedup window so any pending setTimeouts it
+    // scheduled (e.g. from PublicSystemRegistry's registration hint) are
+    // cleared along with this plugin's own refresh timer.
+    getEngineLogger().flushDedup();
+
     if (this.uiReadyUnsubscribe) {
       this.uiReadyUnsubscribe();
       this.uiReadyUnsubscribe = null;

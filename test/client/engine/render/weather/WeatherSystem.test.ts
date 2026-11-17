@@ -26,13 +26,16 @@ function weatherSystem(
   getTerrainHeight: (x: number, z: number) => number,
   opts: { snowThreshold?: number } = {},
 ) {
-  return new WeatherSystem({
+  const sys = new WeatherSystem({
     scene,
     camera,
     getPlayerPosition,
     getTerrainHeight,
     snowThreshold: opts.snowThreshold,
   })
+  sys.setMode('auto')
+  sys.setIntensity(1)
+  return sys
 }
 
 describe('WeatherSystem', () => {
@@ -46,7 +49,8 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
-    sys.update(1 / 60)
+    sys.setIntensity(1)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBe('snow')
     expect(sys.getState().snowParticles).toBeGreaterThan(0)
     expect(sys.getState().rainParticles).toBe(0)
@@ -63,7 +67,8 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
-    sys.update(1 / 60)
+    sys.setIntensity(1)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBe('rain')
     expect(sys.getState().rainParticles).toBeGreaterThan(0)
     expect(sys.getState().snowParticles).toBe(0)
@@ -80,8 +85,9 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setMode('rain')
-    sys.update(1 / 60)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBe('snow') // Gel‰nde sagt Schnee…
     expect(sys.getState().rainParticles).toBeGreaterThan(0) // …aber Modus erzwingt Regen
     expect(sys.getState().snowParticles).toBe(0)
@@ -98,8 +104,9 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setMode('rain')
-    sys.update(1 / 60)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(scene.children.some((c) => (c as { name?: string }).name === 'weather_rain')).toBe(true)
     sys.dispose()
     expect(scene.children.some((c) => (c as { name?: string }).name === 'weather_rain')).toBe(false)
@@ -116,8 +123,9 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setMode('off')
-    sys.update(1 / 60)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().rainParticles).toBe(0)
     expect(sys.getState().snowParticles).toBe(0)
     expect(sys.getState().active).toBe(true)
@@ -154,6 +162,7 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setWeatherPreset('storm_front')
     expect(sys.getState().mode).toBe('rain')
     sys.setWeatherPreset('clear_night')
@@ -171,6 +180,7 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setIntensity(0.5)
     const state = sys.getState()
     expect(state.intensity).toBe(0.5)
@@ -189,8 +199,9 @@ describe('WeatherSystem', () => {
       { snowThreshold: 30 },
     )
     sys.attach(() => {})
+    sys.setIntensity(1)
     sys.setMode('auto')
-    sys.update(1 / 60)
+    for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBeNull()
     expect(sys.getState().rainParticles).toBe(0)
     expect(sys.getState().snowParticles).toBe(0)

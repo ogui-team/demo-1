@@ -1162,11 +1162,13 @@ describe('HitFlash', () => {
       copy: emissive.copy,
     });
 
-    return {
+    const material: any = {
       emissive,
       emissiveIntensity: intensity,
       userData: owned ? { perEntityMaterial: true } : {},
     };
+    material.clone = () => makeMaterial(intensity, emissiveHex, owned);
+    return material;
   }
 
   function makePort(material: any) {
@@ -1195,14 +1197,16 @@ describe('HitFlash', () => {
     expect(flash.activeCount).toBe(0);
   });
 
-  it('REFUSES a shared material, and counts the refusal', () => {
+  it('clones a shared material on first flash (copy-on-write) and leaves the original untouched', () => {
     const material = makeMaterial(1, 0, false);
     const flash = new HitFlash(makePort(material));
     flash.flash('mob');
-    // Flashing a GltfModelCache material would light up every mob of that kind.
+    // Flashing a GltfModelCache material directly would light up every mob of
+    // that kind; the system clones it first so the flash lands on this entity
+    // alone and the shared original is never written to.
     expect(material.emissiveIntensity).toBe(1);
-    expect(flash.activeCount).toBe(0);
-    expect(flash.skippedSharedMaterials).toBe(1);
+    expect(flash.activeCount).toBe(1);
+    expect(flash.skippedSharedMaterials).toBe(0);
   });
 
   it('re-flash holds the entity lit instead of strobing it back to zero', () => {
