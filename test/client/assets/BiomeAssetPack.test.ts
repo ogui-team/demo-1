@@ -89,6 +89,9 @@ const registryKeys = Object.keys(WORLD_PROP_REGISTRY).sort();
 const manifestKeys = BIOME_MANIFEST.props.map((prop) => prop.template).sort();
 const diskKeys = readdirSync(MODELS_DIR)
   .filter((name) => name.endsWith('.glb'))
+  // all_models.glb is the packed bundle every prop ships inside, not a prop of
+  // its own — it has no registry entry and no manifest row.
+  .filter((name) => name !== 'all_models.glb')
   .map((name) => name.slice(0, -4))
   .sort();
 

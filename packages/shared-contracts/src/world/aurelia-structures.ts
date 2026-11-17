@@ -61,6 +61,7 @@
 
 import { CITADEL_TERRACE, getAureliaSurfaceHeight } from '../spatial/aurelia-terrain';
 import { LANDMARK_SITES, type LandmarkSite } from './aurelia-landmarks';
+import { AURELIA_DUNGEON_PORTALS } from './dungeon-portals';
 
 /** One axis-aligned box, in the shape BOTH collision authorities already speak. */
 export interface AureliaStructureBox {
@@ -616,6 +617,26 @@ function pushOutposts(out: AureliaStructureBox[]): void {
       OUTPOST_HALL_BUILD_HEIGHT,
       out,
     );
+  }
+}
+
+// ── Dungeon portal frames ─────────────────────────────────────────────────────
+//
+// The client's builder emits three structure colliders per overworld portal —
+// two jambs and a lintel, at `base + 1.6` and `base + 3.2` over the portal's
+// authored (x, z) — but the shared table carried none, so the builder's set was
+// three boxes larger than the server's and every multiplayer join was refused
+// with ERR_COLLIDER_SCHEMA_MISMATCH. The frame is solid authored geometry a
+// player can bump into and a bullet can hit, so it belongs on BOTH sides:
+// these boxes are transcribed from the builder's portal loop (the same
+// convention as the outpost crown/roof above), and FrontierBuilderGeometryGuard
+// compares them box for box.
+function pushPortals(out: AureliaStructureBox[]): void {
+  for (const portal of AURELIA_DUNGEON_PORTALS) {
+    const baseY = groundAt(portal.x, portal.z);
+    out.push(box(`${portal.id}_post_l`, portal.x - 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45));
+    out.push(box(`${portal.id}_post_r`, portal.x + 1.0, baseY + 1.6, portal.z, 0.45, 3.2, 0.45));
+    out.push(box(`${portal.id}_lintel`, portal.x, baseY + 3.2, portal.z, 2.45, 0.45, 0.55));
   }
 }
 
@@ -1201,6 +1222,7 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
   pushCitadel(out);
   pushFort(out);
   pushOutposts(out);
+  pushPortals(out);
   // Landmarks last: their boxes come pre-built from the same table the
   // client draws from, so appending here is appending to BOTH sides.
   out.push(...buildLandmarkBoxes());

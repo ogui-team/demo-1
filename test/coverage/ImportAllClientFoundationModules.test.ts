@@ -23,11 +23,11 @@ describe('client foundation module imports', () => {
     const gameLoopModule = await import('../../client/src/4-runtime/runtime/foundation/GameLoop')
 
     expect(engineModule).toBeDefined()
-    // Both entry points are live. `init` boots the full engine, `initCore` the
-    // core-only path that `bootstrapMinimalRuntime` uses — a mock of one does
+    // Both entry points are live. `initExtended` boots the full engine, `initCore`
+    // the core-only path that `bootstrapMinimalRuntime` uses — a mock of one does
     // not intercept the other, which is why mocking `init` there left three.js
     // unmocked and produced "Error creating WebGL context".
-    expect(typeof engineModule.init).toBe('function')
+    expect(typeof engineModule.initExtended).toBe('function')
     expect(typeof engineModule.initCore).toBe('function')
     expect(typeof engineModule.getStateManagerInstance).toBe('function')
     expect(typeof gameLoopModule.startGameLoop).toBe('function')

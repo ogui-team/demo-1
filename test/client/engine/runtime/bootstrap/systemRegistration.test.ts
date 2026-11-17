@@ -271,6 +271,8 @@ describe('registerSaveLoadHandlers', () => {
     const spawnSystem = {
       exportState: vi.fn(() => ({ spawns: [] })),
       importState: vi.fn(),
+      exportAnchors: vi.fn(() => ({ anchors: [] })),
+      importAnchors: vi.fn(),
     }
     const engineGameModes = {
       captureSnapshot: vi.fn(() => ({ gameMode: 'ffa' })),
@@ -279,11 +281,12 @@ describe('registerSaveLoadHandlers', () => {
 
     registerSaveLoadHandlers({ saveLoadManager: saveLoadManager as any, weaponSystem: weaponSystem as any, inventorySystem: inventorySystem as any, prefabSystem: prefabSystem as any, spawnSystem: spawnSystem as any, engineGameModes: engineGameModes as any })
 
-    expect(saveLoadManager.registerSystemDataHandler).toHaveBeenCalledTimes(5)
+    expect(saveLoadManager.registerSystemDataHandler).toHaveBeenCalledTimes(6)
     expect(handlers.weapons.save()).toEqual({ weapons: 1 })
     expect(handlers.inventories.save()).toEqual({ inventory: [] })
     expect(handlers.prefabs.save()).toEqual({ prefabs: [] })
     expect(handlers.spawns.save()).toEqual({ spawns: [] })
+    expect(handlers.spawnAnchors.save()).toEqual({ anchors: [] })
     expect(handlers.gameModes.save()).toEqual({ gameMode: 'ffa' })
 
     handlers.gameModes.load({ gameMode: 'ffa' })

@@ -72,6 +72,33 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() }
 })
 
+// The builder builds its terrain chunks in a real Web Worker
+// (`TerrainWorkerClient`), and happy-dom has no `Worker` — the guard died at
+// `new Worker(...)` before a single structure was placed, which is how the
+// drift it exists to catch landed silently. The chunk meshes are a RENDER
+// dependency: every structure box is seated on the analytic heightfield via
+// `groundAt`, which never reads a chunk, so a worker that yields no chunks
+// leaves the collider assertions below untouched. Same rule as the texture
+// mock above — stub the render-only dependency, keep the geometry path real.
+vi.mock('@engine/workers/TerrainWorkerClient', () => ({
+  TerrainWorkerClient: class {
+    ready = Promise.resolve()
+    async init(): Promise<void> { return undefined }
+    async buildChunksInRange(): Promise<never[]> { return [] }
+    async buildChunk(chunkX: number, chunkZ: number) {
+      return {
+        chunkX,
+        chunkZ,
+        positions: new Float32Array(0),
+        colors: new Float32Array(0),
+        uvs: new Float32Array(0),
+        indices: new Uint32Array(0),
+      }
+    }
+    dispose(): void { return undefined }
+  },
+}))
+
 /** What the builder produced, captured at the moment it declared its geometry. */
 interface BuiltGeometry {
   boxes: AureliaStructureBox[]

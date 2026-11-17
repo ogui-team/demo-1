@@ -282,11 +282,14 @@ describe('Bootstrap phase contracts', () => {
       {} as never,
     );
 
-    expect(Object.keys(result.systems)).toEqual(['hud', 'inventory']);
+    expect(Object.keys(result.systems)).toEqual(['hud', 'inventory', 'staminaGate']);
     const systems = Object.values(result.systems) as Array<{ dispose?: ReturnType<typeof vi.fn> }>;
     result.dispose();
     systems.forEach((system) => {
-      expect(system.dispose).toHaveBeenCalledTimes(1);
+      // staminaGate is a real StaminaRuntime (data, no dispose); Phase5 tears it
+      // down by nulling it, and its dispose loop uses `?.()` for the same reason.
+      if (!system.dispose) return
+      expect(system.dispose).toHaveBeenCalledTimes(1)
     });
   });
 

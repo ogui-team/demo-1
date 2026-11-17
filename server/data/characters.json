@@ -366,5 +366,51 @@
     "skillCredits": 0,
     "skills": {},
     "questProgress": []
+  },
+  {
+    "characterId": "chr_a496f004dcd74d229cb30756ced3d606",
+    "ownerUserId": "guest_MTI3LjAuMC4x",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1794950540108,
+    "createdAt": 1794945010333,
+    "updatedAt": 1794945010333,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {},
+    "questProgress": []
+  },
+  {
+    "characterId": "chr_3de21860b59e494c86b0284676f6fb24",
+    "ownerUserId": "guest_vcEbMUPIgcvsyMJIltik5Q",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1794945160385,
+    "createdAt": 1794945159989,
+    "updatedAt": 1794945159989,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {},
+    "questProgress": []
   }
 ]

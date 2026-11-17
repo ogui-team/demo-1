@@ -127,14 +127,16 @@ describe('DEFAULT_NEWS_FEED', () => {
     //
     // 23, not 27: the four Verdant Deep districts were removed on 2026-10-10
     // as unreachable content (see the removal note in the zone table).
-    const claim = DEFAULT_NEWS_FEED.entries[1]?.items[0] ?? ''
+    const zones = DEFAULT_NEWS_FEED.entries.find((entry) => entry.tag === 'zones')
+    const claim = zones?.items[0] ?? ''
     expect(AURELIA_SPAWN_ZONES.length).toBe(23)
     expect(claim).toContain(`${AURELIA_SPAWN_ZONES.length} districts`)
   })
 
   it('names weapons that exist in the preset table', () => {
     const named = Object.values(WEAPON_PRESETS).map((definition) => definition.name)
-    const claim = DEFAULT_NEWS_FEED.entries[2]?.items[0] ?? ''
+    const weapons = DEFAULT_NEWS_FEED.entries.find((entry) => entry.tag === 'weapons')
+    const claim = weapons?.items[0] ?? ''
     for (const weapon of ['Longbranch Repeater', 'Ember Jet', 'Ritual Glaive', 'Bonewright Nailgun', 'Serrated Karambit']) {
       expect(named, `WEAPON_PRESETS should contain "${weapon}"`).toContain(weapon)
       expect(claim, `the weapons bullet should mention "${weapon}"`).toContain(weapon)

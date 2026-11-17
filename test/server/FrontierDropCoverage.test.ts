@@ -43,10 +43,10 @@ const NOT_CONTENT = new Set(['debug_fireball']);
  * what they are unless someone decides otherwise and edits this line.
  */
 const TABLE_ECONOMY: Readonly<Record<string, { weaponWeight: number; total: number }>> = {
-  loot_low: { weaponWeight: 1, total: 118 },
-  loot_mid: { weaponWeight: 14, total: 118 },
-  loot_high: { weaponWeight: 34, total: 125 },
-  loot_elite: { weaponWeight: 32, total: 142 },
+  loot_low: { weaponWeight: 1, total: 123 },
+  loot_mid: { weaponWeight: 14, total: 123 },
+  loot_high: { weaponWeight: 34, total: 130 },
+  loot_elite: { weaponWeight: 32, total: 145 },
 };
 
 function rowsFor(tableId: string) {
@@ -88,7 +88,7 @@ describe('frontier drops cover the roster', () => {
     // A typo'd row is a drop that resolves to nothing on the client and to a
     // refused item on the server — invisible in play, because the corpse is
     // simply empty. Checked against the presets and the shared medicine ids.
-    const knownPrefixes = ['gold_', 'health_', 'ammo_', 'material_', 'charm_', 'potion_', 'rune_', 'armor_', 'weapon_'];
+    const knownPrefixes = ['gold_', 'health_', 'ammo_', 'material_', 'charm_', 'potion_', 'rune_', 'armor_', 'weapon_', 'tome_'];
     const unknown = LOOT_TABLES.flatMap((table) =>
       table.entries.map((entry) => entry.itemId),
     ).filter((itemId) => {

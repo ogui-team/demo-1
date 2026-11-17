@@ -18,6 +18,7 @@ import {
   AURELIA_DUNGEON_PORTALS,
   LANDMARK_SITES,
   buildLandmarkBoxes,
+  getAureliaStructureColliders,
   FRONTIER_SOULSTONE_STATIONS,
   FRONTIER_WAYPOINTS,
   AURELIA_STARTING_SPAWN,
@@ -1464,14 +1465,25 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     label.position.set(0, 4.2, 0);
     campRoot.add(label);
 
-    // Keep the shared geometry table happy: the old Sunwell outpost's 4
-    // structure colliders are still expected by `getAureliaStructureColliders()`.
-    // The camp is built nearby, but these colliders stay at the old tower/hall
-    // positions so the builder and the shared table continue to agree.
-    addCollider(178, 8.9, 143, 7, 12, 7);       // old tower shaft
-    addCollider(178, 15.7, 143, 8.8, 1.6, 8.8); // old tower crown
-    addCollider(178, 18.5, 143, 8, 4, 8);       // old tower roof
-    addCollider(190, 5.878, 143, 14.2, 6, 11.2);// old outpost hall
+    // The old Sunwell outpost was replaced by the camp above, but the shared
+    // table still carries its four boxes and the SERVER collides against them.
+    // READ them from the table — never re-transcribe them here. The previous
+    // hardcoded y values were copied from an older terrain and silently
+    // drifted 1 m below the live height when the Sunwell pad changed, which
+    // the collider handshake turned into a hard multiplayer lockout
+    // (ERR_COLLIDER_SCHEMA_MISMATCH) that FrontierBuilderGeometryGuard caught
+    // as soon as it could run again.
+    for (const box of getAureliaStructureColliders()) {
+      if (!box.id.startsWith('sunwell_')) continue;
+      addCollider(
+        box.position.x,
+        box.position.y,
+        box.position.z,
+        box.halfExtents.x * 2,
+        box.halfExtents.y * 2,
+        box.halfExtents.z * 2,
+      );
+    }
 
     tagStaticLevelCategory(campRoot, 'Sunwell Camp');
   };

@@ -260,6 +260,20 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1a3a1a', symbol: 'PS',
   },
   {
+    id: 'tome_ice_lance', label: 'Tome of Ice Lance', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A lance of ice frozen into the binding. Grants the right to cast Ice Lance.',
+    stats: {},
+    color: '#1a3a4a', symbol: 'IL',
+  },
+  {
+    id: 'tome_holy', label: 'Tome of Holy', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Gilded pages that hum with light. Grants the right to cast Holy.',
+    stats: {},
+    color: '#3a3a1a', symbol: 'HO',
+  },
+  {
     id: 'tome_laser_bolt', label: 'Tome of Laser Bolt', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
     description: 'A prism-bound treatise. Grants the right to cast Laser Bolt.',

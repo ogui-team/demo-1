@@ -205,6 +205,7 @@ describe('the simulation profile is what the client is told', () => {
       'relevanceRadiusM',
       'snapshotSchemaVersion',
       'tickRateHz',
+      'worldSeed',
     ]);
   });
 
