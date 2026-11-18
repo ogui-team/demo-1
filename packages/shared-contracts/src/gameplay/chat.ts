@@ -8,12 +8,37 @@
 
 export type ChatChannel = 'global' | 'local' | 'lfg' | 'system';
 
+/**
+ * How a line is MEANT TO BE READ, as opposed to who may read it.
+ *
+ *   `say`   someone said it              — Alice: Hello
+ *   `emote` someone did it               — * Alice sits by the fire *
+ *
+ * WHY THIS IS NOT A CHANNEL
+ * -------------------------
+ * An emote is LOCAL-RANGE SPEECH: same 64 m, same routing, same history file,
+ * same ring buffer. Only the rendering differs, and only the rendering reads
+ * this field. Adding an `emote` channel would have put a second copy of the
+ * range rule in `broadcastLocal`'s `channel === 'local'` test, and the two
+ * copies would disagree the first time one of them was changed.
+ *
+ * WHY IT IS OPTIONAL
+ * ------------------
+ * Absent means `say`, and that is not a convenience: every line already written
+ * to `chat_history.jsonl` predates this field. A record from before emotes
+ * existed has to read as the behaviour it actually had, so the absence is
+ * data, not a missing value to be defaulted somewhere downstream.
+ */
+export type ChatMessageKind = 'say' | 'emote';
+
 export interface ChatMessage {
   readonly id: string;
   readonly sender: string;
   readonly channel: ChatChannel;
   readonly text: string;
   readonly timestamp: number;
+  /** Absent means `say` — see `ChatMessageKind`. */
+  readonly kind?: ChatMessageKind;
 }
 
 export interface ChatMessageSendRequest {
@@ -55,6 +80,60 @@ export const CHAT_LOCAL_RANGE_M = 64;
 
 export function isChatChannel(channel: string): channel is ChatChannel {
   return channel === 'global' || channel === 'local' || channel === 'lfg' || channel === 'system';
+}
+
+/** The slash command that turns a chat line into an emote. */
+export const CHAT_EMOTE_COMMAND = '/me';
+
+/**
+ * What a raw chat line turned out to be. THREE outcomes, not two.
+ *
+ * `not-a-command`  ordinary speech. `/method acting` is a sentence.
+ * `emote`          a real action, with the token stripped.
+ * `empty-command`  the player typed a command that needs an action and gave it
+ *                  none.
+ *
+ * WHY `empty-command` IS NOT `not-a-command`
+ * ------------------------------------------
+ * Collapsing it into "not a command" means the raw text `/me` takes the
+ * ordinary speech path and is broadcast as the literal line "/me" — an action
+ * that vanished plus a stray token in everyone's chat log. Two different
+ * failures (unrecognised text, recognised-but-incomplete command) that read the
+ * same way is the defect class AGENTS.md §3 calls out; the caller cannot respond
+ * differently, so it does not try.
+ *
+ * The `channel` rule lives here too: an emote is something done in front of the
+ * people standing near you, so the command FORCES `local` rather than inheriting
+ * the sender's selected channel.
+ */
+export type ChatCommandParse =
+  | { readonly type: 'not-a-command' }
+  | { readonly type: 'emote'; readonly action: string }
+  | { readonly type: 'empty-command'; readonly command: string };
+
+/**
+ * Parse a raw chat input line, or report that it held no action.
+ *
+ * WHERE THIS RUNS: on the SERVER, inside `ChatSystem.handleChatSend`. The client
+ * sends exactly what the player typed on the channel button they had selected,
+ * and the server decides that `/me` means "local emote". Parsing on the client
+ * would let a client choose its own channel, and a client that chooses its own
+ * channel is a client that can put a whisper in global.
+ *
+ * A command is a WHOLE TOKEN: `/method` and `/message` are ordinary speech, not
+ * malformed emotes. That is what stops a player typing `/me` at the start of a
+ * sentence from silently losing their channel.
+ */
+export function parseChatCommand(rawText: string): ChatCommandParse {
+  const trimmed = rawText.trim();
+  if (!trimmed.toLowerCase().startsWith(CHAT_EMOTE_COMMAND)) return { type: 'not-a-command' };
+  const rest = trimmed.slice(CHAT_EMOTE_COMMAND.length);
+  // The character after the token must be whitespace (or nothing, handled as an
+  // empty command below). `/method` is not an emote.
+  if (rest.length > 0 && !/^\s/.test(rest)) return { type: 'not-a-command' };
+  const action = rest.trim();
+  if (action.length === 0) return { type: 'empty-command', command: CHAT_EMOTE_COMMAND };
+  return { type: 'emote', action };
 }
 
 export function htmlEscape(text: string): string {

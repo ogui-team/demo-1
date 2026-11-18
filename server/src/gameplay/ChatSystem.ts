@@ -7,6 +7,14 @@
  *   - local / say: only players within CHAT_LOCAL_RANGE_M (64 m AOI)
  *   - system: server-generated messages, all players
  *
+ * SLASH COMMANDS ARE RESOLVED HERE, not on the client. `/me` is an emote: it
+ * becomes a `local` message with `kind: 'emote'` regardless of which channel
+ * button the sender had selected. The parse itself is
+ * `parseChatCommand` in shared contracts, so the client and the server read one
+ * definition of what the command means — but only the server gets to act on it,
+ * because a client that picks its own channel is a client that can post an
+ * emote to global.
+ *
  * Layer: server gameplay. Imports from @shared/contracts only.
  */
 
@@ -21,11 +29,13 @@ import {
 import {
   ChatMessage,
   ChatChannel,
+  ChatMessageKind,
   CHAT_HISTORY_SYNC,
   CHAT_INITIAL_SYNC_COUNT,
   CHAT_LOCAL_RANGE_M,
   htmlEscape,
   isChatChannel,
+  parseChatCommand,
 } from '@shared/contracts';
 
 interface ChatSystemDeps {
@@ -67,26 +77,43 @@ export class ChatSystem {
     const player = this.players.get(playerId);
     if (!player) return false;
 
-    if (!isChatChannel(channel)) return false;
+    // Slash commands resolve BEFORE validation, because the command decides
+    // which channel the line is validated against. `/me` forces `local`; every
+    // other line keeps the channel the client asked for.
+    //
+    // A recognised command with no action is REFUSED, not downgraded to speech:
+    // broadcasting the literal text `/me` would delete the player's action and
+    // leave a stray token in the log. That is why the parse has three outcomes
+    // rather than returning null for both "not a command" and "empty command".
+    const parsed = parseChatCommand(text);
+    if (parsed.type === 'empty-command') return false;
+
+    const isEmote = parsed.type === 'emote';
+    const resolvedChannel: ChatChannel = isEmote ? 'local' : channel;
+    const resolvedText = isEmote ? parsed.action : text;
+    const kind: ChatMessageKind = isEmote ? 'emote' : 'say';
+
+    if (!isChatChannel(resolvedChannel)) return false;
 
     // Sanitize: HTML-escape on ingest so XSS is impossible downstream.
-    const safeText = htmlEscape(text.trim());
+    const safeText = htmlEscape(resolvedText.trim());
     if (safeText.length === 0) return false;
     if (safeText.length > 500) return false;
 
     const message: ChatMessage = {
       id: `chat_${Date.now()}_${++this.messageIdCounter.value}`,
       sender: player.name ?? playerId,
-      channel,
+      channel: resolvedChannel,
       text: safeText,
       timestamp: Date.now(),
+      kind,
     };
 
     // Persist before broadcast so history is durable.
     appendChatMessage(message);
 
     // Channel gating.
-    if (channel === 'local') {
+    if (resolvedChannel === 'local') {
       this.broadcastLocal(message, playerId);
     } else {
       // global / system: broadcast to everyone.

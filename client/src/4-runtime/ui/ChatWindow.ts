@@ -8,7 +8,7 @@
  */
 
 import type { ChatMessage, ChatChannel } from '@shared/contracts';
-import { htmlEscape } from '@shared/contracts';
+import { CHAT_EMOTE_COMMAND, htmlEscape } from '@shared/contracts';
 
 const Z_INDEX = '8700';
 
@@ -75,6 +75,12 @@ const STYLE = {
   local: 'color:#a8e0d0;',
   global: 'color:#f2d06b;',
   lfg: 'color:#d0a0a0;',
+  /**
+   * An emote is a third thing: not speech, not a system notice. Muted warm
+   * grey and italic, so a busy local channel reads as `speech` with
+   * `* actions *` woven through it rather than as two competing block colours.
+   */
+  emote: 'color:#c8b48a;font-style:italic;',
   timestamp: 'color:#6a5a42;font-size:10px;margin-right:6px;',
   toggleHint: [
     'margin-top:6px',
@@ -108,6 +114,26 @@ function renderMessage(el: HTMLDivElement, message: ChatMessage): void {
   tsSpan.className = 'ts';
   tsSpan.textContent = ts;
   tsSpan.style.cssText = STYLE.timestamp;
+
+  // ── Emote: ONE voice, so ONE span ────────────────────────────────────────
+  //
+  // `* Alice sits by the fire *` has no separate speaker to style — the name
+  // is inside the sentence, which is the whole convention. Rendering it as
+  // sender-span + text would put a bold gold "Alice" in front of an action she
+  // is the subject of, and read as speech.
+  //
+  // Still `textContent` only: the message text is escaped on ingest, and this
+  // keeps XSS impossible even if a line arrives from somewhere that is not the
+  // server's chat path (a replayed history file, a test fixture).
+  if (message.kind === 'emote') {
+    const emoteDiv = document.createElement('div');
+    emoteDiv.className = 'text emote';
+    emoteDiv.textContent = `* ${message.sender} ${message.text} *`;
+    emoteDiv.style.cssText = STYLE.text + ' ' + STYLE.emote;
+    el.appendChild(tsSpan);
+    el.appendChild(emoteDiv);
+    return;
+  }
 
   const senderSpan = document.createElement('span');
   senderSpan.className = 'sender';
@@ -199,7 +225,11 @@ export class ChatWindow {
     });
 
     const hint = document.createElement('div');
-    hint.textContent = 'Enter to send • Escape to cancel';
+    // The emote command is NAMED HERE because it is the only chat feature with
+    // no button. Read from the contract, never a literal: a hint that spells the
+    // command differently from the parser is worse than no hint, and this line
+    // is the player's entire introduction to `/me`.
+    hint.textContent = `Enter to send \u2022 ${CHAT_EMOTE_COMMAND} for actions \u2022 Escape to cancel`;
     hint.style.cssText = STYLE.toggleHint;
 
     inputBar.appendChild(channelBtn);
