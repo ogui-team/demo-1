@@ -1,0 +1,331 @@
+path	group	status	git_created	lines	imported_by_test
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.barrier.ts	aurelia-splinter	no-references	2026-11-10	31	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.lighting.ts	aurelia-splinter	no-references	2026-11-10	56	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.paths.ts	aurelia-splinter	no-references	2026-11-10	176	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.props.ts	aurelia-splinter	no-references	2026-11-10	317	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.settlements.ts	aurelia-splinter	no-references	2026-11-10	1088	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.shared.ts	aurelia-splinter	no-references	2026-11-10	72	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.systems.ts	aurelia-splinter	no-references	2026-11-10	234	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.terrain.ts	aurelia-splinter	no-references	2026-11-10	63	
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.water.ts	aurelia-splinter	no-references	2026-11-10	161	
+client/src/1-kernel/achievement/AchievementEngineCore.ts	bulk-2026-11-07	no-references	2026-11-07	412	
+client/src/1-kernel/achievement/index.ts	bulk-2026-11-07	no-references	2026-11-07	15	
+client/src/1-kernel/ai/BehaviorTreeCore.ts	bulk-2026-11-07	no-references	2026-11-07	347	
+client/src/1-kernel/ai/index.ts	bulk-2026-11-07	no-references	2026-11-07	6	
+client/src/1-kernel/ai/MonsterSpawnerService.ts	bulk-2026-11-07	no-references	2026-11-07	425	
+client/src/1-kernel/ai/PathfindingGrid2D.ts	bulk-2026-11-07	no-references	2026-11-07	345	
+client/src/1-kernel/camera/CameraSystemCore.ts	bulk-2026-11-07	no-references	2026-11-07	376	
+client/src/1-kernel/camera/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/1-kernel/combat/CombatExecutionEngine.ts	bulk-2026-11-07	test-only	2026-11-07	333	test/kernel/CombatExecutionEngine.hitZone.test.ts
+client/src/1-kernel/combat/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/1-kernel/core/world/ProceduralEntitySuppression.ts	bulk-2026-11-07	test-only	2026-11-07	151	test/kernel/world/ProceduralEntitySuppression.test.ts
+client/src/1-kernel/core/world/TerrainFlattenZoneRegistry.ts	bulk-2026-11-07	test-only	2026-11-07	238	test/kernel/world/TerrainFlattenZoneRegistry.test.ts
+client/src/1-kernel/core/world/WorldDeltaManager.ts	bulk-2026-11-07	test-only	2026-11-07	194	test/kernel/world/WorldDeltaManager.test.ts
+client/src/1-kernel/cosmetics/index.ts	bulk-2026-11-07	no-references	2026-11-07	14	
+client/src/1-kernel/cosmetics/TransmogCosmeticEngine.ts	bulk-2026-11-07	no-references	2026-11-07	290	
+client/src/1-kernel/crafting/HoradricCubeCraftingEngine.ts	bulk-2026-11-07	no-references	2026-11-07	422	
+client/src/1-kernel/crafting/index.ts	bulk-2026-11-07	no-references	2026-11-07	7	
+client/src/1-kernel/dialogue/DialogueTreeEngine.ts	bulk-2026-11-07	no-references	2026-11-07	504	
+client/src/1-kernel/dialogue/index.ts	bulk-2026-11-07	no-references	2026-11-07	19	
+client/src/1-kernel/dialogue/NPCDialogueTree.ts	bulk-2026-11-07	no-references	2026-11-07	346	
+client/src/1-kernel/dungeon/BSPDungeonGenerator.ts	bulk-2026-11-07	no-references	2026-11-07	341	
+client/src/1-kernel/dungeon/CellularAutomataCave.ts	bulk-2026-11-07	no-references	2026-11-07	291	
+client/src/1-kernel/dungeon/DungeonGraphResolver.ts	bulk-2026-11-07	no-references	2026-11-07	285	
+client/src/1-kernel/dungeon/DungeonTileLayoutMath.ts	bulk-2026-11-07	no-references	2026-11-07	388	
+client/src/1-kernel/dungeon/index.ts	bulk-2026-11-07	no-references	2026-11-07	27	
+client/src/1-kernel/economy/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/1-kernel/economy/PlayerTradeStallService.ts	bulk-2026-11-07	no-references	2026-11-07	344	
+client/src/1-kernel/entity/EntityPrefabRegistry.ts	bulk-2026-11-07	no-references	2026-11-07	267	
+client/src/1-kernel/entity/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/1-kernel/event/DynamicWorldEventEngine.ts	bulk-2026-11-07	no-references	2026-11-07	375	
+client/src/1-kernel/event/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/1-kernel/faction/index.ts	bulk-2026-11-07	no-references	2026-11-07	11	
+client/src/1-kernel/faction/TownBountyGuardEngine.ts	bulk-2026-11-07	no-references	2026-11-07	318	
+client/src/1-kernel/gameplay/CombatInputBuffer.ts	bulk-2026-11-07	no-references	2026-11-07	145	
+client/src/1-kernel/gameplay/DamageCalculator.ts	bulk-2026-11-07	test-only	2026-11-07	178	test/kernel/CombatExecutionEngine.hitZone.test.ts,test/kernel/PhysicalDamage.test.ts
+client/src/1-kernel/gameplay/GameplayAbilitySystem.ts	bulk-2026-11-07	no-references	2026-11-07	298	
+client/src/1-kernel/gameplay/GameplayTagSystem.ts	bulk-2026-11-07	test-only	2026-11-07	211	test/kernel/CombatExecutionEngine.hitZone.test.ts
+client/src/1-kernel/gameplay/index.ts	bulk-2026-11-07	no-references	2026-11-07	44	
+client/src/1-kernel/gameplay/ModularWeaponGenerator.ts	bulk-2026-11-07	no-references	2026-11-07	293	
+client/src/1-kernel/gameplay/StateTreeTCA.ts	bulk-2026-11-07	no-references	2026-11-07	233	
+client/src/1-kernel/gameplay/StatusEffectManager.ts	bulk-2026-11-07	no-references	2026-11-07	297	
+client/src/1-kernel/guild/GuildEngineCore.ts	bulk-2026-11-07	no-references	2026-11-07	467	
+client/src/1-kernel/guild/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/1-kernel/input/index.ts	bulk-2026-11-07	no-references	2026-11-07	14	
+client/src/1-kernel/input/InputMappingCore.ts	bulk-2026-11-07	no-references	2026-11-07	387	
+client/src/1-kernel/inventory/EquipmentSlotManager.ts	bulk-2026-11-07	no-references	2026-11-07	315	
+client/src/1-kernel/inventory/index.ts	bulk-2026-11-07	no-references	2026-11-07	26	
+client/src/1-kernel/inventory/ItemInventoryGrid.ts	bulk-2026-11-07	no-references	2026-11-07	304	
+client/src/1-kernel/inventory/ItemSocketGemSystem.ts	bulk-2026-11-07	no-references	2026-11-07	300	
+client/src/1-kernel/item/HoradricCubeCraftingEngine.ts	bulk-2026-11-07	no-references	2026-11-07	323	
+client/src/1-kernel/item/index.ts	bulk-2026-11-07	no-references	2026-11-07	7	
+client/src/1-kernel/item/RunewordEngine.ts	bulk-2026-11-07	no-references	2026-11-07	342	
+client/src/1-kernel/item/SetBonusEngine.ts	bulk-2026-11-07	no-references	2026-11-07	298	
+client/src/1-kernel/ladder/index.ts	bulk-2026-11-07	no-references	2026-11-07	14	
+client/src/1-kernel/ladder/SeasonalLadderEngine.ts	bulk-2026-11-07	no-references	2026-11-07	343	
+client/src/1-kernel/lifeskill/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/1-kernel/lifeskill/LifeskillEngineCore.ts	bulk-2026-11-07	no-references	2026-11-07	360	
+client/src/1-kernel/loot/GroundItemContainer.ts	bulk-2026-11-07	no-references	2026-11-07	217	
+client/src/1-kernel/loot/index.ts	bulk-2026-11-07	no-references	2026-11-07	18	
+client/src/1-kernel/loot/LootTableManager.ts	bulk-2026-11-07	no-references	2026-11-07	395	
+client/src/1-kernel/mail/index.ts	bulk-2026-11-07	no-references	2026-11-07	18	
+client/src/1-kernel/mail/PlayerMailAuctionEngine.ts	bulk-2026-11-07	no-references	2026-11-07	448	
+client/src/1-kernel/minimap/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/1-kernel/minimap/MinimapFogOfWarCore.ts	bulk-2026-11-07	no-references	2026-11-07	286	
+client/src/1-kernel/mount/index.ts	bulk-2026-11-07	no-references	2026-11-07	15	
+client/src/1-kernel/mount/MountVehicleEngine.ts	bulk-2026-11-07	no-references	2026-11-07	369	
+client/src/1-kernel/party/index.ts	bulk-2026-11-07	no-references	2026-11-07	14	
+client/src/1-kernel/party/PartyLootDistributionEngine.ts	bulk-2026-11-07	no-references	2026-11-07	473	
+client/src/1-kernel/procedural/WorldSeedGenerator.ts	bulk-2026-11-07	test-only	2026-11-07	383	test/kernel/BiomeInterpolation.test.ts,test/kernel/procedural/WorldSeedGenerator.test.ts
+client/src/1-kernel/progression/CharacterProgressionService.ts	bulk-2026-11-07	no-references	2026-11-07	297	
+client/src/1-kernel/progression/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/1-kernel/quest/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/1-kernel/quest/QuestEngineCore.ts	bulk-2026-11-07	no-references	2026-11-07	292	
+client/src/1-kernel/save/AccountSaveStateSerializer.ts	bulk-2026-11-07	no-references	2026-11-07	488	
+client/src/1-kernel/save/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/1-kernel/skills/index.ts	bulk-2026-11-07	no-references	2026-11-07	24	
+client/src/1-kernel/skills/SkillBarManager.ts	bulk-2026-11-07	no-references	2026-11-07	274	
+client/src/1-kernel/skills/SkillTreeEngine.ts	bulk-2026-11-07	no-references	2026-11-07	340	
+client/src/1-kernel/social/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/1-kernel/social/SocialFriendSystemEngine.ts	bulk-2026-11-07	no-references	2026-11-07	430	
+client/src/1-kernel/stats/GlobalAnalyticsStatsTracker.ts	bulk-2026-11-07	no-references	2026-11-07	420	
+client/src/1-kernel/stats/index.ts	bulk-2026-11-07	no-references	2026-11-07	15	
+client/src/1-kernel/status/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/1-kernel/status/StatusEffectEngine.ts	bulk-2026-11-07	no-references	2026-11-07	440	
+client/src/1-kernel/vendor/index.ts	bulk-2026-11-07	no-references	2026-11-07	15	
+client/src/1-kernel/vendor/VendorTradingEngine.ts	bulk-2026-11-07	no-references	2026-11-07	387	
+client/src/1-kernel/world/BossEncounterManager.ts	bulk-2026-11-07	no-references	2026-11-07	435	
+client/src/1-kernel/world/index.ts	bulk-2026-11-07	no-references	2026-11-07	45	
+client/src/1-kernel/world/SceneStateMachine.ts	bulk-2026-11-07	no-references	2026-11-07	276	
+client/src/1-kernel/world/WorldChunkStreamer.ts	bulk-2026-11-07	no-references	2026-11-07	445	
+client/src/1-kernel/world/WorldInteractionService.ts	bulk-2026-11-07	no-references	2026-11-07	311	
+client/src/2-gameplay/ai/AIMobSpawnerOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	394	
+client/src/2-gameplay/ai/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/2-gameplay/combat/CombatSystemOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	292	
+client/src/2-gameplay/combat/index.ts	bulk-2026-11-07	no-references	2026-11-07	7	
+client/src/2-gameplay/dungeon/DungeonFloorOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	377	
+client/src/2-gameplay/dungeon/index.ts	bulk-2026-11-07	no-references	2026-11-07	11	
+client/src/2-gameplay/index.ts	bulk-2026-11-07	no-references	2026-11-07	33	
+client/src/2-gameplay/inventory/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/2-gameplay/inventory/InventorySystemOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	417	
+client/src/2-gameplay/mode/GameModeOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	362	
+client/src/2-gameplay/mode/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/2-gameplay/net/ClientNetworkSyncBridge.ts	bulk-2026-11-07	no-references	2026-11-07	359	
+client/src/2-gameplay/net/index.ts	bulk-2026-11-07	no-references	2026-11-07	8	
+client/src/2-gameplay/quest/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/2-gameplay/quest/QuestSystemOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	371	
+client/src/2-gameplay/session/GameSessionController.ts	bulk-2026-11-07	no-references	2026-11-07	303	
+client/src/2-gameplay/session/index.ts	bulk-2026-11-07	no-references	2026-11-07	7	
+client/src/2-gameplay/world/index.ts	bulk-2026-11-07	no-references	2026-11-07	10	
+client/src/2-gameplay/world/WorldChunkOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	371	
+client/src/3-ui/chat/ChatDialogueUIBridge.ts	bulk-2026-11-07	no-references	2026-11-07	324	
+client/src/3-ui/chat/index.ts	bulk-2026-11-07	no-references	2026-11-07	8	
+client/src/3-ui/editor/HitboxDebugGizmoUI.ts	bulk-2026-11-07	no-references	2026-11-07	266	
+client/src/3-ui/editor/index.ts	bulk-2026-11-07	no-references	2026-11-07	9	
+client/src/3-ui/hud/HUDStateOrchestrator.ts	bulk-2026-11-07	no-references	2026-11-07	357	
+client/src/3-ui/hud/index.ts	bulk-2026-11-07	no-references	2026-11-07	12	
+client/src/3-ui/index.ts	bulk-2026-11-07	no-references	2026-11-07	70	
+client/src/3-ui/inventory/index.ts	bulk-2026-11-07	no-references	2026-11-07	9	
+client/src/3-ui/inventory/InventoryUIBridge.ts	bulk-2026-11-07	no-references	2026-11-07	400	
+client/src/3-ui/menu/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/3-ui/menu/MainMenuSettingsUIBridge.ts	bulk-2026-11-07	no-references	2026-11-07	395	
+client/src/3-ui/social/GuildTradeStallUIBridge.ts	bulk-2026-11-07	no-references	2026-11-07	423	
+client/src/3-ui/social/index.ts	bulk-2026-11-07	no-references	2026-11-07	14	
+client/src/4-app/bootstrap/ApplicationMain.ts	bulk-2026-11-07	no-references	2026-11-07	222	
+client/src/4-app/bootstrap/test_write.ts	bulk-2026-11-07	no-references	2026-11-07	2	
+client/src/4-app/gameplay/GameAppRunner.ts	bulk-2026-11-07	no-references	2026-11-07	143	
+client/src/4-app/index.ts	bulk-2026-11-07	no-references	2026-11-07	22	
+client/src/4-app/scene/RenderSceneBridge.ts	bulk-2026-11-07	no-references	2026-11-07	186	
+client/src/engine/audio/AmbientNoiseGenerator.ts	bulk-2026-11-07	no-references	2026-11-07	232	
+client/src/engine/audio/index.ts	bulk-2026-11-07	no-references	2026-11-07	13	
+client/src/engine/audio/PseudoVoiceSynth.ts	bulk-2026-11-07	no-references	2026-11-07	288	
+client/src/engine/audio/ReverbZoneManager.ts	bulk-2026-11-07	no-references	2026-11-07	300	
+client/src/engine/audio/SpatialAudioService.ts	bulk-2026-11-07	no-references	2026-11-07	260	
+client/src/engine/gpu/ShaderPrewarmer.ts	bulk-2026-11-07	no-references	2026-11-07	200	
+client/src/engine/lighting/CascadedShadowMapService.ts	bulk-2026-11-07	no-references	2026-11-07	405	
+client/src/engine/lighting/DayNightCycleController.ts	bulk-2026-11-07	no-references	2026-11-07	202	
+client/src/engine/rendering/CameraOcclusionService.ts	bulk-2026-11-07	no-references	2026-11-07	225	
+client/src/engine/rendering/DecalProjectorService.ts	bulk-2026-11-07	no-references	2026-11-07	436	
+client/src/engine/rendering/EnvironmentInitializer.ts	bulk-2026-11-07	no-references	2026-11-07	780	
+client/src/engine/rendering/FoliageRenderer.ts	bulk-2026-11-07	no-references	2026-11-07	261	
+client/src/engine/rendering/TerrainChunkRenderer.ts	bulk-2026-11-07	no-references	2026-11-07	203	
+client/src/engine/rendering/VolumetricFogService.ts	bulk-2026-11-07	no-references	2026-11-07	249	
+client/src/engine/rendering/WeatherAtmosphereBridge.ts	bulk-2026-11-07	no-references	2026-11-07	250	
+client/src/engine/shaders/BiomeBlendShader.ts	bulk-2026-11-07	no-references	2026-11-07	246	
+client/src/engine/shaders/FoliageWindShader.ts	bulk-2026-11-07	no-references	2026-11-07	170	
+client/src/engine/shaders/LODCrossFadeShader.ts	bulk-2026-11-07	no-references	2026-11-07	152	
+client/src/engine/shaders/ProceduralTierShaders.ts	bulk-2026-11-07	no-references	2026-11-07	166	
+client/src/engine/shaders/WaterSurfaceShader.ts	bulk-2026-11-07	no-references	2026-11-07	238	
+client/src/engine/vfx/GPUParticleSystem.ts	bulk-2026-11-07	no-references	2026-11-07	506	
+client/src/engine/vfx/MeleeRibbonTrailService.ts	bulk-2026-11-07	no-references	2026-11-07	415	
+server/src/db/SQLiteAccountDatabase.test.ts	bulk-2026-11-07	no-references	2026-11-07	364	
+server/src/net/ServerNetcodeRelay.test.ts	bulk-2026-11-07	no-references	2026-11-07	353	
+server/src/security/ServerRateLimiter.ts	bulk-2026-11-07	test-only	2026-11-07	475	test/server/auth/SecurityGuardrails.test.ts,test/server/integration/ServerEndToEndLoop.test.ts
+client/src/0-foundation/foundation/gpu/FrustumCuller.ts	gpu-deferred	deferred-by-record	2026-10-04	335	test/client/foundation/CullPrimitiveMeasurement.test.ts,test/core/gpu/FrustumCuller.test.ts,test/core/gpu/GpuCullingWGSL.test.ts,test/core/gpu/UnwiredPrimitives.test.ts
+client/src/0-foundation/foundation/gpu/GpuCullingWGSL.ts	gpu-deferred	deferred-by-record	2026-10-04	206	test/core/gpu/GpuCullingWGSL.test.ts
+client/src/0-foundation/foundation/gpu/IndirectDrawPlan.ts	gpu-deferred	deferred-by-record	2026-10-04	347	test/core/gpu/FrustumCuller.test.ts,test/core/gpu/GpuCullingWGSL.test.ts,test/core/gpu/IndirectDrawPlan.test.ts,test/core/gpu/UnwiredPrimitives.test.ts
+client/src/0-foundation/foundation/gpu/StagingRingBuffer.ts	gpu-deferred	deferred-by-record	2026-10-04	509	test/core/gpu/StagingRingBuffer.test.ts,test/core/gpu/UnwiredPrimitives.test.ts
+client/src/1-kernel/core/BinaryTraceExporter.ts	kernel-late	test-only	2026-05-20	265	test/client/engine/diagnostics/TitanBenchmarkOverlay.touch.test.ts,test/core/BinaryTraceExporter.test.ts
+client/src/1-kernel/core/CommandBus.ts	kernel-late	test-only	2026-10-25	111	test/client/editor/CommandBusGizmoInspector.test.ts,test/client/kernel/CommandBus.test.ts
+client/src/1-kernel/core/kernel/DomainMigrationPlan.ts	kernel-late	no-references	2026-05-20	347	
+client/src/1-kernel/core/kernel/GameplayDomainIntegrationCheck.ts	kernel-late	no-references	2026-05-20	248	
+client/src/1-kernel/core/kernel/GASBridge.ts	kernel-late	no-references	2026-05-20	37	
+client/src/1-kernel/core/kernel/index.ts	kernel-late	test-only	2026-05-20	30	test/kernel/KernelIndex.test.ts
+client/src/1-kernel/core/kernel/KernelBootstrapValidator.ts	kernel-late	no-references	2026-05-20	52	
+client/src/1-kernel/core/kernel/SPRINT_A_IMPLEMENTATION_GUIDE.ts	kernel-late	no-references	2026-05-20	283	
+client/src/1-kernel/core/PhysicsDebugVisualizer.ts	kernel-late	test-only	2026-05-20	147	test/core/PhysicsDebugVisualizer.test.ts
+client/src/1-kernel/core/SystemHealthCorridor.ts	kernel-late	test-only	2026-10-17	30	test/core/SystemHealthCorridor.test.ts
+client/src/1-kernel/core/TraceWindowAPI.ts	kernel-late	test-only	2026-05-20	84	test/core/TraceWindowAPI.test.ts
+client/src/1-kernel/core/workers/MeshBuildWorkerPool.ts	kernel-late	test-only	2026-10-25	62	test/runtime/MeshBuildWorkerPool.test.ts
+client/src/1-kernel/core/world/precision/SectorCoordinate.selftest.ts	kernel-late	selftest	2026-10-05	358	test/client/WorldPrecisionSuites.test.ts
+client/src/games/minigames/demos/BouncingPrismDemo.ts	minigame-fixture	test-fixture	unknown	58	test/client/minigames/MinigameRegistry.test.ts
+client/src/games/minigames/demos/VoidDodgerDemo.ts	minigame-fixture	test-fixture	unknown	106	test/client/minigames/MinigameRegistry.test.ts
+client/src/3-network/network/ChunkTopicSubscriber.ts	network-late	test-only	2026-11-14	176	test/client/network/ChunkTopicSubscriber.test.ts
+client/src/3-network/network/ClientItemDropCoordinator.ts	network-late	no-references	2026-05-20	205	
+client/src/3-network/network/DeltaApply.ts	network-late	test-only	2026-10-25	23	test/client/network/DeltaApply.test.ts
+client/src/3-network/network/index.ts	network-late	no-references	2026-05-20	3	
+client/src/3-network/network/LatencySimulator.ts	network-late	test-only	2026-05-20	523	test/network/LatencySimulator.test.ts,test/network/RemotePlayerSmoothness.test.ts
+client/src/3-network/network/LobbyManager.ts	network-late	no-references	2026-05-20	376	
+client/src/3-network/network/NetworkPlayerInput.ts	network-late	no-references	2026-05-20	172	
+client/src/3-network/network/NetworkSyncSystemDebugState.ts	network-late	no-references	2026-05-20	174	
+client/src/3-network/network/PredictionReconciliation.ts	network-late	test-only	2026-10-25	68	test/client/network/PredictionReconciliation.test.ts
+client/src/3-network/network/ReconciliationEventRecorder.ts	network-late	no-references	2026-05-20	235	
+client/src/3-network/network/WorldGeometryCoordinator.ts	network-late	no-references	2026-05-20	230	
+client/src/3-network/SnapshotPort.ts	network-late	no-references	2026-10-23	3	
+client/src/0-foundation/foundation/index.ts	other	no-references	2026-05-20	7	
+client/src/assets/audio/aurelia-beats.ts	other	no-references	2026-10-20	155	
+client/src/assets/audio/cheetahmen-beats.ts	other	no-references	2026-11-08	149	
+client/src/assets/audio/cheetahmen-chiptune.ts	other	no-references	2026-11-08	231	
+client/src/assets/audio/cheetahmen-sounds.ts	other	no-references	2026-11-08	101	
+client/src/assets/audio/cheetahmen-stage-music.ts	other	no-references	2026-11-08	462	
+client/src/assets/audio/combat-sounds.ts	other	no-references	2026-10-28	83	
+client/src/assets/audio/engine-beats.ts	other	no-references	2026-10-20	155	
+client/src/assets/audio/index.ts	other	no-references	2026-10-20	24	
+client/src/assets/SilkroadLore.ts	other	no-references	2026-10-18	75	
+client/src/bootloader.ts	other	test-only	2026-05-20	900	test/client/analytics/BootloaderConsentWiring.test.ts,test/client/engine/runtime/BootloaderCrashReporting.test.ts,test/coverage/DebugImportBootloader.test.ts
+client/src/games/minigames/qa/game-scorer.ts	other	test-only	unknown	258	test/client/minigames/qa/AllGamesQA.test.ts
+client/src/games/minigames/qa/qa-types.ts	other	test-only	unknown	49	test/client/minigames/qa/AllGamesQA.test.ts
+client/src/global.d.ts	other	no-references	2026-05-20	82	
+client/src/index.ts	other	no-references	2026-05-20	12	
+client/src/systems.ts	other	no-references	2026-05-20	3	
+packages/shared-contracts/src/gameplay/lore.ts	other	no-references	2026-10-18	221	
+packages/shared-contracts/src/NetworkPort.ts	other	no-references	2026-10-23	2	
+packages/shared-contracts/src/SyncPort.ts	other	no-references	2026-10-23	2	
+client/src/1-kernel/public-api.ts	placeholder-public-api	no-references	2026-05-20	30	
+client/src/2-systems/public-api.ts	placeholder-public-api	no-references	2026-05-20	56	
+client/src/3-network/public-api.ts	placeholder-public-api	no-references	2026-05-20	19	
+client/src/4-runtime/public-api.ts	placeholder-public-api	no-references	2026-05-20	22	
+client/src/4-runtime/analytics/index.ts	runtime-late	no-references	2026-10-21	61	
+client/src/4-runtime/content/TitanWorldProductionRuntimeHelpers.ts	runtime-late	no-references	2026-05-27	522	
+client/src/4-runtime/diagnostics/debug/TitanBenchmarkOverlay.ts	runtime-late	test-only	2026-10-20	466	test/client/engine/diagnostics/TitanBenchmarkOverlay.touch.test.ts
+client/src/4-runtime/diagnostics/DomainTest.ts	runtime-late	no-references	2026-05-20	336	
+client/src/4-runtime/diagnostics/index.ts	runtime-late	no-references	2026-05-20	3	
+client/src/4-runtime/diagnostics/ListenerValidation.ts	runtime-late	no-references	2026-05-20	683	
+client/src/4-runtime/diagnostics/render/index.ts	runtime-late	no-references	2026-10-21	2	
+client/src/4-runtime/diagnostics/SaveLoadManagerDemo.ts	runtime-late	no-references	2026-05-20	286	
+client/src/4-runtime/editor/commands/EditorEntityCommands.ts	runtime-late	no-references	2026-10-20	14	
+client/src/4-runtime/editor/commands/EditorEntityCommandsIndex.ts	runtime-late	no-references	2026-10-20	1	
+client/src/4-runtime/editor/EditorDayNightToggle.ts	runtime-late	test-only	2026-10-18	162	test/client/engine/editor/EditorDayNightToggle.test.ts
+client/src/4-runtime/editor/FeatureMenuUI.ts	runtime-late	no-references	2026-10-20	399	
+client/src/4-runtime/editor/GizmoTraceRecorder.ts	runtime-late	no-references	2026-05-20	190	
+client/src/4-runtime/editor/index.ts	runtime-late	no-references	2026-05-20	11	
+client/src/4-runtime/editor/tools/index.ts	runtime-late	no-references	2026-05-20	13	
+client/src/4-runtime/editor/tools/TransformGizmo.ts	runtime-late	test-only	2026-05-20	554	test/client/engine/editor/tools/TransformGizmo.test.ts
+client/src/4-runtime/editor/TransformSystemDemo.ts	runtime-late	no-references	2026-10-20	451	
+client/src/4-runtime/gameplay/modes/DriftBombDebugMap.ts	runtime-late	no-references	2026-10-28	6	
+client/src/4-runtime/gameplay/modes/DriftBombDefusalValidation.ts	runtime-late	no-references	2026-10-26	64	
+client/src/4-runtime/gameplay/modes/DriftBombDefuseMechanic.ts	runtime-late	test-only	2026-05-20	293	test/client/gameplay/DriftBombCore.test.ts
+client/src/4-runtime/gameplay/modes/DriftBombRoundCoordinator.ts	runtime-late	test-only	2026-05-20	104	test/client/gameplay/DriftBombCore.test.ts,test/client/runtime/DriftBombDeterminism.test.ts
+client/src/4-runtime/runtime/bootstrap/runtimeEditorFloor.ts	runtime-late	no-references	2026-05-27	69	
+client/src/4-runtime/runtime/bootstrap/runtimeTropicalHorrorArchetype.ts	runtime-late	no-references	2026-05-27	91	
+client/src/4-runtime/runtime/bootstrap/runtimeWindowUtilities.ts	runtime-late	no-references	2026-05-27	9	
+client/src/4-runtime/runtime/bootstrapFreeplayRuntime.ts	runtime-late	test-only	2026-05-20	76	test/client/engine/runtime/bootstrap/bootstrapFreeplayRuntime.test.ts,test/client/engine/runtime/bootstrap/PreloadingStrategy.test.ts
+client/src/4-runtime/runtime/bootstrapMultiplayerRuntime.ts	runtime-late	test-only	2026-05-20	49	test/client/engine/runtime/bootstrap/bootstrapMultiplayerRuntime.test.ts,test/client/engine/runtime/bootstrap/PreloadingStrategy.test.ts
+client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilderContext.ts	runtime-late	no-references	2026-11-10	90	
+client/src/4-runtime/runtime/CullingPassBenchmark.ts	runtime-late	test-only	2026-10-18	150	test/client/4-runtime/runtime/CullingPassBenchmark.test.ts
+client/src/4-runtime/runtime/EngineIntegrityScript.ts	runtime-late	test-only	2026-05-20	295	test/client/engine/runtime/EngineIntegrityScript.test.ts,test/client/runtime/EngineIntegrityScript.test.ts
+client/src/4-runtime/runtime/FinalPort.ts	runtime-late	no-references	2026-10-23	2	
+client/src/4-runtime/runtime/foundation/state/index.ts	runtime-late	no-references	unknown	5	
+client/src/4-runtime/runtime/hmr/HmrBoundary.ts	runtime-late	test-only	2026-10-28	143	test/client/runtime/HmrBoundary.test.ts
+client/src/4-runtime/runtime/PerformanceMonitor.ts	runtime-late	test-only	2026-05-20	361	test/client/engine/runtime/PerformanceMonitor.test.ts,test/coverage/ImportAllClientEngineSmokeCoverage.test.ts,test/coverage/ImportAllClientRuntimeModules.test.ts,test/coverage/PerformanceMonitorCoverage.test.ts
+client/src/4-runtime/runtime/PreloadingStrategy.ts	runtime-late	test-only	2026-05-20	215	test/client/engine/runtime/bootstrap/PreloadingStrategy.test.ts,test/coverage/ImportAllClientEngineSmokeCoverage.test.ts,test/coverage/ImportAllClientRuntimeModules.test.ts,test/coverage/PreloadingStrategyCoverage.test.ts
+client/src/4-runtime/runtime/RuntimePort.ts	runtime-late	no-references	2026-10-23	2	
+client/src/4-runtime/runtime/RuntimeSnapshotDump.ts	runtime-late	no-references	2026-10-28	29	
+client/src/4-runtime/runtime/SimulationRenderBridge.ts	runtime-late	test-only	2026-10-18	103	test/client/4-runtime/runtime/SimulationRenderBridge.test.ts
+client/src/4-runtime/runtime/SimulationWorkerClient.ts	runtime-late	test-only	2026-10-18	233	test/client/4-runtime/runtime/SimulationWorkerClient.test.ts
+client/src/4-runtime/runtime/StateVault.ts	runtime-late	test-only	2026-05-20	146	test/client/engine/runtime/StateVault.test.ts
+client/src/4-runtime/runtime/UpdateManager.ts	runtime-late	no-references	2026-10-28	101	
+client/src/4-runtime/runtime/WorkerRapierBackend.ts	runtime-late	no-references	2026-10-18	147	
+client/src/4-runtime/testing/MovementSmoothnessTest.ts	runtime-late	no-references	2026-05-20	82	
+client/src/4-runtime/testing/TestSuiteController.ts	runtime-late	no-references	2026-05-20	390	
+client/src/4-runtime/tests/DOD_LocalTestMode.ts	runtime-late	no-references	2026-05-20	206	
+client/src/4-runtime/ui/character/CharacterEditorCore.ts	runtime-late	no-references	2026-10-28	813	
+client/src/4-runtime/ui/docking/TextureLibraryPanel.ts	runtime-late	no-references	2026-11-16	295	
+client/src/4-runtime/ui/i18n/i18nLiteralRule.mjs	runtime-late	test-only	2026-10-21	427	test/client/engine/ui/LocalisationSlice.test.ts
+client/src/4-runtime/ui/index.ts	runtime-late	no-references	2026-05-20	3	
+client/src/4-runtime/ui/MainMenuInfoPanel.ts	runtime-late	no-references	2026-10-20	113	
+client/src/4-runtime/ui/MapVoting.ts	runtime-late	no-references	2026-05-20	289	
+server/src/__tests__/DeterministicIdHash.test.ts	server	no-references	2026-10-20	220	
+server/src/auth/player-profile-store.ts	server	no-references	2026-10-20	24	
+server/src/auth/repositories/PlayerProfileRepository.ts	server	no-references	2026-10-20	11	
+server/src/CombatPortServer.ts	server	no-references	2026-10-23	2	
+server/src/core/GameState.ts	server	test-only	2026-10-20	47	test/server/GameState.test.ts
+server/src/diagnostics/GHOST_GEOMETRY_ROOT_CAUSE.ts	server	no-references	2026-10-20	273	
+server/src/diagnostics/GhostGeometryDiagnostic.ts	server	test-only	2026-10-20	113	test/server/GhostGeometryDiagnostic.test.ts
+server/src/diagnostics/INTEGRATION_GUIDE.ts	server	test-only	2026-10-20	239	test/server/IntegrationGuide.test.ts
+server/src/diagnostics/WorldIntegrityValidator.ts	server	test-only	2026-10-20	140	test/server/WorldIntegrityValidator.test.ts
+server/src/gameplay/D2InventoryGridValidator.ts	server	test-only	2026-11-04	113	test/server/gameplay/D2InventoryGridValidator.test.ts
+server/src/gameplay/D2TreasureClassLoot.ts	server	test-only	2026-11-04	114	test/server/gameplay/D2TreasureClassLoot.test.ts
+server/src/gameplay/FrontierSmithRoll.ts	server	test-only	2026-10-20	556	test/server/FrontierSmithRoll.test.ts
+server/src/gameplay/FrontierSoulstone.ts	server	test-only	2026-10-20	203	test/server/FrontierSoulstone.test.ts
+server/src/gameplay/QuestFlags.ts	server	no-references	2026-11-04	114	
+server/src/gameplay/TomeEnhancement.ts	server	test-only	2026-10-17	128	test/server/gameplay/TomeEnhancement.test.ts
+server/src/LifecyclePort.ts	server	no-references	2026-10-23	2	
+server/src/PlayerPort.ts	server	no-references	2026-10-23	2	
+server/src/session/sessionLifecycle.ts	server	test-only	2026-10-21	532	test/server/SessionIdleUnload.test.ts
+server/src/SessionPort.ts	server	no-references	2026-10-23	2	
+client/src/2-systems/camera/CameraPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/camera/shots/CameraDirector.ts	systems-late	test-only	2026-10-04	207	test/render/CameraShots.test.ts
+client/src/2-systems/camera/shots/CinematicShot.ts	systems-late	test-only	2026-10-04	278	test/render/CameraShots.test.ts
+client/src/2-systems/camera/shots/ShotPlayer.ts	systems-late	test-only	2026-10-04	134	test/render/CameraShots.test.ts
+client/src/2-systems/gameplay/game/AbilityEnemyFactory.ts	systems-late	no-references	2026-05-20	162	
+client/src/2-systems/gameplay/game/CombatSystem.ts	systems-late	no-references	2026-05-20	294	
+client/src/2-systems/gameplay/game/index.ts	systems-late	no-references	2026-05-20	17	
+client/src/2-systems/gameplay/GameEngine.ts	systems-late	no-references	2026-05-20	136	
+client/src/2-systems/gameplay/modes/rts/index.ts	systems-late	no-references	2026-05-27	8	
+client/src/2-systems/gameplay/modes/rts/systems/RTSCameraSystem.ts	systems-late	no-references	2026-05-27	165	
+client/src/2-systems/gameplay/systems/2d/FoliagePort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/ai/AIBehaviorSystem.ts	systems-late	no-references	2026-09-13	525	
+client/src/2-systems/gameplay/systems/ai/EnemyAIExpansion.ts	systems-late	no-references	2026-09-13	653	
+client/src/2-systems/gameplay/systems/animation/AnimationPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/animation/index.ts	systems-late	no-references	2026-10-21	71	
+client/src/2-systems/gameplay/systems/audio/AudioPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/combat/CombatPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/EnemyPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/EnemySpawnPort.ts	systems-late	no-references	2026-10-23	4	
+client/src/2-systems/gameplay/systems/feel/DitherOcclusion.ts	systems-late	test-only	2026-10-04	210	test/gameplay/FeelLayerMath.test.ts
+client/src/2-systems/gameplay/systems/feel/HitstopStorage.ts	systems-late	no-references	2026-10-04	25	
+client/src/2-systems/gameplay/systems/feel/index.ts	systems-late	no-references	2026-10-04	93	
+client/src/2-systems/gameplay/systems/feel/SubFrameInput.ts	systems-late	test-only	2026-10-04	182	test/gameplay/FeelLayerMath.test.ts
+client/src/2-systems/gameplay/systems/feel/WeaponTrail.ts	systems-late	test-only	2026-10-04	342	test/gameplay/FeelLayer.test.ts
+client/src/2-systems/gameplay/systems/gas/index.ts	systems-late	no-references	2026-05-20	22	
+client/src/2-systems/gameplay/systems/gas/WeaponGenerator.ts	systems-late	test-only	2026-11-04	161	test/client/engine/gameplay/systems/gas/WeaponGenerator.test.ts,test/integration/MasterSprintIntegration.test.ts
+client/src/2-systems/gameplay/systems/HUDPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/index.ts	systems-late	no-references	2026-05-20	45	
+client/src/2-systems/gameplay/systems/inventory/InventoryDropContract.ts	systems-late	no-references	2026-09-13	112	
+client/src/2-systems/gameplay/systems/physics/PhysicsBodyStore.ts	systems-late	no-references	2026-10-18	124	
+client/src/2-systems/gameplay/systems/render/DriverOcclusionPass.ts	systems-late	no-references	2026-10-04	384	
+client/src/2-systems/gameplay/systems/rendering/PS1ShaderSystem.ts	systems-late	no-references	2026-09-13	413	
+client/src/2-systems/gameplay/systems/rendering/VisualStyle.ts	systems-late	test-only	2026-09-13	566	test/client/engine/render/ViewportOwnership.test.ts,test/client/engine/render/VisualStyle.fog.test.ts
+client/src/2-systems/gameplay/systems/SkyPort.ts	systems-late	no-references	2026-10-23	2	
+client/src/2-systems/gameplay/systems/SkyStatePort.ts	systems-late	no-references	2026-10-23	5	
+client/src/2-systems/gameplay/systems/spawning/ProceduralLevel.ts	systems-late	no-references	2026-09-13	498	
+client/src/2-systems/graphics/InterpolationSystem.ts	systems-late	no-references	2026-05-20	216	
+client/src/2-systems/render/2d/index.ts	systems-late	no-references	unknown	11	
+client/src/2-systems/render/ContactShadow.ts	systems-late	no-references	2026-10-18	82	
+client/src/2-systems/render/EnvironmentMaterialFactory.ts	systems-late	no-references	2026-10-18	109	
+client/src/2-systems/render/index.ts	systems-late	no-references	2026-05-20	15	
+client/src/2-systems/render/PropPaletteMaterial.ts	systems-late	test-only	2026-10-25	275	test/client/render/PropPaletteMaterial.test.ts
+client/src/2-systems/render/RenderBackend.ts	systems-late	no-references	2026-10-18	92	
+client/src/2-systems/render/sky/StarfieldStability.selftest.ts	systems-late	selftest	2026-10-15	582	test/client/engine/render/sky/StarfieldStability.test.ts
+client/src/2-systems/render/VisualHierarchyDump.ts	systems-late	test-only	2026-10-25	77	test/client/render/VisualHierarchyDump.test.ts
