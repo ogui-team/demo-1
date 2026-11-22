@@ -7,6 +7,9 @@ import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 // and every quest call silently does nothing.
 import type { QuestView } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
+import { unmarshalWorldMapState } from '@shared/contracts';
+import type { WorldMapLedger, WorldMapState } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { resolveEntityRoot } from '@engine/2-systems/render/world/EntityRootOriginOffset';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
@@ -837,13 +840,40 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     }
   });
 
-  // Wire environment sync to atmospheric sky
-  if (typeof (window as any) !== "undefined") {
-    const sky = (window as any).__atmosphericSky;
-    if (sky) {
-      mpClient.on("environment_sync", (data: any) => sky.applyEnvironmentSync(data));
-    }
-  }
+  // Wire the server's day/night clock into the LIVE atmospheric sky.
+  //
+  // The previous wiring read `window.__atmosphericSky`, a debug handle that was
+  // removed when the second coordinator landed (it pointed at the UNWIRED dome,
+  // so anyone reaching for it read a sky that had no time-of-day and was not the
+  // one on screen). With the handle gone the `environment_sync` subscription
+  // never installed, and the director's `updateDayNightLighting` — a frozen
+  // noon (`currentHour = 12`, reset to 12 and never advanced) — was the only
+  // writer of sun/fog/ambient, stamping permanent noon over the real clock.
+  //
+  // The single owner of "what time is it" is `AtmosphericSkyControl`. The
+  // server sends `timeOfDay` in hours (0..24); the control wants a fraction
+  // (0 = midnight, 0.5 = noon), so the conversion happens once, here, at the
+  // boundary.
+  mpClient.on('environment_sync', (data: { timeOfDay?: number } | undefined) => {
+    const hours = data?.timeOfDay;
+    if (typeof hours !== 'number' || !Number.isFinite(hours)) return;
+    getAtmosphericSkyControl().setTimeOfDay(hours / 24);
+  });
+
+  // Cache the server's world map progress, delivered in the handshake.
+  //
+  // The server marshals the whole ledger into the handshake (`GameSession`
+  // ~:4415) and `MultiplayerClient` now publishes it on `server_handshake`
+  // alongside the world seed. The director reads it through a getter so a
+  // handshake that arrives AFTER construction still lands — a plain value field
+  // would freeze at "nothing known at boot" and the gate hints would silently
+  // never fire. Undefined (a non-frontier session, or a server predating the
+  // field) stays null, which the director reads as "no progress reported".
+  let worldMapState: WorldMapState | null = null;
+  mpClient.on('server_handshake', (payload: { worldMapState?: WorldMapLedger } | undefined) => {
+    const ledger = payload?.worldMapState;
+    worldMapState = ledger ? unmarshalWorldMapState(ledger) : null;
+  });
 
   const collisionAuthoritySystem = phase4Result.systems.collisionAuthority as CollisionAuthoritySystem;
   engineGameModes.setSpawnLoadoutResolver((playerId, baseLoadout) => {
@@ -2562,6 +2592,10 @@ void (async () => {
       getAvailableFlights: () => flightMasterSystem?.getAvailableFlights() ?? [],
       flyTo: (pathId: string) => flightMasterSystem?.flyTo(pathId) ?? false,
     },
+    // World map progress for gate hints. A getter, not a value: the server
+    // delivers it in the handshake (which can arrive after this director is
+    // built), so the director reads the live cached state on each update.
+    getWorldMapState: () => worldMapState,
   });
   runtimeTeardownRegistry.register(aureliaFrontierDirector);
   // The admin panel's VENDOR tab resolves the economy + vendor shops through

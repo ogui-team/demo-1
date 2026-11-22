@@ -116,6 +116,37 @@ export interface TickSyncEvent {
   targetTickRate?: number;
 }
 
+/**
+ * Phase 7: world map — a connection was walked by a player.
+ *
+ * Server -> client broadcast. The walk is credited server-side first; this
+ * message is the notification that it happened, so other clients can draw the
+ * walked line without polling.
+ */
+export interface WorldMapConnectionWalkedEvent {
+  type: 'WORLD_MAP_CONNECTION_WALKED';
+  playerId: string;
+  connectionId: string;
+}
+
+/**
+ * Phase 7: world map — an act was completed by a player.
+ */
+export interface WorldMapActCompletedEvent {
+  type: 'WORLD_MAP_ACT_COMPLETED';
+  playerId: string;
+  actId: string;
+}
+
+/**
+ * Phase 7: world map — a gate was unlocked by a player.
+ */
+export interface WorldMapGateUnlockedEvent {
+  type: 'WORLD_MAP_GATE_UNLOCKED';
+  playerId: string;
+  gateId: string;
+}
+
 export interface ErrorEvent {
   type: 'ERROR';
   message?: string;
@@ -170,6 +201,9 @@ export type ServerToClientMessage =
   | ErrorEvent
   | VoiceSignalEvent
     | EnvironmentSyncEvent
+    | WorldMapConnectionWalkedEvent
+    | WorldMapActCompletedEvent
+    | WorldMapGateUnlockedEvent
 | ({ type: string } & Record<string, unknown>);
 
 export type ServerToClientMessageType = ServerToClientMessage['type'];

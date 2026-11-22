@@ -44,8 +44,9 @@ import {
 } from '@shared/contracts';
 // Flight paths — fast-travel routes between regions for the 'Fly to...' button.
 import { getAvailableFlights, type FlightPath } from '@shared/contracts';
-// Time of day — lighting profile per hour, updated once per second.
-import { getTimeOfDayLighting, type TimeOfDayLighting } from '@shared/contracts';
+// Time of day — day/night lighting is owned by AtmosphericSkyControl, which
+// reads the server's ENVIRONMENT_SYNC clock. The director no longer writes
+// sun/fog/ambient from a frozen hour.
 // World regions — region containment checks for zone audio and gate hints.
 import { WORLD_REGIONS, WORLD_CONNECTIONS, type WorldRegionId } from '@shared/contracts';
 // World map state — gate unlock state for gate hints.
@@ -775,12 +776,6 @@ export class AureliaFrontierRuntimeDirector {
 
   /** Current zone the player is in, for zone audio crossfade (region change only). */
   private currentZoneId: WorldRegionId | null = null;
-  /** Accumulator for day/night lighting — updated once per second, not per frame. */
-  private lightingAccumulator = 0;
-  /** Last tick time for lighting accumulator. */
-  private lastLightingTickTime: number | null = null;
-  /** The hour of day currently displayed (0-23). */
-  private currentHour = 12;
   /** Set of gate ids for which a hint has been shown, to avoid spam. */
   private shownGateHints = new Set<string>();
 
@@ -963,6 +958,7 @@ export class AureliaFrontierRuntimeDirector {
     sendWaypointDiscover(waypointId: string, x: number, z: number): void;
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
     sendEnterDungeonPortal?(portalId: string): void;
+    sendWorldMapWalkConnection?(connectionId: string): void;
     on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
   } | null;
@@ -973,14 +969,21 @@ export class AureliaFrontierRuntimeDirector {
    * The director owns the "when" (region change only), the port owns the "how".
    */
   audioPort?: {
-    crossfadeTo(track: string, volume: number, loop: boolean, fadeSec: number): void;
+    crossfadeTo(track: string, volume: number): void;
   } | null;
   /**
    * World map state for gate unlock checks.
    *
+   * A GETTER, not a value: the server delivers world map progress in the
+   * handshake, which arrives AFTER the director is constructed. A plain value
+   * field would freeze at whatever the client knew at boot (nothing), and the
+   * gate hints would return on their first line every frame — a correct
+   * consumer of a field nobody ever wrote. The getter reads the live ledger
+   * from the bootstrap, which updates it on each `server_handshake`.
+   *
    * Optional: when absent, gate hints are skipped.
    */
-  worldMapState?: WorldMapState | null;
+  getWorldMapState?(): WorldMapState | null;
   /**
    * Flight path port for the 'Fly to...' button.
    *
@@ -1333,6 +1336,10 @@ export class AureliaFrontierRuntimeDirector {
       getDiscoveredWaypointIds: readDiscoveredWaypoints,
       getLocalPlayer: readLocalFigure,
       getCurrentZoneLabel: readCurrentZoneLabel,
+      // Authored connections + gates. Both are getters: the world map state
+      // arrives in the handshake, which can land after this overlay is built.
+      getWorldMapState: () => this.config.getWorldMapState?.() ?? null,
+      getLocalPlayerId: () => this.config.worldRuntime.getActiveRuntimePlayerId?.() ?? null,
     });
 
     // ── The M key ──────────────────────────────────────────────────────────
@@ -2230,7 +2237,7 @@ export class AureliaFrontierRuntimeDirector {
     }
     // Proximity/discovery checks are 10 Hz: interaction radii are metres-wide and
     // a 100 ms response is imperceptible, while the per-frame position scans add
-    // up in multiplayer. updateDayNightLighting is already self-throttled.
+    // up in multiplayer.
     this.proximityUpdateAccumulator += FRAME_DELTA;
     if (this.proximityUpdateAccumulator >= PROXIMITY_UPDATE_INTERVAL_SECONDS) {
       this.proximityUpdateAccumulator = 0;
@@ -2248,8 +2255,6 @@ export class AureliaFrontierRuntimeDirector {
       // Gate hints on approach.
       this.updateGateHints();
     }
-    // Day/night lighting once per second, not per frame.
-    this.updateDayNightLighting();
     this.updateFrontierSystems();
   }
 
@@ -2717,14 +2722,61 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     const zoneId = this.findRegionAt(position.x, position.z);
     if (zoneId === null || zoneId === this.currentZoneId) return;
 
+    const previousZoneId = this.currentZoneId;
     this.currentZoneId = zoneId;
+
+    // Phase 7: walking from one region into an adjacent one is the authored
+    // "walk a connection" event. Report the pair to the server; it owns the
+    // ledger and validates the id against the authored table. This is the
+    // ONLY client send that reaches the `worldmap_walk_connection` handler —
+    // without it the server ledger credits nothing and the map draws no
+    // walked lines.
+    this.reportWalkedConnection(previousZoneId, zoneId);
+
     const profile = getAudioProfile(zoneId);
+    // The port is a hard stop+play for v1 — the audio manager has no fade
+    // primitive, and a hard cut between two quiet pads is inaudible where it
+    // matters. The profile's `loop`/`fadeSec` are therefore NOT passed: the
+    // port takes (track, volume) only, so a 4-arg call would silently drop
+    // them. When the manager gains a fade primitive, this is the one call site
+    // to revisit.
     this.config.audioPort?.crossfadeTo?.(
       profile.ambientTrack,
       profile.volume,
-      profile.loop,
-      profile.fadeSec,
     );
+  }
+
+  /**
+   * Report a walked connection when the player crosses between two regions.
+   *
+   * The authored `WORLD_CONNECTIONS` table links adjacent regions; a walk is
+   * credited when the player moves from one region into the connected one.
+   * `oneWay` connections only credit the authored direction. The send goes
+   * through the structural `multiplayerClient` port's optional
+   * `sendWorldMapWalkConnection` — when that port is absent (singleplayer, or a
+   * client build predating the method) the report is skipped and the local
+   * zone-discovery credit still stands.
+   *
+   * Already-reported connections are tracked per session and skipped: the
+   * server's `tryWalkConnection` is idempotent, but re-sending on every
+   * A→B→A re-crossing is avoidable network chatter.
+   */
+  private reportedConnections = new Set<string>();
+
+  private reportWalkedConnection(fromZoneId: WorldRegionId | null, toZoneId: WorldRegionId): void {
+    if (fromZoneId === null || fromZoneId === toZoneId) return;
+    const mpClient = this.config.multiplayerClient;
+    if (!mpClient?.sendWorldMapWalkConnection) return;
+    const conn = WORLD_CONNECTIONS.find((c) => {
+      if (c.oneWay) return c.from === fromZoneId && c.to === toZoneId;
+      return (
+        (c.from === fromZoneId && c.to === toZoneId) ||
+        (c.from === toZoneId && c.to === fromZoneId)
+      );
+    });
+    if (!conn || this.reportedConnections.has(conn.id)) return;
+    this.reportedConnections.add(conn.id);
+    mpClient.sendWorldMapWalkConnection(conn.id);
   }
 
   private findRegionAt(x: number, z: number): WorldRegionId | null {
@@ -2738,32 +2790,6 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     return null;
   }
 
-  private updateDayNightLighting(): void {
-    if (!this.active) return;
-    const now = Engine.time.now();
-    // Use a tracked last-tick time for the accumulator
-    if (this.lastLightingTickTime === null) {
-      this.lastLightingTickTime = now;
-      return;
-    }
-    const dt = Math.max(0, now - this.lastLightingTickTime);
-    this.lastLightingTickTime = now;
-    this.lightingAccumulator += dt;
-    if (this.lightingAccumulator < 1.0) return;
-    this.lightingAccumulator = 0;
-
-    const lighting = getTimeOfDayLighting(this.currentHour);
-    const intensity = lighting.intensity;
-    Engine.setEngineAmbientIntensity(intensity * 0.6);
-    Engine.setEngineSunIntensity(intensity);
-    const fogHex = lighting.fogColor.replace('#', '');
-    const fogNum = parseInt(fogHex, 16);
-    Engine.setEngineFogColor(fogNum);
-    const ambientHex = lighting.ambientColor.replace('#', '');
-    const ambientNum = parseInt(ambientHex, 16);
-    Engine.setEngineSunColor(ambientNum);
-  }
-
   private updateGateHints(): void {
     if (!this.active) return;
     const playerId = this.config.worldRuntime.getActiveRuntimePlayerId?.();
@@ -2771,7 +2797,7 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     const player = this.config.worldRuntime.getLocalPlayerEntity?.();
     const position = player?.getPosition?.();
     if (!position) return;
-    const worldMapState = this.config.worldMapState;
+    const worldMapState = this.config.getWorldMapState?.() ?? null;
     if (!worldMapState) return;
 
     const GATE_HINT_DISTANCE = 40;
@@ -4055,10 +4081,6 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       // clearAll(), this guarantees entering Aurelia always begins with only
       // the starting meadow awake, no matter how many P-cycles preceded it.
        this.zoneRegistry.reset();
-       // Initialize day/night lighting on mode entry.
-       this.currentHour = 12;
-       this.lightingAccumulator = 0;
-       this.lastLightingTickTime = null;
        this.bindFrontierSystems();
       // Auto-discover the starting waypoint (Sunwell Meadow) on mode entry.
       // This waypoint is the player's home anchor and should be available immediately.
@@ -4078,9 +4100,8 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       this.vendorHud.onCloseRequested = undefined;
       // Reset immersion state on mode exit.
       this.currentZoneId = null;
-      this.lightingAccumulator = 0;
-      this.lastLightingTickTime = null;
       this.shownGateHints.clear();
+      this.reportedConnections.clear();
       if (this.respawnTimeout) clearTimeout(this.respawnTimeout);
       this.respawnTimeout = null;
       this.fade?.remove();

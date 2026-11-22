@@ -25,6 +25,7 @@ import type {
 // function is erased — the call site then reads `isAureliaFrontierMap is not
 // defined` with nothing in any log to say the import had been dropped.
 import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
+import type { WorldMapLedger } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -52,6 +53,46 @@ import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
  * lockout it is meant to fix. One key, one name, two writers who both mean it.
  */
 const JWT_STORAGE_KEY = 'sdk.auth.jwt';
+
+/**
+ * Read the world map progress block out of a validated handshake.
+ *
+ * The envelope is `JSON.parse` output, so the block is `unknown`: it can be
+ * missing, an array, or an object of the wrong shape. Every field is narrowed
+ * on its own terms; a field that fails its narrowing is simply omitted, so a
+ * malformed ledger never becomes a phantom player's progress. A non-frontier
+ * session (or a server older than the field) leaves the result undefined,
+ * which consumers read as "no progress reported".
+ */
+export function readWorldMapLedger(protocol: Record<string, unknown> | undefined): WorldMapLedger | undefined {
+  if (!protocol || typeof protocol !== 'object' || Array.isArray(protocol)) {
+    return undefined;
+  }
+  const block = protocol['worldMapState'];
+  if (!block || typeof block !== 'object' || Array.isArray(block)) {
+    return undefined;
+  }
+  const ledger = block as Record<string, unknown>;
+  const readSet = (key: string): [string, readonly string[]][] => {
+    const entries = ledger[key];
+    if (!Array.isArray(entries)) return [];
+    const out: [string, readonly string[]][] = [];
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const [playerId, ids] = entry as [unknown, unknown];
+      if (typeof playerId !== 'string' || !Array.isArray(ids)) continue;
+      const cleanIds = ids.filter((id): id is string => typeof id === 'string');
+      out.push([playerId, cleanIds]);
+    }
+    return out;
+  };
+  return {
+    discoveredRegions: readSet('discoveredRegions'),
+    completedActs: readSet('completedActs'),
+    walkedConnections: readSet('walkedConnections'),
+    unlockedGates: readSet('unlockedGates'),
+  };
+}
 
 /**
  * The slice of the collision authority this file needs.
@@ -391,6 +432,7 @@ type EventMap = {
     protocol: Record<string, unknown>;
     tickRateHz: number;
     worldSeed?: number;
+    worldMapState?: WorldMapLedger;
   };
   disconnected: { reason: string };
   connection_lost: { reason: string; code?: number; wasClean?: boolean };
@@ -642,6 +684,15 @@ export class MultiplayerClient {
    */
   private _serverTickRateFromHandshake = false;
   private _worldSeed: number | undefined;
+  /**
+   * The server's world map progress for this player, from the handshake.
+   *
+   * Undefined when the server sent no `worldMapState` block — a session that
+   * is not an Aurelia frontier (see `GameSession` handshake), or a server older
+   * than the field. Consumers must treat undefined as "no progress reported",
+   * which is exactly what the player has seen.
+   */
+  private _worldMapState: WorldMapLedger | undefined;
   private _playerName = '';
   private _pendingJoinRoomId: string | undefined;
   private _pendingAllowLateJoin = false;
@@ -1315,6 +1366,33 @@ sendItemPickupIntent(dropId: string): boolean {
   }
 
   /**
+   * Phase 7: world map — report that the player walked a region connection.
+   *
+   * An INTENT. The session validates the connection id against the authored
+   * table and credits the walk; the server is the sole owner of the ledger.
+   * Without this method the three `worldmap_*` server handlers were wired to
+   * their options and reachable by NOTHING on the client — the classic shape
+   * of a server feature with no wire.
+   */
+  sendWorldMapWalkConnection(connectionId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'worldmap_walk_connection', data: { connectionId } });
+  }
+
+  /**
+   * Phase 7: world map — report that the player completed an act.
+   */
+  sendWorldMapCompleteAct(actId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'worldmap_complete_act', data: { actId } });
+  }
+
+  /**
+   * Phase 7: world map — request that a gate be unlocked.
+   */
+  sendWorldMapUnlockGate(gateId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'worldmap_unlock_gate', data: { gateId } });
+  }
+
+  /**
    * Request entry into an instanced dungeon via an authored portal.
    * Server validates authoritative position/proximity and provisions a separate
    * dungeon instance session, then replies with `dungeon_portal_result` and a
@@ -1366,6 +1444,14 @@ sendItemPickupIntent(dropId: string): boolean {
   get roomId(): string { return this._roomId; }
   get connected(): boolean { return this._connected; }
   get worldSeed(): number | undefined { return this._worldSeed; }
+  /**
+   * The server's world map progress, as learned from the handshake.
+   *
+   * The same value published on the `server_handshake` event, readable by a
+   * consumer that missed the event (a late subscriber, or one that constructs
+   * after the handshake has already arrived).
+   */
+  getWorldMapState(): WorldMapLedger | undefined { return this._worldMapState; }
   get inGame(): boolean { return this._inGame; }
   get rtt(): number { return this._rtt; }
   get identitySnapshot(): { userId: string; isGuest: boolean; permissions: string[] } | null {
@@ -1826,10 +1912,20 @@ sendItemPickupIntent(dropId: string): boolean {
     // from the SAME place. A consumer that re-derived it from the protocol
     // would be a second owner of a number that the server states once.
     this._worldSeed = profile.worldSeed;
+    // World map progress is published HERE, alongside the seed, for the same
+    // reason: the server states it once in the handshake and every consumer
+    // reads it from this one event. Before this, the server marshalled the
+    // whole ledger into the handshake (`GameSession` ~:4415) and NO client
+    // read it — the gate-hint layer in `AureliaFrontierRuntimeDirector` was
+    // fed a `worldMapState` that was never assigned, so it returned on its
+    // first line every frame. A correct payload nobody reads is the same
+    // defect as a field nobody writes.
+    this._worldMapState = readWorldMapLedger(protocol);
     this.emit('server_handshake', {
       protocol: protocol ?? {},
       tickRateHz: this._serverTickRateHz,
       worldSeed: profile.worldSeed,
+      worldMapState: this._worldMapState,
     });
   }
 

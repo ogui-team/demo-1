@@ -49,6 +49,14 @@ import {
   type MapMarker,
 } from '../runtime/coordinators/AureliaMapRenderer';
 import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs, type AureliaBiome } from '@shared/contracts';
+import {
+  WORLD_CONNECTIONS,
+  getRegion,
+  isConnectionWalked,
+  isGateUnlocked,
+  isRegionDiscovered,
+  type WorldMapState,
+} from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { MinimapFigure } from './AureliaMinimapHUD';
 
@@ -160,6 +168,23 @@ export interface AureliaWorldMapPorts {
   getRemoteFigures?: () => MinimapFigure[] | null;
   getDiscoveredZoneIds?: () => string[] | null;
   getDiscoveredWaypointIds?: () => string[] | null;
+  /**
+   * The player's world map progress, from the server handshake.
+   *
+   * A GETTER, like the other ports: the handshake can arrive after the overlay
+   * is constructed, and a plain value would freeze at "nothing discovered".
+   * When absent (singleplayer, or a server predating the field) the authored
+   * connections draw in their undiscovered style rather than disappearing.
+   */
+  getWorldMapState?: () => WorldMapState | null;
+  /**
+   * The local player's id, which keys the world map progress.
+   *
+   * Separate from `getLocalPlayer` because that port answers a POSITION and a
+   * bearing; the ledger is keyed by id, and guessing one from the other would
+   * silently read another player's row (or none).
+   */
+  getLocalPlayerId?: () => string | null;
   /** Compass frame: `atan2(dx, -dz)`. Read from the entity, not recomputed. */
   getLocalPlayer?: () => { x: number; z: number; bearing: number } | null;
   getCurrentZoneLabel?: () => string | null;
@@ -582,22 +607,63 @@ export class AureliaWorldMapOverlay {
       fogCtx.globalCompositeOperation = 'source-over';
     }
 
-    // ── Connection lines: zone neighbours and flight paths ─────────────────
-    const allZones = listMapZones();
-    for (let i = 0; i < allZones.length; i += 1) {
-      for (let j = i + 1; j < allZones.length; j += 1) {
-        const a = allZones[i];
-        const b = allZones[j];
-        const dx = a.x - b.x;
-        const dz = a.z - b.z;
-        if (dx * dx + dz * dz <= 500 * 500) {
-          const knownA = discoveredZoneSet === null ? true : discoveredZoneSet.has(a.id);
-          const knownB = discoveredZoneSet === null ? true : discoveredZoneSet.has(b.id);
-          const alpha = (knownA && knownB) ? 0.35 : 0.12;
-          drawMapConnection(markerCtx, view, a.x, a.z, b.x, b.z, `rgba(156,138,99,${alpha})`, 1);
-        }
+    // ── Connection lines: the AUTHORED world connections ───────────────────
+    //
+    // This used to draw a line between every pair of zones within 500 m, which
+    // is a connection web the world does not have: it invented links the server
+    // will never validate and drew none of the ones it will. `WORLD_CONNECTIONS`
+    // is the one owner of "which regions are linked", and the server credits
+    // walks against that same table — so the map and the authority now agree.
+    //
+    // Style encodes progress, cheapest-read first:
+    //   walked       → solid, bright (the player has been this way)
+    //   known, unwalked → solid, dim
+    //   undiscovered → hidden
+    // With no progress data at all (editor / debug, or a server that predates
+    // the field) the whole authored web draws in the "known" style, which is
+    // what the map showed before progress existed.
+    const worldMapState = this.ports.getWorldMapState?.() ?? null;
+    const activePlayerId = this.ports.getLocalPlayerId?.() ?? null;
+    for (const conn of WORLD_CONNECTIONS) {
+      const fromRegion = getRegion(conn.from);
+      const toRegion = getRegion(conn.to);
+      if (!fromRegion || !toRegion) continue;
+
+      const walked = worldMapState !== null && activePlayerId !== null
+        && isConnectionWalked(worldMapState, activePlayerId, conn.id);
+      const known = worldMapState === null || activePlayerId === null
+        || (isRegionDiscovered(worldMapState, activePlayerId, conn.from)
+          && isRegionDiscovered(worldMapState, activePlayerId, conn.to));
+      if (!walked && !known) continue;
+
+      drawMapConnection(
+        markerCtx,
+        view,
+        fromRegion.x,
+        fromRegion.z,
+        toRegion.x,
+        toRegion.z,
+        walked ? 'rgba(6,182,212,0.7)' : 'rgba(156,138,99,0.28)',
+        walked ? 2 : 1,
+      );
+
+      // A locked connection gets a gate icon at the midpoint, open once the
+      // player has unlocked it. This is the only place the authored `locked`
+      // flag becomes visible — before, the map drew gates for waypoints only.
+      if (conn.locked && known) {
+        const unlocked = worldMapState !== null && activePlayerId !== null
+          && isGateUnlocked(worldMapState, activePlayerId, conn.id);
+        drawMapGate(
+          markerCtx,
+          view,
+          (fromRegion.x + toRegion.x) / 2,
+          (fromRegion.z + toRegion.z) / 2,
+          9,
+          unlocked ? '#06b6d4' : 'rgba(148,163,184,0.9)',
+        );
       }
     }
+
     // Flight paths between discovered waypoints
     const flightWaypoints = FRONTIER_WAYPOINTS.filter(
       (wp) => discoveredWaypointSet === null || discoveredWaypointSet.has(wp.id)
