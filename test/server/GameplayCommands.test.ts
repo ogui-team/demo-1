@@ -1,4 +1,5 @@
-import { executeGameplayCommand, mapLegacyGameplayAction } from '../../server/src/gameplay/GameplayCommands'
+import { executeGameplayCommand, mapLegacyGameplayAction, readTradeItems } from '../../server/src/gameplay/GameplayCommands'
+import { CARAVAN_COMMANDS } from '@shared/contracts'
 
 const createDefaultOptions = () => ({
   actor: {
@@ -136,7 +137,13 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    expect(options.applyDamage).toHaveBeenCalledWith('target-1', expect.any(Number), 'player-1')
+    // AP-6: the damage context (zone + physical split) travels with the call.
+    // The zone is undefined here because no `resolveHitLocation` port is wired
+    // in this fixture; the split is the pistol's authored pierce packet.
+    expect(options.applyDamage).toHaveBeenCalledWith('target-1', expect.any(Number), 'player-1', {
+      hitLocation: undefined,
+      physical: { blunt: 0, pierce: 25, slash: 0 },
+    })
     expect(options.syncPlayerEntity).toHaveBeenCalledWith('player-1')
     expect(options.pushGameplayEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'player_shoot', shooterId: 'player-1', hitId: 'target-1' }),
@@ -591,9 +598,128 @@ describe('GameplayCommands — world map intents', () => {
     expect(o.walkWorldConnection).not.toHaveBeenCalled()
   })
 
-  it('maps legacy actions', () => {
+it('maps legacy actions', () => {
     expect(mapLegacyGameplayAction('WORLD_MAP_WALK_CONNECTION')).toBe('worldmap_walk_connection')
     expect(mapLegacyGameplayAction('WORLD_MAP_COMPLETE_ACT')).toBe('worldmap_complete_act')
     expect(mapLegacyGameplayAction('WORLD_MAP_UNLOCK_GATE')).toBe('worldmap_unlock_gate')
+  })
+})
+
+/**
+ * W3 caravan authority.
+ *
+ * These exist because the client used to send `CARAVAN_START` (uppercase) while
+ * the server's command union is lowercase snake_case. `handleGameplayCommand`
+ * casts the incoming string to `GameplayCommand` and the switch matched nothing,
+ * so every caravan command was a SILENT no-op. The fix routes both sides through
+ * `CARAVAN_COMMANDS`; these cases fail if a case is ever removed from the switch
+ * or the shared literal drifts away from it.
+ */
+describe('GameplayCommands — caravan (W3)', () => {
+  const makeCaravanOpts = () => ({
+    actor: { id: 'player-1', dead: false, rotation: { x: 0, y: 0, z: 0 }, equipment: ['weapon_pistol'], mana: 50, attackSpeed: 1, damageMultiplier: 1 } as any,
+    command: 'caravan_start' as const,
+    data: {} as Record<string, unknown>,
+    weaponStates: new Map<string, any>(),
+    canUseWeapons: () => true,
+    syncPlayerEntity: vi.fn(),
+    pushGameplayEvent: vi.fn(),
+    dispatchGameplayCommand: vi.fn(),
+    sanitizeOrigin: () => ({ x: 0, y: 0, z: 0 }),
+    sanitizeDirection: () => ({ x: 0, y: 0, z: 1 }),
+    sanitizeTimestamp: () => 1234,
+    validateHitscan: () => null,
+    resolveAbilityProjectileTarget: () => null,
+    applyDamage: vi.fn(),
+    validateAbilityUse: () => ({ accepted: true, cooldownSec: 0, manaCost: 0 }),
+    buildAbilityMovementIntent: () => undefined,
+    applyAbilityMovementStatuses: vi.fn(),
+    readFiniteNumber: (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined),
+    clamp01: (v: number) => Math.max(0, Math.min(1, v)),
+    allowDebugStatusHooks: false,
+    caravanStart: vi.fn(),
+    caravanWaypoint: vi.fn(),
+    caravanAttack: vi.fn(),
+    caravanLoot: vi.fn(),
+    caravanArrived: vi.fn(),
+  })
+
+  it('dispatches caravan_start with convoy id and waypoint', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.start as never
+    o.data = { convoyId: 'convoy_1', waypointId: 'castle_gate' }
+    executeGameplayCommand(o as never)
+    expect(o.caravanStart).toHaveBeenCalledWith('player-1', 'convoy_1', 'castle_gate')
+  })
+
+  it('dispatches caravan_waypoint', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.waypoint as never
+    o.data = { convoyId: 'convoy_1', waypointId: 'crossroads' }
+    executeGameplayCommand(o as never)
+    expect(o.caravanWaypoint).toHaveBeenCalledWith('player-1', 'convoy_1', 'crossroads')
+  })
+
+  it('dispatches caravan_attack with an integer damage', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.attack as never
+    o.data = { convoyId: 'convoy_1', damage: 30.9 }
+    executeGameplayCommand(o as never)
+    expect(o.caravanAttack).toHaveBeenCalledWith('player-1', 'convoy_1', 30)
+  })
+
+  it('dispatches caravan_loot', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.loot as never
+    o.data = { convoyId: 'convoy_1' }
+    executeGameplayCommand(o as never)
+    expect(o.caravanLoot).toHaveBeenCalledWith('player-1', 'convoy_1')
+  })
+
+  it('dispatches caravan_arrived', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.arrived as never
+    o.data = { convoyId: 'convoy_1' }
+    executeGameplayCommand(o as never)
+    expect(o.caravanArrived).toHaveBeenCalledWith('player-1', 'convoy_1')
+  })
+
+  it('ignores a caravan command with no convoy id', () => {
+    const o = makeCaravanOpts()
+    o.command = CARAVAN_COMMANDS.start as never
+    o.data = {}
+    executeGameplayCommand(o as never)
+    expect(o.caravanStart).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * `readTradeItems` is the guard that replaced `data.offeredItems as any`.
+ * These pin the three things the old cast got wrong: a non-array, a malformed
+ * row and a fractional count all have to be dropped rather than trusted.
+ */
+describe('readTradeItems', () => {
+  it('keeps well-formed rows', () => {
+    expect(readTradeItems([{ itemId: 'health_small', count: 3 }])).toEqual([
+      { itemId: 'health_small', count: 3 },
+    ])
+  })
+
+  it('drops non-arrays, non-objects and bad ids', () => {
+    expect(readTradeItems(null)).toEqual([])
+    expect(readTradeItems('nope')).toEqual([])
+    expect(readTradeItems([null, 42, { itemId: '', count: 1 }, { count: 2 }])).toEqual([])
+  })
+
+  it('floors first, so a 0.5 stack is dropped rather than becoming zero', () => {
+    expect(readTradeItems([{ itemId: 'ammo_9mm', count: 0.5 }])).toEqual([])
+    expect(readTradeItems([{ itemId: 'ammo_9mm', count: 2.9 }])).toEqual([
+      { itemId: 'ammo_9mm', count: 2 },
+    ])
+  })
+
+  it('drops non-finite counts', () => {
+    expect(readTradeItems([{ itemId: 'x', count: Number.POSITIVE_INFINITY }])).toEqual([])
+    expect(readTradeItems([{ itemId: 'x', count: Number.NaN }])).toEqual([])
   })
 })

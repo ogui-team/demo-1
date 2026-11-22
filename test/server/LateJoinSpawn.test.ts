@@ -67,6 +67,7 @@ import type { IdentitySnapshot } from '../../server/src/auth/types'
 import { CollisionAuthoritySystem } from '../../server/src/collision/CollisionAuthoritySystem'
 import { SNAPSHOT_SCHEMA_VERSION } from '../../packages/shared-contracts/src/network/snapshot'
 import { getDefaultSpawnPointsForMap } from '../../server/src/sessionContracts'
+import { AURELIA_STARTING_SPAWN } from '../../packages/shared-contracts/src/world/aurelia-zones'
 
 const SECRET = 'latejoin-spawn-secret'
 const PORT = 18_981
@@ -78,13 +79,20 @@ const WORLD_DIR = path.resolve(__dirname, '../../server/data/worlds')
 
 /** The map centre: the documented SpawnSystem fallback `{x:0,y:1,z:0}`. */
 const MAP_CENTRE = { x: 0, y: 1, z: 0 }
-/** Sunwell Meadow, the only unlocked spawn zone (`AURELIA_SPAWN_ZONES[0]`). */
-const SPAWN_ZONE = { x: 178, z: 128 }
 /**
- * How far a sample may sit from the zone centre and still count as "in the
- * zone". The base points are a 3 m ring around it and
+ * The player start: the dedicated Crownspire square anchor (W1.1). The server
+ * spawn table is a 3 m ring around it, so a correct joiner is always within
+ * the tolerance below of THIS point — and never within 40 m of the origin,
+ * which is what STAGE 2 checks.
+ */
+const SPAWN_ZONE = { x: AURELIA_STARTING_SPAWN.x, z: AURELIA_STARTING_SPAWN.z }
+/**
+ * How far a sample may sit from the anchor and still count as "at the spawn".
+ * The base points are a 3 m ring around it and
  * `SpawnPointRegistry.calculateDeterministicOffset` nudges them apart again,
- * so tens of metres of slack — while 219 m of slack would admit the origin.
+ * so tens of metres of slack. The anchor is 58 m from the map centre, so a
+ * 40 m tolerance still refuses the origin — the fallback this suite exists
+ * to catch.
  */
 const ZONE_TOLERANCE_M = 40
 /** Two samples further apart than this are a teleport, not a walk. */
@@ -437,8 +445,9 @@ describe('late join — the rejoining player is placed at his zone, and stays th
       if (hostOnJoinerSocket.length < 10) stage(`the joiner's socket reported the host's position only ${hostOnJoinerSocket.length}×`)
 
       // STAGE 2 — nobody claims he is at the map centre. One sample anywhere
-      // near (0, 0, 0) is the bug: the meadow is ~219 m away, so no tolerance
-      // around the zone and no tolerance around the origin can both be wrong.
+      // near (0, 0, 0) is the bug: the square anchor is 58 m out, so no
+      // tolerance around the anchor and no tolerance around the origin can
+      // both be wrong.
       for (const [who, points] of [
         ['his own socket', joinerOnOwnSocket],
         ['the host socket', joinerOnHostSocket],

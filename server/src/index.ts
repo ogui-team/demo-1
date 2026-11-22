@@ -6,11 +6,16 @@ import * as path from 'node:path';
 import * as fs from 'fs';
 import { GameSession, sanitizePlayerAppearancePayload } from './core/GameSession';
 import { LobbyManager } from './system/LobbyManager';
+import { PartyService, type PartyMemberProfile, type PartyResolvablePlayer } from './match/PartyService';
+import { DungeonInstanceService } from './match/DungeonInstanceService';
+import { getAccountDatabase } from './db/accountDatabase';
+import { importFileCharacterStore } from './auth/import-character-store';
 import { hubSessionMatchmaker } from './match/HubSessionMatchmaker';
 import { optimizeSocket } from './socket/SocketOptimizer';
 import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
-import { inventoryManager } from './system/InventoryManager';
+import { inventoryManager, setInventoryPersistence } from './system/InventoryManager';
+import { SqliteInventoryPersistence } from './db/SqliteInventoryPersistence';
 import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
 import {
   canHostAnotherSession,
@@ -19,7 +24,7 @@ import {
   withSimulationProfile,
 } from './system/CapacityConfig';
 import { resolveServerDataPath } from './system/DataPaths';
-import type { SimulationProfile } from '@shared/contracts';
+import type { SimulationProfile, PartyCommand, PartyCommandResult } from '@shared/contracts';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
 import {
@@ -372,6 +377,254 @@ const clients = new Set<WebSocket>();
 // ─── Lobby + Session management ───────────────────────────────────────────────
 
 const lobbyManager = new LobbyManager(BACKEND_FINGERPRINT);
+
+/**
+ * Party membership.
+ *
+ * It lives at module scope, beside the lobby, because a party outlives the room
+ * a member is in — the dungeon transfer moves sockets between rooms and the
+ * party must survive that. `PartyService` owns membership; these helpers own
+ * the only thing it deliberately does not: turning a player id into a socket,
+ * which is a room lookup this layer already has.
+ */
+const partyService = new PartyService();
+
+/**
+ * Dungeon instance allocation.
+ *
+ * A party that enters the same dungeon twice should land in the SAME instance,
+ * not in two. This service owns the (dungeon, party) -> room mapping; the
+ * connection layer below creates a room when the answer is "no" and registers
+ * it here. Ungrouped players share one instance per dungeon, which is what
+ * makes the hub feel populated instead of giving every solo player a private
+ * world.
+ */
+const dungeonInstanceService = new DungeonInstanceService({
+  getRoom: (roomId) => lobbyManager.getRoom(roomId),
+  listRooms: () => lobbyManager.listRooms(),
+});
+
+// Live inventory snapshots go to SQLite, not the per-player JSON files. The
+// manager stays the only writer; this installs the sink once, before any join.
+setInventoryPersistence(new SqliteInventoryPersistence());
+
+// One-time import of the legacy file-backed characters into SQLite.
+//
+// The live store switched to SQLite; characters created before the switch live
+// in `characters.json`. Without this they are invisible on the character
+// screen ("the characters I made are gone"), and creating a new one looks like
+// it overwrote the old. The marker makes the import run ONCE: a character the
+// player deletes later must not be resurrected on the next boot.
+const CHARACTER_IMPORT_MARKER = 'character_file_import_v1';
+const accountDatabase = getAccountDatabase();
+if (accountDatabase.getMeta(CHARACTER_IMPORT_MARKER) !== 'done') {
+  const result = importFileCharacterStore();
+  accountDatabase.setMeta(CHARACTER_IMPORT_MARKER, 'done');
+  console.log(
+    `[CharacterStore] Imported ${result.imported} legacy character(s) from the file store `
+    + `(${result.skipped} already present).`,
+  );
+}
+
+function findPartyPlayerBySocket(ws: WebSocket): PartyResolvablePlayer | null {
+  const room = lobbyManager.getRoomForWs(ws);
+  if (!room) return null;
+  for (const player of room.players.values()) {
+    if (player.ws !== ws) continue;
+    return {
+      profile: {
+        playerId: player.id,
+        name: player.name,
+        accountId: player.accountId ?? player.id,
+        characterId: player.characterId ?? null,
+      },
+      ws: player.ws,
+    };
+  }
+  return null;
+}
+
+/**
+ * Resolve a party target by player id OR display name.
+ *
+ * The chat command a player types carries a NAME — nobody knows their own
+ * session id. Accepting both keeps the wire contract honest (`targetPlayerId`)
+ * while making the only reachable entry point usable.
+ */
+function findPartyPlayerById(idOrName: string): PartyResolvablePlayer | null {
+  const rooms = lobbyManager.listRooms();
+
+  for (const room of rooms) {
+    const player = room.players.get(idOrName);
+    if (!player) continue;
+    return {
+      profile: {
+        playerId: player.id,
+        name: player.name,
+        accountId: player.accountId ?? player.id,
+        characterId: player.characterId ?? null,
+      },
+      ws: player.ws,
+    };
+  }
+
+  const needle = idOrName.trim().toLowerCase();
+  if (!needle) return null;
+  for (const room of rooms) {
+    for (const player of room.players.values()) {
+      if (player.name.trim().toLowerCase() !== needle) continue;
+      return {
+        profile: {
+          playerId: player.id,
+          name: player.name,
+          accountId: player.accountId ?? player.id,
+          characterId: player.characterId ?? null,
+        },
+        ws: player.ws,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Provision one instanced dungeon room + session and move a socket into it.
+ *
+ * THIS IS THE SINGLE OWNER OF THE NESTED TRANSFER
+ * ----------------------------------------------
+ * The same ~90-line block used to be pasted into three `requestDungeonTransfer`
+ * callbacks. The copies had already drifted (one sent no `GAME_START`, so a
+ * nested transfer provisioned a room the client never loaded). One function,
+ * one behaviour: create, join, add, start, then send RESULT + GAME_START +
+ * INVENTORY_SYNC.
+ */
+interface DungeonTransferRequest {
+  ws: WebSocket;
+  playerId: string;
+  portalId: string;
+  dungeonId: string;
+  map: string;
+  seed: number;
+  maxPlayers: number;
+}
+
+function provisionDungeonTransfer(
+  request: DungeonTransferRequest,
+  identitySnapshot?: unknown,
+  returnToMap = '',
+): void {
+  const accountId = accountIdOfSessionPlayerId(request.playerId);
+
+  // Reuse THIS player's instance when one exists; otherwise create and register.
+  // Instances are individual: another player entering the same dungeon gets a
+  // different room. The hub keeps running for everyone still in it.
+  const reusable = dungeonInstanceService.findReusable({
+    dungeonId: request.dungeonId,
+    playerId: accountId,
+    maxPlayers: request.maxPlayers,
+  });
+  let room = reusable;
+  let session = reusable ? sessions.get(reusable.id) : undefined;
+  let createdNew = false;
+
+  if (!room || !session) {
+    const created = lobbyManager.createRoom({
+      name: request.dungeonId,
+      map: request.map,
+      mode: 'ffa',
+      maxPlayers: request.maxPlayers,
+      killLimit: 100,
+      roundDurationSec: 1800,
+      persistent: false,
+      botCount: 0,
+      worldSeed: request.seed,
+    });
+    created.status = 'in_game';
+    dungeonInstanceService.register(created.id, request.dungeonId, accountId);
+
+    const createdSession = new GameSession(
+      created,
+      capacityConfig.tickRateHz,
+      (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
+    );
+    serverMetrics.registerSession(created.id);
+    const instrumentation = instrumentSessionTick(createdSession, created.id, serverMetrics);
+    serverMetrics.setTickInstrumentation(created.id, instrumentation.installed, instrumentation.reason);
+    restoreFrontierWorld(created.id, createdSession);
+
+    room = created;
+    session = createdSession;
+    createdNew = true;
+  }
+
+  const connectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const sessionPlayerId = mintSessionPlayerId(accountId, connectionId, false);
+
+  if (!lobbyManager.joinRoomForTransfer(
+    request.ws,
+    room.id,
+    sessionPlayerId,
+    request.playerId,
+    null, null, null, null,
+    accountId,
+    null,
+  )) {
+    // A session that never got its player must not start ticking: an empty
+    // snapshot logs the FATAL "WorldState is empty" and reads as a crash.
+    if (createdNew) {
+      session.stop();
+      serverMetrics.unregisterSession(room.id);
+      dungeonInstanceService.release(room.id);
+    }
+    request.ws.send(JSON.stringify({
+      type: 'DUNGEON_PORTAL_RESULT',
+      ok: false,
+      portalId: request.portalId,
+      reason: 'instance_full',
+      message: 'Could not join the dungeon instance.',
+    }));
+    return;
+  }
+
+  session.addPlayer(request.ws, sessionPlayerId, request.playerId, null, null, null, null, accountId);
+  // Start only after the player exists. `start()` before `addPlayer` is what
+  // produced empty snapshots (and the FATAL log) for every fresh instance.
+  if (createdNew) {
+    sessions.set(room.id, session);
+    session.start();
+  }
+
+  const roomMap = room.selectedMap ?? request.map;
+  const roomSeed = room.worldSeed ?? request.seed;
+  const protocol = createRoomProtocol(room.id, roomMap, roomSeed);
+  request.ws.send(JSON.stringify({
+    type: 'DUNGEON_PORTAL_RESULT',
+    ok: true,
+    portalId: request.portalId,
+    dungeonId: request.dungeonId,
+    instanceId: room.id,
+    roomId: room.id,
+    map: roomMap,
+    seed: roomSeed,
+    message: 'Dungeon instance ready.',
+  }));
+  // GAME_START is what actually loads the dungeon. The old nested callbacks
+  // stopped at RESULT, which is why a nested transfer never reached the screen.
+  request.ws.send(JSON.stringify({
+    type: 'GAME_START',
+    map: roomMap,
+    mode: room.selectedMode ?? 'ffa',
+    sessionId: room.id,
+    sessionPlayerId,
+    identitySnapshot: identitySnapshot ?? null,
+    protocol,
+    dungeon: { portalId: request.portalId, dungeonId: request.dungeonId, instanceId: room.id, returnToMap },
+  }));
+  request.ws.send(JSON.stringify({
+    type: 'INVENTORY_SYNC',
+    inventory: inventoryManager.getOrCreate(accountId),
+  }));
+}
 
 /**
  * The lobby-time protocol envelope, sent as `JOIN_ACK.protocol`.
@@ -847,7 +1100,7 @@ function shedSession(sessionId: string, reason: string): void {
 /** Render the Prometheus exposition for the current state. */
 function renderMetrics(): string {
   const memory = process.memoryUsage();
-  return renderPrometheusMetrics({
+  const base = renderPrometheusMetrics({
     sessions: serverMetrics.getSessionMetrics(),
     process: {
       rss: memory.rss,
@@ -866,6 +1119,22 @@ function renderMetrics(): string {
     collectionCount: serverMetrics.getCollectionCount(),
     diagnostics: collectDiagnosticPublishers(),
   });
+
+  // MMORPG topology gauges. Deliberately in-memory reads: a metrics scrape must
+  // not hydrate every character sheet from SQLite.
+  const partyCount = partyService.list().length;
+  const instanceCount = dungeonInstanceService.list().length;
+  return [
+    base,
+    '',
+    '# HELP mv3d_parties Active parties.',
+    '# TYPE mv3d_parties gauge',
+    `mv3d_parties ${partyCount}`,
+    '# HELP mv3d_dungeon_instances Registered dungeon instances.',
+    '# TYPE mv3d_dungeon_instances gauge',
+    `mv3d_dungeon_instances ${instanceCount}`,
+    '',
+  ].join('\n');
 }
 
 /** The collector's interval handle. Started with the server. */
@@ -1053,98 +1322,7 @@ lobbyManager.onGameStart((room) => {
     capacityConfig.tickRateHz,
     (sessionPlayerId, productId) => openCommerceLedgerStore()
       .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
-    (request) => {
-      // Provision a separate instanced dungeon room/session for the portal transfer.
-      const dungeonRoom = lobbyManager.createRoom({
-        name: request.dungeonId,
-        map: request.map,
-        mode: 'ffa',
-        maxPlayers: request.maxPlayers,
-        killLimit: 100,
-        roundDurationSec: 1800,
-        persistent: false,
-        botCount: 0,
-        worldSeed: request.seed,
-      });
-      dungeonRoom.status = 'in_game';
-
-      const dungeonConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const dungeonSessionPlayerId = mintSessionPlayerId(
-        accountIdOfSessionPlayerId(request.playerId),
-        dungeonConnectionId,
-        false,
-      );
-      const roomProtocol = createRoomProtocol(
-        dungeonRoom.id,
-        dungeonRoom.selectedMap,
-        dungeonRoom.worldSeed,
-      );
-      if (!lobbyManager.joinRoom(
-        request.ws,
-        dungeonRoom.id,
-        dungeonSessionPlayerId,
-        request.playerId,
-        null, // appearance
-        null, // archetypeId
-        null, // frontierArchetypeId
-        null, // allocation
-        accountIdOfSessionPlayerId(request.playerId),
-        null, // characterId
-      )) {
-        request.ws.send(JSON.stringify({
-          type: 'DUNGEON_PORTAL_RESULT',
-          ok: false,
-          portalId: request.portalId,
-          reason: 'instance_full',
-          message: 'Could not join the dungeon instance.',
-        }));
-        return;
-      }
-
-      const dungeonSession = new GameSession(
-        dungeonRoom,
-        capacityConfig.tickRateHz,
-        (sessionPlayerId, productId) => openCommerceLedgerStore()
-          .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
-      );
-      serverMetrics.registerSession(dungeonRoom.id);
-      const tickInstrumentation = instrumentSessionTick(
-        dungeonSession,
-        dungeonRoom.id,
-        serverMetrics,
-      );
-      serverMetrics.setTickInstrumentation(
-        dungeonRoom.id,
-        tickInstrumentation.installed,
-        tickInstrumentation.reason,
-      );
-      restoreFrontierWorld(dungeonRoom.id, dungeonSession);
-
-      dungeonSession.addPlayer(
-        request.ws,
-        dungeonSessionPlayerId,
-        '', // name
-        null, // appearance
-        null, // archetypeId
-        null, // frontierArchetypeId
-        null, // allocation
-        accountIdOfSessionPlayerId(request.playerId), // inventoryId
-      );
-      sessions.set(dungeonRoom.id, dungeonSession);
-      dungeonSession.start();
-
-      request.ws.send(JSON.stringify({
-        type: 'DUNGEON_PORTAL_RESULT',
-        ok: true,
-        portalId: request.portalId,
-        dungeonId: request.dungeonId,
-        instanceId: dungeonRoom.id,
-        roomId: dungeonRoom.id,
-        map: request.map,
-        seed: request.seed,
-        message: 'Dungeon instance ready.',
-      }));
-    },
+    (request) => provisionDungeonTransfer(request, undefined, room.id),
   );
   // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
   //
@@ -1261,6 +1439,10 @@ wss.on('connection', (ws: WebSocket, req) => {
   let playerId   = '';
   let sessionId  = '';
   let inLobby    = false;
+  // Diagnostic: unknown message types are logged once per type per
+  // connection (see the switch default), so a stale client is observable
+  // without a spammer being able to flood the log.
+  const seenMessageTypes = new Set<string>();
   // ─ TIER 0D: Connection ID for deterministic player ID generation ─
   const connectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   webSocketIdentityTunnel.bind(ws, {
@@ -1427,6 +1609,9 @@ wss.on('connection', (ws: WebSocket, req) => {
           // friends can join" and "a frontier". `createRoom` treats it as an
           // opt-in boolean rather than trusting anything else about the request.
           persistent: settings.persistent,
+          // The hub sets this so the server keeps quests/audio but does not arm
+          // the frontier pack spawner on the shared map. See `RoomCreateOptions.social`.
+          social: (settings as { social?: boolean }).social === true,
           botCount: settings.botCount,
           // FOR THE OWNER, so a host who comes back gets the frontier they left instead
           // of a new empty one — and so the browser list stops growing one dead room per
@@ -1525,6 +1710,16 @@ wss.on('connection', (ws: WebSocket, req) => {
 
       // ── Join lobby ──────────────────────────────────────────────────────
       case 'PLAYER_JOIN': {
+        // DIAGNOSTIC: the join is the one message whose SILENT absence looks
+        // exactly like a network timeout. If this line never prints, the
+        // message did not reach the switch; if it prints and the accept below
+        // does not, the case returned early. Either way the next reader does
+        // not have to guess.
+        console.log('[Server] PLAYER_JOIN received', {
+          connectionId,
+          name: typeof msg.name === 'string' ? msg.name : null,
+          roomId: typeof msg.roomId === 'string' ? msg.roomId : null,
+        });
         playerId = resolvePlayerIdForConnection(
           authResult.context,
           sessionId || 'lobby',
@@ -1732,6 +1927,72 @@ wss.on('connection', (ws: WebSocket, req) => {
         break;
       }
 
+      case 'PARTY_COMMAND': {
+        const actor = findPartyPlayerBySocket(ws);
+        if (!actor) {
+          ws.send(JSON.stringify({
+            type: 'PARTY_ERROR',
+            reason: 'no_party',
+            message: 'You are not in a party.',
+          }));
+          break;
+        }
+
+        const command = msg.command as PartyCommand;
+        if (!command || typeof command !== 'object' || typeof command.type !== 'string') {
+          break;
+        }
+
+        let result: PartyCommandResult | null = null;
+        switch (command.type) {
+          case 'PARTY_INVITE':
+            result = partyService.invite(
+              { ws, profile: actor.profile },
+              command.targetPlayerId,
+              findPartyPlayerById,
+            );
+            break;
+          case 'PARTY_ACCEPT':
+            result = partyService.accept(
+              ws,
+              actor.profile,
+              command.partyId,
+              command.inviterPlayerId,
+            );
+            break;
+          case 'PARTY_DECLINE':
+            result = partyService.decline(
+              command.partyId,
+              command.inviterPlayerId,
+              actor.profile.playerId,
+            );
+            break;
+          case 'PARTY_LEAVE':
+            result = partyService.leave(ws, actor.profile.playerId);
+            break;
+          case 'PARTY_KICK':
+            result = partyService.kick(actor.profile.playerId, command.targetPlayerId);
+            break;
+          case 'PARTY_DISBAND':
+            result = partyService.disband(actor.profile.playerId);
+            break;
+          default:
+            break;
+        }
+
+        // A rejection is a normal answer to a command, not a socket error. The
+        // service returns it instead of throwing so the connection layer can
+        // decide how to surface it — here, a typed PARTY_ERROR.
+        if (result && !result.ok) {
+          ws.send(JSON.stringify({
+            type: 'PARTY_ERROR',
+            reason: result.reason,
+            message: result.message,
+          }));
+        }
+        break;
+      }
+
       case 'ENTER_DUNGEON_PORTAL': {
         const currentSession = sessions.get(sessionId);
         if (!currentSession) {
@@ -1761,6 +2022,11 @@ wss.on('connection', (ws: WebSocket, req) => {
         const sourceSessionId = sessionId;
         const departingSessionPlayerId = sourceSession.getSessionPlayerIdForSocket(ws) ?? transferData.sessionPlayerId;
         const accountPlayerId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
+        // Captured here, before the hoisted helper below is called by the return
+        // branch: the helper reads this, and a `const` declared next to the
+        // helper would still be in its temporal dead zone when the return path
+        // calls it.
+        const dungeonPlayerId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
 
         // Return portal: transfer back into the persistent shared Aurelia frontier.
         if (portal.targetKind === 'persistent_overworld' || portal.topology === 'return_to_persistent_overworld') {
@@ -1795,12 +2061,13 @@ wss.on('connection', (ws: WebSocket, req) => {
           }
 
           const targetSessionPlayerId = mintSessionPlayerId(accountPlayerId, connectionId, false);
-          if (!lobbyManager.joinRoom(ws, targetRoom.id, targetSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, accountPlayerId, transferData.characterId)) {
+          if (!lobbyManager.joinRoomForTransfer(ws, targetRoom.id, targetSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, accountPlayerId, transferData.characterId)) {
             ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'Could not rejoin the overworld session.' }));
             break;
           }
 
           let targetSession = sessions.get(targetRoom.id);
+          let createdTargetSession = false;
           if (!targetSession) {
             if (!canHostAnotherSession(sessions.size)) {
               ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot start the overworld session right now.' }));
@@ -1811,44 +2078,13 @@ wss.on('connection', (ws: WebSocket, req) => {
               targetRoom,
               capacityConfig.tickRateHz,
               (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
-              (request) => {
-                // Nested dungeon transfer from overworld: provision instanced dungeon.
-                const nestedDungeonRoom = lobbyManager.createRoom({
-                  name: request.dungeonId,
-                  map: request.map,
-                  mode: 'ffa',
-                  maxPlayers: request.maxPlayers,
-                  killLimit: 100,
-                  roundDurationSec: 1800,
-                  persistent: false,
-                  botCount: 0,
-                  worldSeed: request.seed,
-                });
-                nestedDungeonRoom.status = 'in_game';
-                const nestedConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-                const nestedSessionPlayerId = mintSessionPlayerId(accountIdOfSessionPlayerId(request.playerId), nestedConnectionId, false);
-                const nestedProtocol = createRoomProtocol(nestedDungeonRoom.id, nestedDungeonRoom.selectedMap, nestedDungeonRoom.worldSeed);
-                if (!lobbyManager.joinRoom(request.ws, nestedDungeonRoom.id, nestedSessionPlayerId, request.playerId, null, null, null, null, accountIdOfSessionPlayerId(request.playerId), null)) {
-                  request.ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId: request.portalId, reason: 'instance_full', message: 'Could not join the dungeon instance.' }));
-                  return;
-                }
-                const nestedSession = new GameSession(nestedDungeonRoom, capacityConfig.tickRateHz, (sid2, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid2), productId));
-                serverMetrics.registerSession(nestedDungeonRoom.id);
-                const nestedInstrumentation = instrumentSessionTick(nestedSession, nestedDungeonRoom.id, serverMetrics);
-                serverMetrics.setTickInstrumentation(nestedDungeonRoom.id, nestedInstrumentation.installed, nestedInstrumentation.reason);
-                restoreFrontierWorld(nestedDungeonRoom.id, nestedSession);
-                nestedSession.addPlayer(request.ws, nestedSessionPlayerId, request.playerId, null, null, null, null, accountIdOfSessionPlayerId(request.playerId));
-                sessions.set(nestedDungeonRoom.id, nestedSession);
-                nestedSession.start();
-                request.ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: true, portalId: request.portalId, dungeonId: request.dungeonId, instanceId: nestedDungeonRoom.id, roomId: nestedDungeonRoom.id, map: request.map, seed: request.seed, message: 'Dungeon instance ready.' }));
-              },
+              (request) => provisionDungeonTransfer(request, authResult.context.identitySnapshot, targetRoom.id),
             );
             serverMetrics.registerSession(targetRoom.id);
             const ti = instrumentSessionTick(targetSession, targetRoom.id, serverMetrics);
             serverMetrics.setTickInstrumentation(targetRoom.id, ti.installed, ti.reason);
             restoreFrontierWorld(targetRoom.id, targetSession);
-            sessions.set(targetRoom.id, targetSession);
-            targetSession.start();
+            createdTargetSession = true;
           }
 
           targetSession.addPlayer(
@@ -1861,6 +2097,12 @@ wss.on('connection', (ws: WebSocket, req) => {
             transferData.allocation,
             transferData.inventoryId,
           );
+          // Start only after the player exists: starting an empty session logs
+          // the FATAL "WorldState is empty" and reads as a crash.
+          if (createdTargetSession) {
+            sessions.set(targetRoom.id, targetSession);
+            targetSession.start();
+          }
 
           const targetProtocol = createRoomProtocol(targetRoom.id, targetRoom.selectedMap, targetRoom.worldSeed);
           sessionId = targetRoom.id;
@@ -1901,6 +2143,76 @@ wss.on('connection', (ws: WebSocket, req) => {
           break;
         }
 
+        // Individual reuse: if THIS player already owns an instance of this
+        // dungeon, join it instead of creating a second world. A different
+        // player always gets a different instance.
+        const reusableRoom = dungeonInstanceService.findReusable({
+          dungeonId: portal.dungeonId,
+          playerId: dungeonPlayerId,
+          maxPlayers: portal.maxPlayers,
+        });
+        const reusableSession = reusableRoom ? sessions.get(reusableRoom.id) : undefined;
+
+        if (reusableRoom && reusableSession) {
+          const reusedAccount = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
+          const reusedSessionPlayerId = mintSessionPlayerId(reusedAccount, connectionId, false);
+
+          lobbyManager.leaveRoom(ws);
+          sourceSession.removePlayer(ws);
+          sourceSession.notifyOthersPlayerLeft(departingSessionPlayerId);
+          if (sourceSession.getPlayerCount() === 0 && !sourceSession.isPersistentWorld()) {
+            sourceSession.stop();
+            sessions.delete(sourceSessionId);
+            serverMetrics.unregisterSession(sourceSessionId);
+          }
+
+          if (!lobbyManager.joinRoomForTransfer(ws, reusableRoom.id, reusedSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, reusedAccount, transferData.characterId)) {
+            ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'The instance filled up while you were entering.' }));
+            break;
+          }
+
+          reusableSession.addPlayer(
+            ws,
+            reusedSessionPlayerId,
+            transferData.name,
+            transferData.appearance,
+            transferData.archetypeId,
+            transferData.frontierArchetypeId,
+            transferData.allocation,
+            transferData.inventoryId,
+          );
+          const reusedProtocol = createRoomProtocol(reusableRoom.id, reusableRoom.selectedMap ?? portal.dungeonId, reusableRoom.worldSeed ?? 0);
+          sessionId = reusableRoom.id;
+          inLobby = false;
+          inventorySessionGuard.bind(ws, reusedAccount, transferData.inventoryId);
+          ws.send(JSON.stringify({
+            type: 'DUNGEON_PORTAL_RESULT',
+            ok: true,
+            portalId,
+            dungeonId: portal.dungeonId,
+            instanceId: reusableRoom.id,
+            roomId: reusableRoom.id,
+            map: portal.dungeonId,
+            seed: reusableRoom.worldSeed,
+            message: 'Joined the existing instance.',
+          }));
+          ws.send(JSON.stringify({
+            type: 'GAME_START',
+            map: reusableRoom.selectedMap ?? portal.dungeonId,
+            mode: reusableRoom.selectedMode ?? 'ffa',
+            sessionId: reusableRoom.id,
+            sessionPlayerId: reusedSessionPlayerId,
+            identitySnapshot: authResult.context.identitySnapshot,
+            protocol: reusedProtocol,
+            dungeon: { portalId, dungeonId: portal.dungeonId, instanceId: reusableRoom.id, returnToMap: sourceSessionId },
+          }));
+          ws.send(JSON.stringify({
+            type: 'INVENTORY_SYNC',
+            inventory: inventoryManager.getOrCreate(transferData.inventoryId),
+          }));
+          break;
+        }
+
         if (!canHostAnotherSession(sessions.size)) {
           ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'server_capacity', message: 'Server cannot open another instance right now.' }));
           break;
@@ -1918,6 +2230,8 @@ wss.on('connection', (ws: WebSocket, req) => {
           botCount: 0,
         });
         dungeonRoom.status = 'in_game';
+        // Record the new instance so the next party member enters THIS room.
+        dungeonInstanceService.register(dungeonRoom.id, portal.dungeonId, dungeonPlayerId);
 
         // Remove from source lobby membership and source session.
         lobbyManager.leaveRoom(ws);
@@ -1932,7 +2246,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         const dungeonAccountId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
         const dungeonSessionPlayerId = mintSessionPlayerId(dungeonAccountId, connectionId, false);
         const roomProtocol = createRoomProtocol(dungeonRoom.id, dungeonRoom.selectedMap, dungeonRoom.worldSeed);
-        if (!lobbyManager.joinRoom(ws, dungeonRoom.id, dungeonSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, dungeonAccountId, transferData.characterId)) {
+        if (!lobbyManager.joinRoomForTransfer(ws, dungeonRoom.id, dungeonSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, dungeonAccountId, transferData.characterId)) {
           ws.send(JSON.stringify({ type: 'DUNGEON_PORTAL_RESULT', ok: false, portalId, reason: 'instance_full', message: 'Could not join the dungeon instance.' }));
           break;
         }
@@ -1941,97 +2255,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           dungeonRoom,
           capacityConfig.tickRateHz,
           (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
-          (request) => {
-            // Nested dungeon transfer — provision another instanced room.
-            const nestedDungeonRoom = lobbyManager.createRoom({
-              name: request.dungeonId,
-              map: request.map,
-              mode: 'ffa',
-              maxPlayers: request.maxPlayers,
-              killLimit: 100,
-              roundDurationSec: 1800,
-              persistent: false,
-              botCount: 0,
-              worldSeed: request.seed,
-            });
-            nestedDungeonRoom.status = 'in_game';
-
-            const nestedConnectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const nestedSessionPlayerId = mintSessionPlayerId(
-              accountIdOfSessionPlayerId(request.playerId),
-              nestedConnectionId,
-              false,
-            );
-            const nestedProtocol = createRoomProtocol(
-              nestedDungeonRoom.id,
-              nestedDungeonRoom.selectedMap,
-              nestedDungeonRoom.worldSeed,
-            );
-            if (!lobbyManager.joinRoom(
-              request.ws,
-              nestedDungeonRoom.id,
-              nestedSessionPlayerId,
-              request.playerId,
-              null, // appearance
-              null, // archetypeId
-              null, // frontierArchetypeId
-              null, // allocation
-              accountIdOfSessionPlayerId(request.playerId),
-              null, // characterId
-            )) {
-              request.ws.send(JSON.stringify({
-                type: 'DUNGEON_PORTAL_RESULT',
-                ok: false,
-                portalId: request.portalId,
-                reason: 'instance_full',
-                message: 'Could not join the dungeon instance.',
-              }));
-              return;
-            }
-
-            const nestedSession = new GameSession(
-              nestedDungeonRoom,
-              capacityConfig.tickRateHz,
-              (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
-            );
-            serverMetrics.registerSession(nestedDungeonRoom.id);
-            const nestedInstrumentation = instrumentSessionTick(
-              nestedSession,
-              nestedDungeonRoom.id,
-              serverMetrics,
-            );
-            serverMetrics.setTickInstrumentation(
-              nestedDungeonRoom.id,
-              nestedInstrumentation.installed,
-              nestedInstrumentation.reason,
-            );
-            restoreFrontierWorld(nestedDungeonRoom.id, nestedSession);
-
-            nestedSession.addPlayer(
-              request.ws,
-              nestedSessionPlayerId,
-              request.playerId,
-              null, // appearance
-              null, // archetypeId
-              null, // frontierArchetypeId
-              null, // allocation
-              accountIdOfSessionPlayerId(request.playerId), // inventoryId
-            );
-            sessions.set(nestedDungeonRoom.id, nestedSession);
-            nestedSession.start();
-
-            request.ws.send(JSON.stringify({
-              type: 'DUNGEON_PORTAL_RESULT',
-              ok: true,
-              portalId: request.portalId,
-              dungeonId: request.dungeonId,
-              instanceId: nestedDungeonRoom.id,
-              roomId: nestedDungeonRoom.id,
-              map: request.map,
-              seed: request.seed,
-              message: 'Dungeon instance ready.',
-            }));
-          },
+          (request) => provisionDungeonTransfer(request, authResult.context.identitySnapshot, dungeonRoom.id),
         );
         serverMetrics.registerSession(dungeonRoom.id);
         const tickInstrumentation = instrumentSessionTick(dungeonSession, dungeonRoom.id, serverMetrics);
@@ -2280,17 +2504,39 @@ wss.on('connection', (ws: WebSocket, req) => {
       // and does nothing, which is the safe direction for a destructive operation.
 
       default:
+        // DIAGNOSTIC: an unknown type is the other silent-drop shape — a
+        // client that sends a message this server no longer teaches (or a
+        // typo'd type) gets no response and no close, and the client waits.
+        // Logged once per type per connection so a spammer cannot flood.
+        if (!seenMessageTypes.has(type)) {
+          seenMessageTypes.add(type);
+          console.warn('[Server] Unknown message type', { connectionId, type });
+        }
         break;
     }
   });
 
-  ws.on('close', () => {
+  ws.on('close', (code: number, reason: Buffer) => {
     inventoryManager.evict(playerId);
-    console.log(`[Server] Client disconnected (${playerId || 'unknown'})`);
+    // A disconnect leaves the party, promotes a new leader, and tells the
+    // remaining members — a ghost member would be allocated a dungeon seat
+    // that no socket can occupy.
+    partyService.handleDisconnect(ws);
+    // An instance whose last player left is dead weight: drop its allocation
+    // so the next party gets a fresh room instead of a tomb.
+    dungeonInstanceService.releaseEmpty();
+    // The close code and reason are the difference between "the client hung
+    // up" (1000/1001, clean) and "the connection died" (1006, abnormal) —
+    // the log used to print only `unknown`, which made every join failure
+    // look like every other one.
+    const reasonText = reason?.toString?.() || '';
+    console.log(`[Server] Client disconnected (${playerId || 'unknown'}) [code=${code}${reasonText ? ` reason=${reasonText}` : ''}]`);
     logServerEvent('info', 'server.client_disconnected', {
       connectionId,
       sessionId: sessionId || null,
       playerId: playerId || null,
+      closeCode: code,
+      closeReason: reasonText || null,
       clientCount: clients.size,
     });
     clients.delete(ws);
@@ -2555,6 +2801,20 @@ app.post('/api/admin/restart_session', requireAdminApi, (req, res) => {
   const { clearedRooms } = lobbyManager.adminRestartLobbies();
 
   res.json({ ok: true, stoppedSessions, clearedRooms });
+});
+
+// MMORPG topology inspection. Guarded by the same admin token as the other
+// operator routes: the party roster contains player ids and names.
+app.get('/api/admin/parties', requireAdminApi, (_req, res) => {
+  res.json({ parties: partyService.list() });
+});
+
+app.get('/api/admin/dungeon-instances', requireAdminApi, (_req, res) => {
+  res.json({ instances: dungeonInstanceService.list() });
+});
+
+app.post('/api/admin/dungeon-instances/release-empty', requireAdminApi, (_req, res) => {
+  res.json({ released: dungeonInstanceService.releaseEmpty() });
 });
 
 

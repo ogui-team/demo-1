@@ -20,6 +20,22 @@ import {
   MAX_PLAYERS_PER_ROUND_ROOM,
 } from './RoomCapacity';
 
+/**
+ * Options for `joinRoom`.
+ *
+ * `allowInGame` exists because the in-game guard has two different jobs. For a
+ * client it means "this match already started, queue for the next one"; for a
+ * server-initiated instance transfer it means "the room is live BECAUSE we are
+ * putting this player into it". A dungeon room is marked `in_game` before the
+ * join, so reusing `joinRoom` for a transfer always failed with
+ * `instance_full`. The guard is correct for clients and wrong for transfers, so
+ * the transfer gets its own named entry point rather than a second writer of
+ * room membership.
+ */
+export interface JoinRoomOptions {
+  allowInGame?: boolean;
+}
+
 export class LobbyManager {
   private rooms: Map<string, LobbyRoom> = new Map();
   private wsToRoom: Map<WebSocket, string> = new Map();
@@ -140,7 +156,8 @@ export class LobbyManager {
       // round-based client connecting to a persistent room cannot render a nonsense one.
       killLimit: Math.max(1, Math.min(100, options.killLimit ?? 10)),
       roundDurationSec: Math.max(30, Math.min(1800, options.roundDurationSec ?? 180)),
-      persistent,
+persistent,
+      social: options.social ?? false,
       spawnPoints: options.spawnPoints && options.spawnPoints.length > 0
         ? options.spawnPoints.map((point) => ({ ...point }))
         : getDefaultSpawnPointsForMap(options.map ?? 'map_default'),
@@ -291,9 +308,16 @@ joinRoom(
     allocation?: unknown,
     accountId?: string,
     characterId?: string | null,
+    options: JoinRoomOptions = {},
   ): boolean {
     const room = this.rooms.get(roomId);
-    if (!room || room.status === 'in_game' || room.players.size + room.botCount >= room.maxPlayers) return false;
+    if (!room) return false;
+    // The in-game guard is a CLIENT rule: a lobby that is already playing is not
+    // a lobby to join. A server-initiated instance transfer is the exception —
+    // the room is `in_game` precisely because the transfer is installing the
+    // player into it. See `JoinRoomOptions`.
+    if (!options.allowInGame && room.status === 'in_game') return false;
+    if (room.players.size + room.botCount >= room.maxPlayers) return false;
 
     const isHost = room.players.size === 0;
     const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
@@ -316,6 +340,51 @@ joinRoom(
     this.wsToRoom.set(ws, roomId);
     this._broadcastLobbyState(room);
     return true;
+  }
+
+  /**
+   * Install a socket into a room that is ALREADY `in_game`, for a
+   * server-authorised instance transfer (overworld -> dungeon, dungeon ->
+   * overworld).
+   *
+   * This is not a client join and must not be exposed as one: a client asking
+   * to join an in-progress match is the queue case, and that is still refused
+   * by `joinRoom`. The dungeon transfer sets `room.status = 'in_game'` before
+   * installing the player, which is why every transfer used to answer
+   * `instance_full` even though the room, the session and the client-side
+   * room-adoption path were all correct.
+   *
+   * The caller owns the ORDER: `lobbyManager.leaveRoom(ws)` and
+   * `sourceSession.removePlayer(ws)` must run BEFORE this call, or the socket
+   * belongs to two rooms and receives two snapshot streams. This method does
+   * not do that cleanup for you — a silent re-home would hide a transfer that
+   * forgot to leave, which is the exact shape this guard exists to prevent.
+   */
+  joinRoomForTransfer(
+    ws: WebSocket,
+    roomId: string,
+    playerId: string,
+    playerName: string,
+    appearance?: Record<string, unknown> | null,
+    archetypeId?: TropicalHorrorArchetypeId | null,
+    frontierArchetypeId?: FrontierArchetypeId | string | null,
+    allocation?: unknown,
+    accountId?: string,
+    characterId?: string | null,
+  ): boolean {
+    return this.joinRoom(
+      ws,
+      roomId,
+      playerId,
+      playerName,
+      appearance,
+      archetypeId,
+      frontierArchetypeId,
+      allocation,
+      accountId,
+      characterId,
+      { allowInGame: true },
+    );
   }
 
   leaveRoom(ws: WebSocket): void {

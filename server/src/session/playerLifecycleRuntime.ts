@@ -1,6 +1,14 @@
 import type { PlayerState } from '../core/GameSession';
 import type { Vec3 } from '../sessionContracts';
+import {
+  emptyPhysicalArmor,
+  physicalTotal,
+  resolvePhysicalDamage,
+  scalePhysicalSplit,
+  type PhysicalDamageSplit,
+} from '@shared/contracts';
 import { PVP_KILL_XP, levelForXp } from '@shared/contracts';
+import { hitZoneDamageMultiplier, scaleDamageByZone, type HitLocation } from '../rules/hitLocation';
 import { buildPlayerScoreSummary, hasReachedKillLimit } from './roundLifecycle';
 import { resetPlayerRuntimeState } from './playerSessionRuntime';
 import { ensureWeaponState, resetWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
@@ -10,6 +18,22 @@ interface ApplyPlayerDamageOptions {
   targetId: string;
   amount: number;
   sourceId: string;
+  /**
+   * Where on the body the hit landed, when the caller could tell.
+   *
+   * The server resolves this from the AUTHORITATIVE capsule (never a
+   * client-supplied zone) and applies the same head/limb multiplier the client
+   * predicts. Absent means torso, which is the identity.
+   */
+  hitLocation?: HitLocation;
+  /**
+   * Physical damage split by class, when the weapon carries one.
+   *
+   * When present, `amount` is ignored as the pre-mitigation number — the split
+   * is the packet — and the player's `physicalArmor` replaces the scalar
+   * `damageReduction` for this hit. When absent, the legacy scalar path runs.
+   */
+  physical?: PhysicalDamageSplit;
   /**
    * The round's kill limit and whether it has one at all. Passed as the two fields
    * `hasReachedKillLimit` needs rather than as a bare number, because a persistent round
@@ -146,7 +170,20 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   const damageReduction = Number.isFinite(player.damageReduction)
     ? Math.max(0, Math.min(0.95, player.damageReduction))
     : 0;
-  const mitigatedAmount = Math.max(0, options.amount * (1 - damageReduction));
+
+  // The hit ZONE is a damage fact, not feedback: head 1.75x, limb 0.65x, from
+  // the same table the client predicts with. It is resolved from the
+  // authoritative capsule by the caller, never from a client-supplied zone.
+  const zoneMultiplier = options.hitLocation ? hitZoneDamageMultiplier(options.hitLocation) : 1;
+  const split = options.physical ? scalePhysicalSplit(options.physical, zoneMultiplier) : null;
+  const rawAmount = split ? physicalTotal(split) : scaleDamageByZone(options.amount, options.hitLocation);
+
+  // Per-class armour when the weapon supplies a split; the legacy scalar
+  // fraction otherwise. The two are deliberately exclusive, not stacked.
+  const armorProfile = player.physicalArmor ?? emptyPhysicalArmor();
+  const mitigatedAmount = split
+    ? resolvePhysicalDamage(split, armorProfile).final
+    : Math.max(0, rawAmount * (1 - damageReduction));
   const absorbed = Math.min(player.armor, mitigatedAmount);
   player.armor -= absorbed;
   player.health -= mitigatedAmount - absorbed;

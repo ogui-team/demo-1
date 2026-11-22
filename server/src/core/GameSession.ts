@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile } from '@shared/contracts';
+import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
 import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
@@ -140,15 +140,18 @@ import {
   refreshPlayerStatusMovementModifier,
   statusMovementModifiersEqual,
 } from '../gameplay/StatusRuntime';
-import { executeGameplayCommand, mapLegacyGameplayAction, type GameplayCommand } from '../gameplay/GameplayCommands';
+import { executeGameplayCommand, mapLegacyGameplayAction, readTradeItems, type GameplayCommand } from '../gameplay/GameplayCommands';
+import { depositFromInventory, withdrawToInventory } from '../gameplay/bankTransfer';
 import { createBankState, deposit, withdraw, getSlots, type BankState } from '@shared/contracts';
 import { createTradeState, createTrade, acceptTrade, declineTrade, cancelTrade, getPending, type TradeState, type TradePorts, type TradeOfferedItem } from '@shared/contracts';
+import { DEFAULT_WAGON_STATS, CARAVAN_ROUTE_WAYPOINTS, resolveWaypointById, isRouteComplete, type CaravanInstance } from '@shared/contracts';
 import { createGatheringState, gather, getProgress, type GatheringSkillState } from '@shared/contracts';
-import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, type BestiaryState } from '@shared/contracts';
+import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, isBestiaryVariantId, type BestiaryState } from '@shared/contracts';
 import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
 import { resolveSocialMechanic, isValidSocialMechanicId, type SocialMechanicId } from '@shared/contracts';
-import { applyAbilityMovementStatuses } from '../gameplay/StatusEffects';
+import { applyAbilityMovementStatuses, applyMovementStatus } from '../gameplay/StatusEffects';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
+import { classifyHitLocation, type HitLocation } from '../rules/hitLocation';
 import { ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 import { createWorldObjectFromRequest, getWorldObjectHalfExtents, nextWorldObjectId, type WorldObjectState } from '../world/WorldObjects';
 import {
@@ -165,7 +168,8 @@ import {
   mapWorldObjectAction,
   toReplicated,
 } from '../gameplay/WorldObjectCommands';
-import { captureEntityHistoryFrame, findClosestHistoryFrame, type EntityHistoryFrame, validatePlayerRayTarget } from '../session/combatValidationRuntime';
+import { captureEntityHistoryFrame, findClosestHistoryFrame, resolveRayHitLocation, type EntityHistoryFrame,
+  validatePlayerRayTarget } from '../session/combatValidationRuntime';
 import { processPlayerInput } from '../session/playerInputRuntime';
 import { syncJoinedPlayerState } from '../session/playerJoinRuntime';
 import { applyPlayerDamage, processRespawns, regenPlayerShields, scheduleRespawn } from '../session/playerLifecycleRuntime';
@@ -702,6 +706,8 @@ export class GameSession {
   });
   /** W8: server-side player trading ledger. */
   private tradeState: TradeState = createTradeState();
+  /** W3: server-authoritative caravan ledger (convoyId -> authoritative instance). */
+  private readonly caravans = new Map<string, CaravanInstance>();
   /** W8: server-side gathering skill state. */
   private gatheringState: GatheringSkillState = createGatheringState([]);
   /** W8: per-player bestiary unlock state. */
@@ -1135,7 +1141,33 @@ export class GameSession {
           activeSummons: this.activeSummons,
         },
       }),
-      applyDamage: (targetId, amount, sourceId) => this.applyDamage(targetId, amount, sourceId),
+      applyDamage: (targetId, amount, sourceId, damage) => this.applyDamage(targetId, amount, sourceId, damage),
+      // The zone is resolved from the SAME history frame the hit test used, so
+      // the two answers cannot disagree about where the target was when the
+      // bullet arrived. The classifier reads the authoritative capsule, never
+      // the client's mesh.
+      resolveHitLocation: (targetId, origin, direction, timestamp) => {
+        const entityFrame = this._findEntityHistoryFrame(timestamp);
+        return resolveRayHitLocation({
+          origin,
+          direction,
+          targetId,
+          players: this.players,
+          entities: this.entities,
+          entityFrame,
+        });
+      },
+      applyMovementStatus: (targetId, statusId, sourceId) => {
+        const target = this.players.get(targetId);
+        if (!target) return;
+        applyMovementStatus(
+          target,
+          statusId,
+          Date.now(),
+          (playerId) => this._syncPlayerEntity(playerId),
+          sourceId,
+        );
+      },
       resolveMobHit: (request) => this._raycastFrontierMobs(request.origin, request.direction, request.range),
       damageFrontierMob: (mobIndex, amount, sourcePlayerId) => this._damageFrontierMob(mobIndex, amount, sourcePlayerId),
       // Phase 5. Gated on the frontier map HERE rather than in
@@ -1163,7 +1195,7 @@ export class GameSession {
        bankDeposit: (playerId, itemId, count) => this._handleBankDeposit(playerId, itemId, count),
        bankWithdraw: (playerId, itemId, count) => this._handleBankWithdraw(playerId, itemId, count),
        bankState: (playerId) => this._handleBankState(playerId),
-       tradeOffer: (fromPlayerId, toPlayerId, offeredItems, requestedItems) => this._handleTradeOffer(fromPlayerId, toPlayerId, offeredItems as any, requestedItems as any),
+       tradeOffer: (fromPlayerId, toPlayerId, offeredItems, requestedItems) => this._handleTradeOffer(fromPlayerId, toPlayerId, offeredItems, requestedItems),
        tradeAccept: (playerId, tradeId) => this._handleTradeAccept(playerId, tradeId),
        tradeDecline: (playerId, tradeId) => this._handleTradeDecline(playerId, tradeId),
        tradeCancel: (playerId, tradeId) => this._handleTradeCancel(playerId, tradeId),
@@ -1177,6 +1209,13 @@ export class GameSession {
        socialRemoveIgnore: (playerId, targetId) => this._handleSocialRemoveIgnore(playerId, targetId),
        socialState: (playerId) => this._handleSocialState(playerId),
        socialMechanicActivate: (playerId, mechanicId, x, z) => this._handleSocialMechanicActivate(playerId, mechanicId, x, z),
+        // W3: caravan (Silkroad convoy). Fail-closed: a non-frontier session
+        // wires none of these, so the commands are ignored there.
+        caravanStart: (playerId, convoyId, waypointId) => this._handleCaravanStart(playerId, convoyId, waypointId),
+        caravanWaypoint: (playerId, convoyId, waypointId) => this._handleCaravanWaypoint(playerId, convoyId, waypointId),
+        caravanAttack: (playerId, convoyId, damage) => this._handleCaravanAttack(playerId, convoyId, damage),
+        caravanLoot: (playerId, convoyId) => this._handleCaravanLoot(playerId, convoyId),
+        caravanArrived: (playerId, convoyId) => this._handleCaravanArrived(playerId, convoyId),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -1333,9 +1372,9 @@ export class GameSession {
     }
     if (upper === 'TRADE_OFFER') {
       const toPlayerId = String(data.targetId ?? data.toPlayerId ?? '').trim();
-      const offeredItems = Array.isArray(data.offeredItems) ? data.offeredItems : [];
-      const requestedItems = Array.isArray(data.requestedItems) ? data.requestedItems : [];
-      this._handleTradeOffer(actor.id, toPlayerId, offeredItems as any, requestedItems as any);
+      const offeredItems = readTradeItems(data.offeredItems);
+      const requestedItems = readTradeItems(data.requestedItems);
+      this._handleTradeOffer(actor.id, toPlayerId, offeredItems, requestedItems);
       return;
     }
     if (upper === 'TRADE_ACCEPT') {
@@ -1408,7 +1447,7 @@ export class GameSession {
       readFiniteNumber: (value: unknown) => this._readFiniteNumber(value),
       sanitizePlayerAppearancePayload,
       hasCosmeticEntitlement: this.hasCosmeticEntitlement,
-      applyDamage: (targetId: string, amount: number, sourceId: string) => this.applyDamage(targetId, amount, sourceId),
+      applyDamage: (targetId: string, amount: number, sourceId: string, damage) => this.applyDamage(targetId, amount, sourceId, damage),
       respawnPlayer: (playerId: string) => this._respawnPlayer(playerId),
       createWorldObjectFromRequest: (nextData: Record<string, unknown>, actorId: string) => this._createWorldObjectFromRequest(nextData, actorId),
       getWorldObject: (id: string) => this.worldObjects.get(id),
@@ -1685,7 +1724,12 @@ export class GameSession {
     this.startRound();
   }
 
-  applyDamage(targetId: string, amount: number, sourceId: string): void {
+  applyDamage(
+    targetId: string,
+    amount: number,
+    sourceId: string,
+    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
+  ): void {
     const sourcePlayer = this.players.get(sourceId);
     const scaledAmount = sourcePlayer
       ? Math.max(0, Math.round(amount * sourcePlayer.damageMultiplier * 100) / 100)
@@ -1695,6 +1739,8 @@ export class GameSession {
       targetId,
       amount: scaledAmount,
       sourceId,
+      hitLocation: damage?.hitLocation,
+      physical: damage?.physical,
       killLimit: this.roundState.killLimit,
       persistent: this.roundState.persistent,
       now: Date.now(),
@@ -1832,10 +1878,16 @@ export class GameSession {
       // drives a whole population. They will merge when the pack's needs turn
       // out to be a superset; splitting them now keeps each testable alone.
       if (this.isAureliaFrontierSession()) {
-        this._armFrontierPackZones();
-        this.frontierPackRuntime.tick(step);
-        this.frontierPackRuntime.syncSoaFromMobs();
-        this._broadcastPackSnapshot(now);
+        // The hub shares the frontier map, so the map predicate alone would
+        // arm the frontier's pack spawner on top of the player at the hub
+        // spawn. `social` is the room's own statement that this is a lobby
+        // world: keep quests and audio, drop the mobs.
+        if (!this.room.social) {
+          this._armFrontierPackZones();
+          this.frontierPackRuntime.tick(step);
+          this.frontierPackRuntime.syncSoaFromMobs();
+          this._broadcastPackSnapshot(now);
+        }
         this.serverAudioEngine?.tick(step);
 
         // Quest dailies roll over on a wall-clock day boundary, which is not a
@@ -2832,7 +2884,7 @@ export class GameSession {
     origin: Vec3,
     direction: Vec3,
     range: number,
-  ): { mobIndex: number; mobGeneration: number; mobDistance: number } | null {
+  ): { mobIndex: number; mobGeneration: number; mobDistance: number; hitLocation?: HitLocation } | null {
     if (!this.isAureliaFrontierSession()) return null;
     if (this.frontierPackRuntime.getMobCount() === 0) return null;
 
@@ -2842,7 +2894,21 @@ export class GameSession {
     const geometryHit = this.collisionAuthority.raycast(origin, direction, hit.distance);
     if (geometryHit && geometryHit.distance <= hit.distance) return null;
 
-    return { mobIndex: hit.mobIndex, mobGeneration: hit.mobGeneration, mobDistance: hit.distance };
+    // The zone is resolved from the mob's AUTHORITATIVE feet position and the
+    // archetype's half-extents — the same convention the client's rendered
+    // bounds use, so the head/limb multiplier cannot drift between prediction
+    // and authority. `position.y` is a FOOT (see the pack runtime's
+    // `getWalkableSurfaceHeightAt` contract).
+    let hitLocation: HitLocation | undefined;
+    const mob = this.frontierPackRuntime.getMob(hit.mobIndex);
+    if (mob) {
+      const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+      const height = (archetype?.halfExtents.y ?? 1) * 2;
+      const hitY = origin.y + direction.y * hit.distance;
+      hitLocation = classifyHitLocation(hitY, mob.position.y, mob.position.y + height);
+    }
+
+    return { mobIndex: hit.mobIndex, mobGeneration: hit.mobGeneration, mobDistance: hit.distance, hitLocation };
   }
 
   /**
@@ -3004,7 +3070,7 @@ export class GameSession {
     // At 60 Hz on a world that ticks forever, one object log per tick is
     // 16 GB of disk in two days — the filesystem fill that took the server
     // down. See the module header in DiagnosticsHelper.
-    const playerEntities = allEntities.filter((e) => (e as any).type === 'player');
+    const playerEntities = allEntities.filter((e) => e.type === 'player');
     const filteredOutEntities = allEntities.filter((entity) => !isEntityAllowedForSnapshot(entity));
 
     if (snapshotAuditEnabled()) {
@@ -3035,7 +3101,7 @@ export class GameSession {
 
     // ─ PER-PLAYER SNAPSHOT VALIDATION: Ensure each player gets self ─
     for (const player of this.players.values()) {
-      const playerEntity = allEntities.find(e => e.id === player.id && (e as any).type === 'player');
+      const playerEntity = allEntities.find(e => e.id === player.id && e.type === 'player');
       if (playerEntity && !isEntityAllowedForSnapshot(playerEntity)) {
         console.error('[SERVER_ENTITY_FILTER_BUG] PLAYER ENTITY FILTERED OUT', {
           playerId: player.id,
@@ -3223,6 +3289,11 @@ export class GameSession {
       // wire only for the first time here.
       damageReduction: player.damageReduction,
       damageMultiplier: player.damageMultiplier,
+      // The per-class companion to `damageReduction`. The client's prediction
+      // uses it for `HealthSystem.applyDamage`; without it the local player's
+      // prediction and the server's authority would disagree the moment a
+      // weapon carries a physical split.
+      physicalArmor: player.physicalArmor ?? null,
       attackSpeed: player.attackSpeed,
       dead: player.dead,
       name: player.name,
@@ -3593,24 +3664,17 @@ export class GameSession {
   private _handleBankDeposit(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
     const player = this.players.get(playerId);
     const invId = this.inventoryIdFor(playerId);
-    // Validate bank side first.
-    const bankResult = deposit(this.bankState, playerId, itemId, count);
-    if (!bankResult.result.ok) {
-      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
-      return { ok: false, reason: bankResult.result.reason };
+    // Commit the bank only after the inventory move succeeds — see bankTransfer.
+    // The old code "reverted" against the un-mutated pre-deposit state and
+    // deleted pre-existing bank items of the same id.
+    const transfer = depositFromInventory(this.bankState, inventoryManager, invId, playerId, itemId, count);
+    if (!transfer.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: transfer.reason });
+      return { ok: false, reason: transfer.reason };
     }
-    // Move items out of inventory.
-    const removal = inventoryManager.removeItem(invId, itemId, count);
-    if (!removal.ok) {
-      // Revert bank.
-      const revert = withdraw(this.bankState, playerId, itemId, count);
-      this.bankState = revert.nextState;
-      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'insufficient' });
-      return { ok: false, reason: 'insufficient' };
-    }
-    this.bankState = bankResult.nextState;
+    this.bankState = transfer.bankState;
     if (player?.ws) {
-      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: transfer.slot });
       this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
       this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
     }
@@ -3620,22 +3684,17 @@ export class GameSession {
   private _handleBankWithdraw(playerId: string, itemId: string, count: number): { ok: boolean; reason?: string } {
     const player = this.players.get(playerId);
     const invId = this.inventoryIdFor(playerId);
-    const bankResult = withdraw(this.bankState, playerId, itemId, count);
-    if (!bankResult.result.ok) {
-      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: bankResult.result.reason });
-      return { ok: false, reason: bankResult.result.reason };
+    // Commit the bank only after the inventory grant succeeds — see bankTransfer.
+    // The old code "reverted" against the un-mutated pre-withdraw state and
+    // deposited the stack a second time, duplicating it.
+    const transfer = withdrawToInventory(this.bankState, inventoryManager, invId, playerId, itemId, count);
+    if (!transfer.ok) {
+      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: transfer.reason });
+      return { ok: false, reason: transfer.reason };
     }
-    const grant = inventoryManager.giveItem(invId, itemId, count);
-    if (!grant.ok) {
-      // Revert bank.
-      const revert = deposit(this.bankState, playerId, itemId, count);
-      this.bankState = revert.nextState;
-      if (player?.ws) this._sendTo(player.ws, { type: 'BANK_RESULT', ok: false, reason: 'capacity-full' });
-      return { ok: false, reason: 'capacity-full' };
-    }
-    this.bankState = bankResult.nextState;
+    this.bankState = transfer.bankState;
     if (player?.ws) {
-      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: bankResult.result.slot });
+      this._sendTo(player.ws, { type: 'BANK_RESULT', ok: true, slot: transfer.slot });
       this._sendTo(player.ws, { type: 'BANK_STATE', slots: getSlots(this.bankState, playerId) });
       this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(invId) });
     }
@@ -3708,6 +3767,146 @@ export class GameSession {
     return { ok: true };
   }
 
+  // ── W3: Caravan (server-authoritative Silkroad convoy) ───────────────────
+  //
+  // The client predicts wagon movement (CaravanSystem.advanceConvoy) and
+  // reports discrete events. The server validates each one and owns the
+  // authoritative convoy: ownership, the waypoint chain order, wagon HP and
+  // arrival. Every command is fail-closed — an unknown convoy, a non-owner, or
+  // an out-of-order waypoint is ignored, never applied.
+  private _caravanBroadcast(convoy: CaravanInstance): void {
+    this._broadcastAll({
+      type: 'CARAVAN_STATE',
+      convoyId: convoy.id,
+      ownerId: convoy.ownerId,
+      state: convoy.state,
+      currentWaypointIndex: convoy.currentWaypointIndex,
+      wagonHp: convoy.wagonHp,
+      wagonMaxHp: convoy.wagonMaxHp,
+      contestedBy: convoy.contestedBy,
+      x: convoy.x,
+      z: convoy.z,
+    });
+  }
+
+  private _handleCaravanStart(playerId: string, convoyId: string, waypointId: string): void {
+    if (this.caravans.has(convoyId)) return;
+    const waypoint = resolveWaypointById(waypointId || 'castle_gate');
+    if (!waypoint) return;
+    // The King gates departures: a convoy may only be STARTED at castle_gate.
+    if (waypoint.id !== 'castle_gate') {
+      const p = this.players.get(playerId);
+      if (p?.ws) this._sendTo(p.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'wrong_departure_point' });
+      return;
+    }
+    const convoy: CaravanInstance = {
+      id: convoyId,
+      ownerId: playerId,
+      state: 'idle',
+      currentWaypointIndex: 0,
+      wagonHp: DEFAULT_WAGON_STATS.maxHp,
+      wagonMaxHp: DEFAULT_WAGON_STATS.maxHp,
+      contestedBy: null,
+      contestedSince: null,
+      x: waypoint.x,
+      z: waypoint.z,
+      vx: 0,
+      vz: 0,
+      updatedAt: Date.now(),
+    };
+    this.caravans.set(convoyId, convoy);
+    this._caravanBroadcast(convoy);
+  }
+
+  private _handleCaravanWaypoint(playerId: string, convoyId: string, waypointId: string): void {
+    const convoy = this.caravans.get(convoyId);
+    if (!convoy || convoy.ownerId !== playerId) return;
+    if (convoy.state !== 'idle' && convoy.state !== 'moving') return;
+    // Validate the claimed waypoint is the next one in the authored chain. A
+    // client cannot skip ahead or teleport the wagon.
+    const next = CARAVAN_ROUTE_WAYPOINTS[convoy.currentWaypointIndex + 1];
+    if (!next || next.id !== waypointId) return;
+    convoy.currentWaypointIndex += 1;
+    convoy.x = next.x;
+    convoy.z = next.z;
+    convoy.state = 'moving';
+    convoy.updatedAt = Date.now();
+    this._caravanBroadcast(convoy);
+  }
+
+  private _handleCaravanAttack(playerId: string, convoyId: string, damage: number): void {
+    const convoy = this.caravans.get(convoyId);
+    if (!convoy) return;
+    if (convoy.ownerId === playerId) return; // cannot attack your own wagon
+    if (convoy.state !== 'moving' && convoy.state !== 'contested') return;
+    const applied = Math.max(0, Math.min(Math.floor(damage), convoy.wagonHp));
+    if (applied <= 0) return;
+    convoy.wagonHp -= applied;
+    convoy.updatedAt = Date.now();
+    if (convoy.wagonHp <= 0) {
+      convoy.state = 'broken';
+      convoy.contestedBy = playerId;
+      this._caravanBroadcast(convoy);
+      this._broadcastAll({
+        type: 'CARAVAN_RESOLVED',
+        convoyId,
+        ownerId: convoy.ownerId,
+        state: 'broken',
+        wagonHp: 0,
+        wagonMaxHp: convoy.wagonMaxHp,
+      });
+      return;
+    }
+    convoy.state = 'contested';
+    convoy.contestedBy = playerId;
+    convoy.contestedSince = Date.now();
+    this._caravanBroadcast(convoy);
+  }
+
+  private _handleCaravanLoot(playerId: string, convoyId: string): void {
+    const convoy = this.caravans.get(convoyId);
+    if (!convoy || convoy.state !== 'broken') return;
+    const gold = Math.floor(convoy.wagonMaxHp * 4);
+    const looter = this.players.get(playerId);
+    if (looter?.ws) {
+      this._sendTo(looter.ws, { type: 'CARAVAN_LOOT', convoyId, gold, x: convoy.x, z: convoy.z });
+    }
+    this.caravans.delete(convoyId);
+    this._broadcastAll({ type: 'CARAVAN_RESOLVED', convoyId, ownerId: convoy.ownerId, state: 'broken' });
+  }
+
+  private _handleCaravanArrived(playerId: string, convoyId: string): void {
+    const convoy = this.caravans.get(convoyId);
+    if (!convoy || convoy.ownerId !== playerId) return;
+    if (convoy.state === 'broken') return;
+    // Only an intact wagon that reached the terminal waypoint may "arrive".
+    if (!isRouteComplete(convoy.currentWaypointIndex)) {
+      const p = this.players.get(playerId);
+      if (p?.ws) this._sendTo(p.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'route_incomplete' });
+      return;
+    }
+    const owner = this.players.get(playerId);
+    if (owner?.ws) {
+      this._sendTo(owner.ws, {
+        type: 'CARAVAN_LOOT',
+        convoyId,
+        gold: DEFAULT_WAGON_STATS.cargoGold,
+        xp: DEFAULT_WAGON_STATS.cargoXp,
+        x: convoy.x,
+        z: convoy.z,
+      });
+    }
+    this.caravans.delete(convoyId);
+    this._broadcastAll({
+      type: 'CARAVAN_RESOLVED',
+      convoyId,
+      ownerId: convoy.ownerId,
+      state: 'arrived',
+      wagonHp: convoy.wagonHp,
+      wagonMaxHp: convoy.wagonMaxHp,
+    });
+  }
+
   // ── W8: Gathering ────────────────────────────────────────────────────────
   private _handleGather(playerId: string, nodeId: string): { ok: boolean; reason?: string; yields?: readonly { itemId: string; count: number }[] } {
     const player = this.players.get(playerId);
@@ -3739,8 +3938,12 @@ export class GameSession {
   }
 
   private _handleBestiarySight(playerId: string, variantId: string): void {
+    // Guard, don't cast: `as any` skipped the only validation in the path and
+    // fed an arbitrary client string to a function typed to a known-variant
+    // union. An unknown variant is ignored here rather than typed over.
+    if (!isBestiaryVariantId(variantId)) return;
     const state = this._getBestiaryState(playerId);
-    const next = onFirstSight(state, variantId as any);
+    const next = onFirstSight(state, variantId);
     this.bestiaryStates.set(playerId, next);
     if (next !== state) {
       const player = this.players.get(playerId);
@@ -3749,8 +3952,9 @@ export class GameSession {
   }
 
   private _handleBestiaryKill(playerId: string, variantId: string): void {
+    if (!isBestiaryVariantId(variantId)) return;
     const state = this._getBestiaryState(playerId);
-    const next = onFirstKill(state, variantId as any);
+    const next = onFirstKill(state, variantId);
     this.bestiaryStates.set(playerId, next);
     if (next !== state) {
       const player = this.players.get(playerId);
@@ -3766,50 +3970,74 @@ export class GameSession {
   }
 
   // ── W8: Social lists ─────────────────────────────────────────────────────
-  private _handleSocialAddFriend(playerId: string, friendId: string, note?: string): { ok: boolean; reason?: string } {
-    const { ok, reason, nextState, entry } = addFriend(this.socialListState, playerId, friendId, Date.now(), note) as any;
-    if (!ok) {
-      const player = this.players.get(playerId);
-      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
-      return { ok: false, reason };
-    }
-    this.socialListState = nextState;
+  /**
+   * Push the caller's full social list.
+   *
+   * The SINGLE way the client learns about a mutation: add, remove and the
+   * explicit `social_state` all end here. Sending the whole list rather than a
+   * per-action delta is deliberate — a delta has to be folded by the client,
+   * and "added" vs "removed" read identically through a result envelope unless
+   * the client re-derives the operation from the payload. The list is tiny and
+   * the server is the only owner of it, so replacing wholesale removes the
+   * whole class of "the client and server disagree about one entry" bugs.
+   */
+  private _sendSocialState(playerId: string): void {
     const player = this.players.get(playerId);
-    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'SOCIAL_STATE', entries: listEntries(this.socialListState, playerId) });
+  }
+
+  private _sendSocialError(playerId: string, reason: string): void {
+    const player = this.players.get(playerId);
+    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
+  }
+
+  private _handleSocialAddFriend(playerId: string, friendId: string, note?: string): { ok: boolean; reason?: string } {
+    const result = addFriend(this.socialListState, playerId, friendId, Date.now(), note);
+    if (!result.ok) {
+      this._sendSocialError(playerId, result.reason);
+      return { ok: false, reason: result.reason };
+    }
+    this.socialListState = result.nextState;
+    this._sendSocialState(playerId);
     return { ok: true };
   }
 
   private _handleSocialAddIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
-    const { ok, reason, nextState, entry } = addIgnore(this.socialListState, playerId, targetId, Date.now()) as any;
-    if (!ok) {
-      const player = this.players.get(playerId);
-      if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: false, reason });
-      return { ok: false, reason };
+    const result = addIgnore(this.socialListState, playerId, targetId, Date.now());
+    if (!result.ok) {
+      this._sendSocialError(playerId, result.reason);
+      return { ok: false, reason: result.reason };
     }
-    this.socialListState = nextState;
-    const player = this.players.get(playerId);
-    if (player?.ws) this._sendTo(player.ws, { type: 'SOCIAL_RESULT', ok: true, entry });
+    this.socialListState = result.nextState;
+    this._sendSocialState(playerId);
     return { ok: true };
   }
 
   private _handleSocialRemoveFriend(playerId: string, friendId: string): { ok: boolean; reason?: string } {
-    const { ok, reason, nextState } = removeFriend(this.socialListState, playerId, friendId) as any;
-    if (!ok) return { ok: false, reason };
-    this.socialListState = nextState;
+    const result = removeFriend(this.socialListState, playerId, friendId);
+    if (!result.ok) {
+      this._sendSocialError(playerId, result.reason);
+      return { ok: false, reason: result.reason };
+    }
+    this.socialListState = result.nextState;
+    this._sendSocialState(playerId);
     return { ok: true };
   }
 
   private _handleSocialRemoveIgnore(playerId: string, targetId: string): { ok: boolean; reason?: string } {
-    const { ok, reason, nextState } = removeIgnore(this.socialListState, playerId, targetId) as any;
-    if (!ok) return { ok: false, reason };
-    this.socialListState = nextState;
+    const result = removeIgnore(this.socialListState, playerId, targetId);
+    if (!result.ok) {
+      this._sendSocialError(playerId, result.reason);
+      return { ok: false, reason: result.reason };
+    }
+    this.socialListState = result.nextState;
+    this._sendSocialState(playerId);
     return { ok: true };
   }
 
   private _handleSocialState(playerId: string): void {
-    const player = this.players.get(playerId);
-    if (!player?.ws) return;
-    this._sendTo(player.ws, { type: 'SOCIAL_STATE', entries: listEntries(this.socialListState, playerId) });
+    this._sendSocialState(playerId);
   }
 
   // ── W8: Social mechanics activation ──────────────────────────────────────

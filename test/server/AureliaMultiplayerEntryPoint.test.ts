@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AURELIA_MAP_ID,
   AURELIA_PLAYABLE_HALF,
+  AURELIA_STARTING_SPAWN,
   isAureliaFrontierMap,
 } from '../../packages/shared-contracts/src/world/aurelia-zones'
 import { getDefaultSpawnPointsForMap } from '../../server/src/sessionContracts'
@@ -121,13 +122,16 @@ describe('getDefaultSpawnPointsForMap', () => {
     const points = getDefaultSpawnPointsForMap(AURELIA_MAP_ID)
     expect(points.length).toBeGreaterThan(0)
 
-    // The starting zone is Sunwell Meadow at (178, 128), and every spawn must
-    // be within its 64 m radius — the client registers one anchor there and the
-    // world is entered from exactly one place.
+    // W1.1: the starting spawn is the dedicated `AURELIA_STARTING_SPAWN`
+    // anchor on the Crownspire square, and every server spawn point must sit
+    // on its 3 m ring — the client registers the same anchor and the world is
+    // entered from exactly one place. The Sunwell mob zone is no longer the
+    // player start; a point out there would be a player spawning in a
+    // districts' worth of enemies instead of on the hub.
     for (const point of points) {
-      const dx = point.x - 178
-      const dz = point.z - 128
-      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(64)
+      const dx = point.x - AURELIA_STARTING_SPAWN.x
+      const dz = point.z - AURELIA_STARTING_SPAWN.z
+      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(3.001)
     }
   })
 

@@ -13,6 +13,9 @@ export * from './tropical-horror-skills';
 export * from './caravan';
 export * from './constants';
 export * from './entity';
+export * from './avatar-emote';
+export * from './physical-armor';
+export * from './physical-armor-table';
 // Enemy VARIANT identity only — one union, one list. The zone roster, the pack
 // archetype matrix and the offline dummy variants all name the same three
 // bodies, and five hand-copied unions is how a sixth body reaches half its
@@ -103,6 +106,8 @@ export * from './bank';
 export * from './player-trading';
 export * from './gathering-skills';
 export * from './social-list';
+// Party membership — the server-owned group an instanced dungeon is keyed on.
+export * from './party';
 export * from './pokeemerald-flags';
 export * from './pokeemerald-object-events';
 export * from './item-catalog';

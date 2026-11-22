@@ -1,6 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 
-export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted';
+export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted' | 'status_slowed';
 
 export interface PlayerMovementStatus {
   statusId: MovementStatusId;
@@ -128,6 +128,10 @@ export const MOVEMENT_STATUS_DURATIONS_MS: Readonly<Record<MovementStatusId, num
   status_rooted: 2000,
   status_chilled: 3000,
   status_electrocuted: 800,
+  // Matches the client's `hit_zone_limb_slow` template (4 s, MoveSpeed ×0.75).
+  // The two sides keep their own copy of the number because they live in
+  // different processes; `HitZoneSlow.test.ts` pins them together.
+  status_slowed: 4000,
 };
 
 export const ABILITY_STATUS_APPLICATIONS: Readonly<Partial<Record<string, AbilityStatusApplicationProfile>>> = {

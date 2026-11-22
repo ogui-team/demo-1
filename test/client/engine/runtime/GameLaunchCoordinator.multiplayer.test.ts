@@ -67,6 +67,12 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
     // launch code was right and the harness could not see it.
     bindNetworkSyncLocalPlayer: (...a: unknown[]) => record('bindNetworkSyncLocalPlayer', ...a),
     getSpawnLoadoutWeapons: () => [],
+    // The world-buffer gate every launch path now passes through (the frontier
+    // launch awaits it BEFORE the spawn is placed). The harness never provided
+    // it, so `startAureliaHub` rejected with "buildActiveWorldBuffer is not a
+    // function" before reaching a single assertion — the launch code was right
+    // and the harness could not run it.
+    buildActiveWorldBuffer: () => Promise.resolve({ success: true }),
     // The launch now PLACES the local player before binding it. Both of these are on
     // the path: `selectSpawnPosition` → `nudgeSpawnToWalkableGround` reads
     // `findNearestWalkablePosition` and, only when that reports no move, asks
@@ -533,7 +539,12 @@ describe('startAureliaHub', () => {
     await expect(coordinator.startAureliaHub()).resolves.toBeUndefined()
 
     const activateIndex = result.calls.findIndex(
-      (call) => call.name === 'activateGameMode' && call.args[0] === 'aurelia_frontier',
+      // The hub is a social space, not a combat frontier: it deliberately
+      // activates the default non-combat mode so the pack director stays
+      // inactive (GameLaunchCoordinator.ts, "The hub is a social/lobby
+      // space"). The assertion is that a mode IS activated before the
+      // inventory and the spawn — not which one.
+      (call) => call.name === 'activateGameMode' && call.args[0] === 'ffa',
     )
     const inventoryIndex = result.calls.findIndex(
       (call) => call.name === 'markLaunchStep' && call.args[0] === 'aurelia_hub:inventory:start',

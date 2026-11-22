@@ -129,17 +129,22 @@ type Handler = (req: unknown, res: FakeResponse) => unknown | Promise<unknown>
 // Turn an express path like /characters/:id into a matcher that also accepts
 // concrete paths like /characters/chr_abc.... Longer (more specific) patterns
 // win, so /characters/:id/spend is tried before /characters.
-// Parameterized routes (containing ":") never match an exact path — they
-// require at least one path segment after the static prefix.
+// Parameterized routes (containing ":") match segment-by-segment, so two
+// routes sharing a prefix (`/characters/:id/spend` and `/characters/:id/
+// attributes`) cannot shadow each other: the old prefix + length sort
+// returned whichever pattern was LONGEST, which silently pointed every
+// `/spend` request at the attributes handler the moment that route landed.
 function matchRoute(entries: RouteEntry[], path: string): Handler | null {
-  const sorted = [...entries].sort((a, b) => b.pattern.length - a.pattern.length);
-  for (const { pattern, handler } of sorted) {
-    const prefix = pattern.split('/:')[0];
-    const isParameterized = pattern.includes(':');
-    if (path === prefix && !isParameterized) return handler as unknown as Handler;
-    if (path.startsWith(prefix + '/')) return handler as unknown as Handler;
+  const pathParts = path.split('/').filter(Boolean)
+  for (const { pattern, handler } of entries) {
+    const patternParts = pattern.split('/').filter(Boolean)
+    if (patternParts.length !== pathParts.length) continue
+    const matches = patternParts.every((part, index) =>
+      part.startsWith(':') || part === pathParts[index],
+    )
+    if (matches) return handler as unknown as Handler
   }
-  return null;
+  return null
 }
 
 function handlerFor(method: 'get' | 'post' | 'delete', path: string): Handler {
@@ -468,7 +473,12 @@ describe('DELETE /auth/characters/:id — delete an owned character', () => {
 
   it('refuses a malformed id', () => {
     const res = makeResponse()
-    handlerFor('delete', '/characters/../../etc/passwd')(makeRequest({
+    // The path matches the route pattern; the MALICIOUS id travels in the
+    // params (what the handler actually reads). The old prefix matcher let
+    // `/characters/../../etc/passwd` reach the handler through the path, but
+    // express itself never routes an un-normalized traversal path — the
+    // handler-level guard is what this case pins.
+    handlerFor('delete', '/characters/chr_x')(makeRequest({
       params: { id: '../../etc/passwd' },
       authContext: authContext('usr_abc'),
     }), res)

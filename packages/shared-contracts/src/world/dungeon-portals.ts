@@ -117,6 +117,21 @@ export const SUNWELL_DUNGEON_PORTAL: DungeonPortalDefinition = {
   topology: 'separate_instance_via_portal',
 };
 
+/** A test portal beside the Aurelia hub spawn (see `docs/PARTY_AND_DUNGEONS.md`). */
+export const HUB_TEST_PORTAL: DungeonPortalDefinition = {
+  id: 'portal_test_forest_arena',
+  label: 'Test Portal - Forest Arena',
+  x: 0,
+  yOffset: 0.15,
+  z: 56,
+  interactRadius: 3.0,
+  dungeonId: 'forest_arena',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 5,
+  recommendedLevel: 1,
+  topology: 'separate_instance_via_portal',
+};
+
 /** Return portal inside the Sunwell Catacombs test instance back to the shared overworld. */
 export const SUNWELL_CATACOMBS_RETURN_PORTAL: DungeonPortalDefinition = {
   id: 'portal_sunwell_catacombs_return',
@@ -124,7 +139,10 @@ export const SUNWELL_CATACOMBS_RETURN_PORTAL: DungeonPortalDefinition = {
   x: 0,
   yOffset: 0.03,
   z: 6,
-  interactRadius: 2.0,
+  // The dungeon spawns two players at (0,5) and (3,5). The second is 3.16 m
+  // from this portal, so a 2 m radius made the return unusable for anyone who
+  // was not the first player in. 4 m covers both spawn points.
+  interactRadius: 4.0,
   dungeonId: 'aurelia_frontier',
   instanceKind: 'instanced_dungeon',
   maxPlayers: 16,
@@ -135,19 +153,83 @@ export const SUNWELL_CATACOMBS_RETURN_PORTAL: DungeonPortalDefinition = {
   targetMap: 'aurelia_frontier',
 };
 
+/**
+ * The test arena's way home.
+ *
+ * The forest arena is the quick playtest map; without a return portal the only
+ * way out was to close the browser. It targets the SAME persistent overworld
+ * room as every other return portal, so the player lands at the hub spawn (the
+ * front of the castle) with their character and inventory intact.
+ */
+export const FOREST_ARENA_RETURN_PORTAL: DungeonPortalDefinition = {
+  id: 'portal_forest_arena_return',
+  label: 'Return to Aurelia Hub',
+  x: 45,
+  yOffset: 0.03,
+  z: 5,
+  interactRadius: 3.0,
+  dungeonId: 'aurelia_frontier',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 16,
+  recommendedLevel: 1,
+  topology: 'return_to_persistent_overworld',
+  sourceMap: 'forest_arena',
+  targetKind: 'persistent_overworld',
+  targetMap: 'aurelia_frontier',
+};
+
 /** Overworld entry portals placed in the persistent Aurelia frontier. */
 export const AURELIA_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
   SUNWELL_DUNGEON_PORTAL,
+  HUB_TEST_PORTAL,
 ]);
 
 /** All known portal definitions (overworld entries + dungeon/interior return portals). */
 export const ALL_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
   SUNWELL_DUNGEON_PORTAL,
+  HUB_TEST_PORTAL,
   SUNWELL_CATACOMBS_RETURN_PORTAL,
+  FOREST_ARENA_RETURN_PORTAL,
 ]);
 
 export function findDungeonPortalById(id: string): DungeonPortalDefinition | null {
   return ALL_DUNGEON_PORTALS.find((portal) => portal.id === id) ?? null;
+}
+
+/** The return portals a player can use from a given map. */
+export function getDungeonReturnPortals(
+  mapId: string | null | undefined,
+): readonly DungeonPortalDefinition[] {
+  if (!mapId) return [];
+  return ALL_DUNGEON_PORTALS.filter(
+    (portal) => portal.sourceMap === mapId && portal.topology === 'return_to_persistent_overworld',
+  );
+}
+
+/** Maps whose world is the Aurelia overworld/hub. */
+const OVERWORLD_MAP_IDS: ReadonlySet<string> = new Set([
+  'aurelia_frontier',
+  'aurelia_hub',
+  'aurelia',
+]);
+
+/**
+ * The portals a player can use from a given map.
+ *
+ * A dungeon map uses its return portals; every other map is the overworld/hub
+ * and uses the entry portals. The server room is always `aurelia_frontier`
+ * (the hub builds `aurelia_hub` locally), so both spellings resolve to the
+ * entry set. An arena or any other map gets none — falling back to the Aurelia
+ * list there would let a player press E in the forest arena and be sent to the
+ * frontier because the portal's coordinates happen to be nearby.
+ */
+export function getDungeonPortalsForMap(
+  mapId: string | null | undefined,
+): readonly DungeonPortalDefinition[] {
+  const returns = getDungeonReturnPortals(mapId);
+  if (returns.length > 0) return returns;
+  if (!mapId || OVERWORLD_MAP_IDS.has(mapId)) return AURELIA_DUNGEON_PORTALS;
+  return [];
 }
 
 export function isNearDungeonPortal(

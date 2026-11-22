@@ -114,16 +114,18 @@ describe('runtime mob placement', () => {
     }
   })
 
-  it('places at least one mob inside the starting spawn radius', () => {
-    // The concrete symptom: you spawn at `AURELIA_STARTING_SPAWN` (derived
-    // from `sunwell-meadow`) and should be able to see the meadow populated.
+  it('keeps the starting meadow populated when the player visits it', () => {
+    // The starting meadow is `sunwell-meadow`. Since W1.1 the player STARTS on
+    // the Crownspire square (`AURELIA_STARTING_SPAWN`), but the meadow is still
+    // the first district discovered and the first place a player walks to —
+    // it must be populated when they get there.
     const meadow = AURELIA_SPAWN_ZONES[0]
     const runtime = toPackZone(meadow)
     const spawnerSpread = runtime.radius / (runtime.spawnerCount + 1)
 
     // A spawner sits within `spawnerSpread` of the centre, and a mob sits
     // within `spawnRadius` of that. So the closest spawner is reachable
-    // within spawnRadius of the meadow centre — i.e. from the start position.
+    // within spawnRadius of the meadow centre — i.e. from the meadow itself.
     expect(runtime.spawnRadius).toBeGreaterThan(0)
     expect(spawnerSpread).toBeGreaterThan(0)
     // The authored meadow is small: 4 mobs, 3 spawners, 12 m spawn radius.

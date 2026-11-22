@@ -35,6 +35,14 @@ import {
   CHAT_LOCAL_RANGE_M,
   htmlEscape,
   isChatChannel,
+  AVATAR_DURATIONS_MS,
+  type AvatarEmoteId,
+  type AvatarStatusKind,
+  AVATAR_STATUS_DURATIONS_MS,
+  AVATAR_STATUS_MESSAGE,
+  formatAvatarStatus,
+  parseAvatarEmoteCommand,
+  parseAvatarStatusCommand,
   parseChatCommand,
 } from '@shared/contracts';
 
@@ -76,6 +84,24 @@ export class ChatSystem {
   handleChatSend(playerId: string, channel: ChatChannel, text: string, ws: WebSocket): boolean {
     const player = this.players.get(playerId);
     if (!player) return false;
+
+    // W1.3: emote pose commands resolve BEFORE the chat parse. `/wave` is not
+    // speech and must never become a chat line — it becomes an AVATAR_EMOTE
+    // broadcast, local range, with the server's authored duration. Unknown
+    // slash text still falls through to speech (the parse returns null), the
+    // same rule `/me` follows.
+    const emoteId = parseAvatarEmoteCommand(text);
+    if (emoteId) {
+      this.broadcastEmote(playerId, emoteId);
+      return true;
+    }
+
+    // W1.7: status commands resolve before validation as well, never a chat line.
+    const status = parseAvatarStatusCommand(text);
+    if (status) {
+      this.broadcastStatus(playerId, status.kind, status.text);
+      return true;
+    }
 
     // Slash commands resolve BEFORE validation, because the command decides
     // which channel the line is validated against. `/me` forces `local`; every
@@ -149,6 +175,29 @@ export class ChatSystem {
   }
 
   /** Server-generated system message (e.g. "Player X discovered Sunwell Meadow"). */
+  /** Broadcast a local-range emote pose (not persisted, not a chat line). */
+  private broadcastEmote(senderId: string, emoteId: AvatarEmoteId): void {
+    const senderPos = this.getPlayerPosition(senderId);
+    const payload = {
+      type: 'avatar_emote',
+      playerId: senderId,
+      emoteId,
+      durationMs: AVATAR_DURATIONS_MS[emoteId],
+    };
+    this.broadcastAll(payload);
+  }
+
+  /** Broadcast a local-range status line (not persisted, not a chat line). */
+  private broadcastStatus(senderId: string, kind: AvatarStatusKind, note: string): void {
+    this.broadcastAll({
+      type: 'avatar_status',
+      playerId: senderId,
+      kind,
+      text: formatAvatarStatus(kind, htmlEscape(note)),
+      durationMs: AVATAR_STATUS_DURATIONS_MS[kind],
+    });
+  }
+
   sendSystemMessage(text: string): void {
     const message: ChatMessage = {
       id: `chat_sys_${Date.now()}_${++this.messageIdCounter.value}`,

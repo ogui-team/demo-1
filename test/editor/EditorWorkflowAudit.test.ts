@@ -247,7 +247,7 @@ describe('Editor workflow audit', () => {
       el.remove();
     });
 
-    it('BUG: search/filter does not filter rows (shadowed searchValue)', () => {
+    it('filters rows by the search text (the shadowed searchValue audit finding, fixed)', async () => {
       const store = new EditorSelectionStore();
       const hierarchy = new HierarchyPanel({
         selectionStore: store,
@@ -261,18 +261,15 @@ describe('Editor workflow audit', () => {
       searchInput.value = 'gob';
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
 
-      return new Promise((resolve) => {
-        queueMicrotask(() => {
-          // Bug: the input handler writes to a LOCAL `searchValue` in the
-          // constructor, but renderRows reads the FIELD `this.searchValue`
-          // (always ''), so no filtering happens.
-          const rowsAfter = Array.from(el.querySelectorAll('button[data-node-id]'));
-          expect(rowsAfter.map((r) => r.dataset.label)).toEqual(['Goblin']);
-          hierarchy.destroy();
-          el.remove();
-          resolve(undefined);
-        });
-      });
+      // The render is scheduled (scheduleRender → RAF/timeout); give it a
+      // real task turn, and propagate failures instead of letting the
+      // promise hang (the old harness swallowed the assertion and the test
+      // timed out at 30 s — a failure indistinguishable from a hang).
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const rowsAfter = Array.from(el.querySelectorAll('button[data-node-id]'));
+      expect(rowsAfter.map((r) => r.dataset.label)).toEqual(['Goblin']);
+      hierarchy.destroy();
+      el.remove();
     });
 
     it('expand/collapse all buttons are present', () => {
@@ -447,6 +444,10 @@ describe('Editor workflow audit', () => {
       document.body.appendChild(el);
 
       const row = el.querySelector('button[data-node-id="e1"]') as HTMLElement;
+      // Select first: the context menu's Delete is `enabled: selectedIds.size
+      // > 0` (the menu acts on the SELECTION), so a right-click on an
+      // unselected row correctly offers a disabled Delete.
+      row.click();
       row.dispatchEvent(new MouseEvent('contextmenu', { clientX: 10, clientY: 10, bubbles: true }));
 
       const deleteBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Delete');

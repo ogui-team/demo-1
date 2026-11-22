@@ -260,6 +260,13 @@ function makePlayerModelSubject(): Subject {
     { syncEntity: () => {} },
     { set: () => {}, get: () => undefined, subscribe: () => () => {} },
   )
+  // The snapshot interpolation delay (50 ms default) holds queued transforms
+  // until real wall-clock time passes — which never happens inside a
+  // synchronous test, so every queued update sat unflushed and the avatar
+  // never moved (p95 = the full target speed, 6 m/s, in the no-jitter control
+  // case). Zero delay applies each update on the next frame, which is what
+  // this suite measures: the interpolation, not the snapshot buffer.
+  system.setSnapshotInterpolationDelayMs(0)
 
   const record: Record<string, any> = {
     prevPos: { x: 0, y: 0, z: 0 },
@@ -274,6 +281,8 @@ function makePlayerModelSubject(): Subject {
     statusMovementModifier: null,
     isCrouching: false,
     isAirborne: false,
+    statusLine: '',
+    statusUntil: 0,
     pendingSnapshots: [],
     lastQueuedSnapshotSeq: 0,
     lastSeenSnapshotTimestamp: 0,

@@ -4,6 +4,7 @@ import {
   FLAT_ZONE_CITADEL,
   getAureliaTerrainHeight,
   getAureliaWalkableSurfaceHeight,
+  isAureliaOceanAt,
   getRoadDistance,
   isOutsideAureliaBounds,
   resolveAureliaAnchorPositions,
@@ -44,10 +45,15 @@ describe('Aurelia terrain height', () => {
     }
   });
 
-  it('keeps the starting meadow level', () => {
-    // The spawn is on a flat pad too, and a spur road runs right through it.
-    expect(getAureliaTerrainHeight(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z))
-      .toBeCloseTo(3.9, 3);
+  it('keeps the starting ground walkable, above the sea', () => {
+    // W1.1: the start is the Crownspire square (0, 58) on the feathered
+    // slope below the citadel — height ~9.6, not Sunwell's 3.9 meadow pad.
+    // The property that matters: solid ground above the sea, where a capsule
+    // stands. A spawn in the ocean drops the player out of the world.
+    const height = getAureliaTerrainHeight(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z)
+    expect(Number.isFinite(height)).toBe(true)
+    expect(height).toBeGreaterThan(9)
+    expect(isAureliaOceanAt(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z)).toBe(false)
   });
 
   it('feathers a settlement into the surrounding terrain instead of stepping', () => {
@@ -167,11 +173,14 @@ describe('Aurelia respawn selection', () => {
   }
 
   it('sends a player who died at their own start point to a settlement', () => {
-    // The regression. Dying at Sunwell previously resolved to Sunwell.
-    const sunwell = candidates.find((c) => c.x === 178 && c.z === 128);
-    expect(sunwell, 'the start point must be a respawn candidate').toBeDefined();
+    // The regression. W1.1: the start point is the Crownspire square anchor
+    // (`aurelia-start`, 0, 58) — Sunwell is the starting ZONE now, not the
+    // player start. Dying at the start must resolve to a SETTLEMENT (the
+    // crownspire-gate anchor 8 m away), never to a mob zone.
+    const start = candidates.find((c) => c.x === AURELIA_STARTING_SPAWN.x && c.z === AURELIA_STARTING_SPAWN.z);
+    expect(start, 'the start point must be a respawn candidate').toBeDefined();
 
-    const chosen = chooseRespawn({ x: sunwell!.x, z: sunwell!.z });
+    const chosen = chooseRespawn({ x: start!.x, z: start!.z });
     expect(isInsideFrontierSafeZone(chosen.x, chosen.z)).toBe(true);
   });
 
@@ -179,24 +188,24 @@ describe('Aurelia respawn selection', () => {
     // Distance alone is the wrong ranking: the nearest thing is often the place
     // that just killed you. This assertion states the policy explicitly so a
     // future "optimisation" back to pure distance fails loudly.
-    const nearSunwell = { x: 178, z: 128 };
+    const nearStart = { x: AURELIA_STARTING_SPAWN.x, z: AURELIA_STARTING_SPAWN.z };
     const nearest = candidates.reduce(
-      (best, c) => (Math.hypot(c.x - nearSunwell.x, c.z - nearSunwell.z)
-        < Math.hypot(best.x - nearSunwell.x, best.z - nearSunwell.z) ? c : best),
+      (best, c) => (Math.hypot(c.x - nearStart.x, c.z - nearStart.z)
+        < Math.hypot(best.x - nearStart.x, best.z - nearStart.z) ? c : best),
     );
-    expect(nearest.x === 178 && nearest.z === 128).toBe(true);
+    expect(nearest.x === AURELIA_STARTING_SPAWN.x && nearest.z === AURELIA_STARTING_SPAWN.z).toBe(true);
 
-    expect(isInsideFrontierSafeZone(chooseRespawn(nearSunwell).x, chooseRespawn(nearSunwell).z)).toBe(true);
+    expect(isInsideFrontierSafeZone(chooseRespawn(nearStart).x, chooseRespawn(nearStart).z)).toBe(true);
   });
 
   it('actually reaches the last candidate, which a seeded accumulator never could', () => {
-    // `sunwell` is the final element. A `reduce` seeded with element 0 would
-    // compare it and could pick it; an UNSEEDED one could not, because the
-    // iteration starts at index 1. This is the structural difference between
-    // the two, asserted on the real table so the ordering assumption is
+    // The `aurelia-start` anchor is the final element. A `reduce` seeded with
+    // element 0 would compare it and could pick it; an UNSEEDED one could not,
+    // because the iteration starts at index 1. This is the structural difference
+    // between the two, asserted on the real table so the ordering assumption is
     // visible — if someone re-sorts the anchors, this tells them what broke.
-    expect(candidates[candidates.length - 1].x).toBe(178);
-    expect(candidates[candidates.length - 1].z).toBe(128);
+    expect(candidates[candidates.length - 1].x).toBe(AURELIA_STARTING_SPAWN.x);
+    expect(candidates[candidates.length - 1].z).toBe(AURELIA_STARTING_SPAWN.z);
   });
 
   it('always returns an anchor, for a death at any point of the map', () => {

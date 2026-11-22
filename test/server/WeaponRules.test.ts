@@ -13,6 +13,10 @@ describe('WeaponRules', () => {
       range: 90,
       projectileSpeed: null,
       projectileLifetime: null,
+      // The physical split (AP-6): the pistol is a pierce weapon and the
+      // split must never change the total — one non-zero class equal to
+      // the damage, so `damage === physicalTotal(physical)` holds.
+      physical: { blunt: 0, pierce: 25, slash: 0 },
     })
   })
 

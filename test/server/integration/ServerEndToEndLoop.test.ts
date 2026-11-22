@@ -124,7 +124,18 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
 
   beforeEach(() => {
     db = new SQLiteAccountDatabase(':memory:');
-    netcode = new ServerNetcodeRelay({ port: 0, maxPayloadBytes: 65536 });
+    // The relay and the world are SEPARATE systems (the transport and the
+    // game logic): the relay's disconnect removes its own client and entity,
+    // and the world's entities are the world's. The callback is the wiring
+    // between them — client_i owns world entity_{i+1} (spawnEntity ids).
+    netcode = new ServerNetcodeRelay({
+      port: 0,
+      maxPayloadBytes: 65536,
+      onClientDisconnected: (clientId: string) => {
+        const index = Number(clientId.split('_')[1]);
+        world?.destroyEntity(`entity_${index + 1}`);
+      },
+    });
     rateLimiter = new ServerRateLimiter();
     world = new AuthoritativeServerWorldLoop({ netcode, db });
   });
@@ -152,17 +163,9 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
         lastHeartbeat: Date.now(),
         isAuthenticated: true,
       });
-      netcode['entities'].set(entityId, {
-        entityId,
-        x: 0,
-        y: 1,
-        z: 0,
-        yaw: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        speed: 5.0,
-      });
+      // The world's entities are the WORLD's (spawnEntity is the real API) —
+      // the relay's entity map is the transport's own and stays empty here.
+      world.spawnEntity('player', { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }, { isPlayer: true });
 
       clients.set(clientId, { ws, clientId, entityId });
     }
@@ -189,6 +192,9 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
         lastHeartbeat: Date.now(),
         isAuthenticated: true,
       });
+      // The RELAY's entity map is what handlePlayerInput moves — assert
+      // against it, not the world's (the transport and the world are
+      // separate systems; the relay does not reach into the world).
       nc.entities.set(entityId, {
         entityId,
         x: i * 10,
@@ -207,17 +213,25 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
     for (let i = 0; i < CLIENT_COUNT; i += 1) {
       const clientId = `client_${i}`;
       const packet = makePlayerInputPacket(i, i, 1, 0, 0, 0, false, false);
+      // handlePlayerInput takes the DECODED packet (an object) — passing the
+      // encoded Uint8Array produced an empty pending input (`{}`) and no
+      // movement (the black-hole shape: wrong type in, silent no-op out).
+      const decoded = decodePacket(packet);
       netcode['handlePlayerInput'](
         nc.clients.get(clientId)!,
-        packet as unknown as PlayerInputPacket
+        decoded.packet as unknown as PlayerInputPacket
       );
     }
 
-    world.tick(Date.now());
+    // The relay BUFFERS inputs (handlePlayerInput); its private tick()
+    // applies them — the movement happens there, not at receipt.
+    netcode['tick'](Date.now());
 
-    const entity0 = world.getEntity('entity_0')!;
+    // The relay's forward at yaw 0 is +z (applyInput: forwardX = sin(yaw),
+    // forwardZ = cos(yaw)) — the assertion reads the axis the input moves.
+    const entity0 = nc.entities.get('entity_0') as { x: number; z: number };
     expect(entity0).toBeDefined();
-    expect(entity0.position.x).toBeGreaterThan(0);
+    expect(entity0.z).toBeGreaterThan(0);
   });
 
   it('should handle client disconnection and reconnection', () => {
@@ -235,20 +249,13 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
       lastHeartbeat: Date.now(),
       isAuthenticated: true,
     });
-    netcode['entities'].set(entityId, {
-      entityId,
-      x: 0,
-      y: 1,
-      z: 0,
-      yaw: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      speed: 5.0,
-    });
+    // client_0 owns world entity_1 (spawnEntity ids start at 1).
+    world.spawnEntity('player', { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }, { isPlayer: true });
 
     netcode['onDisconnect'](netcode['clients'].get(clientId)!);
     expect(netcode.connectedClientCount).toBe(0);
+    // The world's entity went with the client (the onClientDisconnected
+    // wiring in beforeEach).
     expect(world.entityCount).toBe(0);
 
     const ws2: any = new MockWebSocket(clientId);
@@ -262,21 +269,11 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
       lastHeartbeat: Date.now(),
       isAuthenticated: true,
     });
-    netcode['entities'].set(entityId, {
-      entityId,
-      x: 0,
-      y: 1,
-      z: 0,
-      yaw: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      speed: 5.0,
-    });
+    world.spawnEntity('player', { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }, { isPlayer: true });
 
     expect(netcode.connectedClientCount).toBe(1);
     expect(world.entityCount).toBe(1);
-    expect(world.getEntity(entityId)).toBeDefined();
+    expect(world.getEntity('entity_2')).toBeDefined();
   });
 
   it('should handle rate limiting on packet flood', () => {
@@ -317,6 +314,7 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
   });
 
   it('should verify snapshot contains all connected entities', () => {
+    const spawned: string[] = [];
     for (let i = 0; i < 5; i += 1) {
       const clientId = `client_${i}`;
       const entityId = `entity_${i}`;
@@ -332,20 +330,10 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
         lastHeartbeat: Date.now(),
         isAuthenticated: true,
       });
-      netcode['entities'].set(entityId, {
-        entityId,
-        x: i * 10,
-        y: 1,
-        z: i * 10,
-        yaw: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        speed: 5.0,
-      });
+      // The snapshot is the WORLD's broadcast (its own entity map — the
+      // relay's entities are the transport's and never enter it).
+      spawned.push(world.spawnEntity('player', { x: i * 10, y: 1, z: i * 10 }, { x: 0, y: 0, z: 0 }, { isPlayer: true }));
     }
-
-    world.tick(Date.now());
 
     const broadcastData: Uint8Array[] = [];
     const originalBroadcast = netcode!.broadcastBinary;
@@ -361,8 +349,8 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
     expect(snapshot.entityCount).toBe(5);
 
     const entityIds = snapshot.entities.map((e) => e.entityId);
-    for (let i = 0; i < 5; i += 1) {
-      expect(entityIds).toContain(`entity_${i}`);
+    for (const id of spawned) {
+      expect(entityIds).toContain(id);
     }
 
     netcode!.broadcastBinary = originalBroadcast;
@@ -383,17 +371,9 @@ describe('ServerNetcodeRelay End-to-End Integration', () => {
       lastHeartbeat: Date.now(),
       isAuthenticated: true,
     });
-    netcode['entities'].set(entityId, {
-      entityId,
-      x: 0,
-      y: 1,
-      z: 0,
-      yaw: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      speed: 5.0,
-    });
+    // The world's entity (the world's own map — the fire input is routed
+    // through the relay and the world's tick must survive it).
+    world.spawnEntity('player', { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }, { isPlayer: true });
 
     netcode['handlePlayerInput'](netcode['clients'].get(clientId)!, {
       seq: 1,

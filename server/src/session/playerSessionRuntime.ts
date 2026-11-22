@@ -9,6 +9,7 @@ import {
   resolveTropicalHorrorArchetypeId,
   resolveAuthoritativeCharacter,
   FRONTIER_ARCHETYPES,
+  getFrontierPhysicalArmor,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type TropicalHorrorArchetypeId,
@@ -341,6 +342,11 @@ export function applyPlayerArchetypeState(
   player.mana = archetype.mana;
   player.maxMana = archetype.maxMana;
   player.damageReduction = archetype.damageReduction;
+  // The per-class profile is derived from the SAME archetype the scalar
+  // fraction came from, so the split and the legacy path cannot describe
+  // different characters. Reset on every respawn because this function is
+  // called by `resetPlayerRuntimeState`.
+  player.physicalArmor = getFrontierPhysicalArmor(player.frontierArchetypeId);
   player.damageMultiplier = archetype.damageMultiplier;
   player.attackSpeed = archetype.attackSpeed;
   player.moveSpeed = archetype.moveSpeed;

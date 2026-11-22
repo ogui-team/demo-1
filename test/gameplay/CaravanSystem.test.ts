@@ -18,6 +18,7 @@ import { SpatialHashGrid } from '@engine/2-systems/gameplay/systems/world/Spatia
 import {
   DEFAULT_WAGON_STATS,
   CARAVAN_ROUTE_WAYPOINTS,
+  CARAVAN_COMMANDS,
   resolveWaypointById,
   resolveNextWaypoint,
   isRouteComplete,
@@ -139,7 +140,7 @@ describe('CaravanSystem', () => {
     const result = system.beginMovement('convoy_1');
     expect(result).toBe(true);
     expect(system.getConvoy('convoy_1')!.state).toBe('moving');
-    expect(network.getCommands()[0].command).toBe('CARAVAN_START');
+    expect(network.getCommands()[0].command).toBe(CARAVAN_COMMANDS.start);
   });
 
   it('refuses to begin movement from non-idle state', () => {
@@ -187,6 +188,25 @@ describe('CaravanSystem', () => {
     expect(convoy.z).toBeCloseTo(100, 0);
   });
 
+  it('reports each reached waypoint to the server', () => {
+    const world = makeWorldAdapter();
+    const combat = makeCombatAdapter();
+    const network = makeNetworkAdapter();
+    const system = new CaravanSystem(world, combat, network);
+
+    system.startConvoy('convoy_1', 'player1', 'castle_gate');
+    system.beginMovement('convoy_1');
+    network.clearCommands();
+
+    // Reach crossroads (index 0 -> 1) in one large step.
+    system.advanceConvoy('convoy_1', 100);
+
+    const waypointCmd = network.getCommands().find((c) => c.command === CARAVAN_COMMANDS.waypoint);
+    expect(waypointCmd).toBeDefined();
+    expect(waypointCmd!.data.waypointId).toBe('crossroads');
+    expect(waypointCmd!.data.convoyId).toBe('convoy_1');
+  });
+
   it('arrives at the final waypoint and resolves', () => {
     const world = makeWorldAdapter();
     const combat = makeCombatAdapter();
@@ -221,7 +241,7 @@ describe('CaravanSystem', () => {
     expect(result).toBe(true);
     expect(system.getConvoy('convoy_1')!.state).toBe('contested');
     expect(system.getConvoy('convoy_1')!.contestedBy).toBe('attacker');
-    const attackCmd = network.getCommands().find((c) => c.command === 'CARAVAN_ATTACK');
+    const attackCmd = network.getCommands().find((c) => c.command === CARAVAN_COMMANDS.attack);
     expect(attackCmd).toBeDefined();
   });
 
@@ -270,7 +290,7 @@ describe('CaravanSystem', () => {
     expect(system.getConvoy('convoy_1')).toBeUndefined();
     expect(world.getCrates().length).toBe(1);
     expect(world.getCrates()[0].gold).toBeGreaterThan(0);
-    expect(network.getCommands()[network.getCommands().length - 1].command).toBe('CARAVAN_LOOT');
+    expect(network.getCommands()[network.getCommands().length - 1].command).toBe(CARAVAN_COMMANDS.loot);
   });
 
   it('refuses to loot a non-broken wagon', () => {

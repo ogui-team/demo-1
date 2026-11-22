@@ -64,14 +64,12 @@ function buildGlb(gltf: unknown, binary: Uint8Array): ArrayBuffer {
 
 /** A rig with one bone and one rotation animation, as a real `.glb`. */
 function buildRigGlb(animationName = 'Walk'): ArrayBuffer {
-  // Two keyframes: t=0 and t=1, with a quarter turn about Y.
-  const times = new Float32Array([0, 1]);
-  const rotations = new Float32Array([0, 0, 0, 1, 0, 0.7071068, 0, 0.7071068]);
-  const binary = new Uint8Array(times.byteLength + rotations.byteLength);
-  binary.set(new Uint8Array(times.buffer), 0);
-  binary.set(new Uint8Array(rotations.buffer), times.byteLength);
+  return buildGlb(buildRigGltf(animationName), buildRigBinary());
+}
 
-  const gltf = {
+/** The rig's glTF JSON (without the binary — see buildRigBinary). */
+function buildRigGltf(animationName = 'Walk'): Record<string, unknown> {
+  return {
     asset: { version: '2.0' },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -98,13 +96,55 @@ function buildRigGlb(animationName = 'Walk'): ArrayBuffer {
       { bufferView: 1, componentType: 5126, count: 2, type: 'VEC4' },
     ],
     bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: times.byteLength },
-      { buffer: 0, byteOffset: times.byteLength, byteLength: rotations.byteLength },
+      { buffer: 0, byteOffset: 0, byteLength: 8 },
+      { buffer: 0, byteOffset: 8, byteLength: 32 },
     ],
-    buffers: [{ byteLength: binary.length }],
+    buffers: [{ byteLength: 40 }],
   };
+}
 
-  return buildGlb(gltf, binary);
+function buildRigBinary(): Uint8Array {
+  // Two keyframes: t=0 and t=1, with a quarter turn about Y.
+  const times = new Float32Array([0, 1]);
+  const rotations = new Float32Array([0, 0, 0, 1, 0, 0.7071068, 0, 0.7071068]);
+  const binary = new Uint8Array(times.byteLength + rotations.byteLength);
+  binary.set(new Uint8Array(times.buffer), 0);
+  binary.set(new Uint8Array(rotations.buffer), times.byteLength);
+  return binary;
+}
+
+/**
+ * The rig wrapped in the PACKED format: one named child of the scene root,
+ * named `key` — what the cache extracts by node name since the
+ * packed-model migration (all_models.glb). The animation channel target
+ * shifts by one to account for the wrapper node.
+ */
+function buildPackedRigGlb(key: string, animationName = 'Walk'): ArrayBuffer {
+  const gltf = buildRigGltf(animationName) as {
+    nodes: Array<Record<string, unknown>>;
+    animations: Array<{ channels: Array<{ target: { node: number } }> }>;
+  };
+  // The wrapper takes node 0, so every rig node's child indices shift by one
+  // (Root's children [1] must become [2] — without the shift Root points at
+  // itself and the loader recurses until the stack dies).
+  const nodes = [
+    { name: key, children: [1] },
+    ...gltf.nodes.map((node) => ({
+      ...node,
+      children: Array.isArray(node.children) ? node.children.map((child) => (child as number) + 1) : node.children,
+    })),
+  ];
+  const channels = gltf.animations[0].channels.map((channel) => ({
+    ...channel,
+    target: { ...channel.target, node: channel.target.node + 1 },
+  }));
+  const packed = {
+    ...gltf,
+    scenes: [{ nodes: [0] }],
+    nodes,
+    animations: [{ ...gltf.animations[0], channels }],
+  };
+  return buildGlb(packed, buildRigBinary());
 }
 
 describe('GltfModelCache — the authored clips survive the loader', () => {
@@ -121,7 +161,9 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
   });
 
   it('keeps the glTF animations and publishes them on the instance', async () => {
-    const glb = buildRigGlb();
+    // The packed format: the rig as a named child of the scene root (the
+    // cache extracts by node name since the packed-model migration).
+    const glb = buildPackedRigGlb('rig_walker');
     globalThis.fetch = vi.fn(async () =>
       new Response(glb, { headers: { 'content-type': 'model/gltf-binary' } }),
     ) as unknown as typeof fetch;
@@ -143,7 +185,7 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
   });
 
   it('gives every instance of a key the same clips, and the clips are playable', async () => {
-    const glb = buildRigGlb();
+    const glb = buildPackedRigGlb('rig_walker');
     globalThis.fetch = vi.fn(async () =>
       new Response(glb, { headers: { 'content-type': 'model/gltf-binary' } }),
     ) as unknown as typeof fetch;
@@ -186,7 +228,7 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
     // may serve the file it already has. The bust is now the content hash of
     // the bytes last fetched, so a re-authored file asks for a DIFFERENT url.
     const urls: string[] = [];
-    let body = buildRigGlb('Walk');
+    let body = buildPackedRigGlb('rig_busted', 'Walk');
     globalThis.fetch = vi.fn(async (url: string) => {
       urls.push(String(url));
       return new Response(body, { headers: { 'content-type': 'model/gltf-binary' } });
@@ -194,13 +236,14 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
 
     await loadGltfModel('rig_busted');
     expect(urls.length).toBe(1);
-    // Nothing is known about this URL yet, so there is nothing to bust with.
-    expect(urls[0]).not.toContain('?v=');
-
+    // The manifest cache is SHARED and persistent (the budget's, not the
+    // model cache's): the first request may already carry the last known
+    // hash from an earlier test — that IS the bust working. The property
+    // that matters is the SECOND request's bust.
     // The model is re-authored and the cache is cleared, so it is fetched
     // again. The second request carries the hash of the FIRST file's bytes.
     clearGltfModelCache();
-    body = buildRigGlb('Run');
+    body = buildPackedRigGlb('rig_busted', 'Run');
     await loadGltfModel('rig_busted');
 
     expect(urls.length).toBe(2);

@@ -1,4 +1,5 @@
 import type { EquipmentSlot } from '../gameplay/equipment';
+import type { PartyCommand } from '../gameplay/party';
 
 export type ClientActionType =
   | 'LOBBY_READY'
@@ -199,6 +200,12 @@ export interface EnterDungeonPortalCommand {
   portalId: string;
 }
 
+/** Party membership commands, on the same socket as every other client message. */
+export interface PartyCommandMessage {
+  type: 'PARTY_COMMAND';
+  command: PartyCommand;
+}
+
 export type ClientToServerMessage =
   | HostGameCommand
   | PlayerJoinCommand
@@ -216,6 +223,7 @@ export type ClientToServerMessage =
   | PlayerReloadCommand
   | WeaponSwitchCommand
   | VoiceSignalCommand
-  | EnterDungeonPortalCommand;
+  | EnterDungeonPortalCommand
+  | PartyCommandMessage;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

@@ -29,6 +29,8 @@ export interface Vec3 {
  * are typed as Record<string, unknown> or any to avoid import conflicts with
  * environment-specific definitions (each environment may have its own PlayerInputState shape).
  */
+import type { PhysicalArmorProfile } from './physical-armor';
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -94,6 +96,12 @@ export interface PlayerState {
   maxHealth: number;
   armor: number;
   maxArmor: number;
+  /**
+   * Per-class flat + percent physical absorption profile.
+   * Server-authoritative; replicated on the wire for client prediction.
+   * Null when no profile is configured.
+   */
+  physicalArmor?: PhysicalArmorProfile | null;
   /**
    * Server-clock timestamp of the last damage this player took.
    *

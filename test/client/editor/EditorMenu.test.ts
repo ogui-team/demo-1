@@ -51,8 +51,12 @@ const harness = vi.hoisted(() => ({
   modeAvailable: false,
 }));
 
-vi.mock('@engine/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@engine/4-runtime/runtime/foundation/Engine')>();
+// The menu imports `* as Engine` from EngineRuntimeApi (the facade module's
+// real name — the old mock targeted a `.../Engine` path that no longer
+// exists, so the mock never applied and the close restored the REAL
+// authoritative context, which answers 'editor' outside a play session).
+vi.mock('@engine/4-runtime/runtime/foundation/EngineRuntimeApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/4-runtime/runtime/foundation/EngineRuntimeApi')>();
   return {
     ...actual,
     getAuthoritativeInputContext: () => harness.authoritative,

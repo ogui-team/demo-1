@@ -59,27 +59,25 @@ describe('Aurelia spawn points are seated on the terrain', () => {
     })
   }
 
-  it('is NOT one substituted constant — and the pad being flat is WHY the Ys match', () => {
+  it('is NOT one substituted constant — and the slope is WHY the Ys differ', () => {
     const points = getDefaultSpawnPointsForMap('aurelia')
 
     // The regression in one assertion: a constant `1` is what this replaced.
     expect(points.some((point) => point.y !== 1)).toBe(true)
 
-    // A single substituted constant would be the same bug wearing a different number, and
-    // this case used to try to catch that by asserting the 16 Ys DIFFER from one another.
+    // A single substituted constant would be the same bug wearing a different number.
     //
-    // That inference was wrong, and the spawn ring is what broke it. The points sit on a
-    // 3 m circle inside a pad the height function reports as FLAT, so every one of them
-    // correctly lands on the same Y. "All sixteen identical" was a true statement about
-    // the pad, not evidence about the code — and a test that reads it the other way round
-    // will eventually be 'fixed' by widening the ring or nudging a constant, both of which
-    // make the game worse.
+    // The old version of this case also asserted the ring's 16 Ys were IDENTICAL,
+    // because the Sunwell meadow pad is flat and a constant read the same as the
+    // derivation there. W1.1 moved the start to the Crownspire square, which sits on
+    // the feathered slope below the citadel (height ~9.6 at the gate, falling to
+    // ~8.3 at the square's south edge) — so the ring's Ys now legitimately DIFFER,
+    // and the flat-pad assertion was a proxy that outlived its premise.
     //
-    // So the same property is asserted two ways that are actually true instead.
+    // The property that actually matters is pinned directly instead:
     //
-    // 1. The derivation is per-point: each Y comes from the surface under ITS OWN x/z.
-    //    That is the thing the constant would have broken, and it is pinned exactly rather
-    //    than by proxy.
+    // 1. The derivation is per-point: each Y comes from the surface under ITS OWN
+    //    x/z, exactly — the thing a constant would have broken.
     for (const point of points) {
       expect(point.y).toBeCloseTo(
         getAureliaWalkableSurfaceHeightAt(point.x, point.z) + AURELIA_SPAWN_CLEARANCE,
@@ -87,12 +85,11 @@ describe('Aurelia spawn points are seated on the terrain', () => {
       )
     }
 
-    // 2. And the surface really is constant across this ring, so sixteen matching Ys is the
-    //    correct answer rather than a constant leaking through.
-    const ringSurface = new Set(
-      points.map((point) => getAureliaWalkableSurfaceHeightAt(point.x, point.z).toFixed(4)),
-    )
-    expect(ringSurface.size).toBe(1)
+    // 2. And every point is genuinely above the sea: the square terrace is ~9 m up,
+    //    so a `y: 1` constant would put every spawn eight metres underground.
+    for (const point of points) {
+      expect(point.y).toBeGreaterThan(9)
+    }
 
     // 3. And the height function is not globally constant. Without this, assertion 1 would
     //    pass just as happily against `getAureliaWalkableSurfaceHeightAt` stubbed to return
@@ -106,16 +103,19 @@ describe('Aurelia spawn points are seated on the terrain', () => {
     expect(acrossMap.size).toBeGreaterThan(1)
   })
 
-  it('seats the Sunwell meadow spawns at the meadow pad, not at sea level', () => {
-    // Sunwell is authored as a flat zone at height 2.9. A spawn at `y: 1` there
-    // put the player nearly two metres underground, which is the concrete version
-    // of the bug this suite exists to catch.
+  it('seats the square spawns on the terrace, not at sea level', () => {
+    // W1.1: the start is the Crownspire square (height ~9.6 on the feathered
+    // slope below the citadel). A spawn at `y: 1` there put the player eight
+    // metres underground — the concrete version of the bug this suite exists
+    // to catch. Sunwell Meadow is still the starting ZONE (the mob roster),
+    // but players no longer spawn in it.
     const points = getDefaultSpawnPointsForMap('aurelia')
-    const meadow = points.filter((point) => Math.hypot(point.x - 178, point.z - 128) < 8)
+    const square = points.filter((point) =>
+      Math.hypot(point.x - 0, point.z - 58) < 8)
 
-    expect(meadow.length).toBeGreaterThan(0)
-    for (const point of meadow) {
-      expect(point.y).toBeGreaterThan(3)
+    expect(square.length).toBeGreaterThan(0)
+    for (const point of square) {
+      expect(point.y).toBeGreaterThan(9)
     }
   })
 })

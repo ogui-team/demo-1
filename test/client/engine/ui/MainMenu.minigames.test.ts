@@ -97,14 +97,14 @@ describe('MainMenu minigames', () => {
     menu.clickIndex(browse)
   }
 
-  it('browses the whole 52-game catalogue, not a hand-written subset', () => {
+  it('browses the whole 53-game catalogue, not a hand-written subset', () => {
     openBrowser()
     // The catalogue is the owner. The menu's old list had 51 entries (no
     // Cheetahmen) while the screen claimed 52.
     expect(menu['_minigameBrowserRows']).toHaveLength(ALL_ACTION_52_GAMES.length)
-    expect(menu['_minigameBrowserRows']).toHaveLength(52)
-    // All 52 games are visible on one page — no pagination.
-    expect(gameCards()).toHaveLength(52)
+    expect(menu['_minigameBrowserRows']).toHaveLength(53)
+    // All 53 games are visible on one page — no pagination.
+    expect(gameCards()).toHaveLength(53)
   })
 
   it('replaces the browser overlay when paging instead of stacking a new one', () => {
@@ -125,7 +125,7 @@ describe('MainMenu minigames', () => {
     // THE BUG THIS PINS: the overlay was `zIndex: 1000` while the menu root is
     // `OGUI.zMenu` (9000) and paints an opaque full-viewport scrim. The browser
     // rendered visibly UNDERNEATH the menu and every pointer press hit the scrim,
-    // so not one of the 52 cards could be clicked. The `.click()` calls elsewhere
+    // so not one of the 53 cards could be clicked. The `.click()` calls elsewhere
     // in this file dispatch straight to the listener and cannot see stacking.
     //
     // happy-dom has no hit testing, so the relationship is asserted against the
@@ -156,7 +156,7 @@ describe('MainMenu minigames', () => {
     expect(menu['items'].map((item) => item.id)).toContain('minigames_browse')
   })
 
-  it('reaches every one of the 52 games by paging', () => {
+  it('reaches every one of the 53 games by paging', () => {
     openBrowser()
     const seen = new Set<string>()
     for (let page = 0; page < menu['_minigameTotalPages']; page++) {

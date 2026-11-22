@@ -49,6 +49,30 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
 });
 
+// The builder constructs a real TerrainWorkerClient (module-level `new Worker`),
+// which happy-dom cannot provide — the build throws `ReferenceError: Worker is
+// not defined` at the terrain stage. The same stub the other frontier-builder
+// suites use: the build continues on the placeholder ground and the measured
+// render path runs for real.
+vi.mock('@engine/workers/TerrainWorkerClient', () => ({
+  TerrainWorkerClient: class {
+    ready = Promise.resolve()
+    async init(): Promise<void> { return undefined }
+    async buildChunksInRange(): Promise<never[]> { return [] }
+    async buildChunk(chunkX: number, chunkZ: number) {
+      return {
+        chunkX,
+        chunkZ,
+        positions: new Float32Array(0),
+        colors: new Float32Array(0),
+        uvs: new Float32Array(0),
+        indices: new Uint32Array(0),
+      }
+    }
+    dispose(): void { return undefined }
+  },
+}));
+
 /** The vantages a player stands at: open meadow, forest, and the castle gate. */
 const VIGNETTES: ReadonlyArray<{ label: string; x: number; y: number; z: number }> = [
   { label: 'spawn meadow', x: 181, y: 6, z: 128 },

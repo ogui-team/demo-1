@@ -149,11 +149,49 @@ function minimalGlbResponse(): Response {
  * Routes by key prefix: `glb_` keys serve the minimal model,
  * everything else serves the HTML the dev server answers
  * unknown paths with.
+ *
+ * Since the packed-model migration the cache fetches ONE file
+ * (`all_models.glb`) and extracts each model by NODE NAME — the per-model
+ * URL routing below is kept for the `probe_*` miss cases, and the packed
+ * URL serves a GLB with one named (empty) node per key the test loads.
  */
-function stubFetch(): ReturnType<typeof vi.fn> {
+function stubFetch(keys: string[] = []): ReturnType<typeof vi.fn> {
+  const packed = packedGlbResponse(keys);
   return vi.fn(async (url: string) =>
-    url.includes('/assets/models/glb_') ? minimalGlbResponse() : htmlResponse(),
+    url.includes('all_models.glb')
+      ? packed
+      : url.includes('/assets/models/glb_')
+        ? minimalGlbResponse()
+        : htmlResponse(),
   )
+}
+
+/** A GLB whose scene holds one named node per key (the packed format). */
+function packedGlbResponse(keys: string[]): Response {
+  const nodes = keys.map((name) => ({ name }));
+  const json = JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: keys.map((_, index) => index) }],
+    nodes,
+  });
+  const jsonBytes = new TextEncoder().encode(json);
+  const padded = (jsonBytes.length + 3) & ~3;
+  const total = 12 + 8 + padded;
+  const buffer = new ArrayBuffer(total);
+  const view = new DataView(buffer);
+  view.setUint32(0, 0x46546c67, true) // 'glTF'
+  view.setUint32(4, 2, true)
+  view.setUint32(8, total, true)
+  view.setUint32(12, padded, true)
+  view.setUint32(16, 0x4e4f534a, true) // 'JSON'
+  const out = new Uint8Array(buffer)
+  out.set(jsonBytes, 20)
+  // JSON chunks pad with 0x20 (spaces) — zero padding is a null byte and
+  // the loader's JSON.parse rejects it ("non-whitespace character after
+  // JSON"), which read as a parse failure on a valid packed file.
+  for (let i = 0; i < padded - jsonBytes.length; i += 1) out[20 + jsonBytes.length + i] = 0x20
+  return new Response(buffer, { headers: { 'content-type': 'model/gltf-binary' } })
 }
 
 describe('GltfModelCache bounds', () => {
@@ -182,9 +220,10 @@ describe('GltfModelCache bounds', () => {
   })
 
   it('bounds the model cache and evicts the least recently loaded model', async () => {
-    vi.stubGlobal('fetch', stubFetch())
-
     const overflow = MAX_CACHED_MODELS + 5
+    vi.stubGlobal('fetch', stubFetch(
+      Array.from({ length: overflow + 5 }, (_, index) => `glb_evict_${index}`),
+    ))
     for (let i = 0; i < overflow; i++) {
       await loadGltfModel(`glb_evict_${i}`)
     }
@@ -206,7 +245,9 @@ describe('GltfModelCache bounds', () => {
   })
 
   it('keeps a model that is still being instantiated when the cap forces an eviction', async () => {
-    vi.stubGlobal('fetch', stubFetch())
+    vi.stubGlobal('fetch', stubFetch(
+      Array.from({ length: MAX_CACHED_MODELS + 2 }, (_, index) => `glb_lru_${index}`),
+    ))
 
     for (let i = 0; i < MAX_CACHED_MODELS + 1; i++) {
       await loadGltfModel(`glb_lru_${i}`)
@@ -227,7 +268,9 @@ describe('GltfModelCache bounds', () => {
   })
 
   it('clearGltfModelCache empties every bound and the stats say so', async () => {
-    vi.stubGlobal('fetch', stubFetch())
+    vi.stubGlobal('fetch', stubFetch(
+      Array.from({ length: MAX_CACHED_MODELS + 3 }, (_, index) => `glb_clear_${index}`),
+    ))
 
     for (let i = 0; i < MAX_CACHED_MODELS + 3; i++) {
       await loadGltfModel(`glb_clear_${i}`)

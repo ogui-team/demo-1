@@ -164,13 +164,13 @@ The wave that makes the hub a place.
 
 | # | Work | Notes |
 |---|---|---|
-| W1.1 | **Spawn moves to the square** | `AURELIA_STARTING_SPAWN` → in front of the gate (`z ≈ 58`, on the terrace edge). Server spawn resolver + `AureliaSpawnZones` + the `RespawnAltitude` test all read one constant, so this is one edit plus its test. Sunwell stays a waypoint, not home |
-| W1.2 | **Nameplates** | One `NameplateService` in `4-runtime`: billboard sprite per remote player, name + job title + vocation title. Reuses the existing `createLabelSprite` idiom. Must **not** re-create textures per frame — cache by text hash (the label-teardown lesson in AGENTS.md §3) |
-| W1.3 | **Emote pose channel** | `applyEmotePose` in `PlayerModelSystem`, same blend shape as `applyCrouchPose`. `sit`, `kneel`, `wave`, `salute`, `point`, `dance`, `lean`. Driven by `avatar.userData.emoteId` + blend, so an interrupted emote decays like crouch does |
-| W1.4 | **`/me` and text emotes** — **chat half shipped** (`e1d67928`) | `/me sits by the fire` reaches every client within the existing 64 m local range as one italic line, `* Alice sits by the fire *`. Resolved on the **server** (`parseChatCommand`, three outcomes so an action-less `/me` is refused instead of broadcasting the literal token), forced to `local` so leaving the button on GLOBAL cannot turn a gesture into a server-wide broadcast, persisted with `kind: 'emote'` — absent `kind` in pre-existing history reads as speech. 26/26 across 4 suites. **Still open:** the overhead bubble, which needs the billboard layer from W1.2; today the emote is only visible to someone who has chat open |
-| W1.5 | **Sittable props** | Bench, stool, table, lantern post, notice board, well, flower boxes, awning — small builders in the `createAnvil` / `createWaterBarrel` idiom. A `SeatRegistry` maps a seat position + facing to a `sit` emote. Procedural, no model files |
-| W1.6 | **Square ambience** | Wire the unreferenced audio library (`assets/audio/*`, 1,203 lines + 38 WAVs) as hub ambience: crowd murmur, smith, fountain, distant music. This is the largest built-and-unused asset in the repo and it is *exactly* the hub's missing half |
-| W1.7 | **Status line** | `/afk`, `/rp`, `/ooc` — a short status on the nameplate. Server-owned, because other players read it |
+| W1.1 | **Spawn moves to the square** — **DONE** | `AURELIA_STARTING_SPAWN` is now a dedicated anchor at (0, 58) on the square in front of the citadel gate (curtain wall z = 44, gate on x = 0), no longer derived from `AURELIA_SPAWN_ZONES[0]`. The zone table stays the mob roster (`sunwell-meadow` is still the starting/unlocked ZONE and the waypoint), so moving the spawn never again means reordering a district's worth of enemies. The server ring (`createAureliaFrontierSpawnPoints`) is 16 points on a 3 m circle around the anchor, seated on `getAureliaWalkableSurfaceHeightAt`; the client registers the same anchor. The square sits inside the `crownspire` safe-zone rim (radius 92), which is what keeps the hub mob-free even though the doubled `crownspire-approach`/`greenford-fields` discs cover it. 72 shared/server tests + the client spawn suites, mutation-checked (re-deriving from zones[0] fails 2, ring back at Sunwell fails 1) |
+| W1.2 | **Nameplates** — **DONE** | `PlayerNameplates` (4-runtime/ui): pooled billboard sprites, one 512×128 `CanvasTexture` per player repainted only on change, name + dead state, distance-culled at `CHAT_LOCAL_RANGE_M`. `PlayerModelSystem.forEachRemoteNameplateTarget` is the producer: name from the replicated snapshot (fallback: player id; sparse snapshots never wipe it), feet position (avatar group world position, NOT the capsule centre), head height MEASURED from the drawn body. Wired in `AureliaFrontierRuntimeDirector` (ticks after player models, disposes with the director not the pack) and `bootstrapClientRuntime`. 18 tests, mutation-checked. **Not committed yet** |
+| W1.3 | **Emote pose channel** — **DONE** | `AVATAR_EMOTE` wire message + `parseAvatarEmoteCommand` / `AVATAR_EMOTE_DURATIONS_MS` in shared (`gameplay/avatar-emote.ts`); the server resolves `/sit /kneel /wave /salute /point /dance /lean` in `ChatSystem` and rebroadcasts local-range with the authored duration (sender included); `PlayerModelSystem.applyEmotePose` blends the rig from rest, speed-gated so movement cancels the pose on **every** client (planar speed is replicated) and expiry decays it back instead of snapping. 18 tests, mutation-checked (removing the speed gate fails the cancel case) |
+| W1.4 | **`/me` and text emotes** — **DONE (both halves)** | Chat half `e1d67928` (server resolve/force-local/persist-before-broadcast, three-outcome parse). Overhead half: `ChatBubbles` (4-runtime/ui) — pooled canvas sprites above the speaker, local-range `say` + `emote` lines only (global has no "here"; history has no `senderId`), fade + expiry + slot reuse. `ChatMessage.senderId` added (absent on pre-W1.4 history lines → no bubble). **Live wiring gap fixed**: the client's `MultiplayerClient` message switch had NO `CHAT_MESSAGE` case — the server had broadcast chat since e1d67928 and the client dropped every packet (`default: break`); `CHAT_MESSAGE` + `AVATAR_EMOTE` + `PLAYER_STATUS` cases added, and `ChatSystem.receive` no longer re-emits the bus event (the receive path would have looped the moment the network case existed). 9 bubble tests + 21 W1.7 tests |
+| W1.5 | **Sittable props + SeatRegistry** — **DONE (v1)** | `AURELIA_SEATS` shared registry (4 axis-aligned benches around the well). **The square content lives in the LIVE world builder** (`AureliaFrontierWorldBuilder.ts`, after the citadel section) — the first attempt went into `AureliaFrontierWorldBuilder.settlements.ts`, which is dead code with **zero call sites** (the doctrine's "constructed is not wired"; caught live: the plaza stayed empty). Well + roof, 4 benches, 4 lanterns, notice board, 2 planters. E near a bench (no entity in reach) plays the `sit` pose **in place** — NO position snap: the local entity is server-authoritative, so a client-side teleport was corrected back by reconciliation and the correction's speed spike tripped the emote's movement gate ("briefly sits, then bugs"). The props are decorative for collision (the authority reads the shared structures table on both sides; client-only colliders would desync raycasts) — solid benches go in the shared table in W2. Server-arbitrated seat snap (`seat_use`) + `/sit` from E are the follow-ups. 5 + 3 tests |
+| W1.6 | **Square ambience** — **DONE (v1)** | The zone-audio path was DOUBLY dead: `zone-audio.ts` profiles named 8 ambient tracks (`ambient_meadow` … `ambient_keep`) that `GameAudioManager.registerDefaults` never registered (playMusic returned at `if (!track) return`), AND the director's `audioPort` was never passed at all (bootstrap). Fixed both: 9 ambient pad tracks (incl. `ambient_default`) registered; bootstrap passes the port (stop+play crossfade for v1 + `getAudioEngine`); the hub square layers the previously-unwired `AureliaBeats` sequencer (master 0.35, positioned at the well) over the crownspire pad — started in the crownspire region, stopped on mode exit and dispose (its own RAF is nobody else's to stop). 3 tests (every profile's track exists; beds quiet/looping; hub bed is `ambient_citadel`) |
+| W1.7 | **Status line** — **DONE** | `PLAYER_STATUS` wire message + `parseAvatarStatusCommand` / `formatAvatarStatus` / `AVATAR_STATUS_DURATIONS_MS` in shared (`gameplay/avatar-status.ts`); the server resolves `/afk [note] /rp [note] /ooc [note]` in `ChatSystem`, formats the line server-side (`AFK — back at six`, note HTML-escaped) and rebroadcasts local-range; `PlayerModelSystem.setStatusLine` stores it per remote record with the server's hold (expiry in `update()`), the nameplate target carries `status`, and `PlayerNameplates` renders the second row (repaint keyed on status). 21 tests |
 
 **Acceptance:** two clients, one square. Both see the other's name, title and status;
 sit on the same bench; `/me` appears in both chat logs and over the right head; the
@@ -367,26 +367,43 @@ square — which is the entire premise.
 
 ## 11. Next action
 
-**W1.4 is half done** (chat half, `e1d67928`). The other half is the overhead bubble:
-until it exists, an emote is only visible to a player with chat open, which is not
-what an RP square means by "I saw you sit down".
+**W1 is complete (v1)**: spawn anchor, nameplates, emote poses, chat + overhead bubbles, seats + square content, ambience, status lines — all uncommitted, all tested (213 tests across the W1 suites), type-check + architecture + doctrine + authority green. The hub square is now a place: you arrive at the gate, the well and benches are in front of you, music plays, you can sit, wave, emote and wear a status.
 
-The next two are therefore **W1.1 + W1.2**:
+Known v1 follow-ups, in value order:
 
-- **W1.2 nameplates** is the higher-value one now. It is the missing half of W1.4
-  (the overhead surface), and it is the prerequisite for the job title, the
-  vocation title and the status line — four features wearing one component.
-- **W1.1 spawn** is a real design decision, not a constant edit.
-  `AURELIA_STARTING_SPAWN` is derived from `AURELIA_SPAWN_ZONES[0]`
-  (`aurelia-zones.ts:1063`), and that array is the **mob spawn roster** as well as
-  the spawn anchor — so moving the player to the square by reordering it would also
-  move a district's worth of enemies into the hub. The honest fix is to give the
-  starting spawn its own anchor (and keep Sunwell as a waypoint), not to reorder a
-  mob table.
-
-Before W3 touches `CaravanSystem` or `FrontierJobSystem`, the authority claims in
-their headers must be corrected, because a fix built on a false guarantee is a fix
-aimed at the wrong file.
+- **W1.4b / W1.5b — seat E emits `/sit`:** the seat snap is client-side; remote players see the teleport but not the pose. Needs a chat-send port on the composition (or a server `seat_use` command) — the plan's "server owns sit, no double-booking" endgame.
+- **W1.1b — facing: DONE (the bug half).** The pre-existing inconsistency is real
+  and is now fixed. It was **not** a one-line fix: the conversion lived at one of
+  **seven** sites. Five draw a group from wire space (`spawnPlayer`,
+  `handleRespawn`, `syncVisualTransformsNow`, the interpolation tick, and the local
+  bind — the only one that had the `+π`), and two read a *drawn* yaw back into *wire*
+  space (`_queueTransformUpdate`'s `prevRot`, plus a shadowed fallback in
+  `syncFromPayload`). The read-backs are the half a draw-site fix leaves behind: a
+  player standing still snaps a half-turn on the first sparse packet and creeps back,
+  which reads as netcode and would be debugged in the wrong layer. The offset is now
+  `AVATAR_FACING_OFFSET` + `toAvatarFacingYaw` / `toEntityYawFromAvatar` in
+  `AvatarBuilder.ts` — the module that authors the +Z face — with the round trip exact
+  (no wrapping; shortest-arc interpolation is a separate, pre-existing bug). Fixed for
+  free: `WeaponPresentationSystem.getRemoteMuzzleOrigin` is a local `+z` offset on the
+  group, so remote muzzle flashes were behind the avatar's back and no longer are.
+  Guard: `test/client/PlayerModelRemoteFacing.test.ts`, 9 tests — the authored face is
+  proven +Z from the built geometry and the drawn face is proven to point along the
+  entity's heading, so the constant is *derived*, not asserted as a magic π. One case
+  pins WHERE the conversion lives by asserting the entity and the group disagree by
+  exactly the offset after settling, which kills the tempting "add π to the
+  interpolated value once" fix. Mutation-checked four ways: reverting the three
+  `rotation.set` sites fails 6 of 9 ("difference is 3.14…"), the interpolation site
+  fails 3, the read-back fails 2 ("difference is 2.72" — the half-turn times the
+  un-interpolated fraction), the local site fails 1. One of my own cases did **not**
+  fail and was rewritten: the sparse-snapshot test asserted the *settled* position,
+  where `alpha` is 1 and `prevRot` no longer matters, so it passed against the defect.
+- **W1.1c — spawn heading:** still open, and unrelated to the above. Players spawn
+  with the engine-default yaw 0 (three.js yaw 0 faces -Z, which is the citadel from
+  the square). Turning them around needs the initial look yaw set per map. Now that
+  the avatar actually faces its entity, this is visible rather than masked.
+- **W1.6b — fountain/crowd SFX:** the ambient pads and the beat sequencer cover "music"; the fountain/crowd layers need authored or procedural SFX beyond v1's scope.
+- **W2 (The Stalls)** is the next wave: castle vendor + bank panel + player-stall licences + outfits + tips + friends list (§5.2). Its first task is the same audit discipline: `AURELIA_VENDORS` has no castle entry yet (§3.1).
+- **Doctrine candidate for the lead** (AGENTS.md §3 / `docs/AGENT_DOCTRINE.md` are lead-owned, so this is a request, not an edit): *a unit conversion applied at one call site is not applied, it is an exception.* The local avatar was the only one of seven sites carrying the `+π`, so the one player who could check it was the one it was right for — and the same file already carried `AVATAR_ROOT_OFFSET_Y` as a second instance of the identical shape, which is what made the new one look like an established pattern. The companion rule is the read side: *a field that is drawn in one space and stored in another needs the inverse at every read-back, not just the forward at every write.* Its validator-rule attempt should be resisted: "adds PI to a rotation" fires on correct code (the dead roll is `Math.PI / 2`) and which space a `rotation.y` is in is not visible in the syntax — same exclusion family as the floating origin.
 
 ### Verified-but-unwired, found while building W1.4
 
@@ -397,3 +414,7 @@ construction site (`bootstrapClientRuntime.ts:1824`) never passes one, so
 `scheduleAutosave()` throws in a real session. Corrected in the audit at §8. The
 lesson for this program: "the seam is wired" and "the thing is constructed" are two
 different facts, and a test that injects its own collaborator proves only the first.
+
+Before W3 touches `CaravanSystem` or `FrontierJobSystem`, the authority claims in
+their headers must be corrected, because a fix built on a false guarantee is a fix
+aimed at the wrong file.

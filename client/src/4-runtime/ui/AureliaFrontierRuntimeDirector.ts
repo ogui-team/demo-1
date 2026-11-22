@@ -15,6 +15,7 @@ import { AureliaCompassHUD } from './AureliaCompassHUD';
 import { AureliaMinimapHUD, readCompassBearing, type MinimapFigure } from './AureliaMinimapHUD';
 import { AureliaWorldMapOverlay } from './AureliaWorldMapOverlay';
 import { AureliaVendorHUD, getLocalPlayerXZ } from './AureliaVendorHUD';
+import { DungeonPortalInteraction } from './DungeonPortalInteraction';
 import { type AureliaVendorDefinition } from '../runtime/coordinators/AureliaEconomyService';
 import { WaypointUI } from './WaypointUI';
 // Where the quest-givers stand. Shared rather than client-local because a visit
@@ -773,6 +774,8 @@ export class AureliaFrontierRuntimeDirector {
   private currentDungeonPortal: DungeonPortalDefinition | null = null;
   private dungeonPortalOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
   private dungeonPortalResultHandler: ((payload: any) => void) | null = null;
+  /** Return/entry portal interaction; alive in the hub and in dungeons. */
+  private dungeonPortalInteraction: DungeonPortalInteraction | null = null;
 
   /** Current zone the player is in, for zone audio crossfade (region change only). */
   private currentZoneId: WorldRegionId | null = null;
@@ -959,8 +962,12 @@ export class AureliaFrontierRuntimeDirector {
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
     sendEnterDungeonPortal?(portalId: string): void;
     sendWorldMapWalkConnection?(connectionId: string): void;
+    /** The map of the session this socket is in, or null before any GAME_START. */
+    getSessionMap?(): string | null;
     on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
+    on?(event: 'game_start', cb: (payload: any) => void): void;
+    off?(event: 'game_start', cb: (payload: any) => void): void;
   } | null;
   /**
    * Audio port for zone audio crossfade on region change.
@@ -1548,6 +1555,29 @@ export class AureliaFrontierRuntimeDirector {
     // The console hook is here rather than in the bootstrap file because `this`
     // is the only place the director is reachable without going through the
     // runtime system registry, and a hook that reports `{ loaded: false }` before
+    // Dungeon portals. The director is inactive in the hub (mode `ffa`) and in
+    // dungeons, so this interaction is alive across both. It reads the session
+    // map per keypress: entry portals in the hub/overworld, the return portal
+    // in a dungeon. One owner, so one press cannot send two intents.
+    this.dungeonPortalInteraction = new DungeonPortalInteraction({
+      getSessionMap: () => this.config.multiplayerClient?.getSessionMap?.() ?? null,
+      isConnected: () => this.config.multiplayerClient?.connected === true,
+      isInGame: () => this.config.multiplayerClient?.inGame === true,
+      getLocalPlayerXZ: () => getLocalPlayerXZ(),
+      sendEnterDungeonPortal: (portalId) => this.config.multiplayerClient?.sendEnterDungeonPortal?.(portalId),
+      notify: (message, seconds) => this.notifyPlayer(message, seconds),
+      subscribePortalResult: (cb) => {
+        const client = this.config.multiplayerClient;
+        client?.on?.('dungeon_portal_result', cb);
+        return () => client?.off?.('dungeon_portal_result', cb);
+      },
+      subscribeGameStart: (cb) => {
+        const client = this.config.multiplayerClient;
+        client?.on?.('game_start', cb);
+        return () => client?.off?.('game_start', cb);
+      },
+    });
+
     // the mode has started is more useful than no hook at all.
     if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
       (window as unknown as Record<string, unknown>)['__aureliaVoxel'] = () => this.getVoxelDiagnostics();
@@ -2820,6 +2850,10 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
 
   dispose(): void {
     this.setActive(false);
+    // The dungeon interaction outlives `setActive(false)` (a dungeon runs with
+    // the director inactive), so it is released HERE and not in setActive.
+    this.dungeonPortalInteraction?.dispose();
+    this.dungeonPortalInteraction = null;
     this.compass.dispose();
     this.minimapHud.dispose();
     this.worldMap.dispose();

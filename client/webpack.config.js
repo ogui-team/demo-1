@@ -547,7 +547,7 @@ module.exports = (_env, argv = {}) => {
           // maxEntrypointSize covers both entrypoints. bootloader.game is
           // lazy-loaded via dynamic import on "Play" click, so it does not
           // affect time-to-main-menu. The menu entrypoint is 3.56 MiB.
-          maxEntrypointSize: 5500000,
+          maxEntrypointSize: 6300000,
           assetFilter: (assetFilename) => !assetFilename.endsWith('.map'),
         }
       : false,

@@ -59,6 +59,29 @@ export interface InventoryBlobRow {
   readonly updatedAt: number;
 }
 
+/**
+ * One server-owned character sheet, stored as the codec's JSON.
+ *
+ * The sheet is versioned by `characterCodec`, so a new field is a codec change
+ * rather than a schema migration. Keeping it as JSON is deliberate: the sheet is
+ * the authoritative record and the columns would be a second, partial copy of
+ * it that every future field has to be added to twice.
+ */
+export interface CharacterSheetRow {
+  readonly characterId: CharacterId;
+  readonly ownerAccountId: AccountId;
+  readonly sheetJson: string;
+  readonly updatedAt: number;
+}
+
+/** A live inventory snapshot, keyed by the session's inventory id. */
+export interface InventorySnapshotRow {
+  readonly inventoryId: string;
+  readonly gridJson: string;
+  readonly gridVersion: number;
+  readonly updatedAt: number;
+}
+
 export interface MarketplaceListingRow {
   readonly listingId: MarketplaceListingId;
   readonly sellerAccountId: AccountId;
@@ -113,7 +136,7 @@ function migrateAccountDatabase(database: Database.Database): void {
     const current = database
       .prepare('SELECT MAX(version) AS version FROM schema_migrations')
       .get() as { version: number | null };
-    if ((current.version ?? 0) > 3) {
+    if ((current.version ?? 0) > 6) {
       throw new Error(
         `[SQLiteAccountDatabase] Database schema version ${current.version} is newer than this server supports`,
       );
@@ -191,6 +214,57 @@ function migrateAccountDatabase(database: Database.Database): void {
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(3, Date.now());
     }
+
+    if ((current.version ?? 0) < 4) {
+      // The SERVER-OWNED character sheet.
+      //
+      // The `characters` table above is account metadata (name, level, position)
+      // for listings and joins. The sheet is the authoritative progression
+      // record: allocation, skills, quest progress, play lock. It is stored as
+      // JSON beside the id rather than as columns because the sheet is versioned
+      // by `characterCodec` and adding a field must not be a schema migration —
+      // the codec already migrates old records on read.
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS character_sheets (
+          character_id TEXT PRIMARY KEY,
+          owner_account_id TEXT NOT NULL,
+          sheet_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_character_sheets_owner ON character_sheets(owner_account_id);
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(4, Date.now());
+    }
+
+    if ((current.version ?? 0) < 5) {
+      // Live inventory snapshots, keyed by the SAME inventory id the session
+      // uses (`inventorySessionGuard`), not by character id. The existing
+      // `inventory_blobs` table is character-bound and FK-constrained; the live
+      // manager's id is session-scoped, so it gets its own table rather than a
+      // nullable FK that would silently accept orphan rows.
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS inventory_snapshots (
+          inventory_id TEXT PRIMARY KEY,
+          grid_json TEXT NOT NULL,
+          grid_version INTEGER NOT NULL DEFAULT 1,
+          updated_at INTEGER NOT NULL
+        );
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(5, Date.now());
+    }
+
+    if ((current.version ?? 0) < 6) {
+      // Small key/value table for one-time maintenance markers (e.g. the
+      // file -> SQLite character import). A marker is how the import stays
+      // idempotent without resurrecting characters the player deleted later.
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, Date.now());
+    }
   });
   migration.immediate();
 }
@@ -215,6 +289,19 @@ export class SQLiteAccountDatabase {
 
   private readonly upsertInventoryBlobStmt: Database.Statement;
   private readonly loadInventoryBlobStmt: Database.Statement;
+
+  private readonly upsertCharacterSheetStmt: Database.Statement;
+  private readonly findCharacterSheetStmt: Database.Statement;
+  private readonly findCharacterSheetsByOwnerStmt: Database.Statement;
+  private readonly findAllCharacterSheetsStmt: Database.Statement;
+  private readonly deleteCharacterSheetStmt: Database.Statement;
+
+  private readonly upsertInventorySnapshotStmt: Database.Statement;
+  private readonly findInventorySnapshotStmt: Database.Statement;
+  private readonly deleteInventorySnapshotStmt: Database.Statement;
+
+  private readonly getMetaStmt: Database.Statement;
+  private readonly setMetaStmt: Database.Statement;
 
   private readonly insertMarketplaceListingStmt: Database.Statement;
   private readonly findMarketplaceListingByIdStmt: Database.Statement;
@@ -285,6 +372,51 @@ export class SQLiteAccountDatabase {
       this.loadInventoryBlobStmt = this.database.prepare(
         `SELECT character_id AS characterId, grid_data AS gridData, grid_version AS gridVersion, updated_at AS updatedAt FROM inventory_blobs WHERE character_id = ?`,
       );
+
+      // ─── Character sheet statements ─────────────────────────────────────
+      this.upsertCharacterSheetStmt = this.database.prepare(`
+        INSERT INTO character_sheets (character_id, owner_account_id, sheet_json, updated_at)
+        VALUES (@characterId, @ownerAccountId, @sheetJson, @updatedAt)
+        ON CONFLICT(character_id) DO UPDATE SET
+          owner_account_id = excluded.owner_account_id,
+          sheet_json = excluded.sheet_json,
+          updated_at = excluded.updated_at
+      `);
+      this.findCharacterSheetStmt = this.database.prepare(
+        `SELECT character_id AS characterId, owner_account_id AS ownerAccountId, sheet_json AS sheetJson, updated_at AS updatedAt FROM character_sheets WHERE character_id = ?`,
+      );
+      this.findCharacterSheetsByOwnerStmt = this.database.prepare(
+        `SELECT character_id AS characterId, owner_account_id AS ownerAccountId, sheet_json AS sheetJson, updated_at AS updatedAt FROM character_sheets WHERE owner_account_id = ? ORDER BY updated_at DESC`,
+      );
+      this.findAllCharacterSheetsStmt = this.database.prepare(
+        `SELECT character_id AS characterId, owner_account_id AS ownerAccountId, sheet_json AS sheetJson, updated_at AS updatedAt FROM character_sheets ORDER BY updated_at DESC`,
+      );
+      this.deleteCharacterSheetStmt = this.database.prepare(
+        `DELETE FROM character_sheets WHERE character_id = ? AND owner_account_id = ?`,
+      );
+
+      // ─── Inventory snapshot statements ──────────────────────────────────
+      this.upsertInventorySnapshotStmt = this.database.prepare(`
+        INSERT INTO inventory_snapshots (inventory_id, grid_json, grid_version, updated_at)
+        VALUES (@inventoryId, @gridJson, @gridVersion, @updatedAt)
+        ON CONFLICT(inventory_id) DO UPDATE SET
+          grid_json = excluded.grid_json,
+          grid_version = excluded.grid_version,
+          updated_at = excluded.updated_at
+      `);
+      this.findInventorySnapshotStmt = this.database.prepare(
+        `SELECT inventory_id AS inventoryId, grid_json AS gridJson, grid_version AS gridVersion, updated_at AS updatedAt FROM inventory_snapshots WHERE inventory_id = ?`,
+      );
+      this.deleteInventorySnapshotStmt = this.database.prepare(
+        `DELETE FROM inventory_snapshots WHERE inventory_id = ?`,
+      );
+
+      // ─── Meta statements ────────────────────────────────────────────────
+      this.getMetaStmt = this.database.prepare(`SELECT value FROM meta WHERE key = ?`);
+      this.setMetaStmt = this.database.prepare(`
+        INSERT INTO meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `);
 
       // ─── Marketplace listing statements ─────────────────────────────────
       this.insertMarketplaceListingStmt = this.database.prepare(`
@@ -505,6 +637,89 @@ export class SQLiteAccountDatabase {
       gridVersion: row.gridVersion,
       updatedAt: row.updatedAt,
     };
+  }
+
+  // ─── Character sheet operations ─────────────────────────────────────
+
+  saveCharacterSheet(sheet: {
+    characterId: CharacterId;
+    ownerAccountId: AccountId;
+    sheetJson: string;
+    updatedAt: number;
+  }): void {
+    assertText(sheet.characterId, 'characterId');
+    assertText(sheet.ownerAccountId, 'ownerAccountId');
+    assertText(sheet.sheetJson, 'sheetJson');
+    this.upsertCharacterSheetStmt.run({
+      characterId: sheet.characterId,
+      ownerAccountId: sheet.ownerAccountId,
+      sheetJson: sheet.sheetJson,
+      updatedAt: sheet.updatedAt,
+    });
+  }
+
+  getCharacterSheet(characterId: CharacterId): CharacterSheetRow | null {
+    assertText(characterId, 'characterId');
+    const row = this.findCharacterSheetStmt.get(characterId) as CharacterSheetRow | undefined;
+    return row ?? null;
+  }
+
+  getCharacterSheetsByOwner(ownerAccountId: AccountId): CharacterSheetRow[] {
+    assertText(ownerAccountId, 'ownerAccountId');
+    return this.findCharacterSheetsByOwnerStmt.all(ownerAccountId) as CharacterSheetRow[];
+  }
+
+  getAllCharacterSheets(): CharacterSheetRow[] {
+    return this.findAllCharacterSheetsStmt.all() as CharacterSheetRow[];
+  }
+
+  // ─── Inventory snapshot operations ──────────────────────────────────
+
+  saveInventorySnapshot(snapshot: {
+    inventoryId: string;
+    gridJson: string;
+    gridVersion: number;
+    updatedAt: number;
+  }): void {
+    assertText(snapshot.inventoryId, 'inventoryId');
+    assertText(snapshot.gridJson, 'gridJson');
+    this.upsertInventorySnapshotStmt.run({
+      inventoryId: snapshot.inventoryId,
+      gridJson: snapshot.gridJson,
+      gridVersion: snapshot.gridVersion,
+      updatedAt: snapshot.updatedAt,
+    });
+  }
+
+  loadInventorySnapshot(inventoryId: string): InventorySnapshotRow | null {
+    assertText(inventoryId, 'inventoryId');
+    return this.findInventorySnapshotStmt.get(inventoryId) as InventorySnapshotRow | undefined ?? null;
+  }
+
+  deleteInventorySnapshot(inventoryId: string): boolean {
+    assertText(inventoryId, 'inventoryId');
+    return this.deleteInventorySnapshotStmt.run(inventoryId).changes > 0;
+  }
+
+  // ─── Meta operations ────────────────────────────────────────────────
+
+  getMeta(key: string): string | null {
+    assertText(key, 'key');
+    const row = this.getMetaStmt.get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    assertText(key, 'key');
+    assertText(value, 'value');
+    this.setMetaStmt.run(key, value);
+  }
+
+  deleteCharacterSheet(characterId: CharacterId, ownerAccountId: AccountId): boolean {
+    assertText(characterId, 'characterId');
+    assertText(ownerAccountId, 'ownerAccountId');
+    const result = this.deleteCharacterSheetStmt.run(characterId, ownerAccountId);
+    return result.changes > 0;
   }
 
   // ─── Marketplace listing operations ─────────────────────────────────────

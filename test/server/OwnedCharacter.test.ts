@@ -42,7 +42,6 @@ import {
   CharacterValidationError,
   FileCharacterStore,
   InMemoryCharacterStore,
-  characterStore,
   toCharacterSnapshot,
 } from '../../server/src/auth/character-store'
 import {
@@ -739,8 +738,11 @@ describe('a characterId cannot be used to escape its own namespace', () => {
     // `characterId` reaches a filename through `resolveRecordFile`, so it is treated with the
     // same suspicion `player-id.ts` applies to a player id. The shape assertion is the reason
     // that is safe, not the ids happening to be tidy.
-    expect(() => characterStore.findById('../../etc/passwd')).toThrow(CharacterValidationError)
-    expect(() => characterStore.findById('chr_NOTHEX')).toThrow(/this server issued/)
-    expect(characterStore.findById('chr_' + 'a'.repeat(32))).toBeNull()
+    // A LOCAL store, not the module singleton: the singleton is the SQLite writer
+    // and this case is about the id shape, which every store shares.
+    const store = new InMemoryCharacterStore()
+    expect(() => store.findById('../../etc/passwd')).toThrow(CharacterValidationError)
+    expect(() => store.findById('chr_NOTHEX')).toThrow(/this server issued/)
+    expect(store.findById('chr_' + 'a'.repeat(32))).toBeNull()
   })
 })

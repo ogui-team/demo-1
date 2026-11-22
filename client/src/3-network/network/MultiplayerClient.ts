@@ -19,6 +19,10 @@ import type {
   // Mount system (Phase 6)
   MountSnapshot,
   MountActionType,
+  // Party membership (server-owned roster).
+  PartyCommand,
+  PartyInviteState,
+  PartyState,
 } from '@shared/contracts';
 // A VALUE import, deliberately outside the `import type` block above: it is
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
@@ -620,6 +624,11 @@ type EventMap = {
   waypoint_teleport: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } };
   /** Explicit MMO portal/instance transition result from the server. */
   dungeon_portal_result: { ok: boolean; portalId: string; dungeonId?: string; instanceId?: string; roomId?: string; map?: string; seed?: number; reason?: string; message?: string; topology?: string };
+  /** Party membership, replicated by the server on every change. */
+  party_state: { party: PartyState | null };
+  party_invite: { invite: PartyInviteState };
+  party_event: { message: string };
+  party_error: { reason: string; message: string };
   /**
    * WebRTC signaling from another player in the room, relayed verbatim by the
    * server (voice chat, WO-1). `from` is the server-stamped sender session id.
@@ -1036,7 +1045,9 @@ export class MultiplayerClient {
   }
 
   setReady(ready: boolean): void {
-    this._send({ type: 'ACTION', action: 'LOBBY_READY', data: { ready } });
+    // LOBBY_READY is a LOBBY action, not a gameplay action. Sending it as an
+    // ACTION made the server log `unknown action "LOBBY_READY"` and drop it.
+    this.sendLobbyAction('READY', { ready });
   }
 
   sendLobbyTeam(team: 'attacker' | 'defender' | 'vampire' | 'human'): void {
@@ -1400,6 +1411,11 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   sendEnterDungeonPortal(portalId: string): void {
     this._send({ type: 'ENTER_DUNGEON_PORTAL', portalId });
+  }
+
+  /** Party membership command. The server answers with `party_state`/`party_error`. */
+  sendPartyCommand(command: PartyCommand): void {
+    this._send({ type: 'PARTY_COMMAND', command });
   }
 
   // ─── Phase 6: Mount system ─────────────────────────────────────────────────
@@ -2096,6 +2112,14 @@ sendItemPickupIntent(dropId: string): boolean {
   }
 
   private _connectNow(allowLateJoin: boolean): void {
+    // An expired token is a dead credential. Presenting it gets a PRE-OPEN
+    // AUTH_EXPIRED (the socket never opens), which burns a reconnect and leaves
+    // the first hub join to time out while a manual join with a fresh token
+    // works. Drop it here and connect as a guest immediately.
+    const token = this._readStoredJwt();
+    if (token && this._isStoredJwtExpired(token)) {
+      this._clearStoredJwt();
+    }
     const generation = ++this._connectGeneration;
     void this._connectWithMqttFallback(allowLateJoin, generation);
   }
@@ -2289,6 +2313,26 @@ sendItemPickupIntent(dropId: string): boolean {
       const closeReason = event.reason || 'connection_closed';
       const closeCode = event.code ?? 0;
       logEvent('network', 'WebSocket disconnected', { closeCode, closeReason });
+      // A PRE-OPEN AUTH_EXPIRED is the server saying the stored token is dead.
+      // Discard it and reconnect WITHOUT it. Re-presenting the same token is what
+      // burned the reconnect budget.
+      if (!didOpen && /AUTH_EXPIRED/i.test(closeReason)) {
+        this._clearStoredJwt();
+        this._reconnectAttempts = 0;
+        this._reconnectSuspended = false;
+        this._tryReconnect();
+        return;
+      }
+      // A pre-open 401 often carries NO reason (the browser hides the HTTP body).
+      // If a token was presented and the socket never opened, the credential is
+      // the suspect: drop it and retry once as a guest.
+      if (!didOpen && closeCode !== 1000 && closeCode !== 1001 && this._readStoredJwt()) {
+        this._clearStoredJwt();
+        this._reconnectAttempts = 0;
+        this._reconnectSuspended = false;
+        this._tryReconnect();
+        return;
+      }
       const expectedClose = this._reconnectSuspended || closeCode === 1000 || closeCode === 1001;
       (expectedClose ? console.info : console.warn)('[MultiplayerClient] WebSocket closed', {
         closeCode,

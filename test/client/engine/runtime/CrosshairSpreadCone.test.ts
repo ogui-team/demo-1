@@ -69,4 +69,31 @@ describe('CrosshairSpread -> weapon cone', () => {
     expect(spreadRadiansForGap(-3)).toBe(0)
     expect(dynamicSpreadRadiansForGap(0)).toBe(0)
   })
+
+  // AP-4: the reticle must show the weapon's AUTHORED cone, not just the bloom.
+  // A shotgun's 0.09 rad cone is ~5°, and an 18 px cap would tell the player it
+  // is ~1°.
+  it('widens the gap by the authored cone', () => {
+    const rifle = frame({ authoredSpreadRadians: 0.01 })
+    const shotgun = frame({ authoredSpreadRadians: 0.09 })
+
+    expect(shotgun.gapPx).toBeGreaterThan(rifle.gapPx)
+    expect(shotgun.spreadRadians).toBeCloseTo(0.09, 10)
+  })
+
+  it('keeps the gap and the cone in agreement at rest', () => {
+    const result = frame({ authoredSpreadRadians: 0.09 })
+
+    expect(dynamicSpreadRadiansForGap(result.gapPx)).toBeCloseTo(0.09, 10)
+    // The authored cone is added on top of the feel config's max gap, not
+    // clamped with it.
+    expect(result.gapPx).toBeGreaterThan(18)
+  })
+
+  it('is unchanged when the authored cone is zero', () => {
+    const result = frame({ authoredSpreadRadians: 0 })
+
+    expect(result.gapPx).toBe(4)
+    expect(result.spreadRadians).toBe(0)
+  })
 })

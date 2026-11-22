@@ -190,9 +190,16 @@ describe('walking into a district unlocks and populates it (MOB-003)', () => {
     expect(registry.isDiscovered(aFarZone!.id)).toBe(false);
     expect(registry.isReadyToSpawn(aFarZone!)).toBe(false);
 
-    // Stand in the starting meadow: only the meadow is open.
+    // W1.1: the player start is the Crownspire square. The doubled district
+    // discs (2026-09-30) cover the map, so standing on the square legitimately
+    // discovers the districts whose discs reach it — discovery is by position,
+    // exactly as designed. What must NOT happen is a district on the far side
+    // of the world unlocking from the hub: grey-harbour stays locked.
     registry.discoverNear(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z);
-    expect(registry.getDiscoveredZoneIds()).toEqual([AURELIA_STARTING_ZONE_ID]);
+    expect(registry.isDiscovered('grey-harbour')).toBe(false);
+    // The starting zone is open from the start, not because the player is
+    // standing in it.
+    expect(registry.isDiscovered(AURELIA_STARTING_ZONE_ID)).toBe(true);
   });
 
   it('refuses to spawn past the cap, so a district fills and then holds', () => {

@@ -62,6 +62,7 @@ import { EngineClass, Replicated } from '../../../0-foundation/reflection';
  * NETWORK is here, because the server never intends to hand out more than 0.95.
  */
 export const MAX_REPLICATED_DAMAGE_REDUCTION = 0.95;
+export { sanitizePhysicalArmor } from '@shared/contracts';
 
 export function clampReplicatedDamageReduction(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;

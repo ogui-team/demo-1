@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { SpaceDreamsGame } from '../../../client/src/games/minigames/quadrants/q2/space-dreams/SpaceDreamsGame';
 import { minigameId, type MinigameContext } from '../../../client/src/games/minigames/types';
+import { PALETTE } from '../../../client/src/games/minigames/visuals';
+import { installAudioContextStub } from './audioContextStub';
+
+// The game constructs an AudioEngine (the audio wiring); happy-dom has no
+// Web Audio, so the stub must be installed before any game is constructed.
+installAudioContextStub();
 
 function makeContext(scene: THREE.Group): MinigameContext {
   return {
@@ -33,7 +39,9 @@ describe('SpaceDreamsGame', () => {
 
     const starCrystal = scene.getObjectByName('space_dreams_star_crystal') as THREE.Mesh;
     expect(starCrystal.material).toBeInstanceOf(THREE.MeshPhongMaterial);
-    expect((starCrystal.material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(0xffff00);
+    // The shared minigame palette's yellow (the games stopped hardcoding
+    // 0xffff00 per-game; PALETTE.neonYellow is the one owner).
+    expect((starCrystal.material as THREE.MeshPhongMaterial).emissive.getHex()).toBe(PALETTE.neonYellow);
     expect(new THREE.Box3().setFromObject(starCrystal).getSize(new THREE.Vector3()).x).toBeGreaterThan(1);
 
     const asteroid = scene.getObjectByName('space_dreams_asteroid') as THREE.Mesh;
@@ -59,7 +67,7 @@ describe('SpaceDreamsGame', () => {
     expect(burst.meshes).toHaveLength(8);
     for (const particle of burst.meshes) {
       expect(particle.material).toBeInstanceOf(THREE.MeshLambertMaterial);
-      expect((particle.material as THREE.MeshLambertMaterial).color.getHex()).toBe(0xffff00);
+      expect((particle.material as THREE.MeshLambertMaterial).color.getHex()).toBe(PALETTE.neonYellow);
       expect(particle.rotation.y).toBe(0);
     }
 

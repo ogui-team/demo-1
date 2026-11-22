@@ -113,7 +113,43 @@ export function makeDeterministicInstanceId(playerId: string, slotIndex: number,
   return generateDeterministicItemId(playerId, slotIndex, itemId);
 }
 
+/**
+ * Where live inventory snapshots are stored.
+ *
+ * The default is the per-player JSON file under `<data>/inventories/`. The
+ * server installs a SQLite port at boot (`server/src/db/SqliteInventoryPersistence.ts`)
+ * so the same manager writes to the database without a second implementation.
+ *
+ * WHY A MODULE-LEVEL PORT AND NOT A CONSTRUCTOR ARGUMENT
+ * -----------------------------------------------------
+ * `inventoryManager` is a singleton imported by a dozen modules and constructed
+ * at module load. A constructor port would either open the database as an import
+ * side effect (wrong in tests) or require every call site to pass it (a second
+ * writer waiting to happen). The port is installed once, before the first
+ * request, and every load/save reads the same module-level value.
+ */
+export interface InventoryPersistencePort {
+  /** The stored JSON, or null when this player has no snapshot. */
+  load(playerId: string): string | null;
+  /** Persist the JSON for this player. */
+  save(playerId: string, json: string): void;
+}
+
+let activePersistence: InventoryPersistencePort | null = null;
+
+export function setInventoryPersistence(port: InventoryPersistencePort | null): void {
+  activePersistence = port;
+}
+
 function loadFromDisk(playerId: string): GridInventory | null {
+  if (activePersistence) {
+    try {
+      const raw = activePersistence.load(playerId);
+      return raw ? (JSON.parse(raw) as GridInventory) : null;
+    } catch {
+      return null;
+    }
+  }
   try {
     const p = inventoryPath(playerId);
     if (!fs.existsSync(p)) return null;
@@ -124,6 +160,14 @@ function loadFromDisk(playerId: string): GridInventory | null {
 }
 
 function saveToDisk(inv: GridInventory): void {
+  if (activePersistence) {
+    try {
+      activePersistence.save(inv.playerId, JSON.stringify(inv));
+    } catch (err) {
+      console.error('[InventoryManager] Save error:', (err as Error).message);
+    }
+    return;
+  }
   try {
     // `inventoryPath` resolves and creates the directory itself.
     fs.writeFileSync(inventoryPath(inv.playerId), JSON.stringify(inv, null, 2), 'utf-8');
@@ -133,6 +177,10 @@ function saveToDisk(inv: GridInventory): void {
 }
 
 function saveToDiskOrThrow(inv: GridInventory): void {
+  if (activePersistence) {
+    activePersistence.save(inv.playerId, JSON.stringify(inv));
+    return;
+  }
   fs.writeFileSync(inventoryPath(inv.playerId), JSON.stringify(inv, null, 2), 'utf-8');
 }
 

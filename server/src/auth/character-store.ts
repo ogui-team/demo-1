@@ -62,6 +62,8 @@ import {
   type QuestProgressRecord,
 } from '@shared/contracts';
 import { loadRecords, resolveRecordFile, saveRecords, type RecordFileCodec } from './record-store';
+import { getAccountDatabase } from '../db/accountDatabase';
+import type { SQLiteAccountDatabase } from '../db/SQLiteAccountDatabase';
 
 /** What one point of an allocation becomes, as computed by the shared table. */
 export type FrontierDerivedStats = ReturnType<typeof deriveFrontierStats>;
@@ -1024,10 +1026,198 @@ export class FileCharacterStore extends InMemoryCharacterStore {
   resetHydrationForTests(): void {
     this.hydrated = false;
   }
+
+  /** Import-only: read the file into memory without writing anything. */
+  hydrate(): void {
+    this.ensureHydrated();
+  }
 }
 
 export function resolveCharacterFile(): string {
   return resolveRecordFile('characters.json');
 }
 
-export const characterStore = new FileCharacterStore();
+/**
+ * SQLite-backed character store.
+ *
+ * The live writer. It extends the in-memory store so every rule (first-write-
+ * wins, level derivation, skill/attribute spending, join selection) stays in
+ * ONE place; only persistence changes. The sheet is stored as the codec's JSON
+ * in `character_sheets`, so adding a field to `CharacterRecord` is a codec
+ * change, not a schema migration.
+ *
+ * WHY NOT THE `characters` TABLE
+ * ------------------------------
+ * `characters` is account metadata (name, level, position) used by joins and
+ * marketplace listings. The sheet is the authoritative progression record.
+ * Writing both would be two owners of one mapping; the sheet wins, and the
+ * metadata row is derived from it by the join path.
+ */
+export class SqliteCharacterStore extends InMemoryCharacterStore {
+  private hydrated = false;
+
+  /**
+   * @param database Injectable for tests. Production uses the process singleton;
+   * a test that constructed its own would get a second writer on the same file.
+   */
+  constructor(private readonly database: SQLiteAccountDatabase = getAccountDatabase()) {
+    super();
+  }
+
+  private ensureHydrated(): void {
+    if (this.hydrated) return;
+    this.hydrated = true;
+
+    const rows = this.database.getAllCharacterSheets();
+    let restored = 0;
+    let rejected = 0;
+    for (const row of rows) {
+      let parsed: CharacterRecord | null = null;
+      try {
+        parsed = characterCodec.parse(JSON.parse(row.sheetJson));
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || parsed.characterId !== row.characterId) {
+        rejected += 1;
+        continue;
+      }
+      super.put(parsed);
+      restored += 1;
+    }
+    if (rejected > 0) {
+      console.error(`[CharacterStore] Ignored ${rejected} unreadable character sheet(s) in SQLite.`);
+    }
+    if (restored > 0) {
+      console.log(`[CharacterStore] Restored ${restored} character sheet(s) from SQLite`);
+    }
+  }
+
+  private persistSheet(record: CharacterRecord): void {
+    this.database.saveCharacterSheet({
+      characterId: record.characterId,
+      ownerAccountId: record.ownerUserId,
+      sheetJson: JSON.stringify(record),
+      updatedAt: record.updatedAt,
+    });
+  }
+
+  override findById(characterId: string): CharacterRecord | null {
+    this.ensureHydrated();
+    return super.findById(characterId);
+  }
+
+  override findByOwner(ownerUserId: string): CharacterRecord | null {
+    this.ensureHydrated();
+    return super.findByOwner(ownerUserId);
+  }
+
+  override listByOwner(ownerUserId: string): CharacterRecord[] {
+    this.ensureHydrated();
+    return super.listByOwner(ownerUserId);
+  }
+
+  override count(): number {
+    this.ensureHydrated();
+    return super.count();
+  }
+
+  override all(): CharacterRecord[] {
+    this.ensureHydrated();
+    return super.all();
+  }
+
+  override deleteOwned(ownerUserId: string, characterId: string): boolean {
+    this.ensureHydrated();
+    const changed = super.deleteOwned(ownerUserId, characterId);
+    if (changed) {
+      this.database.deleteCharacterSheet(characterId, ownerUserId);
+    }
+    return changed;
+  }
+
+  override createOrFetch(ownerUserId: string, request: unknown, now?: number): {
+    character: CharacterRecord;
+    created: boolean;
+    locked: boolean;
+    updated: boolean;
+  } {
+    this.ensureHydrated();
+    const result = super.createOrFetch(ownerUserId, request, now);
+    if (result.created || result.updated) this.persistSheet(result.character);
+    return result;
+  }
+
+  override updateQuestProgress(
+    characterId: string,
+    questProgress: readonly QuestProgressRecord[],
+    now?: number,
+  ): CharacterRecord | null {
+    this.ensureHydrated();
+    const result = super.updateQuestProgress(characterId, questProgress, now);
+    if (result) this.persistSheet(result);
+    return result;
+  }
+
+  override markPlayed(characterId: string, now?: number): boolean {
+    this.ensureHydrated();
+    const changed = super.markPlayed(characterId, now);
+    if (changed) {
+      const record = super.findById(characterId);
+      if (record) this.persistSheet(record);
+    }
+    return changed;
+  }
+
+  override awardXp(characterId: string, amount: number, now?: number): {
+    character: CharacterRecord;
+    levelsGained: number;
+    creditsEarned: number;
+  } | null {
+    this.ensureHydrated();
+    const result = super.awardXp(characterId, amount, now);
+    if (result) this.persistSheet(result.character);
+    return result;
+  }
+
+  override spendSkillPoint(ownerUserId: string, characterId: string, nodeId: string, now?: number): {
+    character: CharacterRecord;
+  } | { refused: string } {
+    this.ensureHydrated();
+    const result = super.spendSkillPoint(ownerUserId, characterId, nodeId, now);
+    if ('character' in result) this.persistSheet(result.character);
+    return result;
+  }
+
+  override spendAttributePoint(
+    ownerUserId: string,
+    characterId: string,
+    stat: string,
+    now?: number,
+  ): { character: CharacterRecord } | { refused: string } {
+    this.ensureHydrated();
+    const result = super.spendAttributePoint(ownerUserId, characterId, stat, now);
+    if ('character' in result) this.persistSheet(result.character);
+    return result;
+  }
+
+  /** Test-only: re-read the sheets on the next lookup. */
+  resetHydrationForTests(): void {
+    this.hydrated = false;
+    this.clear();
+  }
+
+  /** Import-only: write a sheet from the legacy file store. */
+  importRecord(record: CharacterRecord): void {
+    this.ensureHydrated();
+    super.put(record);
+    this.persistSheet(record);
+  }
+
+  /** Read every sheet into memory (used by the importer and diagnostics). */
+  hydrate(): void {
+    this.ensureHydrated();
+  }
+}
+
+export const characterStore = new SqliteCharacterStore();

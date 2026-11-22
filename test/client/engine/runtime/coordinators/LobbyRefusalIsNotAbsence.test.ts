@@ -169,9 +169,14 @@ describe('AUTH_EXPIRED is a recoverable signal, and something has to act on it',
    * `_doConnect` parks a connect behind a `Promise.resolve()` turn
    * (`MultiplayerClient.ts:1377-1381`), so the socket does not exist on the same tick as the
    * `joinRoom` call. Asserting immediately would measure the test's scheduling, not the code.
+   *
+   * The turn budget also has to cover `_requestMqttCredential`: the connect path now probes
+   * `POST /auth/mqtt-credential` (a real fetch with a round trip) before falling back to
+    // the WebSocket, and 4 turns was tuned for a path without the probe — the socket
+    // exists a few turns later and the assertion read a half-built connect.
    */
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 4; turn += 1) {
+    for (let turn = 0; turn < 50; turn += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
   }

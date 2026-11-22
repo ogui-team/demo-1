@@ -286,6 +286,12 @@ describe('the pipeline drives the loop', () => {
     camera.position.set(0, 2, 5);
     camera.updateMatrixWorld(true);
     scene.add(camera);
+    // The band tests set the tier to 'low'/'high' and, if one ran before this
+    // describe without its own reset, the pipeline under test adopted THAT
+    // tier's band at construction — the scale then sank to the LOW band's
+    // floor (0.328) and this case failed on a threshold it never chose.
+    // The pipeline reads the CURRENT tier at construction; pin it here.
+    qualityTierController.setTier('medium');
   });
 
   afterEach(() => {

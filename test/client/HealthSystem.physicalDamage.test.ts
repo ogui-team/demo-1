@@ -82,6 +82,43 @@ describe('HealthSystem physical damage split', () => {
     expect(seen).toBe('head')
   })
 
+  // AP-6: the zone is a DAMAGE fact, not feedback. Before this, `hitLocation`
+  // was recorded on the event and never multiplied, so the 1.75x head / 0.65x
+  // limb table was dead on the living path.
+  it('applies the head zone multiplier', () => {
+    const health = new HealthSystem()
+    health.register('target_1', { maxHp: 100 })
+
+    const dealt = health.applyDamage('target_1', { amount: 20, hitLocation: 'head' })
+
+    expect(dealt).toBe(35)
+    expect(health.get('target_1')?.hp).toBe(65)
+  })
+
+  it('applies the limb zone multiplier', () => {
+    const health = new HealthSystem()
+    health.register('target_1', { maxHp: 100 })
+
+    const dealt = health.applyDamage('target_1', { amount: 20, hitLocation: 'limb' })
+
+    expect(dealt).toBe(13)
+    expect(health.get('target_1')?.hp).toBe(87)
+  })
+
+  it('scales the physical split by the zone multiplier', () => {
+    const health = new HealthSystem()
+    health.register('target_1', { maxHp: 100 })
+
+    const dealt = health.applyDamage('target_1', {
+      amount: 0,
+      physical: { blunt: 10, pierce: 0, slash: 0 },
+      hitLocation: 'head',
+    })
+
+    expect(dealt).toBeCloseTo(17.5)
+    expect(health.get('target_1')?.hp).toBeCloseTo(82.5)
+  })
+
   it('returns false when the entity is not registered', () => {
     const health = new HealthSystem()
     expect(health.setPhysicalArmor('nobody', {

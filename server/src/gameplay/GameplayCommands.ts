@@ -1,11 +1,40 @@
-import { ABILITY_VALIDATION_PROFILES, type PlayerDebugStatusOverride } from '../rules/AbilityRules';
+import { ABILITY_VALIDATION_PROFILES, type MovementStatusId, type PlayerDebugStatusOverride } from '../rules/AbilityRules';
 import { type GameplayEvent, type PlayerMovementIntent } from './GameplayTypes';
 import { type Vec3 } from '../sessionContracts';
 import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type StatusTrackedPlayer } from './StatusRuntime';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
+import { scaleDamageByZone, type HitLocation } from '../rules/hitLocation';
+import { type PhysicalDamageSplit, type TradeOfferedItem } from '@shared/contracts';
 import { activateWeaponState, ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 import { serverSkillProgression } from './ServerSkillProgression';
 import type { SkillId } from '@shared/contracts';
+
+/**
+ * Coerce a client-supplied trade item list into `TradeOfferedItem[]`.
+ *
+ * The wire payload is `unknown`; the old `as any` let whatever the client sent
+ * straight into the trade state machine, which then trusted `itemId` and
+ * `count` blindly. This keeps only well-formed rows (non-empty string id,
+ * positive finite count), so a malformed offer degrades to "nothing offered"
+ * rather than a corrupt trade.
+ */
+export function readTradeItems(value: unknown): TradeOfferedItem[] {
+  if (!Array.isArray(value)) return [];
+  const items: TradeOfferedItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const itemId = (raw as { itemId?: unknown }).itemId;
+    const count = (raw as { count?: unknown }).count;
+    if (typeof itemId !== 'string' || itemId.length === 0) continue;
+    if (typeof count !== 'number' || !Number.isFinite(count)) continue;
+    // Floor FIRST, then test: a 0.5 stack passes `> 0` and floors to a zero-count
+    // row, which is a corrupt trade item.
+    const whole = Math.floor(count);
+    if (whole <= 0) continue;
+    items.push({ itemId, count: whole });
+  }
+  return items;
+}
 
 export type GameplayCommand =
   | 'weapon_equip'
@@ -123,7 +152,15 @@ export type GameplayCommand =
   | 'social_remove_ignore'
   | 'social_state'
   // W8: social mechanics
-  | 'social_mechanic_activate';
+  | 'social_mechanic_activate'
+  // W3: caravan (Silkroad convoy). Command names are shared with the client
+  // through `CARAVAN_COMMANDS` in @shared/contracts — a drift here is a silent
+  // no-op, so do not edit the literals without the shared table.
+  | 'caravan_start'
+  | 'caravan_waypoint'
+  | 'caravan_attack'
+  | 'caravan_loot'
+  | 'caravan_arrived';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -162,7 +199,28 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   sanitizeDirection: (raw: unknown) => Vec3;
   sanitizeTimestamp: (raw: unknown) => number;
   validateHitscan: (playerId: string, weaponId: string, origin: Vec3, direction: Vec3, timestamp: number) => string | null;
-  applyDamage: (targetId: string, amount: number, sourceId: string) => void;
+  applyDamage: (
+    targetId: string,
+    amount: number,
+    sourceId: string,
+    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
+  ) => void;
+  /**
+   * Where on the already-validated target the ray landed.
+   *
+   * Optional: a session that wires no zone rules keeps the scalar path. The
+   * session answers from the target's AUTHORITATIVE capsule, never the
+   * client's mesh, so a forged "head" cannot turn into a server-side bonus.
+   */
+  resolveHitLocation?: (targetId: string, origin: Vec3, direction: Vec3, timestamp: number) => HitLocation | null;
+  /**
+   * Apply a movement status to a player.
+   *
+   * Optional for the same reason `resolveMobHit` is: a PvP session that wires
+   * no statuses keeps working. The limb row of the zone table is the only
+   * caller today, and it passes `status_slowed`.
+   */
+  applyMovementStatus?: (targetId: string, statusId: MovementStatusId, sourceId: string) => void;
   /**
    * Phase 5: accept / turn in a quest.
    *
@@ -231,7 +289,7 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
     weaponId: string;
     range: number;
     timestamp: number;
-  }) => { mobIndex: number; mobGeneration: number; mobDistance: number } | null;
+  }) => { mobIndex: number; mobGeneration: number; mobDistance: number; hitLocation?: HitLocation } | null;
   damageFrontierMob?: (mobIndex: number, amount: number, sourcePlayerId: string) => void;
   validateAbilityUse: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => { accepted: boolean; cooldownSec: number; manaCost: number };
   resolveAbilityProjectileTarget: (playerId: string, origin: Vec3, direction: Vec3, range: number, timestamp: number) => string | null;
@@ -293,6 +351,14 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   socialRemoveIgnore?: (playerId: string, targetId: string) => { ok: boolean; reason?: string };
   socialState?: (playerId: string) => void;
   socialMechanicActivate?: (playerId: string, mechanicId: string, x: number, z: number) => { ok: boolean; reason?: string };
+  // W3: caravan. Optional — only wired in frontier sessions. Fail-closed: a
+  // session that wires none of these ignores the commands rather than running
+  // them in a game that has no caravans.
+  caravanStart?: (playerId: string, convoyId: string, waypointId: string) => void;
+  caravanWaypoint?: (playerId: string, convoyId: string, waypointId: string) => void;
+  caravanAttack?: (playerId: string, convoyId: string, damage: number) => void;
+  caravanLoot?: (playerId: string, convoyId: string) => void;
+  caravanArrived?: (playerId: string, convoyId: string) => void;
 }
 
 export function executeGameplayCommand<TActor extends GameplayCommandActor>(options: GameplayCommandExecutionOptions<TActor>): void {
@@ -396,7 +462,18 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
 
       const hitId = options.validateHitscan(actor.id, weaponId, origin, direction, timestamp);
       if (hitId) {
-        options.applyDamage(hitId, rule.damage, actor.id);
+        // The zone is resolved once and used for BOTH the damage multiplier and
+        // the limb status. It comes from the authoritative capsule, never the
+        // client's mesh. `applyDamage` applies the multiplier itself, so the
+        // unscaled `rule.damage` is what travels here.
+        const zone = options.resolveHitLocation?.(hitId, origin, direction, timestamp) ?? null;
+        options.applyDamage(hitId, rule.damage, actor.id, {
+          hitLocation: zone ?? undefined,
+          physical: rule.physical,
+        });
+        if (zone === 'limb') {
+          options.applyMovementStatus?.(hitId, 'status_slowed', actor.id);
+        }
       }
       // Phase 3: server-authoritative frontier mobs are NOT in the collision
       // authority — deliberately, since putting them there would let them block
@@ -452,7 +529,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       // same figure. Declaring it inside the block and reading it in the event
       // spread is a block-scope error: a compile failure, and at runtime a
       // `ReferenceError` on every single mob hit.
-      const scaledDamage = Math.max(0, Math.round(rule.damage * actor.damageMultiplier * 100) / 100);
+      const scaledDamage = Math.max(0, Math.round(scaleDamageByZone(rule.damage * actor.damageMultiplier, mobHit?.hitLocation) * 100) / 100);
       if (mobHit) {
         options.damageFrontierMob?.(mobHit.mobIndex, scaledDamage, actor.id);
       }
@@ -716,8 +793,8 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
     // ── W8 trading ────────────────────────────────────────────────────────
     case 'trade_offer': {
       const toPlayerId = typeof data.targetId === 'string' ? data.targetId.trim() : (typeof data.toPlayerId === 'string' ? data.toPlayerId.trim() : '');
-      const offeredItems = Array.isArray(data.offeredItems) ? data.offeredItems as any : [];
-      const requestedItems = Array.isArray(data.requestedItems) ? data.requestedItems as any : [];
+      const offeredItems = readTradeItems(data.offeredItems);
+      const requestedItems = readTradeItems(data.requestedItems);
       if (!toPlayerId) break;
       options.tradeOffer?.(actor.id, toPlayerId, offeredItems, requestedItems);
       break;
@@ -803,6 +880,40 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       options.socialMechanicActivate?.(actor.id, mechanicId, x, z);
       break;
     }
+    // ── W3 caravan ─────────────────────────────────────────────────────────
+    case 'caravan_start': {
+      const convoyId = typeof data.convoyId === 'string' ? data.convoyId.trim() : '';
+      const waypointId = typeof data.waypointId === 'string' ? data.waypointId.trim() : '';
+      if (!convoyId) break;
+      options.caravanStart?.(actor.id, convoyId, waypointId);
+      break;
+    }
+    case 'caravan_waypoint': {
+      const convoyId = typeof data.convoyId === 'string' ? data.convoyId.trim() : '';
+      const waypointId = typeof data.waypointId === 'string' ? data.waypointId.trim() : '';
+      if (!convoyId || !waypointId) break;
+      options.caravanWaypoint?.(actor.id, convoyId, waypointId);
+      break;
+    }
+    case 'caravan_attack': {
+      const convoyId = typeof data.convoyId === 'string' ? data.convoyId.trim() : '';
+      const damage = options.readFiniteNumber(data.damage);
+      if (!convoyId || damage === undefined) break;
+      options.caravanAttack?.(actor.id, convoyId, Math.floor(damage));
+      break;
+    }
+    case 'caravan_loot': {
+      const convoyId = typeof data.convoyId === 'string' ? data.convoyId.trim() : '';
+      if (!convoyId) break;
+      options.caravanLoot?.(actor.id, convoyId);
+      break;
+    }
+    case 'caravan_arrived': {
+      const convoyId = typeof data.convoyId === 'string' ? data.convoyId.trim() : '';
+      if (!convoyId) break;
+      options.caravanArrived?.(actor.id, convoyId);
+      break;
+    }
     default:
       break;
   }
@@ -833,6 +944,22 @@ function sanitizeQuestId(raw: unknown): string | null {
   return trimmed;
 }
 
+/**
+ * Actions that are handled by `executeLegacySessionAction` later in the chain.
+ *
+ * They are NOT gameplay commands, so the mapper returns null — but logging a
+ * warning for them made a working appearance relay look like a failure. The
+ * legacy handler is the owner; this list only keeps the mapper quiet.
+ */
+const LEGACY_HANDLED_ACTIONS: ReadonlySet<string> = new Set([
+  'PLAYER_APPEARANCE',
+  'WORLD_OBJECT_REMOVE',
+  'WORLD_OBJECT_PLACE',
+  'WORLD_OBJECT_UPDATE',
+  'RESPAWN_REQUEST',
+  'PLAYER_MODE_CHANGE',
+]);
+
 export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand, 'debug_set_status_movement'> | null {
   switch (action) {
     case 'WEAPON_EQUIP':
@@ -854,7 +981,9 @@ export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand
     case 'WORLD_MAP_UNLOCK_GATE':
       return 'worldmap_unlock_gate';
     default:
-      console.warn(`mapLegacyGameplayAction: unknown action "${action}", returning null`);
+      if (!LEGACY_HANDLED_ACTIONS.has(action)) {
+        console.warn(`mapLegacyGameplayAction: unknown action "${action}", returning null`);
+      }
       return null;
   }
 }

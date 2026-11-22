@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AURELIA_NPCS,
+  AURELIA_STARTING_SPAWN,
   findAureliaNpcsAt,
   getAureliaNpc,
   isInsideNpcRange,
@@ -88,11 +89,13 @@ describe('AURELIA_NPCS', () => {
   });
 
   it('does not stand an npc on the player spawn itself', () => {
-    // `AURELIA_STARTING_SPAWN` is derived from the zone table and is exactly
-    // (178, 128). An npc there would be inside the spawn capsule — unmissable, and
-    // the visit would register before the player had moved.
+    // W1.1: `AURELIA_STARTING_SPAWN` is the Crownspire square anchor. An npc
+    // there would be inside the spawn capsule — unmissable, and the visit would
+    // register before the player had moved.
     for (const npc of AURELIA_NPCS) {
-      expect(Math.hypot(npc.x - 178, npc.z - 128)).toBeGreaterThan(2);
+      const dx = npc.x - AURELIA_STARTING_SPAWN.x
+      const dz = npc.z - AURELIA_STARTING_SPAWN.z
+      expect(Math.hypot(dx, dz)).toBeGreaterThan(2)
     }
   });
 });
@@ -131,12 +134,15 @@ describe('findAureliaNpcsAt', () => {
   });
 
   it('does not stand any npc inside the player spawn ring', () => {
-    // `AURELIA_STARTING_SPAWN` is exactly (178, 128). The vendor HUD auto-opens
-    // inside a 9 m radius, so an npc within 9 m of spawn means every session opens
-    // on a shop panel the player did not walk to. This is the check that would
-    // have caught the 5 m offset, which put the smith 7.07 m from spawn.
+    // `AURELIA_STARTING_SPAWN` is the Crownspire square anchor (W1.1). The
+    // vendor HUD auto-opens inside a 9 m radius, so an npc within 9 m of spawn
+    // means every session opens on a shop panel the player did not walk to.
+    // This is the check that would have caught the old 5 m Sunwell offset,
+    // which put the smith 7.07 m from spawn.
     for (const npc of AURELIA_NPCS) {
-      expect(Math.hypot(npc.x - 178, npc.z - 128)).toBeGreaterThan(9);
+      const dx = npc.x - AURELIA_STARTING_SPAWN.x
+      const dz = npc.z - AURELIA_STARTING_SPAWN.z
+      expect(Math.hypot(dx, dz)).toBeGreaterThan(9)
     }
   });
 

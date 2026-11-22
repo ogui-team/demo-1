@@ -22,7 +22,12 @@ interface ExecuteLegacySessionActionOptions<TActor extends LegacySessionActor, T
   readFiniteNumber: (value: unknown) => number | undefined;
   sanitizePlayerAppearancePayload: (value: unknown) => Record<string, unknown> | null;
   hasCosmeticEntitlement?: (playerId: string, productId: string) => boolean;
-  applyDamage: (targetId: string, amount: number, sourceId: string) => void;
+  applyDamage: (
+    targetId: string,
+    amount: number,
+    sourceId: string,
+    damage?: { hitLocation?: import('../rules/hitLocation').HitLocation; physical?: import('@shared/contracts').PhysicalDamageSplit },
+  ) => void;
   respawnPlayer: (playerId: string) => void;
   createWorldObjectFromRequest: (data: Record<string, unknown>, actorId: string) => TWorldObject | null;
   getWorldObject: (id: string) => TWorldObject | undefined;

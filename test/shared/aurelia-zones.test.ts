@@ -19,7 +19,10 @@ import {
   pickZoneEnemy,
   rollZoneLevel,
 } from '../../packages/shared-contracts/src/world/aurelia-zones'
-import { isAureliaOceanAt } from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
+import {
+  getAureliaWalkableSurfaceHeightAt,
+  isAureliaOceanAt,
+} from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
 import { MAX_FRONTIER_PACK_ACTORS } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
 
 describe('AURELIA_SPAWN_ZONES', () => {
@@ -107,14 +110,45 @@ describe('AURELIA_SPAWN_ZONES', () => {
     }
   })
 
-  it('starts the player at the starting zone centre', () => {
-    // Derived on purpose, so the two cannot disagree. A start point that
-    // drifts from its zone is a player who spawns outside the one district
-    // that is unlocked.
+  it('starts the player on the Crownspire square, not at a mob-zone centre', () => {
+    // W1.1 split two decisions the table used to weld together. The starting
+    // ZONE is still `sunwell-meadow` (first district discovered, waypoint on
+    // the road), but the player START is the dedicated `AURELIA_STARTING_SPAWN`
+    // anchor on the square in front of the citadel gate. The property that
+    // matters — and the one that fails if the spawn is ever re-derived from
+    // `AURELIA_SPAWN_ZONES[0]` again — is that the anchor is NOT any zone
+    // centre: reordering the mob table must never move the player start.
     const zone = getAureliaSpawnZone(AURELIA_STARTING_ZONE_ID)
     expect(zone).not.toBeNull()
-    expect(AURELIA_STARTING_SPAWN.x).toBe(zone!.x)
-    expect(AURELIA_STARTING_SPAWN.z).toBe(zone!.z)
+    expect(AURELIA_STARTING_ZONE_ID).toBe('sunwell-meadow')
+
+    for (const candidate of AURELIA_SPAWN_ZONES) {
+      expect(
+        AURELIA_STARTING_SPAWN.x === candidate.x && AURELIA_STARTING_SPAWN.z === candidate.z,
+        `AURELIA_STARTING_SPAWN must not sit on the ${candidate.id} mob-zone centre`,
+      ).toBe(false)
+    }
+  })
+
+  it('stands the starting spawn on walkable ground inside the Crownspire safe rim', () => {
+    // Two properties, and both are load-bearing:
+    //
+    // 1. Walkable, above the sea, and outside the curtain wall (z = 44, depth
+    //    2.6, outer face ≈ 45.3) — a spawn inside the wall would be inside the
+    //    keep's sealed courtyard, the soft-lock the anchors docblock records.
+    // 2. Inside the `crownspire` safe-zone rim (radius 92 around the keep,
+    //    `FRONTIER_SAFE_ZONES` in FrontierContracts). The square sits inside
+    //    it, which is what keeps the hub mob-free even though the doubled
+    //    `crownspire-approach` and `greenford-fields` zone DISCS cover it —
+    //    the pack spawner refuses slots inside a safe-zone rim. The existing
+    //    `crownspire-gate` respawn anchor (0, 66) already relies on the same
+    //    rim; the spawn is no different.
+    const { x, z } = AURELIA_STARTING_SPAWN
+    expect(z).toBeGreaterThan(45.3)
+    expect(Math.abs(x)).toBeLessThanOrEqual(4)
+    expect(isAureliaOceanAt(x, z)).toBe(false)
+    expect(getAureliaWalkableSurfaceHeightAt(x, z)).toBeGreaterThan(5)
+    expect(Math.hypot(x, z)).toBeLessThanOrEqual(92)
   })
 })
 

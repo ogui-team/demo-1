@@ -12,6 +12,11 @@ import * as THREE from 'three';
 import { MINIGAME_QUADRANTS } from '@engine/games/minigames/ALL_ACTION_52_GAMES';
 import { scoreGame } from '@engine/games/minigames/qa/game-scorer';
 import type { QAResult } from '@engine/games/minigames/qa/qa-types';
+import { installAudioContextStub } from '../audioContextStub';
+
+// Every game constructs an AudioEngine (the audio wiring); happy-dom has no
+// Web Audio, so the stub must be installed before any game is constructed.
+installAudioContextStub();
 
 const results: QAResult[] = [];
 const QA_ENTRIES = MINIGAME_QUADRANTS.flatMap((quadrant, quadrantIndex) =>

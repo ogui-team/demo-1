@@ -77,7 +77,6 @@ type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg;
 export class TerrainWorkerClient {
   private worker: Worker | null = null;
   private workerReady = false;
-  private workerInitError: Error | null = null;
   private readonly readyPromise: Promise<void>;
   private _readyResolve!: (value: void | PromiseLike<void>) => void;
   private _readyReject!: (reason?: any) => void;
@@ -128,7 +127,6 @@ export class TerrainWorkerClient {
       } else if (type === 'error') {
         console.error('[TerrainWorkerClient] Worker reported error:', event.data.message);
         const err = new Error(`[TerrainWorkerClient] Worker error: ${event.data.message}`);
-        this.workerInitError = err;
         this._readyReject(err);
         for (const pending of this.pendingChunks.values()) pending.reject(err);
         this.pendingChunks.clear();
@@ -138,7 +136,6 @@ export class TerrainWorkerClient {
     this.worker.onerror = (error) => {
       console.error('[TerrainWorkerClient] Worker error:', error);
       const err = new Error(`[TerrainWorkerClient] Worker error: ${String(error)}`);
-      this.workerInitError = err;
       this._readyReject(err);
       for (const pending of this.pendingChunks.values()) pending.reject(err);
       this.pendingChunks.clear();

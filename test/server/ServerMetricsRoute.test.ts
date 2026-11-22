@@ -158,6 +158,7 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 }))
 
 vi.mock('../../server/src/system/InventoryManager', () => ({
+  setInventoryPersistence: vi.fn(),
   inventoryManager: {
     getOrCreate: vi.fn(() => ({})),
     evict: vi.fn(),

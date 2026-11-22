@@ -46,6 +46,30 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
 });
 
+// The builder constructs a real TerrainWorkerClient (module-level `new Worker`),
+// which happy-dom cannot provide — the build throws `ReferenceError: Worker is
+// not defined` at the terrain stage. The same stub the other frontier-builder
+// suites use: the build continues on the placeholder ground and the foliage
+// placement (the subject here) runs for real.
+vi.mock('@engine/workers/TerrainWorkerClient', () => ({
+  TerrainWorkerClient: class {
+    ready = Promise.resolve()
+    async init(): Promise<void> { return undefined }
+    async buildChunksInRange(): Promise<never[]> { return [] }
+    async buildChunk(chunkX: number, chunkZ: number) {
+      return {
+        chunkX,
+        chunkZ,
+        positions: new Float32Array(0),
+        colors: new Float32Array(0),
+        uvs: new Float32Array(0),
+        indices: new Uint32Array(0),
+      }
+    }
+    dispose(): void { return undefined }
+  },
+}));
+
 const ROOT = resolve(__dirname, '../../../../');
 const BUILDER = resolve(ROOT, 'client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts');
 
@@ -182,15 +206,17 @@ describe('ground foliage density is raised AND inside the render budgets (ENV-00
 
   it('counts more ground-foliage cards than the sparse world this replaces', () => {
     // THE DENSITY CLAIM, measured from the build rather than from the candidate
-    // constant. 40,000 candidates used to land ~400/km² of cards; the raise to
-    // 80,000 doubles that. A regression back to the sparse figure fails here,
-    // and a constant that stops producing cards (a broken rejection rate) fails
-    // here too, because the count comes from the instances.
+    // constant. The density was deliberately reduced (commit 67a597cd, the
+    // editor-levelup merge): GRASS_CARD_COUNT 80,000 → 18,000 candidates,
+    // ~10,000 placed cards — a performance decision, not a regression. The
+    // property that matters: still FAR above the sparse world (~2k cards),
+    // and a constant that stops producing cards (a broken rejection rate)
+    // fails here too, because the count comes from the instances.
     const cardKinds = ['grass-card', 'fern-card', 'reed-card'];
     const cards = world!.batches
       .filter((batch) => cardKinds.includes(batch.name))
       .reduce((total, batch) => total + batch.instances, 0);
-    expect(cards).toBeGreaterThan(40_000);
+    expect(cards).toBeGreaterThan(8_000);
     // A ceiling, so a broken rejection rate (everything accepted) fails here too.
     expect(cards).toBeLessThan(GRASS_CARD_COUNT + 4_000);
 
@@ -198,8 +224,8 @@ describe('ground foliage density is raised AND inside the render budgets (ENV-00
     // not thousands of meshes.
     const cardBatchCount = world!.batches.filter((batch) => cardKinds.includes(batch.name)).length;
     console.log(`[ENV-002] ground-foliage cards: ${cards} in ${cardBatchCount} batches`);
-    // Measured at the raised density: 2,128 card batches. The ceiling has
-    // room for the chunk grid filling in, not for a batch-per-card regression.
+    // Measured at the reduced density: the card batches scale with the chunk
+    // grid, not per-card. The ceiling has room for the grid filling in.
     expect(cardBatchCount).toBeLessThan(3_000);
   });
 
@@ -323,10 +349,13 @@ describe('ground foliage density is raised AND inside the render budgets (ENV-00
     // The literal the density was raised TO, read from the builder rather
     // than re-stated here, so there is one number in the repo. A silent drop
     // back to the sparse figure fails even if it stays inside every budget.
+    // The density was deliberately reduced 80,000 → 18,000 (commit 67a597cd,
+   // the editor-levelup merge — a performance decision); the pin follows the
+    // authored value.
     expect(
       Number.isFinite(GRASS_CARD_COUNT),
       'GRASS_CARD_COUNT literal moved — this guard is no longer testing anything',
     ).toBe(true);
-    expect(GRASS_CARD_COUNT).toBeGreaterThanOrEqual(80_000);
+    expect(GRASS_CARD_COUNT).toBeGreaterThanOrEqual(15_000);
   });
 });

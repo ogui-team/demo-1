@@ -43,6 +43,31 @@ vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (import
   return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() }
 })
 
+// The builder constructs a real TerrainWorkerClient (module-level `new Worker`),
+// which happy-dom cannot provide — the build threw `ReferenceError: Worker is
+// not defined` at the terrain stage and every assertion below failed as a
+// consequence, whatever the spawner placement did. The same stub the other
+// frontier-builder suites use: the build continues on the placeholder ground
+// and the spawner placement (the subject here) runs for real.
+vi.mock('@engine/workers/TerrainWorkerClient', () => ({
+  TerrainWorkerClient: class {
+    ready = Promise.resolve()
+    async init(): Promise<void> { return undefined }
+    async buildChunksInRange(): Promise<never[]> { return [] }
+    async buildChunk(chunkX: number, chunkZ: number) {
+      return {
+        chunkX,
+        chunkZ,
+        positions: new Float32Array(0),
+        colors: new Float32Array(0),
+        uvs: new Float32Array(0),
+        indices: new Uint32Array(0),
+      }
+    }
+    dispose(): void { return undefined }
+  },
+}))
+
 interface CapturedSpawner {
   zoneId: string;
   x: number;

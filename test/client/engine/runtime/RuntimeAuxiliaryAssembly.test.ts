@@ -175,6 +175,8 @@ describe('RuntimeAuxiliaryAssembly', () => {
         onHit: vi.fn(),
         setFireContextResolver: vi.fn(),
         setHitscanResolver: vi.fn(),
+        setHitLocationResolver: vi.fn(),
+        setZoneStatusSink: vi.fn(),
         onChange: vi.fn(),
         getDiagnostics: vi.fn(() => ({ health: 1 })),
         getEquipped: vi.fn(() => null),

@@ -34,6 +34,7 @@ export type ChatMessageKind = 'say' | 'emote';
 export interface ChatMessage {
   readonly id: string;
   readonly sender: string;
+  readonly senderId?: string;
   readonly channel: ChatChannel;
   readonly text: string;
   readonly timestamp: number;

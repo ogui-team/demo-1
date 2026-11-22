@@ -1435,6 +1435,8 @@ export function getAuthoritativeWeaponRule(weaponId: string): AuthoritativeWeapo
     range: resolveWeaponReach(definition),
     projectileSpeed: definition.projectile?.speed ?? null,
     projectileLifetime: definition.projectile?.lifetime ?? null,
-    physical: definition.physical,
+    // `exactOptionalPropertyTypes` treats an explicit `undefined` as a value;
+    // this field is optional. Omit it when the weapon has no split.
+    ...(definition.physical ? { physical: definition.physical } : {}),
   };
 }

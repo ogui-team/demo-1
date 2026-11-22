@@ -73,6 +73,7 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 }))
 
 vi.mock('../../server/src/system/InventoryManager', () => ({
+  setInventoryPersistence: vi.fn(),
   // giveItem/giveInstance are the handlers behind the two admin-gated routes, so
   // they must exist for route registration to succeed.
   inventoryManager: {

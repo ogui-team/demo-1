@@ -40,6 +40,7 @@ import { PHYSICS_CONSTANTS } from '../../client/src/PhysicsConstants'
 import { syncCameraToLocalPlayerEntity } from '../../client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorCameraSync'
 import { getDefaultSpawnPointsForMap } from '../../server/src/sessionContracts'
 import { getAureliaWalkableSurfaceHeightAt } from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
+import { AURELIA_STARTING_SPAWN } from '../../packages/shared-contracts/src/world/aurelia-zones'
 
 /**
  * What the camera adapter was actually asked to write.
@@ -79,6 +80,7 @@ function buildContext(options: {
   position: { x: number; y: number; z: number }
   isCrouching?: boolean
   cameraMode?: CameraMode
+  cameraBoomDistance?: number
 }) {
   return {
     engineController: { is: (state: string) => state === 'in_game' },
@@ -93,6 +95,7 @@ function buildContext(options: {
     localStandCameraOffset: PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
     localCrouchCameraOffset: 1.1,
     cameraMode: options.cameraMode ?? 'firstperson' as CameraMode,
+    cameraBoomDistance: options.cameraBoomDistance,
   }
 }
 
@@ -109,10 +112,15 @@ beforeEach(() => {
 
 describe('camera eye height — measured from the FEET, not the capsule centre', () => {
   it('stands the eye at surface + eye height on a real Aurelia spawn', () => {
-    // The Sunwell anchor, the exact position measured live: entity centre 3.9
-    // on a surface of 2.9. The eye belongs at 2.9 + 1.65 = 4.55.
-    const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')
-      .find((p) => Math.hypot(p.x - 178, p.z - 128) < 6)!
+    // The Crownspire square anchor, the position measured live: the server
+    // spawn ring around `AURELIA_STARTING_SPAWN`, seated on the walkable
+    // surface. The eye belongs at surface + 1.65.
+    // Use the first real spawn point rather than a hard-coded coordinate: the
+    // spawn table is data owned by another workstream, and pinning this test to
+    // (178, 128) made it fail the moment that point moved. The invariant is
+    // "the spawn sits on the surface", which holds for every point.
+    const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')[0]
+    expect(spawn).toBeDefined()
     const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
     expect(spawn.y).toBeCloseTo(surface + PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT, 6)
 
@@ -179,6 +187,25 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     // feet" — 1.8. From the feet that is surface + 1.8; from the centre it would
     // be a half-height higher and the camera would hang above the avatar's head.
     expect(lastCameraY()).toBeCloseTo(surface + 1.8, 6)
+  })
+
+  it('honours the settings boom distance instead of a second hardcoded boom', () => {
+    const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')[0]
+
+    syncCameraToLocalPlayerEntity(
+      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 2 }),
+    )
+    const near = recorder.applied.at(-1)!
+
+    recorder.applied.length = 0
+    syncCameraToLocalPlayerEntity(
+      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 6 }),
+    )
+    const far = recorder.applied.at(-1)!
+
+    // The view rotation is identity, so the boom is straight along +Z.
+    expect(near.position.z - spawn.z).toBeCloseTo(2, 6)
+    expect(far.position.z - spawn.z).toBeCloseTo(6, 6)
   })
 
   it('writes nothing outside play mode', () => {

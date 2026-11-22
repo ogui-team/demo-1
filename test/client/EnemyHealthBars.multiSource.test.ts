@@ -272,4 +272,49 @@ describe('EnemyHealthBars', () => {
       4,
     )
   })
+
+  it('walks the fill back along the CAMERA right axis, not world X', () => {
+    // THE REGRESSION THIS SUITE COULD NOT SEE BEFORE.
+    //
+    // `makeHarness()` puts the camera at (0, 2, 0) looking down −Z, where the
+    // camera's right axis IS world +X — so the previous assertion
+    // (`fill.position.x === anchor.x - halfWidth`) passed for BOTH the correct
+    // and the broken implementation. That is the AGENTS.md trap: a fixture that
+    // cannot reproduce the failure is worse than no fixture, because it buys the
+    // reading.
+    //
+    // Turned ninety degrees, the two implementations disagree completely. The
+    // fill is a camera-facing sprite whose local +X maps to SCREEN right, so a
+    // world-space offset along X is no longer a left-edge alignment at all: the
+    // bar's fill slides off its own backdrop by the full half-width, and the
+    // player sees a green sliver hanging in the air beside a black plate.
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000)
+    camera.position.set(0, 2, 0)
+    // Local −Z (forward) becomes world −X, so local +X (right) becomes world −Z.
+    camera.rotation.y = Math.PI / 2
+    camera.updateMatrixWorld()
+
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('a'), 1)
+    })
+    bars.update()
+
+    const slot = (bars as any).slots[0]
+    const halfBarWidth = 1.239 * 0.5
+
+    // The anchor did not move: the offset is a screen-space alignment, so it
+    // must not touch the axis the camera is looking along.
+    expect(slot.fill.position.x).toBeCloseTo(target('a').position[0], 4)
+    // And the whole offset lands on the camera's right axis (world −Z here),
+    // which is the axis the backdrop's own width spans.
+    expect(slot.fill.position.z).toBeCloseTo(
+      target('a').position[2] + halfBarWidth,
+      4,
+    )
+    // Both sprites are still centred on the same world point along the axis the
+    // camera looks down (X here) — the offset is purely a screen-space one.
+    expect(slot.background.position.x).toBeCloseTo(slot.fill.position.x, 4)
+    expect(slot.background.position.y).toBeCloseTo(slot.fill.position.y, 4)
+  })
 })

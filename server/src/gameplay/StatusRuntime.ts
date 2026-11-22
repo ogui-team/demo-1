@@ -54,6 +54,12 @@ export function buildStatusMovementModifier(
       case 'status_chilled':
         speedMultiplier = Math.min(speedMultiplier, 0.5);
         break;
+      // The limb-hit slow. Deliberately a THIRD tier rather than a reuse of
+      // `status_chilled`: chilled is 0.5 and carries the CC meaning, while a
+      // leg hit is 0.75 and must not become a crowd-control effect.
+      case 'status_slowed':
+        speedMultiplier = Math.min(speedMultiplier, 0.75);
+        break;
       case 'status_electrocuted':
         blockMovement = true;
         speedMultiplier = 0;

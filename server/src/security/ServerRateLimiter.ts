@@ -235,8 +235,13 @@ export class ServerRateLimiter {
   }
 
   validateSessionToken(token: string): SessionValidationResult {
-    const parts = token.split('.');
-    if (parts.length !== 2) {
+    // The payload is JSON that CONTAINS the client's ip ("127.0.0.1" has
+    // dots) — a naive split('.') yields more than two parts and every
+    // real-world token read as 'invalid'. The signature is the LAST
+    // dot-separated segment (hex, never contains a dot); everything before
+    // the last dot is the payload.
+    const split = token.lastIndexOf('.');
+    if (split <= 0 || split === token.length - 1) {
       return {
         valid: false,
         sessionToken: null,
@@ -245,7 +250,8 @@ export class ServerRateLimiter {
       };
     }
 
-    const [payloadStr, signature] = parts;
+    const payloadStr = token.slice(0, split);
+    const signature = token.slice(split + 1);
     const expectedSignature = createHmac('sha256', this.secretKey).update(payloadStr).digest('hex');
 
     if (!timingSafeEqual(Buffer.from(signature, 'utf8'), Buffer.from(expectedSignature, 'utf8'))) {

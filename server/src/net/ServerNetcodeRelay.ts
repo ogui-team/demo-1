@@ -587,18 +587,19 @@ export class ServerNetcodeRelay {
   private tick(nowMs: number): void {
     this.currentTickValue += 1;
 
-    for (const [clientId, inputs] of this.inputBuffer) {
-      const client = this.clients.get(clientId);
-      if (!client) continue;
-
+    // Drain the CLIENTS' pending inputs — `handlePlayerInput` buffers into
+    // `client.pendingInputs`, and this loop used to drain `this.inputBuffer`
+    // (a map nobody writes), so no input ever applied: the relay ticked, the
+    // snapshots flowed, and the players stood still.
+    for (const client of this.clients.values()) {
       const entity = this.entities.get(client.entityId);
       if (!entity) continue;
 
-      for (const input of inputs) {
+      for (const input of client.pendingInputs) {
         this.applyInput(entity, input);
         client.lastProcessedInputSeq = input.seq;
       }
-      inputs.length = 0;
+      client.pendingInputs.length = 0;
     }
 
     const stepSec = 1 / this.options.tickRateHz;

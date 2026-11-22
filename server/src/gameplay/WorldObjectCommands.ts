@@ -60,6 +60,18 @@ export function isWorldObjectCommand(action: string): action is WorldObjectComma
  * name. Here the wire already carries the lowercase command directly, so the
  * mapping is for the uppercase alias only.
  */
+/**
+ * Legacy-handled actions that are not world-object commands. Kept quiet for the
+ * same reason as `LEGACY_HANDLED_ACTIONS` in `GameplayCommands.ts`: the legacy
+ * handler owns them, and a warning here made working behaviour look broken.
+ */
+const LEGACY_HANDLED_ACTIONS: ReadonlySet<string> = new Set([
+  'PLAYER_APPEARANCE',
+  'WORLD_OBJECT_REMOVE',
+  'WORLD_OBJECT_PLACE',
+  'WORLD_OBJECT_UPDATE',
+]);
+
 export function mapWorldObjectAction(action: string): WorldObjectCommand | null {
   switch (action) {
     case 'WORLD_OBJECT_GRAB':
@@ -69,7 +81,9 @@ export function mapWorldObjectAction(action: string): WorldObjectCommand | null 
     case 'WORLD_OBJECT_RELEASE':
       return 'world_object_release';
     default:
-      console.warn(`mapWorldObjectAction: unknown action "${action}", returning null`);
+      if (!LEGACY_HANDLED_ACTIONS.has(action)) {
+        console.warn(`mapWorldObjectAction: unknown action "${action}", returning null`);
+      }
       return null;
   }
 }

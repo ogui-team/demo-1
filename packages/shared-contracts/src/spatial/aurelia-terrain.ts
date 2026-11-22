@@ -39,8 +39,6 @@ import {
   KEMNADER_FLAT_ZONES,
   KEMNADER_LANDFORMS,
   KEMNADER_ROADS,
-  isAureliaKemnaderLake,
-  isAureliaSwimmable,
 } from './kemnader-terrain';
 
 /** Where the ocean starts taking over from the beach. */

@@ -148,26 +148,30 @@ describe('FrustumCullingMath', () => {
   });
 
   describe('cullAABBs', () => {
-    const p = [plane(0, 1, 0, 0)]; // inside: y >= 0
-    const boxes = [
-      box(0, 1, 0, 2, 2, 2), // inside
-      box(0, -5, 0, 2, -1, 2), // outside
-      box(0, -1, 0, 2, 1, 2), // intersects
-    ];
-    const flags: Array<'visible' | 'culled'> = [];
-    const visible = cullAABBs(p, boxes, flags);
-    expect(visible).toBe(2); // inside + intersects
-    expect(flags).toEqual(['visible', 'culled', 'visible']);
+    it('keeps inside and intersecting boxes, culls the outside one', () => {
+      const p = [plane(0, 1, 0, 0)]; // inside: y >= 0
+      const boxes = [
+        box(0, 1, 0, 2, 2, 2), // inside
+        box(0, -5, 0, 2, -1, 2), // outside
+        box(0, -1, 0, 2, 1, 2), // intersects
+      ];
+      const flags: Array<'visible' | 'culled'> = [];
+      const visible = cullAABBs(p, boxes, flags);
+      expect(visible).toBe(2); // inside + intersects
+      expect(flags).toEqual(['visible', 'culled', 'visible']);
+    });
   });
 
   describe('cullSpheres', () => {
-    const p = [plane(0, 1, 0, 0)];
-    const centers = [new Vec3(0, 5, 0), new Vec3(0, -5, 0), new Vec3(0, 0, 0)];
-    const radii = [1, 1, 1];
-    const flags: Array<'visible' | 'culled'> = [];
-    const visible = cullSpheres(p, centers, radii, flags);
-    expect(visible).toBe(2);
-    expect(flags).toEqual(['visible', 'culled', 'visible']);
+    it('keeps inside and intersecting spheres, culls the outside one', () => {
+      const p = [plane(0, 1, 0, 0)];
+      const centers = [new Vec3(0, 5, 0), new Vec3(0, -5, 0), new Vec3(0, 0, 0)];
+      const radii = [1, 1, 1];
+      const flags: Array<'visible' | 'culled'> = [];
+      const visible = cullSpheres(p, centers, radii, flags);
+      expect(visible).toBe(2);
+      expect(flags).toEqual(['visible', 'culled', 'visible']);
+    });
   });
 
   describe('classification type', () => {
