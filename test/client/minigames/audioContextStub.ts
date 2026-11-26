@@ -12,7 +12,7 @@ export function installAudioContextStub(): void {
   (globalThis as unknown as { AudioContext: unknown }).AudioContext = class {
     destination = { connect: () => {} };
     createPanner() { return { connect: () => {}, disconnect: () => {}, setPosition: () => {}, positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 } }; }
-    createGain() { return { gain: { value: 1.0 }, connect: () => {}, disconnect: () => {} }; }
+    createGain() { return { gain: { value: 1.0, cancelScheduledValues: () => {}, setValueAtTime: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {}, disconnect: () => {} }; }
     createBiquadFilter() { return { frequency: { value: 0 }, type: 'lowpass', connect: () => {}, disconnect: () => {} }; }
     createOscillator() { return { frequency: { value: 0 }, type: 'sine', connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} }; }
     createBufferSource() { return { buffer: null, playbackRate: { value: 1 }, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} }; }

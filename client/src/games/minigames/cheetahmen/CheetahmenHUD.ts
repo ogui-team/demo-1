@@ -22,9 +22,9 @@ export class CheetahmenHUD {
     apollo: '#4444ff',
   };
   readonly CHARACTER_KEY: Record<CharacterType, string> = {
-    aries: 'KeyA',
-    hercules: 'KeyH',
-    apollo: 'KeyP',
+    aries: '1',
+    hercules: '2',
+    apollo: '3',
   };
 
   private readonly root: HTMLDivElement;
@@ -310,7 +310,7 @@ export class CheetahmenHUD {
 
     this.controlsEl = document.createElement('div');
     this.controlsEl.className = 'cheetahmen-hud-controls';
-    this.controlsEl.textContent = 'O CONTROLS: ARROWS/WASD MOVE • A HERCULES H APOLLO P ATTACK';
+    this.controlsEl.textContent = 'O CONTROLS: 1/2/3 SWITCH • A/D MOVE • SPACE JUMP • J/CLICK ATTACK • K SPECIAL • W/S CLIMB';
 
     this.deathEl = document.createElement('div');
     this.deathEl.className = 'cheetahmen-hud-death';

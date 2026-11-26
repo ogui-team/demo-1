@@ -1,5 +1,5 @@
 /**
- * Root catalogue: all 52 action games, grouped by quadrant.
+ * Root catalogue: all 53 action games, grouped by quadrant.
  *
  * This file is the SINGLE owner of "which minigames exist and what are they
  * called". The main menu derives its whole browser from {@link MINIGAME_QUADRANTS}
@@ -7,7 +7,9 @@
  * second id/label list. Before this was true the menu carried a hand-written
  * 51-entry copy, labelled the screen "52 games", and could launch none of them.
  *
- * COUNT: 13 (Q1) + 13 (Q2) + 13 (Q3) + 12 (Q4) + 1 Cheetahmen flagship = 52.
+ * COUNT: 13 (Q1) + 13 (Q2) + 13 (Q3) + 12 (Q4) + 2 flagships (Cheetahmen +
+ * Cheetahmen NES) = 53. The export name keeps the "52" brand; the count text is
+ * derived from the entries, never a second literal.
  */
 
 import { MinigameRegistry } from './MinigameRegistry';
@@ -22,6 +24,7 @@ import { Q2_GAMES, Q2_GAME_IDS } from './quadrants/q2/manifest';
 import { Q3_GAMES, Q3_GAME_IDS } from './quadrants/q3/manifest';
 import { Q4_GAMES, Q4_GAME_IDS } from './quadrants/q4/manifest';
 import { CheetahmenGame } from './cheetahmen/CheetahmenGame';
+import { CheetahmenNesGame } from './cheetahmen-nes/CheetahmenNesGame';
 
 /** Game 52 — the flagship that sits outside the four quadrants. */
 const CHEETAHMEN: MinigameCatalogueEntry = {
@@ -31,12 +34,20 @@ const CHEETAHMEN: MinigameCatalogueEntry = {
   create: () => new CheetahmenGame(),
 };
 
+/** Game 53 — the NES-faithful recreation, a second flagship. */
+const CHEETAHMEN_NES: MinigameCatalogueEntry = {
+  id: minigameId('cheetahmen_nes'),
+  label: 'The Cheetahmen (NES)',
+  feature: engineFeatureId('nes-sprite-batch-renderer'),
+  create: () => new CheetahmenNesGame(),
+};
+
 export const MINIGAME_QUADRANTS: MinigameQuadrant[] = [
   { key: 'q1', title: 'Q1 — The Arcade Classics', games: Q1_GAMES },
   { key: 'q2', title: 'Q2 — The Action Scrollers', games: Q2_GAMES },
   { key: 'q3', title: 'Q3 — The Weird & Bizarre', games: Q3_GAMES },
   { key: 'q4', title: 'Q4 — The Final Showdown', games: Q4_GAMES },
-  { key: 'flagship', title: 'Flagship', games: [CHEETAHMEN] },
+  { key: 'flagship', title: 'Flagship', games: [CHEETAHMEN, CHEETAHMEN_NES] },
 ];
 
 /** The flat 52-game catalogue, derived from the quadrant groups. */

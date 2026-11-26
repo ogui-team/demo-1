@@ -595,6 +595,7 @@ export function musicIdForStageType(type: StageType): CheetahmenMusicId {
     case 'beat-em-up': return 'stage_beat_em_up';
     case 'platformer': return 'stage_platformer';
     case 'boss': return 'stage_boss';
+    case 'end-boss': return 'stage_end_boss';
     case 'water': return 'stage_beat_em_up';
   }
   throw new Error(`[CheetahmenAudio] Unknown stage type "${type as string}" — no music track.`);

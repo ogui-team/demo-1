@@ -3,10 +3,10 @@ import { minigameId, type Minigame, type MinigameContext, type MinigameInput } f
 import { buildArena, buildCharacter, buildEnemy, buildBoss, buildProjectile, buildProp, buildEngineProp, buildTelegraph, buildHitFlash, registerGroupTeardown, disposeMesh, disposeGroup, CHARACTER_COLORS, CHARACTER_SCALE } from './CheetahmenBuilder';
 import { applyDamage, hitboxesOverlap, makeHitbox, meleeHitbox, projectileHitbox, enemyMeleeHitbox, applyKnockback, startEnemyAttack, updateEnemyAttack, reachedGoal, allEnemiesDefeated, bossDefeated } from './CheetahmenCombat';
 import { findStageDef, PLAYABLE_CHARACTERS, CHARACTER_STATS, ENEMY_STATS, type StageDef, type EnemyType, type CharacterType } from './CheetahmenStage';
-import { getCheetahmenAudio, disposeCheetahmenAudio } from './CheetahmenAudio';
+import { getCheetahmenAudio, disposeCheetahmenAudio, musicIdForStageType } from './CheetahmenAudio';
 import { CheetahmenHUD } from './CheetahmenHUD';
 import { HealthBar } from '../minigameHelpers';
-import type { CharacterState, EnemyState, BossState } from './CheetahmenTypes';
+import type { CharacterState, EnemyState, BossState, StageType } from './CheetahmenTypes';
 import { DEFAULT_INVULNERABILITY_CONFIG } from '@engine/2-systems/gameplay/systems/combat/InvulnerabilityFrames';
 
 const GROUND_Y = 0.6;
@@ -166,13 +166,9 @@ export class CheetahmenGame implements Minigame {
   }
 
   private trackForStageType(type: string): string {
-    switch (type) {
-      case 'beat-em-up': return 'stage_beat_em_up';
-      case 'platformer': return 'stage_platformer';
-      case 'boss': return 'stage_boss';
-      case 'end-boss': return 'stage_end_boss';
-      default: return 'menu';
-    }
+    // One owner of the stage-type → track mapping (CheetahmenAudio); an unknown
+    // type throws there rather than silently falling back to menu music.
+    return musicIdForStageType(type as StageType);
   }
 
   private updateActiveCharacter(ctx: MinigameContext, dt: number, input: MinigameInput, character: CharacterState): void {

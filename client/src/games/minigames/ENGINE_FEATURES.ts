@@ -180,6 +180,8 @@ const SPECS: readonly EngineFeatureSpec[] = [
   // ── Flagship ──────────────────────────────────────────────────────────────
   spec('iframe-invulnerability', '@engine/2-systems/gameplay/systems/combat/InvulnerabilityFrames', 2,
     'The 0.6 s i-frame window is an engine combat rule, not a private field.'),
+  spec('nes-sprite-batch-renderer', '@engine/2-systems/render/2d/SpriteBatch2D', 1,
+    'The whole NES scene is one instanced sprite batch with a nearest-filtered pixel atlas.'),
 ];
 
 /** Feature id → spec. Derived from {@link SPECS} so the two cannot drift. */

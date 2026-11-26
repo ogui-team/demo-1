@@ -640,7 +640,7 @@ export class MainMenu {
       {
         id: 'minigames',
         label: 'MINIGAMES',
-        description: 'Play 52 classic minigames from the Quadrant Model.',
+        description: 'Play 53 classic minigames from the Quadrant Model.',
         action: () => this.openMinigamesScreen(),
       },
       {
@@ -1709,8 +1709,8 @@ export class MainMenu {
       },
       {
         id: 'minigames_browse',
-        label: 'BROWSE ALL 52 GAMES',
-        description: 'Pick any of the 52 action games and play it here.',
+        label: 'BROWSE ALL 53 GAMES',
+        description: 'Pick any of the 53 action games and play it here.',
         action: () => { this._showMinigameBrowser(); },
       },
     ];
