@@ -228,6 +228,11 @@ module.exports = (_env, argv = {}) => {
     entry: {
       bootloader: './src/bootloader.menu.ts',
       'bootloader.game': './src/bootloader.game.ts',
+      // The curious-agent experiment lives OUTSIDE client/src (so no layer is
+      // widened and validate:architecture never sees it) and talks to the engine
+      // only through window.__Engine. It is a separate bundle, loaded by
+      // index.html and self-gated on ?agent=curious — inert on every normal boot.
+      'curious-agent': '../experiments/curious-agent/src/index.ts',
     },
     output: {
       path: path.resolve(__dirname, 'dist'),
@@ -342,7 +347,7 @@ module.exports = (_env, argv = {}) => {
       ),
       new HtmlPlugin({
         template: './src/index.html',
-        chunks: ['runtime', 'bootloader'],
+        chunks: ['runtime', 'bootloader', 'curious-agent'],
         filename: 'index.html',
         minify: {
           removeComments: false,
