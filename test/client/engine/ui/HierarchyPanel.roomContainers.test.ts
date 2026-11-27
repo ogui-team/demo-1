@@ -145,4 +145,33 @@ describe('HierarchyPanel room containers', () => {
     expect(renderCount).toBe(1);
     panel.destroy();
   });
+
+  it('does not stack the selection badge in the header', () => {
+    // THE BUG: setSelected read `headerCount.textContent` as the base, which
+    // already held the previous badge, so each selection appended another
+    // "· 1 selected" ("2 · 1 selected · 1 selected · …").
+    const entities = [
+      { id: 'a', type: 'EditorObject_Prop', label: 'A', visible: true, isFolder: false },
+      { id: 'b', type: 'EditorObject_Prop', label: 'B', visible: true, isFolder: false },
+    ];
+    const selectionStore = new EditorSelectionStore();
+    const panel = new HierarchyPanel({
+      selectionStore,
+      entityManager: {
+        getEntities: () => entities,
+        onEntityCreated: () => () => {},
+        onEntityUpdated: () => () => {},
+        onEntityDestroyed: () => () => {},
+      },
+    });
+    const badge = panel.getElement().querySelector<HTMLElement>('[data-hierarchy-count]')!;
+
+    selectionStore.selectEntity('a', 'Scene Hierarchy');
+    expect(badge.textContent).toBe('2 · 1 selected');
+
+    selectionStore.selectEntity('b', 'Scene Hierarchy');
+    expect(badge.textContent).toBe('2 · 1 selected');
+
+    panel.destroy();
+  });
 });

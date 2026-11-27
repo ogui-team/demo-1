@@ -210,8 +210,16 @@ export class RendererRebindService {
     }
 
     await new Promise<void>((resolve) => {
+      // Safety net: requestAnimationFrame does not fire in a hidden/background
+      // tab, so without a timeout the editor open would hang forever waiting
+      // for a frame that never comes (the loading overlay would stay up and
+      // swallow every pointer event — "the editor is stuck").
+      const timer = setTimeout(resolve, 250);
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => resolve());
+        window.requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        });
       });
     });
   }

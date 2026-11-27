@@ -172,6 +172,13 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
     return placement;
   })();
 
+  // Late-bind the real SelectionSystem. The runtime bootstrap constructs the
+  // PrefabPlacementSystem before the SelectionSystem exists (Engine.getSelectionSystem()
+  // is still null there), so it holds a null selection; a drop then threw in
+  // getEditorCommandServices AFTER creating the entity, the caller saw a failure
+  // and spawned a SECOND copy — the "drag-in appears twice stacked" bug.
+  prefabPlacementSystem?.setSelectionSystem(selectionSystem);
+
   const wallDraftingTool = new WallDraftingTool(scene, options.canvas, editorToolCoordinator, {
     gridSize: 1.0,
     vertexRadius: 0.08,

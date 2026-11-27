@@ -11,6 +11,7 @@ import {
   addStandardPreviewLights,
   buildRenderDataPreview,
   createPreviewCamera,
+  pendingPreviewAssetKey,
 } from '../preview/RenderDataPreview';
 import {
   SPAWN_TEAM_OPTIONS,
@@ -18,7 +19,14 @@ import {
   readSpawnTeamFromEntity,
   type SpawnTeam,
 } from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
-import { isAuthoredModelBody } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import {
+  EDITOR_SCRIPT_COMPONENT,
+  normalizeEditorScripts,
+  type EditorScriptEntry,
+} from '@engine/2-systems/gameplay/game/components/EditorScriptComponent';
+import { readScriptParamDefaults } from '@engine/1-kernel/core/public-api';
+import { isAuthoredModelBody, loadGltfModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import { FOG_DEFAULTS, FOG_DENSITY_MAX } from '../../../2-systems/render/fogDefaults';
 import {
   SURFACE_TEXTURE_FAMILIES,
@@ -131,7 +139,11 @@ export class InspectorPanel {
    */
   private previewBoundsText: string | null = null;
   private previewEntityId: string | null = null;
+  /** The render data the current one-shot preview was built from. */
+  private previewRenderData: InspectorRenderData | null = null;
   private previewSpinHandle: number | null = null;
+  /** Entry ids whose one-shot preview is waiting on a model to land. */
+  private readonly pendingPreviewRefreshes = new Set<string>();
   /**
    * What the component section currently shows, minus the transform.
    *
@@ -263,16 +275,18 @@ export class InspectorPanel {
 
     this.destroyFns.push(gameBus.on('EDITOR_ENTITY_SELECTED', (payload) => {
       this.lastEntitySelectionPayload = payload;
-      // This subscription is a refresh signal for gizmo/component edits on an
-      // ALREADY selected entity, not a re-selection. When the store points at a
-      // different entity the store's own subscriber owns that transition; here
-      // we only re-render in place. (The previous `&&` condition could never
-      // bail out, and the missing `||` made the guard dead code.)
+      // Render from the EVENT directly. The selection store can be advanced by a
+      // different owner (ComponentInspector publishes to the global store), so
+      // gating on the panel's local store used to skip the render — the gizmo
+      // appeared but the inspector stayed on world settings. Always render the
+      // event's entity, and advance the local store so the hierarchy/selection
+      // line agree.
       const selectionState = this.options.selectionStore.getState();
-      if (selectionState.type === 'entity' && selectionState.nodeId === payload.entityId) {
-        this.renderComponents(payload);
-        this.resumePullLoop();
+      if (selectionState.type !== 'entity' || selectionState.nodeId !== payload.entityId) {
+        this.options.selectionStore.selectEntity(payload.entityId, payload.entityId);
       }
+      this.renderComponents(payload);
+      this.resumePullLoop();
     }));
     this.destroyFns.push(gameBus.on('EDITOR_ENTITY_DESELECTED', () => {
       this.lastEntitySelectionPayload = null;
@@ -583,6 +597,13 @@ export class InspectorPanel {
     // `objectBehavior` and `spawnPoint` are intentionally NOT hidden: they get
     // purpose-built editor sections below. Hiding them here would duplicate
     // them as raw JSON dumps.
+    //
+    // `editorScript` (and every other `editor*` component) IS kept out of the
+    // generic dump — it has a purpose-built section too (`renderScriptSection`),
+    // so it must not ALSO appear as raw JSON. The `startsWith('editor')` guard
+    // is what keeps it out of the loop; the dedicated section is what makes it
+    // visible in the inspector at all (previously the only way to reach
+    // scripting was the global SCRIPTING menu button, with no per-object view).
     if (name === 'objectBehavior' || name === 'spawnPoint') return false;
     return this.hiddenInspectorComponents.has(name) || name.startsWith('editor');
   }
@@ -794,6 +815,11 @@ export class InspectorPanel {
     // `objectBehavior` component yet, so any object can be given effects.
     this.componentSection.appendChild(this.renderBehaviorSection(payload));
 
+    // Scripts are always offered too: a per-entity view of what is attached,
+    // with enable/disable and detach. The full authoring surface stays the
+    // SCRIPTING menu panel; this is the "does this object run anything?" view.
+    this.componentSection.appendChild(this.renderScriptSection(payload));
+
     // Spawn markers (player spawn points) expose their team assignment here so
     // one prefab can serve every mode instead of needing a prefab per team.
     if (this.isSpawnMarkerEntity(payload)) {
@@ -980,6 +1006,207 @@ export class InspectorPanel {
     button.style.cssText = 'height:24px;padding:0 8px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-0);font-size:10px;cursor:pointer;';
     button.addEventListener('click', onClick);
     return button;
+  }
+
+  /**
+   * Per-entity scripts: the attached `editorScript` entries with enable/disable
+   * and detach, plus a jump into the full scripting editor.
+   *
+   * WHY A DEDICATED SECTION
+   * ----------------------
+   * `editorScript` is hidden from the raw component dump (its name starts with
+   * `editor`), and the only way to reach scripting was the SCRIPTING button in
+   * the editor menu — a global surface with no per-object presence, so a player
+   * looking at an entity could not tell whether it ran a script at all. This is
+   * the per-entity view; the menu panel stays the authoring surface.
+   *
+   * Edits go through `EDITOR_UPDATE_COMPONENT` like every other inspector
+   * field, so they are undo-able and the `ScriptRuntimeBinding` re-attaches from
+   * the `EDITOR_COMPONENT_UPDATED` that follows — one owner of attach/restore,
+   * never a second caller into the scripting system.
+   */
+  private renderScriptSection(payload: EditorEntitySelectionPayload): HTMLElement {
+    const section = this.createSection('Scripts');
+    const entityId = payload.entityId;
+
+    const component = (payload.components ?? []).find((entry) => entry.name === EDITOR_SCRIPT_COMPONENT);
+    const componentData = component?.data as { scripts?: unknown } | undefined;
+    const scripts = normalizeEditorScripts(componentData?.scripts);
+    const liveNames = new Set((this.getScriptingSystem()?.listInstances(entityId) ?? []).map((instance) => instance.name));
+
+    // Rewrite the whole list and let the binding re-attach. A list change (a
+    // detached row must disappear) is why this rebuilds the panel afterwards.
+    const commit = (next: EditorScriptEntry[]): void => {
+      this.emitComponentUpdate(entityId, EDITOR_SCRIPT_COMPONENT, [], { type: 'editorScript', scripts: next });
+      this.refreshEntityInspector(entityId);
+    };
+
+    if (scripts.length === 0) {
+      const hint = document.createElement('div');
+      hint.textContent = 'No scripts attached. Open the scripting editor to write and attach one.';
+      hint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;line-height:1.35;';
+      section.appendChild(hint);
+    }
+
+    scripts.forEach((entry, index) => {
+      const isLive = entry.enabled && liveNames.has(entry.name);
+
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;';
+
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.checked = entry.enabled;
+      toggle.style.cssText = 'accent-color:#67a8ff;';
+      toggle.title = entry.enabled ? 'Disable this script' : 'Enable this script';
+      toggle.addEventListener('change', () => {
+        commit(scripts.map((item, itemIndex) => (
+          itemIndex === index ? { ...item, enabled: toggle.checked } : item
+        )));
+      });
+
+      const label = document.createElement('span');
+      label.textContent = entry.name;
+      label.title = !entry.enabled
+        ? 'disabled'
+        : isLive
+          ? 'attached and running'
+          : 'enabled but NOT running';
+      label.style.cssText = `flex:1 1 auto;font-size:11px;color:${entry.enabled ? 'var(--suite-fg-0)' : 'var(--suite-fg-2)'};word-break:break-all;`;
+
+      const detach = document.createElement('button');
+      detach.type = 'button';
+      detach.textContent = '✕';
+      detach.title = 'Detach';
+      detach.style.cssText = 'height:20px;padding:0 6px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-1);font-size:10px;cursor:pointer;';
+      detach.addEventListener('click', () => {
+        commit(scripts.filter((_, itemIndex) => itemIndex !== index));
+      });
+
+      row.append(toggle, label, detach);
+      section.appendChild(row);
+
+      // Per-instance tunables (speed, damage, rise, targetId, …). Rendered only
+      // for scripts that declare a `params` object; stored as `entry.params`.
+      const paramBox = this.renderScriptParamControls(entry, scripts, index, commit);
+      if (paramBox) section.appendChild(paramBox);
+    });
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;';
+    actions.appendChild(this.createSmallButton('Open Scripting Editor…', () => this.openScriptEditor()));
+    section.appendChild(actions);
+
+    return section;
+  }
+
+  /**
+   * Per-instance parameter controls for one attached script.
+   *
+   * The script declares `const params = { speed: 2.5, targetId: '' }` and
+   * returns it; `readScriptParamDefaults` runs the (side-effect-free) body to
+   * learn the defaults, merged with the instance's stored overrides. A control
+   * is generated per key by type — number → number input, boolean → checkbox,
+   * string → text (entity-id for keys ending in `Id`/`targetId`). Changing one
+   * rewrites `entry.params` and commits, so the binding re-attaches with the new
+   * value and the change persists/undoes like any other inspector field.
+   */
+  private renderScriptParamControls(
+    entry: EditorScriptEntry,
+    scripts: EditorScriptEntry[],
+    index: number,
+    commit: (next: EditorScriptEntry[]) => void,
+  ): HTMLElement | null {
+    const defaults = readScriptParamDefaults(entry.source);
+    if (!defaults) return null;
+    const effective: Record<string, unknown> = { ...defaults, ...(entry.params ?? {}) };
+    const keys = Object.keys(effective);
+    if (keys.length === 0) return null;
+
+    const box = document.createElement('div');
+    box.style.cssText = 'margin:2px 0 6px 18px;padding-left:8px;border-left:1px solid var(--suite-border);';
+
+    for (const key of keys) {
+      const value = effective[key];
+
+      const apply = (nextValue: unknown): void => {
+        const nextParams = { ...(entry.params ?? {}), [key]: nextValue };
+        commit(scripts.map((item, itemIndex) => (
+          itemIndex === index ? { ...item, params: nextParams } : item
+        )));
+      };
+
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:3px;';
+
+      const label = document.createElement('span');
+      label.textContent = key;
+      label.style.cssText = 'flex:0 0 96px;font-size:10px;color:var(--suite-fg-2);word-break:break-all;';
+
+      if (typeof value === 'boolean') {
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = value;
+        checkbox.style.cssText = 'accent-color:#67a8ff;';
+        checkbox.addEventListener('change', () => apply(checkbox.checked));
+        row.append(label, checkbox);
+      } else if (typeof value === 'number') {
+        const number = document.createElement('input');
+        number.type = 'number';
+        number.value = String(value);
+        number.step = Number.isInteger(value) ? '1' : '0.1';
+        number.style.cssText = 'width:84px;font-size:11px;';
+        number.addEventListener('change', () => {
+          const parsed = Number(number.value);
+          if (Number.isFinite(parsed)) apply(parsed);
+        });
+        row.append(label, number);
+      } else if (typeof value === 'string') {
+        const text = document.createElement('input');
+        text.type = 'text';
+        text.value = value;
+        if (/target|id$/i.test(key)) text.placeholder = 'entity id';
+        text.style.cssText = 'flex:1 1 auto;min-width:0;font-size:11px;';
+        text.addEventListener('change', () => apply(text.value));
+        row.append(label, text);
+      } else {
+        continue; // unsupported param type (object/array/null) — not editable here
+      }
+
+      box.appendChild(row);
+    }
+
+    return box.children.length > 0 ? box : null;
+  }
+
+  /** Live scripting system, or null before the runtime binds it. */
+  private getScriptingSystem(): { listInstances(entityId: string): Array<{ name: string }> } | null {
+    const systems = Engine.getSystemContext()?.systems as Record<string, unknown> | undefined;
+    return (systems?.['scriptingSystem'] as { listInstances(entityId: string): Array<{ name: string }> } | undefined) ?? null;
+  }
+
+  /** Open the full authoring panel; the selected entity is already in its list. */
+  private openScriptEditor(): void {
+    Engine.getEditorMenu()?.openScriptEditor();
+  }
+
+  /**
+   * Rebuild the inspector from the live entity after an edit that changes the
+   * component LIST (a script attach/detach/enable), not just a field value.
+   *
+   * The panel deliberately does not re-render on its own `editor_inspector`
+   * updates — the control the user is editing already shows the new value. A
+   * list change is different: a detached row must disappear, so the panel is
+   * rebuilt from the entity that now holds the new data. `renderedSignature` is
+   * cleared first so the dedupe in `renderComponents` cannot skip the rebuild.
+   */
+  private refreshEntityInspector(entityId: string): void {
+    const entity = Engine.getEntityManager()?.getEntity(entityId);
+    if (!entity) return;
+    const payload = this.buildSelectionPayload(entity) as EditorEntitySelectionPayload;
+    this.lastEntitySelectionPayload = payload;
+    this.renderedSignature = null;
+    this.renderComponents(payload);
   }
 
   private renderMultiSelectionSummary(selectedIds: string[]): void {
@@ -1334,18 +1561,14 @@ export class InspectorPanel {
     this.previewScene = scene;
     this.previewObject = object;
     this.previewCamera = createPreviewCamera(canvas);
+    this.previewRenderData = renderData ?? null;
 
-    const render = (): void => {
-      if (!this.previewRenderer || !this.previewScene || !this.previewCamera || !this.previewCanvas) return;
-      this.previewRenderer.render(this.previewScene, this.previewCamera);
-      const ctx = this.previewCanvas.getContext('2d');
-      if (ctx && this.previewRendererCanvas) {
-        ctx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
-        ctx.drawImage(this.previewRendererCanvas, 0, 0, this.previewCanvas.width, this.previewCanvas.height);
-      }
-    };
+    this.renderPreviewFrame();
 
-    render();
+    // WAIT PATH: a `custom` body whose `.glb` is still on its way —
+    // `buildRenderDataPreview` returned the red 404 placeholder. Subscribe so
+    // the one-shot preview rebuilds from the real model when it lands.
+    this.refreshPreviewWhenModelLands(entityId);
 
     // Hover-to-spin: driven by pointer enter/leave rather than a permanent
     // rAF loop so an idle inspector costs nothing.
@@ -1361,7 +1584,7 @@ export class InspectorPanel {
         last = timestamp;
         this.previewObject.rotation.y += dt * 0.6;
         this.previewObject.rotation.y %= Math.PI * 2;
-        render();
+        this.renderPreviewFrame();
         this.previewSpinHandle = requestAnimationFrame(tick);
       };
       this.previewSpinHandle = requestAnimationFrame(tick);
@@ -1369,6 +1592,72 @@ export class InspectorPanel {
     const onLeave = (): void => this.stopPreviewSpin();
     canvas.addEventListener('pointerenter', onEnter);
     canvas.addEventListener('pointerleave', onLeave);
+  }
+
+  /** Blits the shared preview renderer's current frame onto the preview canvas. */
+  private renderPreviewFrame(): void {
+    if (!this.previewRenderer || !this.previewScene || !this.previewCamera || !this.previewCanvas) return;
+    this.previewRenderer.render(this.previewScene, this.previewCamera);
+    const ctx = this.previewCanvas.getContext('2d');
+    if (ctx && this.previewRendererCanvas) {
+      ctx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+      ctx.drawImage(this.previewRendererCanvas, 0, 0, this.previewCanvas.width, this.previewCanvas.height);
+    }
+  }
+
+  /**
+   * Rebuilds the one-shot preview when the model it is waiting on lands.
+   *
+   * The object drawn while the `.glb` was still loading is the 404
+   * placeholder; the subscriber swaps it for the real body from
+   * `GltfModelCache` — the same resolver the world draws from. One
+   * subscription per entity id, released on settle; `disposePreview()` drops
+   * the rest.
+   */
+  private refreshPreviewWhenModelLands(entityId: string): void {
+    const renderData = this.previewRenderData;
+    if (!renderData) return;
+    const assetKey = pendingPreviewAssetKey({
+      meshType: String(renderData.meshType ?? 'box'),
+      color: renderData.color ?? 0x888888,
+      geometry: (renderData.geometry ?? {}) as Record<string, unknown>,
+    });
+    if (!assetKey) return;
+    if (this.pendingPreviewRefreshes.has(entityId)) return;
+    this.pendingPreviewRefreshes.add(entityId);
+    void loadGltfModel(assetKey).then(() => {
+      this.pendingPreviewRefreshes.delete(entityId);
+      if (this.previewEntityId !== entityId || !this.previewScene || !this.previewObject) return;
+      this.rebuildPreviewObject();
+      this.renderPreviewFrame();
+    });
+  }
+
+  /** Replaces the current preview object; the caller owns `previewScene`. */
+  private rebuildPreviewObject(): void {
+    const scene = this.previewScene;
+    const oldObject = this.previewObject;
+    const renderData = this.previewRenderData;
+    if (!scene || !oldObject || !renderData) return;
+    scene.remove(oldObject);
+    oldObject.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry?.dispose();
+        const material = object.material as THREE.Material | THREE.Material[] | undefined;
+        const materials = Array.isArray(material) ? material : [material];
+        materials.forEach((m) => m?.dispose());
+      }
+    });
+    // Same shape as `startPreview`: the rebuilt object replaces the placeholder.
+    const fresh = buildRenderDataPreview({
+      meshType: String(renderData.meshType ?? 'box'),
+      color: Number(renderData.color ?? 0x888888),
+      geometry: (renderData.geometry ?? {}) as Record<string, unknown>,
+    });
+    if (!fresh) return;
+    fresh.rotation.set(-0.18, 0.4, 0);
+    scene.add(fresh);
+    this.previewObject = fresh;
   }
 
   private stopPreviewSpin(): void {
@@ -1519,6 +1808,8 @@ export class InspectorPanel {
     this.previewCanvas = null;
     this.previewBoundsLabel = null;
     this.previewEntityId = null;
+    this.previewRenderData = null;
+    this.pendingPreviewRefreshes.clear();
   }
 
   private renderMaterialSection(entityId: string, data: InspectorRenderData): HTMLElement {
@@ -2390,6 +2681,27 @@ export class InspectorPanel {
     const section = this.createSection(component.name);
     const data = component.data as Record<string, unknown>;
 
+    if (component.name === 'gameplay') {
+      // Editor-placed enemies: AI type, HP and speed are editable per entity —
+      // the variant they draw and the dummy they become on play entry derive
+      // from them (`DummyEnemySystem.AI_TYPE_TO_VARIANT`, `seedFromEditorEntities`).
+      const aiType = String(data.aiType ?? '');
+      const aiTypeNames = DummyEnemySystem.editorAiTypeNames();
+      const aiTypeOptions: Array<{ value: string; label: string }> = aiType && !aiTypeNames.includes(aiType)
+        ? [{ value: aiType, label: aiType }, ...aiTypeNames.map((name) => ({ value: name, label: name }))]
+        : aiTypeNames.map((name) => ({ value: name, label: name }));
+      this.appendSelectInput(section, 'AI Type', aiType, aiTypeOptions, (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['aiType'], value);
+      });
+      this.appendNumberInput(section, 'HP', Number(data.hp ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['hp'], Math.max(0, Math.round(value)));
+      });
+      this.appendNumberInput(section, 'Speed', Number(data.speed ?? 0), (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['speed'], Math.max(0, value));
+      });
+      return section;
+    }
+
     if (component.name === 'enemySpawnPoint') {
       this.appendNumberInput(section, 'Max Alive', Number(data.maxAlive ?? 1), (value) => {
         this.emitComponentUpdate(entityId, 'enemySpawnPoint', ['maxAlive'], Math.max(1, Math.floor(value)));
@@ -2495,6 +2807,46 @@ export class InspectorPanel {
       });
       this.appendCheckbox(section, 'Hide In Play', data.hideInPlay !== false, (checked) => {
         this.emitComponentUpdate(entityId, 'enemySpawner', ['hideInPlay'], checked);
+      });
+      return section;
+    }
+
+    if (component.name === 'gameplay') {
+      this.appendNumberInput(section, 'Health', Number(data.hp ?? 100), (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['hp'], Math.max(1, Math.floor(value)));
+      });
+      this.appendNumberInput(section, 'Speed', Number(data.speed ?? 3), (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['speed'], Math.max(0, value));
+      });
+      this.appendSelectInput(section, 'AI Pattern', String(data.aiType ?? 'generated'), [
+        { value: 'bloodspawn', label: 'Bloodspawn' },
+        { value: 'shadow_panther', label: 'Shadow Panther' },
+        { value: 'mud_golem', label: 'Mud Golem' },
+        { value: 'witch_doctor', label: 'Witch Doctor' },
+        { value: 'swamp_banshee', label: 'Swamp Banshee' },
+        { value: 'venom_spider', label: 'Venom Spider' },
+        { value: 'crawler', label: 'Crawler' },
+        { value: 'jungle_stalker', label: 'Jungle Stalker' },
+        { value: 'leech_swarm', label: 'Leech Swarm' },
+        { value: 'tusked_brute', label: 'Tusked Brute' },
+        { value: 'spirit_hunter', label: 'Spirit Hunter' },
+        { value: 'slug_colossus', label: 'Slug Colossus' },
+        { value: 'shadow_serpent', label: 'Shadow Serpent' },
+        { value: 'root_scourge', label: 'Root Scourge' },
+        { value: 'cursed_hunter', label: 'Cursed Hunter' },
+        { value: 'vine_walker', label: 'Vine Walker' },
+        { value: 'swamp_hag', label: 'Swamp Hag' },
+        { value: 'nightmare_raptor', label: 'Nightmare Raptor' },
+        { value: 'chittering_fiend', label: 'Chittering Fiend' },
+        { value: 'ghostly_horde', label: 'Ghostly Horde' },
+        { value: 'oblivion_warden', label: 'Oblivion Warden' },
+        { value: 'toxic_aspirant', label: 'Toxic Aspirant' },
+        { value: 'pilgrim_husk', label: 'Pilgrim Husk' },
+        { value: 'hollow_stalker', label: 'Hollow Stalker' },
+        { value: 'generated', label: 'Generated' },
+        { value: 'mount', label: 'Mount' },
+      ], (value) => {
+        this.emitComponentUpdate(entityId, 'gameplay', ['aiType'], value);
       });
       return section;
     }

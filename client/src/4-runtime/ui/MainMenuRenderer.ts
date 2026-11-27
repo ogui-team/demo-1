@@ -306,16 +306,6 @@ export class MainMenuRenderer {
         row.textContent = item.label;
       }
 
-      if (item.description) {
-        const desc = document.createElement('div');
-        desc.textContent = item.description;
-        desc.style.fontSize = '11px';
-        desc.style.color = '#8ea1be';
-        desc.style.marginTop = '2px';
-        desc.style.lineHeight = '1.25';
-        row.appendChild(desc);
-      }
-
       this.listEl.appendChild(row);
     });
   }

@@ -27,6 +27,76 @@ type CharacterDashboardPanel = { sync(): void; getElement(): HTMLElement; destro
 type CharacterDashboardSource = any;
 type StatusMovementModifier = any;
 
+// ─── Emote pose channel (W1.3) ─────────────────────────────────────────────
+//
+// Valid emote IDs and their target bone rotations (radians). Unknown IDs are
+// rejected by `playEmote` so the wire cannot freeze a rig on a half-pose.
+interface EmoteBoneTarget {
+  readonly rightArm?: { x: number; y: number; z: number };
+  readonly leftArm?: { x: number; y: number; z: number };
+  readonly rightLeg?: { x: number; y: number; z: number };
+  readonly leftLeg?: { x: number; y: number; z: number };
+}
+
+interface EmotePose {
+  readonly bones: EmoteBoneTarget;
+  /** Seconds to blend in from rest pose. */
+  readonly blendInSeconds: number;
+  /** Seconds to blend out to rest pose after expiry. */
+  readonly blendOutSeconds: number;
+}
+
+const EMOTE_BLEND_IN_SECONDS = 0.1;
+const EMOTE_BLEND_OUT_SECONDS = 0.1;
+
+const VALID_EMOTES: ReadonlyMap<string, EmotePose> = new Map([
+  [
+    'wave',
+    {
+      bones: {
+        rightArm: { x: 0, y: 0, z: 2.2 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'sit',
+    {
+      bones: {
+        leftLeg: { x: -1.2, y: 0, z: 0 },
+        rightLeg: { x: -1.2, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'salute',
+    {
+      bones: {
+        rightArm: { x: -1.4, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'dance',
+    {
+      bones: {
+        leftArm: { x: 0, y: 0, z: -1.8 },
+        rightArm: { x: 0, y: 0, z: 1.8 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+]);
+
+const EMOTE_MOVE_CANCEL_SPEED_MS = 0.5; // planar m/s above which an emote is cancelled
+
+
 interface PlayerModelEntityManagerAdapter {
   createEntity(type: string, initialData?: { position?: Vector3; rotation?: Vector3 }): Entity;
   destroyEntity(entity: Entity): void;
@@ -69,6 +139,14 @@ export interface NetworkPlayerPayload {
   equipment?: string[];
   /** The server's notion of which slot is active. Wins over `equipment[0]`. */
   activeWeaponId?: string;
+}
+
+export interface RemoteNameplateTarget {
+  readonly playerId: string;
+  readonly name: string;
+  readonly dead: boolean;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly headHeight: number;
 }
 
 function vectorDistance(left: Vector3, right: Vector3): number {
@@ -159,6 +237,9 @@ interface PlayerRecord {
   statusMovementModifier: StatusMovementModifier | null;
   isCrouching: boolean;
   isAirborne: boolean;
+  emoteId: string | null;
+  emoteUntilMs: number;
+  emoteBlendStartMs: number;
   pendingSnapshots: BufferedRemoteSnapshot[];
   /**
    * `seq` of the last buffered snapshot handed to the interpolator.
@@ -707,6 +788,9 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       statusMovementModifier: null,
       isCrouching: false,
       isAirborne: false,
+      emoteId: null,
+      emoteUntilMs: 0,
+      emoteBlendStartMs: 0,
       pendingSnapshots: [],
       lastQueuedSnapshotSeq: 0,
       // Engine clock, not the server clock. Every writer of
@@ -859,6 +943,9 @@ export class PlayerModelSystem implements CharacterDashboardSource {
             // first mesh the peer sees is already the right one rather than a
             // bare-handed avatar that fills in a frame later.
             this.syncEquipmentMesh(we.id, created, we.equipment, we.activeWeaponId);
+            if (typeof we.name === 'string' && we.name.trim() !== '') {
+              created.replicatedState.name = we.name;
+            }
           }
         } else {
           seenRemotePlayerIds.add(we.id);
@@ -868,6 +955,9 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           if (we.isAirborne !== undefined) existing.isAirborne = we.isAirborne;
           if (we.health !== undefined && Number.isFinite(we.health)) {
             existing.replicatedState.health = we.health;
+          }
+          if (typeof we.name === 'string' && we.name.trim() !== '') {
+            existing.replicatedState.name = we.name;
           }
           this.syncEquipmentMesh(we.id, existing, we.equipment, we.activeWeaponId);
 
@@ -972,6 +1062,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   private _queueTransformUpdate(
+
     playerId: string,
     position: Vector3,
     rotation: Vector3,
@@ -999,6 +1090,81 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (dead !== rec.dead) {
       rec.dead = dead;
       this._applyDeadState(playerId, dead);
+    }
+  }
+
+  /** Apply an active emote pose to the rig, blending in/out over time.
+   *  Returns true if an emote is currently active on this player. */
+  private applyEmotePose(
+    group: THREE.Group,
+    rec: PlayerRecord,
+    now: number,
+    planarSpeed: number,
+    dt: number,
+  ): void {
+    const rig = group.userData.avatarRig as AvatarRig | undefined;
+    if (!rig) return;
+
+    const emoteId = rec.emoteId;
+    if (!emoteId) return;
+
+    const pose = VALID_EMOTES.get(emoteId);
+    if (!pose) {
+      rec.emoteId = null;
+      return;
+    }
+
+    // Movement cancels the emote on the spot.
+    if (planarSpeed > EMOTE_MOVE_CANCEL_SPEED_MS) {
+      rec.emoteId = null;
+      group.userData.emoteId = null;
+      group.userData.emoteUntil = 0;
+      return;
+    }
+
+    const expired = now >= rec.emoteUntilMs;
+    if (expired) {
+      rec.emoteId = null;
+      group.userData.emoteId = null;
+      group.userData.emoteUntil = 0;
+    }
+
+    // Blend progress: 0 -> 1 during blend-in, stays 1 while active, 1 -> 0 during blend-out.
+    const blendIn = pose.blendInSeconds * 1000;
+    const blendOut = pose.blendOutSeconds * 1000;
+    const age = now - rec.emoteBlendStartMs;
+    let t = 1;
+    if (!expired && age < blendIn) t = age / blendIn;
+    else if (expired && now < rec.emoteUntilMs + blendOut) {
+      const decayAge = now - rec.emoteUntilMs;
+      t = 1 - decayAge / blendOut;
+    } else if (expired) {
+      rec.emoteId = null;
+      group.userData.emoteId = null;
+      group.userData.emoteUntil = 0;
+      return;
+    }
+
+    const s = Math.max(0, Math.min(1, t));
+    const inv = 1 - s;
+
+    const bones: Array<{ mesh: THREE.Mesh; target: { x: number; y: number; z: number } | undefined }> = [
+      { mesh: rig.rightArm, target: pose.bones.rightArm },
+      { mesh: rig.leftArm, target: pose.bones.leftArm },
+      { mesh: rig.rightLeg, target: pose.bones.rightLeg },
+      { mesh: rig.leftLeg, target: pose.bones.leftLeg },
+    ];
+
+    for (const bone of bones) {
+      if (!bone.mesh || !bone.target) continue;
+      bone.mesh.rotation.x = bone.mesh.rotation.x * inv + bone.target.x * s;
+      bone.mesh.rotation.y = bone.mesh.rotation.y * inv + bone.target.y * s;
+      bone.mesh.rotation.z = bone.mesh.rotation.z * inv + bone.target.z * s;
+    }
+
+    if (!expired) {
+      group.userData.emoteId = emoteId;
+      group.userData.emoteUntil = rec.emoteUntilMs;
     }
   }
 
@@ -1031,6 +1197,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
         group.position.set(ix, this.toVisualGroundY(iy), iz);
         group.rotation.y = iry;
         this.applyProceduralAnimation(group, rec, planarSpeed, dt);
+        this.applyEmotePose(group, rec, now, planarSpeed, dt);
 
         rec.entity.setPosition({ x: ix, y: iy, z: iz });
         rec.entity.setRotation({ x: 0, y: iry, z: 0 });
@@ -1122,6 +1289,53 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   getEntity(playerId: string): Entity | undefined { return this.players.get(playerId)?.entity; }
   getGroup(playerId: string): THREE.Group | undefined { return this.playerGroups.get(playerId); }
   getPlayerCount(): number { return this.players.size; }
+
+  getDisplayName(playerId: string): string {
+    const record = this.players.get(playerId);
+    const name = record?.replicatedState.name?.trim();
+    return name && name.length > 0 ? name : playerId;
+  }
+
+  playEmote(playerId: string, emoteId: string, durationMs: number): void {
+    const group = this.playerGroups.get(playerId);
+    if (!group) return;
+    const pose = VALID_EMOTES.get(emoteId);
+    if (!pose) return;
+    const record = this.players.get(playerId);
+    if (!record) return;
+    const now = localMonotonicMs();
+    record.emoteId = emoteId;
+    record.emoteUntilMs = now + durationMs;
+    record.emoteBlendStartMs = now;
+    group.userData.emoteId = emoteId;
+    group.userData.emoteUntil = record.emoteUntilMs;
+  }
+
+  forEachRemoteNameplateTarget(visit: (target: RemoteNameplateTarget) => void): void {
+    for (const [playerId, record] of this.players.entries()) {
+      if (playerId === this.localPlayerId) continue;
+      const group = this.playerGroups.get(playerId);
+      if (!group) continue;
+
+      const world = new THREE.Vector3();
+      group.getWorldPosition(world);
+      group.updateWorldMatrix(true, true);
+      const bounds = new THREE.Box3().setFromObject(group);
+      const feetY = world.y;
+      const headHeight = bounds.max.y - feetY;
+
+      const dead = record.dead;
+      const name = this.getDisplayName(playerId);
+
+      visit({
+        playerId,
+        name,
+        dead,
+        position: { x: world.x, y: feetY, z: world.z },
+        headHeight,
+      });
+    }
+  }
 
   getHitbox(playerId: string): THREE.Mesh | null {
     const group = this.playerGroups.get(playerId);

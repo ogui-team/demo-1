@@ -5,6 +5,7 @@ import { BlockoutTriggerRuntimeSystem } from '@engine/2-systems/gameplay/systems
 
 function createPhysics() {
   let triggerCallback: ((collision: { entityA: string; entityB: string; info: object }) => void) | null = null
+  let exitCallback: ((collision: { entityA: string; entityB: string; info: object }) => void) | null = null
   return {
     addBody: vi.fn(),
     removeBody: vi.fn(),
@@ -12,10 +13,17 @@ function createPhysics() {
       triggerCallback = callback
       return () => { triggerCallback = null }
     }),
+    onTriggerExit: vi.fn((callback: typeof exitCallback) => {
+      exitCallback = callback
+      return () => { exitCallback = null }
+    }),
     getVelocity: vi.fn(() => ({ x: 0, y: 1, z: 0 })),
     addVelocity: vi.fn(),
     fire(a: string, b: string) {
       triggerCallback?.({ entityA: a, entityB: b, info: {} })
+    },
+    fireExit(a: string, b: string) {
+      exitCallback?.({ entityA: a, entityB: b, info: {} })
     },
   }
 }
@@ -89,6 +97,21 @@ describe('BlockoutTriggerRuntimeSystem', () => {
     physics.fire(player.id, custom.id)
     ;(gameBus as any).emit = originalEmit
     expect(customEvents).toHaveLength(1)
+
+    system.destroy()
+  })
+
+  it('dispatches trigger.exit to scripts when the actor leaves', () => {
+    const player = new Entity('player-3', 'LocalPlayer')
+    const door = new Entity('door-1', 'EditorObject_TriggerVolume')
+    door.addComponent({ name: 'triggerVolume', data: { type: 'triggerVolume', size: { x: 2, y: 2, z: 2 }, enabled: true, triggerType: 'CustomEvent' } })
+    const physics = createPhysics()
+    const dispatch = vi.fn()
+    const system = new BlockoutTriggerRuntimeSystem(physics as any, { applyDamage: vi.fn() } as any, { set: vi.fn() })
+    system.init({ entityManager: createEntityManager([player, door]), systems: { scriptingSystem: { dispatch } } } as any)
+
+    physics.fireExit(player.id, door.id)
+    expect(dispatch).toHaveBeenCalledWith(door.id, 'trigger.exit', expect.objectContaining({ entityId: player.id }))
 
     system.destroy()
   })

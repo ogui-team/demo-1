@@ -22,12 +22,15 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
+  EDITOR_RENDER_BUDGET_OVERRIDE,
   RENDER_PERFORMANCE_BUDGETS,
   RenderBudgetExceededError,
   assertRenderBudgetConfiguration,
   assertRenderBudgets,
   evaluateRenderBudgets,
   formatRenderBudgetViolations,
+  getRenderBudgets,
+  setRenderBudgetOverride,
   type RenderBudgetSample,
 } from '@engine/1-kernel/core/PerformanceBudgets';
 import { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
@@ -224,6 +227,66 @@ describe('a dev build fails on a render budget', () => {
     expect(overBudget.getLastRenderBudgetSample()?.drawCalls)
       .toBeGreaterThan(RENDER_PERFORMANCE_BUDGETS.maxDrawCalls);
   });
+
+  it('enforces the editor override ceiling instead of the default shadow-caster budget', () => {
+    // The editor installs EDITOR_RENDER_BUDGET_OVERRIDE (maxShadowCasters 10_000)
+    // on entry. With it installed, a frame whose shadow casters exceed the
+    // gameplay ceiling (400) but stay under the editor ceiling must not fail.
+    setRenderBudgetOverride(EDITOR_RENDER_BUDGET_OVERRIDE);
+    const pipeline = makeShadowCasterPipeline(500);
+    try {
+      clock += 16;
+      expect(() => pipeline.render()).not.toThrow(RenderBudgetExceededError);
+      expect(pipeline.getLastRenderBudgetFailure()).toBeNull();
+      // Restore the gameplay ceiling: the same frame now fails.
+      setRenderBudgetOverride(null);
+      clock += 16;
+      expect(() => pipeline.render()).toThrow(RenderBudgetExceededError);
+      expect(pipeline.getLastRenderBudgetFailure()?.violations.map((v) => v.metric)).toContain(
+        'shadowCasters',
+      );
+    } finally {
+      setRenderBudgetOverride(null);
+      pipeline.destroy();
+    }
+  });
+
+  function makeShadowCasterPipeline(shadowCasters: number): PS1RenderingPipeline {
+    const info = {
+      autoReset: true,
+      render: { calls: 0, triangles: 0, frame: 0, points: 0, lines: 0 },
+      programs: [],
+      memory: { geometries: 0, textures: 0 },
+      reset(): void {
+        this.render.calls = 0;
+        this.render.triangles = 0;
+      },
+    };
+    const renderer = {
+      info,
+      autoClear: true,
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+      getDrawingBufferSize: (target: THREE.Vector2) => target.set(1920, 1080),
+      clear: () => undefined,
+      clearDepth: () => undefined,
+      render: () => {
+        info.render.calls += 1;
+        info.render.triangles += 2;
+      },
+    } as unknown as THREE.WebGLRenderer;
+    const scene = new THREE.Scene();
+    for (let i = 0; i < shadowCasters; i += 1) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+      m.castShadow = true;
+      scene.add(m);
+    }
+    const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000);
+    camera.position.set(0, 2, 5);
+    camera.updateMatrixWorld(true);
+    scene.add(camera);
+    return new PS1RenderingPipeline(renderer, scene, camera, { internalResolutionScale: 0.6 });
+  }
 });
 
 describe('the dev gate is folded at build time', () => {

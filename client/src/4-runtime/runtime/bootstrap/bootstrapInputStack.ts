@@ -24,6 +24,15 @@ import { gameBus } from '@engine/1-kernel/core/EventBus';
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { EditorController } from '@engine/4-runtime/editor/EditorController';
+import { onRender } from '@engine/4-runtime/runtime/foundation/GameLoop';
+
+// One unscaled render-channel tick for the editor flycam. The editor freezes the
+// simulation channel (Engine.setEngineTimeScale(0)), and the EngineController —
+// hence EditorController.update — ticks on that frozen channel, so the flycam
+// never ran in the editor and only came alive after a play→editor cycle that
+// left a non-zero scale. Re-assigning (rather than stacking) keeps one tick if
+// the input stack is rebuilt.
+let editorFlycamUnsub: (() => void) | null = null;
 
 export interface GameplayInputStack {
   playController: PlayController;
@@ -103,6 +112,14 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
       engineController?.setRuntimeMode('editor', `editor-controller:${reason}`);
     },
   });
+
+  // Drive the flycam from the UNSCALED render channel (see the note on
+  // `editorFlycamUnsub`): input-driven camera motion must tick every frame even
+  // when the simulation is frozen at timeScale 0. Play mode is unaffected —
+  // EditorController.update early-returns while disabled.
+  editorFlycamUnsub?.();
+  editorFlycamUnsub = onRender((deltaTime) => editorController.update(deltaTime));
+
   if (engineController) {
     // BOTH controllers, and the reason `playController` is here rather than in
     // the core bootstrap is that this is where it is CONSTRUCTED.

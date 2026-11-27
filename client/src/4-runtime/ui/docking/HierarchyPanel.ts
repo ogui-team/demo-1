@@ -60,6 +60,10 @@ export class HierarchyPanel {
   private readonly rowMap = new Map<string, HTMLButtonElement>();
   private readonly collapsedIds: Set<string> = new Set();
   private selectedIds: Set<string> = new Set();
+  /** Last rendered entity count. The header badge appends to this, never to the
+   *  current textContent (which already holds the previous badge → the
+   *  "5 · 1 selected · 1 selected …" stacking). */
+  private entityCount = 0;
   private readonly headerCount: HTMLSpanElement;
   private readonly contextMenu: HTMLDivElement;
   private readonly contextMenuWindowHandlers: Array<{ type: 'click' | 'blur'; handler: () => void }> = [];
@@ -128,6 +132,7 @@ export class HierarchyPanel {
     headerTitle.textContent = 'Scene Hierarchy';
     headerTitle.style.cssText = 'font-weight:600;color:var(--studio-text);';
     this.headerCount = document.createElement('span');
+    this.headerCount.dataset.hierarchyCount = 'true';
     this.headerCount.textContent = '0';
     this.headerCount.style.cssText = 'font-size:9px;color:var(--studio-text-muted);min-width:16px;text-align:center;';
 
@@ -375,6 +380,7 @@ export class HierarchyPanel {
       entities.length = 0;
       entities.push(...filtered);
     }
+    this.entityCount = entities.length;
     if (!this.sceneGraph) {
       for (const entity of this.sortEntities(entities)) {
         this.addRow(
@@ -456,9 +462,6 @@ export class HierarchyPanel {
     }
 
     this.setSelected(this.selectedIds);
-
-    // Entity count badge in the header.
-    this.headerCount.textContent = String(entities.length);
 
     // Empty state: visible only when the list has no rows.
     const empty = this.list.querySelector('[data-hierarchy-empty]');
@@ -817,8 +820,10 @@ export class HierarchyPanel {
       || [...nextSelectedIds].some((id) => !this.selectedIds.has(id));
     this.selectedIds = nextSelectedIds;
 
-    // Selection count badge in the header.
-    const total = this.headerCount.textContent;
+    // Selection count badge in the header. `entityCount` is the rendered
+    // row count, NOT the current textContent — reading the latter appended
+    // the badge to itself ("5 · 1 selected · 1 selected · …").
+    const total = String(this.entityCount);
     const selected = nextSelectedIds.size;
     this.headerCount.textContent = selected > 0 ? `${total} · ${selected} selected` : total;
 

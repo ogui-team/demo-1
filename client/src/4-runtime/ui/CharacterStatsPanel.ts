@@ -156,6 +156,7 @@ export class CharacterStatsPanel {
   private refreshTimer: number | null = null;
   private readonly keyHandler: (event: KeyboardEvent) => void;
   private unsubscribeClickOutside: (() => void) | null = null;
+  private _charStatsToggleHandler: (() => void) | null = null;
   private readonly closeBtn: HTMLButtonElement;
 
   // Cached live refs — the left/right columns are rebuilt in renderServer();
@@ -215,6 +216,14 @@ export class CharacterStatsPanel {
     };
     document.addEventListener('keydown', this.keyHandler);
 
+    // Belt-and-suspenders: the document keydown listener above is the primary
+    // path, but some input stacks swallow keydown before it bubbles to document.
+    // Listen for a custom event dispatched by UICompositionCoordinator when C is
+    // pressed, so the character sheet can still be toggled.
+    const onCharStatsToggle = () => this.toggle();
+    window.addEventListener('ui:toggle-character-stats', onCharStatsToggle);
+    this._charStatsToggleHandler = onCharStatsToggle;
+
     this.unsubscribeClickOutside = (() => {
       const onMousedown = (event: MouseEvent) => {
         if (!this.open) return;
@@ -251,6 +260,10 @@ export class CharacterStatsPanel {
 
   destroy(): void {
     document.removeEventListener('keydown', this.keyHandler);
+    if (this._charStatsToggleHandler) {
+      window.removeEventListener('ui:toggle-character-stats', this._charStatsToggleHandler);
+      this._charStatsToggleHandler = null;
+    }
     this.unsubscribeClickOutside?.();
     this.unsubscribeClickOutside = null;
     this.stopHeartbeat();

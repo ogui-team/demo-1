@@ -35,8 +35,31 @@
  * grant logic — runs unmocked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
 import { EditorMenu } from '@engine/4-runtime/editor/EditorMenu';
 import { getContext, setContext } from '@engine/1-kernel/core/public-api';
+
+/**
+ * Controllable stand-in for `GltfModelCache`, hoisted so the `vi.mock`
+ * factory below can close over it without a TDZ violation.
+ */
+const cacheMock = vi.hoisted(() => ({
+  modelLoaded: false,
+  resolveModelLoad: null as (() => void) | null,
+  loadCalls: [] as string[],
+}));
+
+vi.mock('@engine/2-systems/gameplay/systems/assets/GltfModelCache', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    loadGltfModel: (key: string) => new Promise<void>((resolve) => {
+      cacheMock.loadCalls.push(key);
+      cacheMock.resolveModelLoad = resolve;
+    }),
+    hasLoadedGltfModel: () => cacheMock.modelLoaded,
+  };
+});
 
 interface MockInventory {
   getInventory: () => { items: { itemId: string }[] } | null;
@@ -303,5 +326,108 @@ describe('EditorMenu', () => {
     const btn = root().querySelector('#editor-physgun-btn') as HTMLButtonElement;
     expect(btn.textContent).toBe('PHYSGUN READY');
     expect(root().querySelector('#editor-physgun-status')?.textContent).toContain('In your inventory');
+  });
+
+  it('wires the UE5-style additions: LOAD LEVEL, DUPLICATE, entity-list SELECT ALL', () => {
+    setContext('game');
+    menu.open();
+    // The buttons exist and are clickable through the real handler chain.
+    expect(root().querySelector('#editor-load-btn')?.textContent).toContain('LOAD LEVEL');
+    expect(root().querySelector('#editor-duplicate-btn')?.textContent).toContain('DUPLICATE');
+    const selectAll = root().querySelector('#editor-select-all-btn');
+    expect(selectAll).not.toBeNull();
+    // Open the load dialog with no saves: shows the hint row, closes cleanly.
+    (root().querySelector('#editor-load-btn') as HTMLButtonElement).click();
+    const dialog = document.querySelector('#editor-load-dialog') as HTMLElement | null;
+    expect(dialog).not.toBeNull();
+    (dialog!.querySelector('button[type="button"]') as HTMLButtonElement).click();
+    expect(document.querySelector('#editor-load-dialog')).toBeNull();
+  });
+
+  it('wires the new selection-tools: HIDE/SHOW SELECTED, SNAP TO GRID, RESET POSITION', () => {
+    setContext('game');
+    menu.open();
+    const hideToggle = root().querySelector('#editor-hide-toggle-btn') as HTMLButtonElement | null;
+    const snapGrid = root().querySelector('#editor-snap-grid-btn') as HTMLButtonElement | null;
+    const resetPos = root().querySelector('#editor-reset-position-btn') as HTMLButtonElement | null;
+    expect(hideToggle?.textContent).toContain('HIDE/SHOW SELECTED');
+    expect(snapGrid?.textContent).toContain('SNAP TO GRID');
+    expect(resetPos?.textContent).toContain('RESET POSITION');
+    // They run without a selection and don't throw.
+    expect(() => hideToggle?.click()).not.toThrow();
+    expect(() => snapGrid?.click()).not.toThrow();
+    expect(() => resetPos?.click()).not.toThrow();
+  });
+});
+
+// ── Static preview re-arm on model land ────────────────────────────────────
+
+describe('EditorMenu static preview re-arm on model land', () => {
+  const waitingEntry = (id: string) => ({
+    id,
+    spawn: () => null,
+    buildSpawnRequest: () => ({
+      entityType: 'editor_spawn_entry',
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'custom', color: 0xffffff, geometry: { assetKey: `waiting_key_${id}` } },
+    }),
+  });
+
+  const staticPreview = () => ({
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    objectRoot: new THREE.Group(),
+    canvas: document.createElement('canvas'),
+    hasRenderedOnce: true,
+  });
+
+  beforeEach(() => {
+    cacheMock.modelLoaded = false;
+    cacheMock.resolveModelLoad = null;
+    cacheMock.loadCalls = [];
+  });
+
+  it('re-arms the static preview when the model it waits on lands', async () => {
+    const m = new EditorMenu({ container: document.body });
+    const entry = waitingEntry('test_preview_waiting');
+    const preview = staticPreview();
+    m['previewRenderers'].set(entry.id, preview);
+
+    m['refreshPreviewWhenModelLands'](entry);
+
+    // Waiting: the load is on its way and the static preview is not re-armed yet.
+    expect(cacheMock.loadCalls).toContain('waiting_key_test_preview_waiting');
+    expect((m['pendingPreviewRefreshes'] as Set<string>).has(entry.id)).toBe(true);
+    expect(preview.hasRenderedOnce).toBe(true);
+
+    cacheMock.modelLoaded = true;
+    cacheMock.resolveModelLoad?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Landed: the subscription is gone and the preview is re-armed so the
+    // loop swaps the 404 placeholder for the real model.
+    expect((m['pendingPreviewRefreshes'] as Set<string>).has(entry.id)).toBe(false);
+    expect(preview.hasRenderedOnce).toBe(false);
+    m.destroy();
+  });
+
+  it('subscribes nothing when the preview has no waiting model', () => {
+    const m = new EditorMenu({ container: document.body });
+    const entry = {
+      id: 'test_preview_no_wait',
+      spawn: () => null,
+      buildSpawnRequest: () => ({
+        entityType: 'editor_spawn_entry',
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+        renderData: { meshType: 'box', color: 0xffffff, geometry: { width: 1, height: 1, depth: 1 } },
+      }),
+    };
+    m['refreshPreviewWhenModelLands'](entry);
+    expect((m['pendingPreviewRefreshes'] as Set<string>).size).toBe(0);
+    expect(cacheMock.loadCalls).toHaveLength(0);
+    m.destroy();
   });
 });

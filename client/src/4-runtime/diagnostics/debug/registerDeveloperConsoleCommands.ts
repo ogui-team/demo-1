@@ -3,6 +3,9 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import * as AssetLoader from '../../../2-systems/gameplay/systems/assets/AssetLoader';
 import { setContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { CommandHistory, defineCommand, type ICommand, type IEditorCommand } from '@engine/1-kernel/core/public-api';
+import { InfiniteGrid } from '../../../2-systems/render/InfiniteGrid';
+import { createDefaultAgent } from '@engine/1-kernel/core/public-api';
 import type { StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
 import type { Vector3 as Vec3 } from '@shared/contracts';
 // Type-only, so this erases at compile time. The mob-pose row shape is imported
@@ -915,5 +918,129 @@ if (row.legAngleL === null) {
     worldObjectAuthorityService.sendPlacedEntity(entity, 'pickup');
     logEvent('engine', `gas_spawn: ${prefabName} at (${spawnPos.x.toFixed(1)}, ${spawnPos.y.toFixed(1)}, ${spawnPos.z.toFixed(1)})`);
     return `Spawned ${prefabName} at (${spawnPos.x.toFixed(1)}, ${spawnPos.y.toFixed(1)}, ${spawnPos.z.toFixed(1)})`;
+  });
+
+  // Milestone 1 self-test: exercises the transaction kernel (execute, drag
+  // coalescing, undo/redo, memory accounting) with a numeric context and prints
+  // a summary. Read-only against the live scene — safe to run any time.
+  devConsole.register('editor_kernel_selftest', 'Exercise the M1 transaction kernel (execute/coalesce/undo/redo) and print a summary', () => {
+    interface Ctx { value: number }
+    const makeAdd = (amount: number, mergeable: boolean): IEditorCommand<Ctx, number> => {
+      const cmd: IEditorCommand<Ctx, number> & { amount: number; mergeable: boolean } = {
+        label: `add ${amount}`,
+        amount,
+        mergeable,
+        execute: (ctx) => { const before = ctx.value; ctx.value += cmd.amount; return before; },
+        undo: (ctx, data) => { ctx.value = data; },
+        redo: (ctx) => { const before = ctx.value; ctx.value += cmd.amount; return before; },
+        merge: (next) => {
+          if (!mergeable) return false;
+          const other = next as { amount?: number; mergeable?: boolean };
+          // Absorb only a following command that is itself mergeable — a
+          // non-mergeable command starts a new undo entry.
+          if (typeof other.amount !== 'number' || other.mergeable === false) return false;
+          cmd.amount += other.amount;
+          return true;
+        },
+        byteSize: () => 8,
+      };
+      return cmd;
+    };
+
+    const ctx: Ctx = { value: 0 };
+    const history = new CommandHistory<Ctx, number>({ coalesce: { shouldCoalesce: () => true } });
+    history.execute(ctx, makeAdd(1, true));
+    history.execute(ctx, makeAdd(2, true)); // coalesces into the first
+    history.execute(ctx, makeAdd(4, false)); // not mergeable → new entry
+    const afterExec = ctx.value;
+    history.undo(ctx);
+    const afterUndo = ctx.value;
+    history.redo(ctx);
+    const afterRedo = ctx.value;
+
+    return JSON.stringify({
+      afterExec,
+      afterUndo,
+      afterRedo,
+      undoDepth: history.getUndoDepth(),
+      redoDepth: history.getRedoDepth(),
+      memoryBytes: history.getMemoryBytes(),
+      branches: history.getBranches().length,
+    }, null, 2);
+  });
+
+  // Contracts self-test: exercises the ICommand/defineCommand contract against
+  // the M1 history synchronously (the async ICommandBus is unit-tested), and
+  // prints a summary. Read-only against the live scene.
+  devConsole.register('editor_contracts_selftest', 'Exercise the editor contract types (defineCommand + history) and print a summary', () => {
+    interface Ctx { value: number }
+    const ctx: Ctx = { value: 0 };
+    const history = new CommandHistory<Ctx, void>();
+    const add = (n: number): ICommand<Ctx> => defineCommand<Ctx>(`add ${n}`, {
+      execute: (c) => { c.value += n; },
+      undo: (c) => { c.value -= n; },
+      redo: (c) => { c.value += n; },
+      byteSize: () => 8,
+    });
+    const push = (command: ICommand<Ctx>): void => {
+      const editorCmd: IEditorCommand<Ctx, void> = {
+        label: command.name,
+        execute: () => {},
+        undo: (c) => { command.undo(c); },
+        redo: (c) => { command.redo(c); },
+        merge: () => false,
+        byteSize: () => command.byteSize(),
+      };
+      command.execute(ctx);
+      history.pushCompleted(editorCmd, undefined);
+    };
+
+    push(add(3));
+    push(add(4));
+    const afterExec = ctx.value;
+    history.undo(ctx);
+    const afterUndo = ctx.value;
+    history.redo(ctx);
+    const afterRedo = ctx.value;
+
+    return JSON.stringify({
+      afterExec,
+      afterUndo,
+      afterRedo,
+      history: history.getHistoryLabels(),
+      memoryBytes: history.getMemoryBytes(),
+    }, null, 2);
+  });
+
+  // Milestone 2: infinite procedural grid. Toggles a single camera-following
+  // shader plane (dual-level AA grid + distance fade) into the engine scene.
+  let grid: InfiniteGrid | null = null;
+  let gridUnsub: (() => void) | null = null;
+  devConsole.register('grid_infinite_toggle', 'Toggle the infinite procedural editor grid', () => {
+    if (grid) {
+      const scene = Engine.getEngineScene();
+      if (scene) scene.remove(grid.mesh);
+      gridUnsub?.();
+      gridUnsub = null;
+      grid.dispose();
+      grid = null;
+      return 'Infinite grid: OFF';
+    }
+    const scene = Engine.getEngineScene();
+    const camera = Engine.getEngineCamera();
+    if (!scene || !camera) return 'Infinite grid: no scene/camera yet';
+    grid = new InfiniteGrid();
+    scene.add(grid.mesh);
+    grid.update(camera);
+    gridUnsub = Engine.onEngineUpdate(() => { if (grid) grid.update(camera); });
+    return 'Infinite grid: ON';
+  });
+
+  // Curious Agent: run the chain of property/fuzz probes over the real modules
+  // and print any findings. Read-only; deterministic for a given seed.
+  devConsole.register('agent_selftest', 'Run the Curious Agent probe chain (fuzz/invariant tests) and print findings', () => {
+    const findings = createDefaultAgent().run(1);
+    if (findings.length === 0) return 'Curious Agent: no findings across the probe chain';
+    return `Curious Agent: ${findings.length} finding(s)\n` + findings.map((f) => `[${f.severity}] ${f.probe}: ${f.message}`).join('\n');
   });
 }

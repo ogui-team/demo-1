@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createBestAvailableInstance, hasLoadedGltfModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import { createBestAvailableInstance, hasLoadedGltfModel, loadGltfModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 
 export interface PreviewRenderData {
   meshType: string;
@@ -12,6 +12,34 @@ export function createPreviewCamera(canvas: HTMLCanvasElement): THREE.Perspectiv
   camera.position.set(0, 1.4, 3.2);
   camera.lookAt(0, 0.7, 0);
   return camera;
+}
+
+/**
+ * Reframes the preview camera so the WHOLE object fits, whatever its size.
+ *
+ * The fixed `createPreviewCamera` pose (0, 1.4, 3.2) frames a ~1.6 m prop. A
+ * 4 m castle battlement overflows it, so the card shows a close-up of the
+ * middle — and as the hover loop rotates the object, different parts swing
+ * through the frame and it reads as a "mashed mess". Fitting to the object's
+ * bounding sphere keeps the whole silhouette visible at every rotation angle,
+ * for a garland and a battlement alike.
+ */
+export function fitPreviewCameraToObject(
+  camera: THREE.PerspectiveCamera,
+  object: THREE.Object3D,
+): void {
+  const box = new THREE.Box3().setFromObject(object);
+  if (box.isEmpty()) return;
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const radius = Math.max(0.1, sphere.radius);
+  // Distance so the sphere fits the vertical FOV with a little padding.
+  const fov = (camera.fov * Math.PI) / 180;
+  const distance = (radius / Math.sin(fov / 2)) * 1.15;
+  // Keep the same 3/4 viewing direction the fixed pose used.
+  const dir = new THREE.Vector3(0, 0.35, 1).normalize();
+  camera.position.copy(sphere.center).addScaledVector(dir, distance);
+  camera.lookAt(sphere.center);
+  camera.updateMatrixWorld(true);
 }
 
 export function addStandardPreviewLights(scene: THREE.Scene): void {
@@ -76,6 +104,53 @@ export function pendingPreviewAssetKey(renderData: PreviewRenderData): string | 
   return hasLoadedGltfModel(assetKey) ? null : assetKey;
 }
 
+/**
+ * A Garry's Mod-style red 404 checkerboard, shown in the preview when an
+ * authored `.glb` is not loaded.
+ *
+ * The renderer's procedural stand-in reads as a "buggy model" and hides which
+ * assets are actually broken. This is unmistakable: a red/black checkerboard
+ * slab with "404" so a missing or still-loading asset is obvious at a glance,
+ * and the card re-renders once the real model lands.
+ */
+function create404Placeholder(): THREE.Object3D {
+  const group = new THREE.Group();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const size = 16;
+    for (let y = 0; y < 8; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#d32020' : '#1a1a1a';
+        ctx.fillRect(x * size, y * size, size, size);
+      }
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 64px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('404', 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.6,
+    metalness: 0.0,
+    flatShading: true,
+  });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), material);
+  slab.castShadow = true;
+  slab.receiveShadow = true;
+  group.add(slab);
+  return group;
+}
+
 export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Object3D | null {
   if (renderData.meshType === 'custom') {
     const assetKey = String(renderData.geometry.assetKey ?? '');
@@ -93,6 +168,17 @@ export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Obj
     //
     // One rule, called by both. The load it kicks off is a bonus: it is the same
     // fetch the placement would have made, and a hover re-renders this card.
+    //
+    // GARRY'S MOD 404: when the authored `.glb` is NOT loaded, the renderer
+    // would draw a procedural stand-in — which reads as a "buggy model" and
+    // hides which assets are actually broken. The preview instead shows an
+    // unmistakable red 404 checkerboard so a missing/unloaded asset is obvious
+    // at a glance. The load is still kicked off, so the card re-renders (via
+    // the hover loop / pendingPreviewAssetKey) once the real model lands.
+    if (!hasLoadedGltfModel(assetKey)) {
+      void loadGltfModel(assetKey);
+      return create404Placeholder();
+    }
     return createBestAvailableInstance(assetKey);
   }
 

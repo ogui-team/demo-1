@@ -831,6 +831,19 @@ export class PrefabSystem {
       },
     });
 
+    // Carry the prefab's declared components (e.g. `gameplay` for enemies:
+    // hp/speed/aiType) onto the entity. `objectFactory.spawn` applies render and
+    // collider but NOT the generic `components` array, so without this a placed
+    // enemy has no `gameplay` component — the inspector shows no enemy settings
+    // and nothing reads its AI type on play entry.
+    if (prefab.components?.length) {
+      for (const component of prefab.components) {
+        if (!entity.hasComponent(component.name)) {
+          entity.addComponent({ name: component.name, data: clonePrefab(component.data) });
+        }
+      }
+    }
+
     if (prefab.animation) {
       entity.addComponent(
         createAnimationComponent({

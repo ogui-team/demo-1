@@ -2571,6 +2571,21 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
         this.emit('sync_required', { map: msg.map, mode: msg.mode, sessionId: msg.sessionId, late: !!msg.late });
         this.emit('game_start', { map: msg.map, mode: msg.mode, sessionId: msg.sessionId, late: !!msg.late });
         break;
+      case 'DUNGEON_PORTAL_RESULT': {
+        this.emit('dungeon_portal_result', {
+          ok: msg.ok === true,
+          portalId: typeof msg.portalId === 'string' ? msg.portalId : '',
+          dungeonId: typeof msg.dungeonId === 'string' ? msg.dungeonId : undefined,
+          instanceId: typeof msg.instanceId === 'string' ? msg.instanceId : undefined,
+          roomId: typeof msg.roomId === 'string' ? msg.roomId : undefined,
+          map: typeof msg.map === 'string' ? msg.map : undefined,
+          seed: typeof msg.seed === 'number' ? msg.seed : undefined,
+          reason: typeof msg.reason === 'string' ? msg.reason : undefined,
+          message: typeof msg.message === 'string' ? msg.message : undefined,
+          topology: typeof msg.topology === 'string' ? msg.topology : undefined,
+        });
+        break;
+      }
       case 'AUTHORITATIVE_SNAPSHOT':
         this._handleAuthoritativeSnapshot(msg);
         break;

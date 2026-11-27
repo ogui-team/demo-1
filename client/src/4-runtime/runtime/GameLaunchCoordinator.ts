@@ -1043,6 +1043,20 @@ export class GameLaunchCoordinator {
     this.config.ensurePlayerRuntimeState(playerId);
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+    // Connect to the shared frontier as a persistent room so every player in
+    // the frontier shares one world. `playOnline` hosts when nobody has opened
+    // it yet and joins (late-allowed) when the room is already running. If the
+    // server is unreachable, fall back to offline freeplay so the player can
+    // still play locally.
+    if (this.config.connectToPersistentHub) {
+      try {
+        await this.config.connectToPersistentHub({
+          playerName: playerId,
+        });
+      } catch (error) {
+        console.warn('[GameLaunch] Frontier server connection failed, falling back to offline freeplay', error);
+      }
+    }
     // Transition to in_game BEFORE showGameplayUi(), otherwise syncRuntimeMode()
     // sees state='menu' with runtimeMode='play' and resets to editor — disabling
     // WASD and leaving the player unable to move.
@@ -1380,9 +1394,16 @@ export class GameLaunchCoordinator {
       // yet and joins (late-allowed) when the room is already running — the
       // whole point of a persistent hub is that it outlives its population.
       if (this.config.connectToPersistentHub) {
-        await this.config.connectToPersistentHub({
-          playerName: playerId,
-        });
+        try {
+          await this.config.connectToPersistentHub({
+            playerName: playerId,
+          });
+        } catch (error) {
+          // The hub can still be entered offline — other players won't be
+          // visible until the connection succeeds, but the player isn't sent
+          // back to the lobby on a first-attempt server hiccup.
+          console.warn('[GameLaunch] Hub server connection failed, entering hub offline', error);
+        }
       }
       this.config.showGameplayUi();
       this.activateLocalGameplayInput('aurelia_hub');
@@ -2184,6 +2205,12 @@ export class GameLaunchCoordinator {
           ? 'drift_bomb'
           : 'round';
     this.config.activateGameMode(selectedMode);
+    // Non-frontier maps (dungeons, arenas) build synchronously and have no
+    // spawn fanfare, so the loading screen painted by `handleMultiplayerGameStart`
+    // must be hidden here. Frontier hides it after the fanfare at line 2281.
+    if (!isFrontier) {
+      hideLoadingScreen();
+    }
 
     // The physgun ships in the frontier by policy (`PHYSGUN_ENABLED_MODES`),
     // but a multiplayer launch never applied that policy at all — it ran

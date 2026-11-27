@@ -1194,7 +1194,12 @@ export interface ItemTemplate {
   // ── UI ────────────────────────────────────────────────────────────────────
   iconKey?:     string;
   description?: string;
-  /** 3-D mesh asset key used by EntityRenderer. */
+  /**
+   * Declared 3-D mesh asset key. NOT read by any renderer today — dropped items
+   * spawn from `pickup_*` prefabs and the UI uses 2-D `iconKey`s. Kept for a
+   * future item-model renderer; `AssetIntegrityValidator` deliberately does not
+   * validate it (67 false alarms for keys nothing draws).
+   */
   meshKey?:     string;
 }
 

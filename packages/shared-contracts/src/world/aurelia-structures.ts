@@ -1220,7 +1220,10 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
 
   for (const site of AURELIA_TOWN_SITES) pushTown(site, out);
   pushCitadel(out);
-  pushFort(out);
+  // pushFort(out); removed — the verdant hollow fort visuals and colliders were
+  // dropped from the client builder; keeping the server's fort boxes here would
+  // mismatch the client's collider fingerprint and refuse every multiplayer join
+  // with ERR_COLLIDER_SCHEMA_MISMATCH.
   pushOutposts(out);
   pushPortals(out);
   // Landmarks last: their boxes come pre-built from the same table the

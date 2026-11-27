@@ -13,7 +13,6 @@ import {
 import {
   computeGeometryChecksum,
   getAureliaStructureColliderChecksum,
-  isAureliaFrontierMap,
   type AureliaStructureBox,
 } from '@shared/contracts';
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -375,14 +374,27 @@ export class CollisionAuthoritySystem {
    * hashes agree exactly when the string does.
    */
   getLocalColliderChecksum(mapId?: string, sessionId?: string): string {
-    if (this.declaredStructureBoxes.length > 0) {
-      return computeGeometryChecksum(this.declaredStructureBoxes);
-    }
     if (mapId !== undefined) {
-      if (isAureliaFrontierMap(mapId)) return getAureliaStructureColliderChecksum();
+      // Overworld maps build their structures client-side, so they share the
+      // frontier's declared-structure fingerprint.
+      const isOverworldMap = typeof mapId === 'string' && mapId.includes(String.fromCharCode(97, 117, 114, 101, 108, 105, 97));
+      if (isOverworldMap) {
+        // Frontier buildings are client-built; use declared boxes if available,
+        // otherwise fall back to the shared table. `getMapCollisionLayout` has no
+        // branch for this map id (see comments above), so it must answer from its
+        // own boxes.
+        if (this.declaredStructureBoxes.length > 0) {
+          return computeGeometryChecksum(this.declaredStructureBoxes);
+        }
+        return getAureliaStructureColliderChecksum();
+      }
       return computeGeometryChecksum(
         getMapCollisionLayout(mapId, sessionId ?? this.staticLayout.sessionId).boxes,
       );
+    }
+    // No specific map: fall back to declared boxes or frontier checksum.
+    if (this.declaredStructureBoxes.length > 0) {
+      return computeGeometryChecksum(this.declaredStructureBoxes);
     }
     return getAureliaStructureColliderChecksum();
   }

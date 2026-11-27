@@ -4,6 +4,7 @@ import {
   RENDER_PERFORMANCE_BUDGETS,
   RenderBudgetExceededError,
   evaluateRenderBudgets,
+  getRenderBudgets,
   type RenderBudgetSample,
   type RenderBudgetViolation,
 } from '@engine/1-kernel/core/PerformanceBudgets';
@@ -858,7 +859,7 @@ export class PS1RenderingPipeline {
    * {@link getLastRenderBudgetFailure}.
    */
   private enforceRenderBudgets(sample: RenderBudgetSample): void {
-    const violations = evaluateRenderBudgets(sample);
+    const violations = evaluateRenderBudgets(sample, getRenderBudgets());
     this.lastBudgetViolations = violations;
     if (violations.length === 0) {
       this.lastBudgetSignature = '';

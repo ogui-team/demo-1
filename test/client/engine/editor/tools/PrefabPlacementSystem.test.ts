@@ -96,6 +96,60 @@ describe('PrefabPlacementSystem', () => {
     system.destroy()
   })
 
+  it('places exactly one prefab when the selection system is null (drag-in duplicate guard)', () => {
+    // THE BUG: the runtime bootstrap constructs this system before the
+    // SelectionSystem exists, so `selectionSystem` is null. `placePrefab` created
+    // the entity and THEN threw in `getEditorCommandServices` on
+    // `this.selectionSystem.setSelectedIds`; `ItemSpawnService.spawnAt` caught it,
+    // returned null, and the caller ran its fallback and spawned a SECOND copy at
+    // the same spot. A null selection must degrade, not throw.
+    const entityRenderer = { syncEntity: vi.fn() }
+    const created: Entity[] = []
+    const system = new PrefabPlacementSystem({
+      selectionSystem: null,
+      toolCoordinator: {
+        getActiveTool: () => 'SELECT',
+        isBusy: () => false,
+        setActiveTool: vi.fn(() => true),
+      },
+      entityManager: {
+        getEntity: () => null,
+        getEntities: () => [],
+        destroyEntity: () => false,
+        createEntityFromData: vi.fn(() => null as any),
+      },
+      entityRenderer,
+      camera: new THREE.PerspectiveCamera(),
+    })
+
+    system.setRuntimeServices({
+      prefabSystem: {
+        create: (prefabName, position) => {
+          const entity = new Entity('placed_tree', prefabName)
+          entity.setPosition({ ...position })
+          created.push(entity)
+          return entity
+        },
+        getPrefab: (name) => (name === 'TreePrefab' ? { name } : null),
+        findPrefabNameByEntityType: (entityType) => (entityType === 'Tree' ? 'TreePrefab' : null),
+      },
+      // undoRedoSystem is what makes `recordSpawnCommand` call
+      // `getEditorCommandServices` — the line that used to throw.
+      undoRedoSystem: { pushCompletedAction: vi.fn() } as any,
+      worldObjectAuthorityService: {
+        sendPlacedEntity: vi.fn(() => true),
+        syncAuthorityTransformForEntity: vi.fn(() => true),
+      },
+      isMultiplayerConnected: () => false,
+    })
+
+    const entity = system.placePrefab('Tree', { position: { x: 0, y: 0, z: 0 } })
+    expect(entity).not.toBeNull()
+    expect(created).toHaveLength(1)
+
+    system.destroy()
+  })
+
   it('rejects non-upward physics hits and falls back to the y=0 placement plane', () => {
     document.body.innerHTML = '<canvas></canvas>'
     const canvas = document.querySelector('canvas')!

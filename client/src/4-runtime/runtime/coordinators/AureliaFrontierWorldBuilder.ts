@@ -22,6 +22,8 @@ import {
   FRONTIER_SOULSTONE_STATIONS,
   FRONTIER_WAYPOINTS,
   AURELIA_STARTING_SPAWN,
+  AURELIA_SEATS,
+  AURELIA_SQUARE_WELL,
 } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
@@ -213,7 +215,37 @@ function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprit
  * and the editor terrain pen always agree. While the builder is running the
  * analytic function is the registered provider, so this is exact.
  */
+/**
+ * Build-scoped memo for `groundAt` during world construction.
+ *
+ * `TerrainHeightProvider` already memoises via `heightMemo`, which lives in a
+ * terrain module and is keyed through the base height provider — one extra hop
+ * through `sample` → `baseHeightProvider`. This cache sits directly on
+ * `groundAt`, so repeated hits (e.g. `lowestGroundUnder` sampling the same slab
+ * corner, or `addCitadelMesh` re-sampling a mesh origin) avoid the whole call
+ * chain. Cleared at the start of every world build so a memo never outlives the
+ * build it was taken in.
+ */
+let buildGroundAtMemo: Map<string, number> | null = null;
+
+function beginBuildGroundAtMemo(): void {
+  buildGroundAtMemo = new Map();
+}
+
+function endBuildGroundAtMemo(): void {
+  buildGroundAtMemo = null;
+}
+
 function groundAt(x: number, z: number): number {
+  const memo = buildGroundAtMemo;
+  if (memo !== null) {
+    const key = `${Math.round(x / 0.5)},${Math.round(z / 0.5)}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const computed = TerrainHeightProvider.getHeightAt(x, z);
+    memo.set(key, computed);
+    return computed;
+  }
   return TerrainHeightProvider.getHeightAt(x, z);
 }
 
@@ -255,6 +287,7 @@ function tagStaticLevelCategory(object: THREE.Object3D, category: string): void 
 }
 
 export async function buildAureliaFrontierWorld(context: AureliaWorldContext, sessionId: string): Promise<THREE.Group> {
+  beginBuildGroundAtMemo();
   const scene = Engine.getEngineScene();
   if (!scene) throw new Error('Scene not available');
   const entityManager = Engine.getEntityManager();
@@ -992,6 +1025,124 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Tagged after construction so `traverse` sees every citadel mesh.
   tagStaticLevelCategory(citadelRoot, 'Crownspire Citadel');
 
+  // ── The Crownspire square: well, benches, notice board ───────────────────
+  //
+  // The square sits just outside the citadel gate (curtain wall z = 44, gate
+  // on x = 0). AURELIA_STARTING_SPAWN is now (0, 58) — the player's first
+  // view of the hub. A well at the centre and four benches facing it give
+  // players somewhere to sit. A notice board at the gate axis is the first
+  // thing you see walking out.
+  //
+  await report('Dressing the Crownspire square', 0.63);
+  const wellGround = groundAt(AURELIA_SQUARE_WELL.x, AURELIA_SQUARE_WELL.z);
+  const wellRoot = new THREE.Group();
+  wellRoot.name = 'square_well';
+  wellRoot.position.set(AURELIA_SQUARE_WELL.x, wellGround, AURELIA_SQUARE_WELL.z);
+  root.add(wellRoot);
+
+  const wellShaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 1.4, 12), stoneDarkMaterial);
+  wellShaft.name = 'square_well_shaft';
+  wellShaft.position.y = 0.7;
+  wellShaft.castShadow = true;
+  wellShaft.receiveShadow = true;
+  setRaycastLayers(wellShaft, ['world', 'noninteractive']);
+  wellRoot.add(wellShaft);
+
+  const wellRim = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 0.3, 16), stoneMaterial);
+  wellRim.name = 'square_well_rim';
+  wellRim.position.y = 1.45;
+  wellRim.castShadow = false;
+  wellRim.receiveShadow = true;
+  setRaycastLayers(wellRim, ['world', 'noninteractive']);
+  wellRoot.add(wellRim);
+
+  const wellPost = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6), woodMaterial);
+  wellPost.name = 'square_well_post';
+  wellPost.position.set(0, 1.95, 0);
+  wellPost.castShadow = false;
+  wellPost.receiveShadow = true;
+  setRaycastLayers(wellPost, ['world', 'noninteractive']);
+  wellRoot.add(wellPost);
+
+  addBlocker(AURELIA_SQUARE_WELL.x, wellGround + 0.7, AURELIA_SQUARE_WELL.z, 2.2, 1.4, 2.2);
+
+  // Four benches facing the well. Backrest sits on the side away from the well.
+  for (const seat of AURELIA_SEATS) {
+    const seatGround = groundAt(seat.x, seat.z);
+    const benchRoot = new THREE.Group();
+    benchRoot.name = seat.id;
+    benchRoot.position.set(seat.x, seatGround, seat.z);
+    benchRoot.rotation.y = seat.facing;
+    root.add(benchRoot);
+
+    const seatPlank = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.6), woodMaterial);
+    seatPlank.name = `${seat.id}_seat`;
+    seatPlank.position.y = 0.45;
+    seatPlank.castShadow = false;
+    seatPlank.receiveShadow = true;
+    setRaycastLayers(seatPlank, ['world', 'noninteractive']);
+    benchRoot.add(seatPlank);
+
+    const backrest = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.7, 0.1), woodMaterial);
+    backrest.name = `${seat.id}_back`;
+    backrest.position.set(0, 0.8, 0.3);
+    backrest.castShadow = false;
+    backrest.receiveShadow = true;
+    setRaycastLayers(backrest, ['world', 'noninteractive']);
+    benchRoot.add(backrest);
+
+    const legHalf = 0.7;
+    const legDepth = 0.25;
+    for (const [lx, lz] of [[-legHalf, -legDepth], [legHalf, -legDepth], [-legHalf, legDepth], [legHalf, legDepth]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.1), woodMaterial);
+      leg.name = `${seat.id}_leg`;
+      leg.position.set(lx, 0.45, lz);
+      leg.castShadow = false;
+      leg.receiveShadow = true;
+      setRaycastLayers(leg, ['world', 'noninteractive']);
+      benchRoot.add(leg);
+    }
+
+    addBlocker(seat.x, seatGround + 0.45, seat.z, 1.8, 0.9, 0.8);
+  }
+
+  // Notice board at the gate axis — first thing you see walking out of the citadel.
+  const boardGround = groundAt(0, 50);
+  const noticeBoard = new THREE.Group();
+  noticeBoard.name = 'square_notice_board';
+  noticeBoard.position.set(0, boardGround, 50);
+  root.add(noticeBoard);
+
+  const boardPost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.6, 6), woodMaterial);
+  boardPost.name = 'notice_board_post';
+  boardPost.position.y = 1.3;
+  boardPost.castShadow = false;
+  boardPost.receiveShadow = true;
+  setRaycastLayers(boardPost, ['world', 'noninteractive']);
+  noticeBoard.add(boardPost);
+
+  const boardPanel = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 0.14), roofMaterial);
+  boardPanel.name = 'notice_board_panel';
+  boardPanel.position.set(0, 2.6, 0);
+  boardPanel.castShadow = false;
+  boardPanel.receiveShadow = true;
+  setRaycastLayers(boardPanel, ['world', 'noninteractive']);
+  noticeBoard.add(boardPanel);
+
+  const boardCap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 0.42), stoneDarkMaterial);
+  boardCap.name = 'notice_board_cap';
+  boardCap.position.set(0, 3.38, 0);
+  boardCap.castShadow = false;
+  boardCap.receiveShadow = true;
+  setRaycastLayers(boardCap, ['world', 'noninteractive']);
+  noticeBoard.add(boardCap);
+
+  const boardLabel = createLabelSprite('NOTICE BOARD', '#f0c07a', 10);
+  boardLabel.position.set(0, 4.0, 0);
+  noticeBoard.add(boardLabel);
+
+  addBlocker(0, boardGround + 1.3, 50, 2.6, 2.8, 0.5);
+
   // ── Throne Room: King Aldric's audience chamber inside the keep ──────────
   //
   // Placed inside the inner hall (z ≈ -32), so the player walks through the
@@ -1076,65 +1227,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const throneLabel = createLabelSprite('THRONE ROOM', '#d4af37', 14);
   throneLabel.position.set(0, 4.2, -40);
   citadelRoot.add(throneLabel);
-
-  // ── Verdant Hollow: the forest faction tree fort ─────────────────────────
-  await report('Raising the Verdant Hollow', 0.6);
-  const fortCenter = { x: 356, z: 292 };
-  const fortBase = groundAt(fortCenter.x, fortCenter.z);
-  const fortRoot = new THREE.Group();
-  fortRoot.name = 'verdant_hollow_fort';
-  fortRoot.position.set(fortCenter.x, fortBase, fortCenter.z);
-  root.add(fortRoot);
-
-  const addFortMesh = (
-    name: string,
-    lx: number,
-    lz: number,
-    width: number,
-    height: number,
-    depth: number,
-    meshMaterial: THREE.Material,
-    lift = 0,
-  ): void => {
-    const worldX = fortCenter.x + lx;
-    const worldZ = fortCenter.z + lz;
-    const worldGround = groundAt(worldX, worldZ);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
-    mesh.name = `verdant_${name}`;
-    mesh.position.set(lx, worldGround - fortBase + lift + height / 2, lz);
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    setRaycastLayers(mesh, ['world', 'noninteractive']);
-    fortRoot.add(mesh);
-    addCollider(worldX, worldGround + lift + height / 2, worldZ, width, height, depth);
-  };
-
-  // Raised timber platform on trunk stilts, levelled above the forest floor.
-  const fortPlatform = 8;
-  addFortMesh('platform', 0, 0, 48, 1.6, 48, woodMaterial, fortPlatform);
-  for (const [lx, lz] of [[-20, -20], [20, -20], [-20, 20], [20, 20], [0, 0], [0, -20], [0, 20], [-20, 0], [20, 0]] as Array<[number, number]>) {
-    const worldX = fortCenter.x + lx;
-    const worldZ = fortCenter.z + lz;
-    const worldGround = groundAt(worldX, worldZ);
-    addFortMesh('stilts', lx, lz, 3.2, Math.max(2, fortPlatform - (worldGround - fortBase)), 3.2, verdantBarkMaterial, 0);
-  }
-  for (const [lx, lz, w, d] of [
-    [-14, -14, 12, 10],
-    [14, -14, 12, 10],
-    [-14, 14, 12, 10],
-    [14, 14, 12, 10],
-  ] as Array<[number, number, number, number]>) {
-    addFortMesh('longhouse', lx, lz, w, 7, d, verdantBarkMaterial, fortPlatform + 0.8);
-    addFortMesh('thatch', lx, lz, w + 2.4, 3.4, d + 2.4, leafDarkMaterial, fortPlatform + 7.8);
-  }
-  for (const [lx, lz] of [[-23, 0], [23, 0], [0, -23], [0, 23]] as Array<[number, number]>) {
-    addFortMesh('palisade', lx, lz, lx === 0 ? 46 : 2.2, 6, lz === 0 ? 46 : 2.2, woodMaterial, fortPlatform + 0.8);
-  }
-  const fortLabel = createLabelSprite('VERDANT HOLLOW', '#8fd07a', 24);
-  fortLabel.position.set(0, fortPlatform + 28, 0);
-  fortRoot.add(fortLabel);
-  // Tagged after construction so `traverse` sees every fort mesh.
-  tagStaticLevelCategory(fortRoot, 'Verdant Hollow');
 
   // ── Outposts ──────────────────────────────────────────────────────────
   //
@@ -2590,6 +2682,123 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     }
   }
 
+  // ── Verdant Hollow forest clearing ─────────────────────────────────────────
+  //
+  // The verdant-hollow zone (x ≈ 356, z ≈ 292) gets an old-growth forest
+  // clearing: stone arches half-buried in moss, glowing mushrooms, leaf-card
+  // ferns, and procedurally generated trees. Content drawn from the same
+  // visual library as the Verdant Hollow benchmark (`VerdantHollowWorld`),
+  // re-built at the frontier's ground scale so players can walk through it
+  // instead of watching it from a cinematic camera.
+  //
+  await report('Raising the Verdant Hollow forest', 0.92);
+  const hollowCenter = { x: 356, z: 292 };
+  const hollowRoot = new THREE.Group();
+  hollowRoot.name = 'verdant_hollow_forest';
+  const hollowBase = groundAt(hollowCenter.x, hollowCenter.z);
+  hollowRoot.position.set(hollowCenter.x, hollowBase, hollowCenter.z);
+  root.add(hollowRoot);
+
+  // Three mossy stone arches, half-buried at the springline.
+  const archGeometry = new THREE.TorusGeometry(6, 1.1, 8, 16, Math.PI);
+  const archPlacements = [
+    { x: -28, z: -20, rotation: 0.35, scale: 1.0 },
+    { x: 32, z: 18, rotation: -0.55, scale: 0.85 },
+    { x: 4, z: 34, rotation: 1.15, scale: 1.1 },
+  ];
+  const arches = new THREE.Group();
+  arches.name = 'verdant_arches';
+  for (const placement of archPlacements) {
+    const worldX = hollowCenter.x + placement.x;
+    const worldZ = hollowCenter.z + placement.z;
+    const archY = groundAt(worldX, worldZ) - 0.5;
+    const arch = new THREE.Mesh(archGeometry, stoneDarkMaterial);
+    arch.name = 'verdant_arch';
+    arch.position.set(placement.x, archY - hollowBase, placement.z);
+    arch.rotation.y = placement.rotation;
+    arch.scale.setScalar(placement.scale);
+    arch.castShadow = false;
+    arch.receiveShadow = true;
+    setRaycastLayers(arch, ['world', 'noninteractive']);
+    arches.add(arch);
+  }
+  hollowRoot.add(arches);
+
+  // Glowing mushroom clusters at arch bases and clearings.
+  const mushroomCapGeo = new THREE.ConeGeometry(0.7, 0.9, 8);
+  const mushroomStemGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.7, 6);
+  const mushroomPlacements = [
+    { x: -26, z: -18 }, { x: 30, z: 16 }, { x: 6, z: 32 },
+    { x: -34, z: 8 }, { x: 40, z: -6 }, { x: -14, z: 40 },
+  ];
+  const mushrooms = new THREE.Group();
+  mushrooms.name = 'verdant_mushrooms';
+  for (const placement of mushroomPlacements) {
+    const worldX = hollowCenter.x + placement.x;
+    const worldZ = hollowCenter.z + placement.z;
+    const mushroomY = groundAt(worldX, worldZ) - hollowBase;
+    const cluster = new THREE.Group();
+    cluster.position.set(placement.x, mushroomY, placement.z);
+    const cap = new THREE.Mesh(mushroomCapGeo, verdantLeafMaterial);
+    cap.position.y = 0.7;
+    cap.castShadow = false;
+    cap.receiveShadow = true;
+    setRaycastLayers(cap, ['world', 'noninteractive']);
+    cluster.add(cap);
+    const stem = new THREE.Mesh(mushroomStemGeo, woodMaterial);
+    stem.position.y = 0.35;
+    stem.castShadow = false;
+    stem.receiveShadow = true;
+    setRaycastLayers(stem, ['world', 'noninteractive']);
+    cluster.add(stem);
+    mushrooms.add(cluster);
+  }
+  hollowRoot.add(mushrooms);
+
+  // Fern patches around the clearing.
+  const fernGeo = new THREE.ConeGeometry(0.6, 1.1, 6);
+  const fernPlacements = [
+    { x: -20, z: -12 }, { x: -16, z: -24 }, { x: -8, z: -18 },
+    { x: 24, z: 10 }, { x: 28, z: 4 }, { x: 20, z: -4 },
+    { x: -2, z: 26 }, { x: -10, z: 32 }, { x: 8, z: 22 },
+  ];
+  const ferns = new THREE.Group();
+  ferns.name = 'verdant_ferns';
+  for (const placement of fernPlacements) {
+    const worldX = hollowCenter.x + placement.x;
+    const worldZ = hollowCenter.z + placement.z;
+    const fernY = groundAt(worldX, worldZ) - hollowBase;
+    const fern = new THREE.Mesh(fernGeo, verdantLeafMaterial);
+    fern.position.set(placement.x, fernY + 0.55, placement.z);
+    fern.rotation.x = Math.PI / 6;
+    fern.castShadow = false;
+    fern.receiveShadow = true;
+    setRaycastLayers(fern, ['world', 'noninteractive']);
+    ferns.add(fern);
+  }
+  hollowRoot.add(ferns);
+
+  // Procedural trees within the clearing radius.
+  const HOLLOW_TREE_COUNT = 24;
+  const HOLLOW_TREE_RADIUS = 46;
+  for (let i = 0; i < HOLLOW_TREE_COUNT; i += 1) {
+    const angle = (i / HOLLOW_TREE_COUNT) * Math.PI * 2;
+    const radius = HOLLOW_TREE_RADIUS * (0.55 + Math.random() * 0.45);
+    const tx = hollowCenter.x + Math.cos(angle) * radius;
+    const tz = hollowCenter.z + Math.sin(angle) * radius;
+    if (!isPlacementClear(tx, tz, 5)) continue;
+    const ty = groundAt(tx, tz);
+    const height = 10 + Math.random() * 8;
+    const trunkRadius = 0.5 + Math.random() * 0.3;
+    generateProceduralTree(tx, ty, tz, verdantBarkMaterial, verdantLeafMaterial, height, trunkRadius, `hollow_tree_${i}`);
+  }
+
+  const hollowLabel = createLabelSprite('VERDANT HOLLOW', '#8fd07a', 20);
+  hollowLabel.position.set(0, hollowBase + 32, 0);
+  hollowRoot.add(hollowLabel);
+
+  tagStaticLevelCategory(hollowRoot, 'Verdant Hollow');
+
   await report('Scattering open-land trees', 0.93);
   const OPEN_LAND_TREE_COUNT = 500;
   for (let index = 0; index < OPEN_LAND_TREE_COUNT; index += 1) {
@@ -3468,6 +3677,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // darkens everything a second time — trees, signs, and merchants turn pitch
   // black. The terrain has its own vertex colours and must not be re-darkened
   // either. Skip the double-apply; per-geometry AO is sufficient.
+  endBuildGroundAtMemo();
   return root;
 }
 

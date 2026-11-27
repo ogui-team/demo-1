@@ -67,6 +67,10 @@ describe('default world terrain', () => {
     // paintable surface by `surfaceId: 'static_level_ground'`.
     expect(ground.name).toBe('static_level_ground')
     expect(ground.userData.isStaticLevelGround).toBe(true)
+    // The Scene Hierarchy groups a level's meshes by `userData.staticLevelCategory`.
+    // Without this tag the empty editor's ground was the one level mesh that
+    // never appeared as a "Ground" row (the forest ground sets it; this did not).
+    expect(ground.userData.staticLevelCategory).toBe('Ground')
 
     const geometry = ground.geometry as THREE.PlaneGeometry
     expect(geometry.parameters.width).toBe(MAP_HALF_EXTENT * 2)

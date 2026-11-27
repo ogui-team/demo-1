@@ -112,6 +112,9 @@ import { V010_LEVELS } from '../../2-systems/gameplay/game/levels/v010Levels';
 import { logEvent } from '../../1-kernel/core/EventLogger';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { ScriptingSystem } from '../../1-kernel/core/ScriptingSystem';
+import { bindScriptRuntime } from '../editor/ScriptRuntimeBinding';
+import { GameRulesSystem } from './GameRulesSystem';
+import { editorError, editorWarn } from '../editor/EditorLogger';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
@@ -1451,7 +1454,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   //
   // It only warns — see the module docblock — because a typo in one prefab
   // JSON must not stop the client from starting.
-  reportAssetIntegrity(Engine.getGasDataRegistry()?.listItems() ?? []);
+  reportAssetIntegrity();
 
   const spriteAtlasSystem = new SpriteAtlasSystem();
   const camera2DSystem = new Camera2DSystem(Engine.getEngineRenderer()!);
@@ -1911,6 +1914,25 @@ void (async () => {
   const scriptingSystem = new ScriptingSystem();
   const _entityManager = Engine.getEntityManager()!;
   const _entityRenderer = Engine.getEntityRenderer();
+  /**
+   * Resolve an entity and mark it dirty for the renderer.
+   *
+   * Transform writes go through `Entity.set*`, which sets `transformDirty` and
+   * calls `touch()`; `syncEntity` is what turns that into a moved mesh. Doing
+   * one without the other is the "correct data, wrong scene graph" shape, so
+   * both happen in one helper that every verb below calls.
+   */
+  const _writeEntityTransform = (
+    objectId: string,
+    write: (entity: NonNullable<ReturnType<typeof _entityManager.getEntity>>) => void,
+  ): void => {
+    const entity = _entityManager.getEntity(objectId);
+    if (!entity) return;
+    write(entity);
+    _entityRenderer?.syncEntity(entity);
+  };
+  const _readEntity = (objectId: string) => _entityManager.getEntity(objectId) ?? null;
+
   scriptingSystem.setAPI({
     spawnObject: (def) => {
       const entity = _entityManager.createEntity(def.name, {
@@ -1926,17 +1948,65 @@ void (async () => {
       _entityRenderer?.syncEntity(entity);
       return entity.id;
     },
-    getTransform: (objectId) => {
-      const entity = _entityManager.getEntity(objectId);
-      return entity?.getTransform();
-    },
+    getTransform: (objectId) => _readEntity(objectId)?.getTransform(),
     sendEvent: (targetId, evt, data) => {
       scriptingSystem.dispatch(targetId, evt, data);
     },
+
+    getPosition: (objectId) => _readEntity(objectId)?.getPosition(),
+    setPosition: (objectId, x, y, z) => _writeEntityTransform(objectId, (entity) => entity.setPosition({ x, y, z })),
+    translate: (objectId, x, y, z) => _writeEntityTransform(objectId, (entity) => {
+      const p = entity.getPosition();
+      entity.setPosition({ x: p.x + x, y: p.y + y, z: p.z + z });
+    }),
+    getRotation: (objectId) => _readEntity(objectId)?.getRotation(),
+    setRotation: (objectId, x, y, z) => _writeEntityTransform(objectId, (entity) => entity.setRotation({ x, y, z })),
+    rotate: (objectId, x, y, z) => _writeEntityTransform(objectId, (entity) => {
+      const r = entity.getRotation();
+      entity.setRotation({ x: r.x + x, y: r.y + y, z: r.z + z });
+    }),
+    getScale: (objectId) => _readEntity(objectId)?.getScale(),
+    setScale: (objectId, x, y, z) => _writeEntityTransform(objectId, (entity) => entity.setScale({ x, y, z })),
   });
   Engine.bindExternalSystemContext('scriptingSystem', scriptingSystem);
   const _scriptingUnsub = Engine.onEngineUpdate((dt) => scriptingSystem.update(dt));
   runtimeTeardownRegistry.register(_scriptingUnsub);
+  runtimeTeardownRegistry.register(() => scriptingSystem.dispose());
+
+  // ─── Script lifetime + restore ───────────────────────────────────────
+  //
+  // The executor above knows nothing about entities dying or maps loading.
+  // This binding is the only thing that tells it, and it is bound BEFORE the
+  // world can load so a map opened later still restores its scripts.
+  const scriptRuntimeBinding = bindScriptRuntime({
+    scriptingSystem,
+    entityManager: _entityManager,
+    onRestoreFailure: (failure) => {
+      editorError(
+        `[Scripting] "${failure.name}" on ${failure.entityId} failed to compile` +
+          `${failure.line ? ` (line ${failure.line})` : ''}: ${failure.error}`,
+      );
+    },
+    onRestoreWarning: (entityId, name, warnings) => {
+      editorWarn(`[Scripting] "${name}" on ${entityId}: ${warnings.join(' ')}`);
+    },
+  });
+  Engine.bindExternalSystemContext('scriptRuntimeBinding', scriptRuntimeBinding);
+  runtimeTeardownRegistry.register(() => scriptRuntimeBinding.dispose());
+
+  // ─── World rules (score / checkpoint / health) ─────────────────────────
+  // Closes the loop the gameplay scripts open: `coin-pickup` emits 'score',
+  // `checkpoint` emits 'checkpoint', hazards emit 'player.hit'. Without a
+  // listener those events vanish into the bus. This owns the run state and
+  // turns a lethal hit into a 'player.respawn' intent — the server owns the
+  // actual teleport, so this only emits the intent and exposes state for a HUD.
+  const gameRules = new GameRulesSystem({
+    onRespawn: (position) => {
+      console.info('[GameRules] Respawn intent', position ?? '(no checkpoint)');
+    },
+  });
+  Engine.bindExternalSystemContext('gameRules', gameRules);
+  runtimeTeardownRegistry.register(() => gameRules.dispose());
   // Publish the REAL enemy runtime under a collision-proof id. The id
   // `dummyEnemySystem` is already taken by RuntimeAuxiliaryAssembly's
   // update-only shim, which registers later and silently upserts over this

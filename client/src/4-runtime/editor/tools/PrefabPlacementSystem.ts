@@ -83,7 +83,7 @@ interface EntityRendererAdapter {
 }
 
 export interface PrefabPlacementSystemConfig {
-  selectionSystem: SelectionSystemAdapter;
+  selectionSystem: SelectionSystemAdapter | null;
   toolCoordinator: ToolCoordinatorAdapter;
   entityManager: EntityManagerAdapter;
   entityRenderer: EntityRendererAdapter;
@@ -177,7 +177,7 @@ export interface FinalizePlacementOptions {
 }
 
 export class PrefabPlacementSystem implements RoutedInputHandler {
-  private readonly selectionSystem: SelectionSystemAdapter;
+  private selectionSystem: SelectionSystemAdapter | null;
   private readonly toolCoordinator: ToolCoordinatorAdapter;
   private readonly entityManager: EntityManagerAdapter;
   private readonly entityRenderer: EntityRendererAdapter;
@@ -301,7 +301,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
           duplicated.push(duplicate.id);
         }
         if (duplicated.length > 0) {
-          this.selectionSystem.setSelectedIds?.(duplicated);
+          this.selectionSystem?.setSelectedIds?.(duplicated);
           for (const id of duplicated) this.recordSpawnCommand(this.entityManager.getEntity(id)!);
         }
       }),
@@ -400,7 +400,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       return this.toolCoordinator.setActiveTool('SELECT', 'hotkey_escape', 'hotkey');
     }
     if ((event.code === 'End' || event.code === 'PageDown') && !this.toolCoordinator.isBusy()) {
-      const selected = this.selectionSystem.getSelectedEntity();
+      const selected = this.selectionSystem?.getSelectedEntity();
       if (!selected) return false;
       event.preventDefault();
       gameBus.emit('EDITOR_SNAP_TO_FLOOR_REQUESTED', {
@@ -411,7 +411,8 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       return true;
     }
     if (event.code === 'Delete' || event.code === 'Backspace') {
-      const selectedIds = this.selectionSystem.getSelectedIds?.() ?? (this.selectionSystem.getSelectedEntity() ? [this.selectionSystem.getSelectedEntity()!.id] : []);
+      const selectedEntity = this.selectionSystem?.getSelectedEntity();
+      const selectedIds = this.selectionSystem?.getSelectedIds?.() ?? (selectedEntity ? [selectedEntity.id] : []);
       const deletable = selectedIds.filter((id) => {
         const entity = this.entityManager.getEntity(id);
         return !!entity && !this.isProtectedEntity(entity);
@@ -425,7 +426,8 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       return true;
     }
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
-      const selectedIds = this.selectionSystem.getSelectedIds?.() ?? (this.selectionSystem.getSelectedEntity() ? [this.selectionSystem.getSelectedEntity()!.id] : []);
+      const selectedEntity = this.selectionSystem?.getSelectedEntity();
+      const selectedIds = this.selectionSystem?.getSelectedIds?.() ?? (selectedEntity ? [selectedEntity.id] : []);
       const duplicatable = selectedIds.filter((id) => {
         const entity = this.entityManager.getEntity(id);
         return !!entity && !this.isProtectedEntity(entity);
@@ -557,6 +559,14 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     const activeCamera = getCamera() ?? this.camera;
     this.raycaster.setFromCamera(this.mouse, activeCamera);
     this.raycaster.far = maxDistance;
+    // The camera's WORLD height is the placement band's reference for EVERY hit
+    // source below, not just the fallback plane. A stale/offset surface left at
+    // the play origin's height (the recurring "+270 in the sky" after a P-cycle,
+    // where the visible ground is correct but a leftover collider/mesh still
+    // sits at origin.y) must be rejected the same way the fallback already is —
+    // otherwise the first physics/scene hit wins and the object is placed at that
+    // offset while the ground the player sees is at zero.
+    const cameraPosition = activeCamera.getWorldPosition(this.cameraWorldPosition);
 
     if (this.physicsSystem) {
       const hit = this.physicsSystem.raycastFirst(
@@ -564,7 +574,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         this.raycaster.ray.direction,
         { maxDistance, layerMask: ['environment'] },
       );
-      if (hit && this.isUsableGroundNormal(hit.normal)) return hit;
+      if (hit && this.isUsableGroundNormal(hit.normal) && this.isWithinPlacementBand(hit.point.y, cameraPosition.y)) return hit;
     }
 
     const activeScene = Engine.getEngineScene() ?? this.scene;
@@ -579,6 +589,10 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         this.worldNormal.copy(intersection.face?.normal ?? this.fallbackNormal);
         this.worldNormal.transformDirection(intersection.object.matrixWorld).normalize();
         if (!this.isUsableGroundNormal(this.worldNormal)) continue;
+        // Skip a hit that is far outside the camera's floor band (e.g. a stale
+        // surface still at the play origin's height) and keep looking — the real
+        // ground is usually the next intersection along the same ray.
+        if (!this.isWithinPlacementBand(intersection.point.y, cameraPosition.y)) continue;
 
         return {
           entityId: String(intersection.object.userData?.entityId ?? 'editor_ground_mesh'),
@@ -592,8 +606,6 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     if (!planeHit) {
       return null;
     }
-
-    const cameraPosition = activeCamera.getWorldPosition(this.cameraWorldPosition);
 
     // Guard the last-resort Y=0 plane. `intersectPlane` happily returns a point
     // for rays that point upward or almost parallel, which placed objects far
@@ -725,7 +737,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         authority: options.authority ?? this.resolveAuthorityMode(),
         skipAuthoritySync: options.skipAuthoritySync,
       });
-      if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
+      if (options.selectAfterPlacement) this.selectionSystem?.setSelectedIds?.([entity.id]);
       this.recordSpawnCommand(entity);
     } else {
       // Deserialization/restore path: keep authored transform and avoid pivot
@@ -771,7 +783,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       authority: options.authority ?? this.resolveAuthorityMode(),
       skipAuthoritySync: options.skipAuthoritySync,
     });
-    if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
+    if (options.selectAfterPlacement) this.selectionSystem?.setSelectedIds?.([entity.id]);
     this.recordSpawnCommand(entity);
     return entity;
   }
@@ -864,7 +876,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     physicsSystem: { addBody?: NonNullable<PhysicsSystemAdapter['addBody']>; removeBody?: NonNullable<PhysicsSystemAdapter['removeBody']> } | null;
     onEntityRestored: (entity: Entity) => void;
   } {
-    const setSelectedIds = this.selectionSystem.setSelectedIds?.bind(this.selectionSystem);
+    const setSelectedIds = this.selectionSystem?.setSelectedIds?.bind(this.selectionSystem);
     return {
       entityManager: this.entityManager,
       entityRenderer: this.entityRenderer,
@@ -889,8 +901,22 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     this.recordSpawnCommand(entity);
   }
 
-  public selectPlacedEntity(entity: Entity): void {
-    this.selectionSystem.setSelectedIds?.([entity.id]);
+public selectPlacedEntity(entity: Entity): void {
+    this.selectionSystem?.setSelectedIds?.([entity.id]);
+  }
+
+  /**
+   * Late-bind the selection system.
+   *
+   * The runtime bootstrap constructs this system before the SelectionSystem
+   * exists (`Engine.getSelectionSystem()` is still null at that point), so it
+   * holds a null selection. A drop then threw in `getEditorCommandServices`
+   * AFTER the entity was created; `spawnAt` caught it and returned null, so the
+   * caller ran its fallback and spawned a SECOND copy — the "drag-in appears
+   * twice stacked" bug. The editor stack calls this once the real one exists.
+   */
+  public setSelectionSystem(selectionSystem: SelectionSystemAdapter | null): void {
+    this.selectionSystem = selectionSystem;
   }
 
   public syncEntityPhysics(entity: Entity): void {

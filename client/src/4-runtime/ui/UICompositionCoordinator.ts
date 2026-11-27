@@ -14,6 +14,7 @@ import * as Engine from '../runtime/foundation/Engine';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
 import { getLoginVista } from '../runtime/login/LoginVista';
+import { setRenderBudgetOverride, EDITOR_RENDER_BUDGET_OVERRIDE } from '@engine/1-kernel/core/PerformanceBudgets';
 
 type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game';
 type EngineMode = 'editor' | 'play';
@@ -385,6 +386,16 @@ export class UICompositionCoordinator {
         void this.toggleEditorPlay();
         return;
       }
+
+      // C key toggles the character stats sheet. Dispatched as a custom event so
+      // CharacterStatsPanel can handle it regardless of input-stack propagation.
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+        && (event.key === 'c' || event.key === 'C')
+        && this.config.keyboard.isInGame()) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent('ui:toggle-character-stats'));
+        return;
+      }
     };
 
     this.keyupHandler = (event: KeyboardEvent) => {
@@ -638,6 +649,7 @@ export class UICompositionCoordinator {
   }
 
   destroy(): void {
+    setRenderBudgetOverride(null);
     while (this.modeListenerDisposers.length > 0) {
       this.modeListenerDisposers.pop()?.();
     }
@@ -999,6 +1011,12 @@ export class UICompositionCoordinator {
       // combat) must not run while the player is placing objects. Time scale 0
       // stops them without tearing down the generated level.
       Engine.setEngineTimeScale(0);
+    // The editor scene (placed objects + terrain + gizmo + thumbnails) has far
+    // more shadow casters than the gameplay budget of 400, so the PS1 pipeline
+    // threw RenderBudgetExceededError every frame. The material budget was
+    // already raised for the editor; raise the shadow-caster ceiling too.
+    // Restored on destroy().
+    setRenderBudgetOverride(EDITOR_RENDER_BUDGET_OVERRIDE);
       // Stop the player controller and tell the frontier director to stand
       // down: this hides quest/gold/affiliation/compass and despawns packs,
       // but it does NOT clear the generated level. Without it the player keeps
@@ -1161,6 +1179,11 @@ export class UICompositionCoordinator {
     this.releaseDockRootPointerEvents();
     this.config.keyboard.setEngineMode('editor');
     this.config.mainMenu.setEngineMode('editor');
+    // Ensure the flycam is live on the FIRST editor open. The mode manager's
+    // initial mode is already 'editor', so `applyMode` early-returns and the
+    // `onEnterEditor → editorController.enable()` listener never fires — the
+    // flycam only came alive after a play→editor cycle (which does fire it).
+    Engine.getEditorController()?.enable();
     this.config.dockLayout?.setEditorMode(true);
     this.config.mainMenu.log(`[App] Input stack hard reset (${source})`);
   }

@@ -302,6 +302,35 @@ export class ServerBrowser {
   }
 
   /**
+   * Join or host the shared persistent frontier, skipping the server list.
+   *
+   * Used by the hub character-select flow ("ENTER AURELIA HUB") so the player
+   * goes straight into the shared world instead of landing on the room list.
+   * `roomId: null` tells `MultiplayerRuntimeCoordinator.playOnline` to either
+   * late-join the existing shared room or host it when none exists yet — the
+   * whole point of a persistent hub is that it outlives its population.
+   */
+  onPlayOnline(payload: {
+    playerName: string;
+    wsUrl: string;
+    httpUrl: string;
+    backendFingerprint: string;
+  }): void {
+    if (this.config.joinLobby) {
+      this.config.joinLobby({
+        playerName: payload.playerName,
+        roomId: null,
+        wsUrl: payload.wsUrl,
+        httpUrl: payload.httpUrl,
+        backendFingerprint: payload.backendFingerprint,
+        allowLateJoin: true,
+      });
+      return;
+    }
+    this.client.joinRoom(payload.wsUrl, payload.playerName, undefined, true);
+  }
+
+  /**
    * Make this visible WITHOUT the side effects of `show()`.
    *
    * `show()` also refreshes the server list and arms the auto-refresh interval, which

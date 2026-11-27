@@ -508,14 +508,22 @@ export class ModelBrowserPanel {
     const report = collectUnresolvedAssetKeys();
     this.unresolved = [...report.unresolved];
 
-    // Probes the authored-model layer. These are cheap HEAD-equivalents and the
-    // answer changes what every card below shows, so they are worth doing up
-    // front rather than discovering per card.
-    const authoredCount = await this.probeAuthoredModels();
+    // Probe the authored-model layer in the BACKGROUND. Awaiting this loaded
+    // every authored .glb during editor bootstrap — the panel is constructed
+    // before the dock lays it out, so it blocked the editor for minutes on
+    // first open. Fire it, re-render when it lands, and keep the editor usable.
+    void this.probeAuthoredModels().then((authoredCount) => {
+      if (this.destroyed) return;
+      this.statusLine.textContent =
+        `${this.entries.length} model(s) registered`
+        + (authoredCount > 0 ? ` · ${authoredCount} authored .glb override(s)` : '')
+        + (this.unresolved.length > 0 ? ` · ${this.unresolved.length} unresolved key(s)` : '')
+        + (report.checkedKeyCount > 0 ? ` · ${report.checkedKeyCount} key(s) checked` : '');
+      this.scheduleRender();
+    });
 
     this.statusLine.textContent =
       `${this.entries.length} model(s) registered`
-      + (authoredCount > 0 ? ` · ${authoredCount} authored .glb override(s)` : '')
       + (this.unresolved.length > 0 ? ` · ${this.unresolved.length} unresolved key(s)` : '')
       + (report.checkedKeyCount > 0 ? ` · ${report.checkedKeyCount} key(s) checked` : '');
 
@@ -536,6 +544,15 @@ export class ModelBrowserPanel {
    * current keys.
    */
   private async probeAuthoredModels(): Promise<number> {
+    // Don't load every authored .glb while the panel is still 0×0 (it is
+    // constructed before the dock lays it out) — that was a multi-minute
+    // main-thread stall during editor bootstrap. Skip; a later reload/refresh
+    // (when the panel is visible) probes for real.
+    const rect = this.root.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) {
+      return 0;
+    }
+
     await Promise.all(this.entries.map((entry) => loadGltfModel(entry.key).then(() => {
       entry.authored = hasLoadedGltfModel(entry.key);
     })));

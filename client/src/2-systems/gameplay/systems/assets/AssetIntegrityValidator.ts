@@ -4,11 +4,12 @@
  *
  * WHY THIS FILE EXISTS
  * --------------------
- * There are two independent declaration sites for a model key, and until now
- * nothing checked either of them against the registry:
+ * There is one declaration site for a model key that a renderer actually reads:
  *
  *   1. `assetKey` on a prefab definition   (`client/src/assets/prefabs/*`)
- *   2. `meshKey` on a GAS item template     (`DataRegistry`)
+ *
+ * (GAS items also carry a `meshKey`, but NOTHING renders from it — see the
+ * note in `collectUnresolvedAssetKeys`.)
  *
  * Both fail SILENTLY and identically. `AssetRegistry.createInstance` returns
  * `null` for a key it does not know, and `EntityRenderer`'s `custom` branch
@@ -24,7 +25,7 @@
  *
  * WHAT IT DOES
  * ------------
- * One pure pass over both declaration sites, collecting every key and testing
+ * One pure pass over the declaration site, collecting every key and testing
  * it against `hasAsset`. The result is a deduped, sorted report naming the
  * UNRESOLVED key and every declaration site that referenced it, so one
  * authoring mistake that was copied across twelve prefabs shows up as one
@@ -60,7 +61,7 @@ export interface UnresolvedAssetKey {
   /** Which declaration site introduced it. */
   readonly source: AssetKeySource;
   /**
-   * The ids that referenced this key. A prefab id, or an item id. One entry
+   * The ids that referenced this key (prefab ids). One entry
    * per declaration site, deduped, so the same key copied across twelve
    * prefabs reports once with twelve ids rather than as twelve problems.
    */
@@ -86,12 +87,6 @@ interface PrefabLike {
   readonly assetKey?: unknown;
 }
 
-/** Minimal shape of a GAS item template, narrowed to what this pass reads. */
-interface ItemLike {
-  readonly id?: unknown;
-  readonly meshKey?: unknown;
-}
-
 /**
  * An empty string is a valid way to say "this prefab has no model" — several
  * spawn points and volumes legitimately ship without one. Only a non-empty
@@ -105,7 +100,7 @@ function readKey(value: unknown): string | null {
 }
 
 /**
- * Collects every unresolved key from both declaration sites.
+ * Collects every unresolved key from the prefab declaration site.
  *
  * Pure and side-effect free apart from reading the registry, so a caller can
  * run it as often as it likes and a test can assert on the result without
@@ -130,9 +125,7 @@ function readKey(value: unknown): string | null {
  */
 const INTENTIONAL_NON_ASSET_KEYS: ReadonlySet<string> = new Set(['placeholder_dummy']);
 
-export function collectUnresolvedAssetKeys(
-  items: readonly ItemLike[] = [],
-): AssetIntegrityReport {
+export function collectUnresolvedAssetKeys(): AssetIntegrityReport {
   // key -> "source:referencedBy" pairs. A Map of arrays rather than a Map of
   // Sets because the report is built once and read once; the set-ness that
   // matters is restored by the dedupe below.
@@ -162,15 +155,14 @@ export function collectUnresolvedAssetKeys(
     consider((definition as PrefabLike).assetKey, 'prefab', prefabId);
   }
 
-  // ── Site 2: GAS item `meshKey` ───────────────────────────────────────────
-  // The registry instance is passed in rather than imported, because
-  // `Engine.getGasDataRegistry()` is nullable and is populated by the boot
-  // sequence that calls this. Reading it here keeps the check from depending
-  // on engine global state.
-  for (const item of items) {
-    const id = typeof item?.id === 'string' ? item.id : '<unknown item>';
-    consider(item?.meshKey, 'item', id);
-  }
+  // ── Item `meshKey` is deliberately NOT validated ────────────────────────
+  // Every GAS item declares a `meshKey`, but NOTHING renders from it: dropped
+  // items are spawned from `pickup_*` prefabs (see `toPickupPrefabId` in
+  // bootstrapClientRuntime) and the inventory UI uses 2-D `iconKey`s. The field
+  // is aspirational, not consumed — validating it produced 67 false alarms
+  // ("renders as a grey wireframe box") for keys no renderer reads. A console
+  // full of noise is a console nobody reads. If a renderer ever reads
+  // `meshKey`, add the site back here.
 
   const unresolved: UnresolvedAssetKey[] = [...findings.entries()]
     .map(([key, { source, ids }]) => ({
@@ -189,8 +181,8 @@ export function collectUnresolvedAssetKeys(
  * Returns the report so a caller (the Phase 3 model browser, for one) can
  * surface the same list in a panel instead of only in the console.
  */
-export function reportAssetIntegrity(items: readonly ItemLike[] = []): AssetIntegrityReport {
-  const report = collectUnresolvedAssetKeys(items);
+export function reportAssetIntegrity(): AssetIntegrityReport {
+  const report = collectUnresolvedAssetKeys();
 
   if (report.unresolved.length === 0) {
     if (report.checkedKeyCount > 0) {

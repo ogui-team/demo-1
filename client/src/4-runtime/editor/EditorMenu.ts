@@ -14,13 +14,20 @@ import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
-import { Entity, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, EntityAttributes as EntityAttributesType, setContext, getContext } from '@engine/1-kernel/core/public-api';
+import { Entity, EntityData, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, isInvisible, EntityAttributes as EntityAttributesType, setContext, getContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { createClosablePanel } from '../ui/ClosablePanel';
-import { saveLevelToStorage } from '../ui/LevelPersistence';
-import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../ui/preview/RenderDataPreview';
+import { saveLevelToStorage, loadLevelFromStorage, getSavedLevelNames } from '../ui/LevelPersistence';
+import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, fitPreviewCameraToObject, pendingPreviewAssetKey } from '../ui/preview/RenderDataPreview';
+import { loadGltfModel } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
 import type { ItemSpawnService } from '../runtime/spawn/ItemSpawnService';
+import { setActivePipelineEnabled, getActivePipelineEnabled } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { ScriptLibrary } from './ScriptLibrary';
+import type { ScriptRuntimeBinding } from './ScriptRuntimeBinding';
+import { ScriptEditorPanel } from '../ui/ScriptEditorPanel';
+import { EDITOR_LAYERS } from './editorLayers';
+import type { ScriptingSystem } from '@engine/1-kernel/core/public-api';
 
 export interface EditorMenuConfig {
   container?: HTMLElement;
@@ -55,11 +62,34 @@ export interface EditorSpawnEntry extends SpawnLibraryMetadata {
  */
 export class EditorMenu {
   private isOpen: boolean = false;
+  /**
+   * Whether the PS1 pipeline was enabled before the editor menu opened.
+   *
+   * The editor renders at full quality so a placed model is the ACTUAL model,
+   * not the 0.4-scale / 4-bit-colour / dithered PS1 composite. On close the
+   * prior state is restored, so a player who disabled PS1 in settings keeps it
+   * disabled and one who had it on gets it back.
+   */
+  private ps1EnabledBeforeOpen: boolean | null = null;
   private menuElement: HTMLElement | null = null;
   private containerElement: HTMLElement;
   private selectedEntity: Entity | null = null;
   private selectedSpawnCategory: string = 'All';
   private saveDialog: HTMLElement | null = null;
+  private closeLoadDialogRef: HTMLElement | null = null;
+  private closeLevelSettingsRef: HTMLElement | null = null;
+  /** Snap mode: when true, the editor snaps selection transforms to the grid. */
+  private snapMode = false;
+  /** JSON snapshots of the last COPY selection, for PASTE. */
+  private readonly copiedEntities: EntityData[] = [];
+  /**
+   * Script authoring surface. Created on first use — it costs a DOM tree, a
+   * key-capture listener and a localStorage read, none of which a player who
+   * never opens the editor should pay for.
+   */
+  private scriptEditorPanel: ScriptEditorPanel | null = null;
+  /** Named script sources. One instance per editor menu, one localStorage key. */
+  private scriptLibrary: ScriptLibrary | null = null;
   private _keyHandler: ((event: KeyboardEvent) => void) | null = null;
   private config: Required<EditorMenuConfig>;
   private builtinSpawnEntries: EditorSpawnEntry[] = [];
@@ -75,6 +105,8 @@ export class EditorMenu {
     canvas: HTMLCanvasElement;
     hasRenderedOnce: boolean;
   }>;
+  /** Entry ids whose static catalog preview is waiting on a model to land. */
+  private pendingPreviewRefreshes = new Set<string>();
   private previewRendererCanvas: HTMLCanvasElement | null = null;
   private previewRenderer: THREE.WebGLRenderer | null = null;
   private previewAnimationHandle: number | null = null;
@@ -290,6 +322,18 @@ export class EditorMenu {
       }
       this.menuElement.style.display = 'flex';
       this.isOpen = true;
+      // Full-quality rendering while the editor is up: the PS1 composite
+      // (0.4 internal scale, 4-bit colour, dither) turns a detailed placed
+      // model into a blob. Disabling the pipeline draws the world at the
+      // drawing-buffer resolution with no quantiser — the actual model. The
+      // prior state is restored on close.
+      const ps1Now = getActivePipelineEnabled();
+      if (ps1Now === true) {
+        this.ps1EnabledBeforeOpen = true;
+        setActivePipelineEnabled(false);
+      } else {
+        this.ps1EnabledBeforeOpen = null;
+      }
       // Preview canvases were torn down on close; rebuild + re-arm the
       // (visibility-gated) preview loop for the newly visible panel.
       this.renderSpawnCatalog();
@@ -310,9 +354,18 @@ export class EditorMenu {
    */
   close(): void {
     if (this.menuElement) {
+      // The script editor is a child surface of this menu: leaving it up while
+      // the menu it was opened from is gone strands a modal with no owner.
+      this.scriptEditorPanel?.close();
       this.menuElement.style.display = 'none';
       this.isOpen = false;
       this.hoveredSpawnEntryId = null;
+      // Restore the PS1 pipeline the editor disabled on open. Only if it was
+      // on before — a player who had it off keeps it off.
+      if (this.ps1EnabledBeforeOpen === true) {
+        this.ps1EnabledBeforeOpen = null;
+        setActivePipelineEnabled(true);
+      }
       // Hard teardown: the preview loop must never cost frames while the
       // panel is closed (this was the original always-on RAF leak).
       this.disposePreviewRenderers();
@@ -377,7 +430,7 @@ export class EditorMenu {
       border-radius: 18px;
       color: #909090;
       font-family: 'Courier New', Courier, monospace;
-      z-index: 10000;
+      z-index: ${EDITOR_LAYERS.menu};
       overflow-y: auto;
       overflow-x: hidden;
       box-shadow: 0 0 48px rgba(0,0,0,0.7), 0 0 0 1px rgba(80,80,80,0.08);
@@ -431,12 +484,15 @@ export class EditorMenu {
           <div style="color:#585858;font-size:9px;letter-spacing:2px;margin-top:2px;">[${(this.config.hotkey ?? 'm').toUpperCase()}] TOGGLE &nbsp;·&nbsp; DRAG RIGHT EDGE TO RESIZE</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
+          <button id="editor-load-btn" style="${closeBtn}padding:6px 12px;min-width:90px;">LOAD LEVEL</button>
           <button id="editor-save-btn" style="${closeBtn}padding:6px 12px;min-width:90px;">SAVE LEVEL</button>
+          <button id="editor-level-settings-btn" style="${closeBtn}padding:6px 12px;min-width:90px;">LEVEL SETTINGS</button>
+          <button id="editor-duplicate-btn" style="${closeBtn}padding:6px 12px;min-width:90px;">DUPLICATE</button>
           <button id="editor-close-btn" style="${closeBtn}">✕</button>
         </div>
       </div>
 
-      <div id="editor-save-dialog" style="display:none;position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:10002;width:460px;max-width:88%;padding:14px 16px;background:rgba(15,15,15,0.98);border:1px solid rgba(110,110,110,0.35);border-radius:14px;box-shadow:0 0 32px rgba(0,0,0,0.6);">
+      <div id="editor-save-dialog" style="display:none;position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:${EDITOR_LAYERS.dialog};width:460px;max-width:88%;padding:14px 16px;background:rgba(15,15,15,0.98);border:1px solid rgba(110,110,110,0.35);border-radius:14px;box-shadow:0 0 32px rgba(0,0,0,0.6);">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
           <div style="color:#e0e0e0;font-size:12px;letter-spacing:1px;">SAVE LEVEL</div>
           <button id="editor-save-dialog-close" type="button" style="background:transparent;border:none;color:#999;cursor:pointer;font-size:16px;">✕</button>
@@ -501,6 +557,11 @@ export class EditorMenu {
           <button id="editor-rotate-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">ROTATE ZONE</button>
           <button id="editor-fire-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">FIRE ZONE</button>
           <button id="editor-damage-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">DAMAGE ZONE</button>
+          <button id="editor-hide-toggle-btn" style="${toolBtn}opacity:0.5;">HIDE/SHOW SELECTED</button>
+          <button id="editor-snap-grid-btn" style="${toolBtn}opacity:0.5;">SNAP TO GRID</button>
+          <button id="editor-snap-mode-btn" style="${toolBtn}opacity:0.5;">SNAP MODE</button>
+          <button id="editor-reset-position-btn" style="${toolBtn}opacity:0.5;">RESET POSITION</button>
+          <button id="editor-scripting-btn" style="${toolBtn}">SCRIPTING</button>
           <div id="editor-physgun-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 180px;">
             Adds physgun_tool to your inventory and readies it for use.
           </div>
@@ -515,11 +576,18 @@ export class EditorMenu {
 
       <div id="editor-entity-list" style="margin:0;padding:12px 14px 14px;border-bottom:1px solid rgba(60,60,60,0.5);">
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">SCENE ENTITIES</div>
-        <input id="editor-entity-search" type="text" placeholder="Filter entities..." style="
-          width:100%;box-sizing:border-box;padding:6px 8px;
-          background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.4);border-radius:8px;
-          font-family:'Courier New',Courier,monospace;font-size:10px;margin-bottom:6px;outline:none;
-        ">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+          <input id="editor-entity-search" type="text" placeholder="Filter entities..." style="
+            flex:1;box-sizing:border-box;padding:6px 8px;
+            background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.4);border-radius:8px;
+            font-family:'Courier New',Courier,monospace;font-size:10px;margin-bottom:0;outline:none;
+          ">
+          <button id="editor-select-all-btn" style="
+            white-space:nowrap;font-family:'Courier New',Courier,monospace;font-size:10px;letter-spacing:0.5px;
+            background:rgba(80,80,80,0.12);color:#c0c0c0;border:1px solid rgba(100,100,100,0.35);
+            border-radius:6px;padding:4px 10px;cursor:pointer;
+          ">SELECT ALL</button>
+        </div>
         <div id="editor-entity-items" style="
           max-height:160px;overflow-y:auto;
           background:#111111;
@@ -544,6 +612,8 @@ export class EditorMenu {
 
       <!-- action strip -->
       <div id="editor-controls" style="padding:12px 14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button id="editor-copy-btn" style="${dangerBtn}opacity:0.4;">COPY</button>
+        <button id="editor-paste-btn" style="${dangerBtn}opacity:0.4;">PASTE</button>
         <button id="editor-delete-btn" style="${dangerBtn}opacity:0.4;pointer-events:none;">DELETE</button>
         <button id="editor-clear-all-btn" style="${dangerBtn}">CLEAR ALL</button>
       </div>
@@ -618,6 +688,61 @@ export class EditorMenu {
 
     const saveBtn = this.menuElement!.querySelector('#editor-save-btn');
     saveBtn?.addEventListener('click', showSaveDialog);
+
+    // LOAD LEVEL: pick a saved level name, load it into the scene.
+    const loadBtn = this.menuElement!.querySelector('#editor-load-btn');
+    loadBtn?.addEventListener('click', () => this.openLoadDialog());
+
+    // DUPLICATE: spawn a copy of the selected entity a few metres away.
+    const duplicateBtn = this.menuElement!.querySelector('#editor-duplicate-btn');
+    duplicateBtn?.addEventListener('click', () => this.duplicateSelected());
+
+    // SELECT ALL: select every editable scene entity (visible list).
+    const selectAllBtn = this.menuElement!.querySelector('#editor-select-all-btn');
+    selectAllBtn?.addEventListener('click', () => {
+      const entityManager = Engine.getEntityManager();
+      if (!entityManager) return;
+      const selectionSystem = Engine.getSelectionSystem();
+      if (selectionSystem?.setSelectedIds) {
+        selectionSystem.setSelectedIds(
+          entityManager.getEntities().filter((e: Entity) => this.isEditableSceneEntity(e)).map((e: Entity) => e.id),
+        );
+      }
+      const last = entityManager.getEntities()
+        .filter((e: Entity) => this.isEditableSceneEntity(e)).pop();
+      if (last) this.selectEntity(last);
+    });
+
+    // HIDE/SHOW SELECTED — Godot/Unity-style eye toggle on the selection.
+    const hideToggleBtn = this.menuElement!.querySelector('#editor-hide-toggle-btn');
+    hideToggleBtn?.addEventListener('click', () => this.toggleSelectedVisibility());
+
+    // SNAP MODE — persistent snap: snap the selection to the grid now and on
+    // every toggle; a grid on save keeps you aware of the snap unit.
+    const snapModeBtn = this.menuElement!.querySelector('#editor-snap-mode-btn');
+    snapModeBtn?.addEventListener('click', () => this.toggleSnapMode());
+
+    // COPY / PASTE selected entities.
+    const copyBtn = this.menuElement!.querySelector('#editor-copy-btn');
+    copyBtn?.addEventListener('click', () => this.copySelected());
+    const pasteBtn = this.menuElement!.querySelector('#editor-paste-btn');
+    pasteBtn?.addEventListener('click', () => this.pasteSelected());
+
+    // LEVEL SETTINGS — editor-level info dialog.
+    const levelSettingsBtn = this.menuElement!.querySelector('#editor-level-settings-btn');
+    levelSettingsBtn?.addEventListener('click', () => this.openLevelSettings());
+
+    // SCRIPTING — author scripts and attach them to the selection.
+    const scriptingBtn = this.menuElement!.querySelector('#editor-scripting-btn');
+    scriptingBtn?.addEventListener('click', () => this.openScriptEditor());
+
+    // SNAP TO GRID — round the selected entities' positions onto a 1 m grid.
+    const snapGridBtn = this.menuElement!.querySelector('#editor-snap-grid-btn');
+    snapGridBtn?.addEventListener('click', () => this.snapSelectedToGrid());
+
+    // RESET POSITION — move the selection back to the world origin.
+    const resetPosBtn = this.menuElement!.querySelector('#editor-reset-position-btn');
+    resetPosBtn?.addEventListener('click', () => this.resetSelectedPosition());
     saveConfirm?.addEventListener('click', performSave);
     saveCancel?.addEventListener('click', hideSaveDialog);
     saveDialogClose?.addEventListener('click', hideSaveDialog);
@@ -642,8 +767,7 @@ export class EditorMenu {
     // Delete button
     const deleteBtn = this.menuElement!.querySelector('#editor-delete-btn');
     deleteBtn?.addEventListener('click', () => {
-      const selectionSystem = Engine.getSelectionSystem();
-      const selectedIds = selectionSystem?.getSelectedIds?.() ?? (this.selectedEntity ? [this.selectedEntity.id] : []);
+      const selectedIds = this.selectedIdsForSelection();
       if (selectedIds.length === 0) return;
       const entityManager = Engine.getEntityManager();
       if (!entityManager) return;
@@ -1178,6 +1302,7 @@ export class EditorMenu {
       });
     }
     this.previewRenderers.clear();
+    this.pendingPreviewRefreshes.clear();
     if (this.previewRenderer) {
       this.previewRenderer.dispose();
       this.previewRenderer = null;
@@ -1291,10 +1416,76 @@ export class EditorMenu {
     objectRoot.add(previewObject);
     scene.add(objectRoot);
 
+    // Frame the WHOLE model, whatever its size. The fixed createPreviewCamera
+    // pose frames a ~1.6 m prop; a 4 m battlement overflows it and the hover
+    // loop's rotation swings different parts through the frame, reading as a
+    // "mashed mess". Fitting to the object's bounding sphere keeps the whole
+    // silhouette visible at every angle. Done after scene.add so the box is
+    // computed in world space.
+    fitPreviewCameraToObject(camera, objectRoot);
+
     this.previewRenderers.set(entry.id, { scene, camera, objectRoot, canvas, hasRenderedOnce: false });
+    // WAIT PATH: a `custom` body whose `.glb` is still on its way —
+    // `buildSpawnPreviewObject` returned the red 404 placeholder. Re-arm the
+    // preview when the load lands so the static catalog card swaps it for the
+    // real model, the same way the spawn library cards do.
+    this.refreshPreviewWhenModelLands(entry);
     // Re-arm the preview loop so the new entry gets rendered even if the loop
     // had already gone idle before this deferred renderer was created.
     this.startPreviewLoop();
+  }
+
+  /**
+   * Re-arms a static catalog preview when the model it is waiting on lands.
+   *
+   * The preview loop renders a static preview exactly once; a 404 placeholder
+   * drawn before the `.glb` arrived would otherwise stay up until the next
+   * hover. One subscription per entry id, released on settle, and the preview
+   * is skipped if it has since been disposed.
+   */
+  private refreshPreviewWhenModelLands(entry: EditorSpawnEntry): void {
+    const renderData = entry.buildSpawnRequest?.({ x: 0, y: 0, z: 0 })?.renderData;
+    const assetKey = renderData ? pendingPreviewAssetKey(renderData) : null;
+    if (!assetKey) return;
+    if (this.pendingPreviewRefreshes.has(entry.id)) return;
+    this.pendingPreviewRefreshes.add(entry.id);
+    void loadGltfModel(assetKey).then(() => {
+      this.pendingPreviewRefreshes.delete(entry.id);
+      const preview = this.previewRenderers.get(entry.id);
+      if (!preview) return;
+      this.rebuildPreviewObject(preview, entry);
+      // The static loop renders a once-rendered preview no more; re-arm it
+      // so the rebuilt object lands on the catalog canvas.
+      preview.hasRenderedOnce = false;
+      this.startPreviewLoop();
+    });
+  }
+
+  /**
+   * Replaces a preview's object with a fresh `buildSpawnPreviewObject` build.
+   *
+   * The object drawn while the model was still loading is the 404 placeholder;
+   * `refreshPreviewWhenModelLands` is its only removal.
+   */
+  private rebuildPreviewObject(
+    preview: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; objectRoot: THREE.Group },
+    entry: EditorSpawnEntry,
+  ): void {
+    preview.objectRoot.children.slice().forEach((child) => {
+      preview.objectRoot.remove(child);
+      child.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry?.dispose();
+          const material = object.material as THREE.Material | THREE.Material[] | undefined;
+          const materials = Array.isArray(material) ? material : [material];
+          materials.forEach((m) => m?.dispose());
+        }
+      });
+    });
+    const fresh = this.buildSpawnPreviewObject(entry);
+    fresh.rotation.set(-0.18, 0.25, 0);
+    preview.objectRoot.add(fresh);
+    fitPreviewCameraToObject(preview.camera, preview.objectRoot);
   }
 
   private ensureSharedPreviewRenderer(): boolean {
@@ -1797,6 +1988,290 @@ export class EditorMenu {
     this.selectedEntity = null;
     this.updatePropertiesPanel();
     this.refreshEntityList();
+  }
+
+  /**
+   * Spawn a copy of the selected entity a few metres away — the UE5-style
+   * "duplicate actor": same type, fresh transform, select the new one.
+   */
+  private duplicateSelected(): void {
+    const selectedIds = this.selectedIdsForSelection();
+    if (selectedIds.length !== 1) return;
+    const entityManager = Engine.getEntityManager();
+    if (!entityManager) return;
+    const source = entityManager.getEntity(selectedIds[0]);
+    if (!source) return;
+    const position = source.getPosition();
+    const newEntity = this.spawnAtPosition(source.type, {
+      x: position.x + 3,
+      y: position.y,
+      z: position.z + 3,
+    });
+    if (newEntity) this.selectEntity(newEntity);
+  }
+
+  /**
+   * Godot/Unity-style eye toggle: hide or show every selected entity at once.
+   */
+  private toggleSelectedVisibility(): void {
+    const selectedIds = this.selectedIdsForSelection();
+    if (selectedIds.length === 0) return;
+    const entityManager = Engine.getEntityManager();
+    const stateManager = Engine.getStateManagerInstance();
+    if (!entityManager || !stateManager) return;
+    const entityRenderer = Engine.getEntityRenderer();
+    for (const id of selectedIds) {
+      const entity = entityManager.getEntity(id);
+      if (!entity) continue;
+      setInvisible(entity, stateManager, !isInvisible(entity, stateManager));
+      entityRenderer?.syncEntity(entity);
+    }
+    this.refreshEntityList();
+  }
+
+  /**
+   * UE5-style "snap all selected to grid": rounds each selected entity's
+   * position onto a 1 m grid.
+   */
+  private snapSelectedToGrid(step = 1, entityManager: ReturnType<typeof Engine.getEntityManager> = Engine.getEntityManager()): void {
+    const selectedIds = this.selectedIdsForSelection();
+    if (selectedIds.length === 0) return;
+    if (!entityManager) return;
+    for (const id of selectedIds) {
+      const entity = entityManager.getEntity(id);
+      if (!entity) continue;
+      const position = entity.getPosition();
+      entity.setPosition({
+        x: Math.round(position.x / step) * step,
+        y: Math.round(position.y / step) * step,
+        z: Math.round(position.z / step) * step,
+      });
+    }
+    this.refreshEntityList();
+  }
+
+  /** Godot-style "return to origin": move every selected entity back to the world origin. */
+  private resetSelectedPosition(entityManager: ReturnType<typeof Engine.getEntityManager> = Engine.getEntityManager()): void {
+    const selectedIds = this.selectedIdsForSelection();
+    if (selectedIds.length === 0) return;
+    if (!entityManager) return;
+    for (const id of selectedIds) {
+      const entity = entityManager.getEntity(id);
+      if (!entity) continue;
+      entity.setPosition({ x: 0, y: 0, z: 0 });
+    }
+    this.refreshEntityList();
+  }
+
+  /** Selected ids via the selection system facade, falling back to `selectedEntity`. */
+  private selectedIdsForSelection(): string[] {
+    const selectionSystem = Engine.getSelectionSystem();
+    return selectionSystem?.getSelectedIds?.() ?? (this.selectedEntity ? [this.selectedEntity.id] : []);
+  }
+
+  /**
+   * UE5-style persistent snap: turns snap mode on (snapping the selection to
+   * the grid), or off; the toggle button is the mode control.
+   */
+  private toggleSnapMode(entityManager: ReturnType<typeof Engine.getEntityManager> = Engine.getEntityManager()): void {
+    this.snapMode = !this.snapMode;
+    if (this.snapMode && entityManager) {
+      this.snapSelectedToGrid(1, entityManager);
+    }
+    const btn = this.menuElement?.querySelector('#editor-snap-mode-btn');
+    if (btn) btn.textContent = this.snapMode ? 'SNAP MODE: ON' : 'SNAP MODE';
+  }
+
+  /**
+   * Unity-style COPY: snapshot the selected entities' data (via
+   * `Entity.toJSON`, the same shape `PrefabPlacementSystem` uses for its
+   * own duplicates) so they can be pasted again.
+   */
+  private copySelected(entityManager: ReturnType<typeof Engine.getEntityManager> = Engine.getEntityManager()): void {
+    const selectedIds = this.selectedIdsForSelection();
+    if (selectedIds.length === 0) return;
+    if (!entityManager) return;
+    this.copiedEntities.length = 0;
+    for (const id of selectedIds) {
+      const entity = entityManager.getEntity(id);
+      if (!entity) continue;
+      this.copiedEntities.push(entity.toJSON());
+    }
+  }
+
+  /**
+   * Unity-style PASTE: recreate the copied snapshots as new entities,
+   * offset so the duplicates are visible rather than stacked on the
+   * originals.
+   */
+  private pasteSelected(entityManager: ReturnType<typeof Engine.getEntityManager> = Engine.getEntityManager()): void {
+    if (!entityManager || this.copiedEntities.length === 0) return;
+    const newEntities: Entity[] = [];
+    for (const data of this.copiedEntities) {
+      const clone = entityManager.createEntityFromData(data);
+      if (clone) {
+        const position = clone.getPosition();
+        clone.setPosition({ x: position.x + 3, y: position.y, z: position.z + 3 });
+        newEntities.push(clone);
+      }
+    }
+    this.refreshEntityList();
+    if (newEntities.length > 0) this.selectEntity(newEntities[newEntities.length - 1]);
+    this.copiedEntities.length = 0;
+  }
+
+  /**
+   * Editor-level "Level Settings" dialog (Godot-style): readouts for the
+   * scene as a whole — entity count, and the save state of the level.
+   */
+  private openLevelSettings(): void {
+    this.closeLevelSettingsRef?.remove();
+    const dialog = document.createElement('div');
+    dialog.id = 'editor-level-settings';
+    dialog.style.cssText =
+      'position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:10003;width:420px;max-width:88%;padding:14px 16px;background:rgba(15,15,15,0.98);border:1px solid rgba(110,110,110,0.35);border-radius:14px;box-shadow:0 0 32px rgba(0,0,0,0.6);display:flex;flex-direction:column;gap:10px;';
+    const title = document.createElement('div');
+    title.textContent = 'LEVEL SETTINGS';
+    title.style.cssText = 'color:#e0e0e0;font-size:12px;letter-spacing:1px;';
+    const rows: Array<[string, string]> = [
+      ['Entities', String(Engine.getEntityManager()?.getEntities().length ?? 0)],
+      ['Snap Mode', this.snapMode ? 'ON' : 'OFF'],
+    ];
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+    for (const [label, value] of rows) {
+      const line = document.createElement('div');
+      line.textContent = `${label}: ${value}`;
+      line.style.cssText = 'font-size:11px;color:#9a9a9a;letter-spacing:0.5px;';
+      row.appendChild(line);
+    }
+    const closeRow = document.createElement('div');
+    closeRow.style.cssText = 'display:flex;justify-content:flex-end;';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'CLOSE';
+    closeBtn.style.cssText =
+      'padding:8px 12px;background:rgba(80,80,80,0.12);border:1px solid rgba(100,100,100,0.35);color:#b0b0b0;border-radius:8px;cursor:pointer;font-family:\'Courier New\',Courier,monospace;font-size:11px;';
+    closeBtn.addEventListener('click', () => this.closeLevelSettings());
+    closeRow.appendChild(closeBtn);
+    dialog.append(title, row, closeRow);
+    this.menuElement?.appendChild(dialog);
+    this.closeLevelSettingsRef = dialog;
+  }
+
+  private closeLevelSettings(): void {
+    this.closeLevelSettingsRef?.remove();
+    this.closeLevelSettingsRef = null;
+  }
+
+  /**
+   * Open the script authoring panel.
+   *
+   * Public so a per-entity surface (the inspector's Scripts section) can jump
+   * into the authoring editor without duplicating the panel's construction.
+   * Every dependency is resolved THROUGH THE ENGINE AT OPEN TIME rather than
+   * captured in the constructor, and that is deliberate: `EditorMenu` is built
+   * in `EngineBootstrapCore`, while the scripting system and its runtime
+   * binding are created later in `bootstrapClientRuntime`. Capturing them here
+   * would capture `null` and the panel would report "scripting unavailable"
+   * forever — the "constructed is not wired" shape with the constructor as the
+   * culprit.
+   */
+  openScriptEditor(): void {
+    if (!this.scriptLibrary) this.scriptLibrary = new ScriptLibrary();
+
+    if (!this.scriptEditorPanel) {
+      this.scriptEditorPanel = new ScriptEditorPanel({
+        library: this.scriptLibrary,
+        getScriptingSystem: () => {
+          const systems = Engine.getSystemContext()?.systems as Record<string, unknown> | undefined;
+          return (systems?.['scriptingSystem'] as ScriptingSystem | undefined) ?? null;
+        },
+        getEntityManager: () => Engine.getEntityManager(),
+        getBinding: () => {
+          const systems = Engine.getSystemContext()?.systems as Record<string, unknown> | undefined;
+          return (systems?.['scriptRuntimeBinding'] as ScriptRuntimeBinding | undefined) ?? null;
+        },
+        getSelectedIds: () => this.selectedIdsForSelection(),
+        onReport: (level, message) => {
+          if (level === 'error') editorError(`[ScriptEditor] ${message}`);
+          else if (level === 'warn') editorWarn(`[ScriptEditor] ${message}`);
+          else editorInfo(`[ScriptEditor] ${message}`);
+        },
+      });
+    }
+    this.scriptEditorPanel.open();
+  }
+
+  /** The live script panel, or null when it has never been opened. */
+  getScriptEditorPanel(): ScriptEditorPanel | null {
+    return this.scriptEditorPanel;
+  }
+
+  /**
+   * Load dialog: one row per saved level (from `getSavedLevelNames`), load on
+   * click. Destroys itself when closed; an empty list shows a hint row.
+   */
+  private openLoadDialog(): void {
+    this.closeLoadDialog();
+    const names = getSavedLevelNames();
+    const dialog = document.createElement('div');
+    dialog.id = 'editor-load-dialog';
+    dialog.style.cssText =
+      'position:absolute;top:80px;left:50%;transform:translateX(-50%);z-index:10003;width:460px;max-width:88%;padding:14px 16px;background:rgba(15,15,15,0.98);border:1px solid rgba(110,110,110,0.35);border-radius:14px;box-shadow:0 0 32px rgba(0,0,0,0.6);display:flex;flex-direction:column;gap:10px;';
+    const title = document.createElement('div');
+    title.textContent = 'LOAD LEVEL';
+    title.style.cssText = 'color:#e0e0e0;font-size:12px;letter-spacing:1px;';
+    dialog.appendChild(title);
+    const list = document.createElement('div');
+    list.style.cssText =
+      'display:flex;flex-direction:column;gap:4px;background:#111111;border:1px solid rgba(80,80,80,0.4);border-radius:8px;padding:6px;max-height:300px;overflow-y:auto;';
+    if (names.length === 0) {
+      const empty = document.createElement('div');
+      empty.textContent = 'No saved levels.';
+      empty.style.cssText = 'color:#505050;font-size:11px;';
+      list.appendChild(empty);
+    } else {
+      for (const name of names) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.textContent = name;
+        row.style.cssText =
+          'text-align:left;padding:6px 10px;background:transparent;color:#c0c0c0;border:1px solid rgba(80,80,80,0.25);border-radius:6px;cursor:pointer;font-family:\'Courier New\',Courier,monospace;font-size:11px;';
+        row.addEventListener('click', () => {
+          this.loadSavedLevel(name);
+          this.closeLoadDialog();
+        });
+        list.appendChild(row);
+      }
+    }
+    const closeRow = document.createElement('div');
+    closeRow.style.cssText = 'display:flex;justify-content:flex-end;';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'CANCEL';
+    closeBtn.style.cssText =
+      'padding:8px 12px;background:rgba(80,80,80,0.12);border:1px solid rgba(100,100,100,0.35);color:#b0b0b0;border-radius:8px;cursor:pointer;font-family:\'Courier New\',Courier,monospace;font-size:11px;';
+    closeBtn.addEventListener('click', () => this.closeLoadDialog());
+    closeRow.appendChild(closeBtn);
+    dialog.append(list, closeRow);
+    this.menuElement?.appendChild(dialog);
+    this.closeLoadDialogRef = dialog;
+  }
+
+  private closeLoadDialog(): void {
+    this.closeLoadDialogRef?.remove();
+    this.closeLoadDialogRef = null;
+  }
+
+  private loadSavedLevel(name: string): void {
+    const ok = loadLevelFromStorage(name);
+    this.selectedEntity = null;
+    this.updatePropertiesPanel();
+    this.refreshEntityList();
+    if (ok && this.config.enableLogging) {
+      editorLog(`[EditorMenu] Loaded level: ${name}`);
+    }
   }
 
   /**
@@ -2453,6 +2928,10 @@ export class EditorMenu {
     // animation frame across panel open/close cycles.
     this.disposePreviewRenderers();
     this.closePanelDispose?.();
+    // The script editor owns a document-level key capture; a destroy that skips
+    // it leaves a listener swallowing every keystroke in the game.
+    this.scriptEditorPanel?.destroy();
+    this.scriptEditorPanel = null;
     if (this.menuElement && this.menuElement.parentElement) {
       this.menuElement.parentElement.removeChild(this.menuElement);
       this.menuElement = null;

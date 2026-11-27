@@ -244,11 +244,17 @@ export class WorldBuildService {
       // and placed entities read as floating at Y=270 above the ground.
       // The editor's render loop never re-applies the offset
       // (applyRenderOriginToLevelGroup only runs during play).
-      orderedRoot.traverse((child) => {
+      //
+      // TOP-LEVEL CHILDREN ONLY. The old `traverse` visited every descendant and
+      // zeroed their positions too, collapsing props/entities onto their parent's
+      // origin — a different way to displace the same objects. The offset lives on
+      // the level group and the entity root (the scene root's direct children);
+      // their children keep their authored local transforms.
+      for (const child of orderedRoot.children) {
         if (child.position) {
           child.position.set(0, 0, 0);
         }
-      });
+      }
       this.setSceneRoot(orderedRoot);
       this.rebindEntityRendererToLiveScene('restoreEditorWorldFromBuffer');
     }

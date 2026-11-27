@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, pendingPreviewAssetKey } from '../preview/RenderDataPreview';
+import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, fitPreviewCameraToObject, pendingPreviewAssetKey } from '../preview/RenderDataPreview';
 import { loadGltfModel } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
 import { normalizeSpawnEntry } from '../SpawnLibraryMetadata';
@@ -210,6 +210,8 @@ export class GridSpawnLibrary {
   private staticPreviewScene: THREE.Scene | null = null;
   private staticPreviewCamera: THREE.PerspectiveCamera | null = null;
   private readonly hoverAnimationHandles: Map<HTMLCanvasElement, number> = new Map();
+  /** Canvases whose hovered preview is waiting on a model to land. */
+  private readonly hoverPreviewRefreshes: Set<HTMLCanvasElement> = new Set();
   private readonly hoverPreviewScenes: Map<HTMLCanvasElement, {
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
@@ -778,6 +780,39 @@ export class GridSpawnLibrary {
     }
   }
 
+  private previewObserver: IntersectionObserver | null = null;
+  private readonly previewTargets = new WeakMap<HTMLElement, { canvas: HTMLCanvasElement; entry: SpawnLibraryMetadata }>();
+
+  /**
+   * Render a card's 3D preview only once it scrolls into view.
+   *
+   * Eagerly rendering every card loaded a .glb per card (~384) during editor
+   * bootstrap — a multi-minute main-thread stall. The observer unobserves each
+   * card after its first intersection, so each preview is built at most once.
+   */
+  private observePreview(card: HTMLElement, canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    if (typeof IntersectionObserver === 'undefined') {
+      this.renderPreview(canvas, entry);
+      return;
+    }
+    if (!this.previewObserver) {
+      this.previewObserver = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          const target = e.target as HTMLElement;
+          const payload = this.previewTargets.get(target);
+          this.previewObserver?.unobserve(target);
+          this.previewTargets.delete(target);
+          if (payload && target.isConnected) {
+            this.renderPreview(payload.canvas, payload.entry);
+          }
+        }
+      }, { rootMargin: '200px' });
+    }
+    this.previewTargets.set(card, { canvas, entry });
+    this.previewObserver.observe(card);
+  }
+
   private createCard(entry: SpawnLibraryMetadata): HTMLElement {
     const card = document.createElement('div');
     card.dataset.uiInteractive = 'true';
@@ -836,17 +871,14 @@ export class GridSpawnLibrary {
     canvas.style.cssText = 'width:100%;height:100%;display:block;';
     thumbnailContainer.appendChild(canvas);
 
-    // Render preview thumbnail
+    // Render the placeholder thumbnail immediately, but defer the EXPENSIVE 3D
+    // preview until the card is actually visible. Eagerly rendering every card
+    // loaded a .glb per card (~384 of them) during editor bootstrap — a
+    // multi-minute main-thread stall. The IntersectionObserver renders a card's
+    // preview only as it scrolls into view.
     if (entry.previewRenderData) {
       this.renderThumbnail(canvas, entry);
-      // Defer the 3D preview render so card creation doesn't block the main
-      // thread. The placeholder thumbnail shows immediately; the real preview
-      // paints on the next macrotask, letting the browser interleave work.
-      setTimeout(() => {
-        if (canvas.isConnected) {
-          this.renderPreview(canvas, entry);
-        }
-      }, 0);
+      this.observePreview(card, canvas, entry);
     } else {
       this.renderThumbnail(canvas, entry);
     }
@@ -958,8 +990,24 @@ export class GridSpawnLibrary {
   }
 
   private renderPreview(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
-    const cacheKey = entry.id;
-    const cachedDataUrl = this.previewCache.get(cacheKey);
+    const renderData = entry.previewRenderData;
+
+    // WAIT PATH — a `custom` body whose `.glb` is still on its way.
+    // `buildRenderDataPreview` returns the red 404 placeholder for this state
+    // and kicks the load off, so draw it and subscribe to the same cache the
+    // world draws from: when the load lands, `refreshPreviewWhenModelLands`
+    // re-renders this card and the 404 turns into the real model without
+    // waiting for the hover loop. The stale frame is dropped first — a card
+    // that drew the 404 while waiting must not replay it once the model is
+    // in, and the cache must not serve the wait state.
+    if (renderData && pendingPreviewAssetKey(renderData)) {
+      this.previewCache.delete(entry.id);
+      this.renderPreviewFrame(canvas, entry);
+      this.refreshPreviewWhenModelLands(canvas, entry);
+      return;
+    }
+
+    const cachedDataUrl = this.previewCache.get(entry.id);
     if (cachedDataUrl) {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -972,6 +1020,17 @@ export class GridSpawnLibrary {
       return;
     }
 
+    this.renderPreviewFrame(canvas, entry);
+  }
+
+  /**
+   * Draw one preview object through the shared stage and blit the frame onto
+   * the card. The single 3D-render path for a card; the WAIT handling around
+   * it lives in `renderPreview`, because which state applies is decided by
+   * `pendingPreviewAssetKey` at the top of that function.
+   */
+  private renderPreviewFrame(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    const cacheKey = entry.id;
     const renderData = entry.previewRenderData;
     if (!renderData) {
       this.renderThumbnail(canvas, entry);
@@ -980,9 +1039,8 @@ export class GridSpawnLibrary {
 
     const previewObject = buildRenderDataPreview(renderData);
     if (!previewObject) {
-      // Draw the glyph, then re-render this card when the model lands. A MISS
-      // (`pendingPreviewAssetKey` null: no asset key, or a load that already
-      // failed) stays a glyph and subscribes to nothing.
+      // MISS (no asset key, or a load that already failed): draw the glyph,
+      // then subscribe so the card redraws if the model lands later.
       this.renderThumbnail(canvas, entry);
       this.refreshPreviewWhenModelLands(canvas, entry);
       return;
@@ -1011,6 +1069,7 @@ export class GridSpawnLibrary {
 
     previewObject.rotation.set(-0.18, 0.25, 0);
     scene.add(previewObject);
+    fitPreviewCameraToObject(camera, previewObject);
     this.previewRenderer!.render(scene, camera);
 
     // THE MISSING BLIT.
@@ -1048,12 +1107,9 @@ export class GridSpawnLibrary {
   /**
    * Re-renders one card's thumbnail once the model it is waiting on lands.
    *
-   * The card was created before the `.glb` was in `GltfModelCache`, so it drew
-   * its glyph. Nothing re-renders a thumbnail after creation, and the only code
-   * that redrew one was the hover loop — which is why model props looked like
-   * they "only appear when you hover". This is the wait, not a retry timer: one
-   * subscription per card, gone when the load settles, and the card is not
-   * touched if it has since been removed from the DOM.
+   * The card drew its 404 placeholder while waiting; this is the wait, not a
+   * retry timer: one subscription per card, gone when the load settles, and
+   * the card is not touched if it has since been removed from the DOM.
    */
   private refreshPreviewWhenModelLands(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
     const renderData = entry.previewRenderData;
@@ -1067,6 +1123,9 @@ export class GridSpawnLibrary {
       // A card scrolled out or filtered away is not re-rendered: its canvas is
       // detached, and drawing into it would be work nobody can see.
       if (!canvas.isConnected) return;
+      // The frame cached while waiting is the 404; drop it so the re-render
+      // below cannot replay it against the model that just landed.
+      this.previewCache.delete(entry.id);
       this.renderPreview(canvas, entry);
     });
   }
@@ -1131,6 +1190,7 @@ export class GridSpawnLibrary {
       if (!previewObject) return;
       previewObject.rotation.set(-0.18, 0.25, 0);
       scene.add(previewObject);
+      fitPreviewCameraToObject(camera, previewObject);
 
       preview = {
         scene,
@@ -1140,6 +1200,10 @@ export class GridSpawnLibrary {
       };
       this.hoverPreviewScenes.set(canvas, preview);
     }
+    // WAIT PATH: the hover scene was built while the `.glb` was still on its
+    // way and shows the 404 placeholder — subscribe so the hovered card swaps
+    // to the real model while it stays hovered.
+    this.refreshHoverWhenModelLands(canvas, entry);
 
     const tick = (timestamp: number) => {
       const currentPreview = this.hoverPreviewScenes.get(canvas);
@@ -1179,11 +1243,44 @@ export class GridSpawnLibrary {
       cancelAnimationFrame(handle);
       this.hoverAnimationHandles.delete(canvas);
     }
+    this.hoverPreviewRefreshes.delete(canvas);
     const preview = this.hoverPreviewScenes.get(canvas);
     if (preview) {
       this.disposeScene(preview.scene);
       this.hoverPreviewScenes.delete(canvas);
     }
+  }
+
+  /**
+   * Swaps the hovered preview's object once the model it was waiting on lands.
+   *
+   * The hover scene is cached per canvas while it runs, so without this the
+   * 404 placeholder would stay under the pointer until it was left. One
+   * subscription per canvas, released on settle, and dropped again by
+   * `stopHoverAnimation`.
+   */
+  private refreshHoverWhenModelLands(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    const renderData = entry.previewRenderData;
+    if (!renderData) return;
+    const assetKey = pendingPreviewAssetKey(renderData);
+    if (!assetKey) return;
+    if (this.hoverPreviewRefreshes.has(canvas)) return;
+    this.hoverPreviewRefreshes.add(canvas);
+    void loadGltfModel(assetKey).then(() => {
+      this.hoverPreviewRefreshes.delete(canvas);
+      const preview = this.hoverPreviewScenes.get(canvas);
+      if (!preview) return;
+      // Detach-then-dispose, like `disposeScene` requires: the old object is
+      // the 404 placeholder drawn while waiting.
+      preview.scene.remove(preview.object);
+      this.disposeScene(preview.object);
+      const fresh = buildRenderDataPreview(renderData);
+      if (!fresh) return;
+      fresh.rotation.set(-0.18, 0.25, 0);
+      preview.scene.add(fresh);
+      preview.object = fresh;
+      fitPreviewCameraToObject(preview.camera, fresh);
+    });
   }
 
   /**
@@ -1390,6 +1487,8 @@ export class GridSpawnLibrary {
 
   destroy(): void {
     this.listenerController.abort();
+    this.previewObserver?.disconnect();
+    this.previewObserver = null;
     for (const handle of this.hoverAnimationHandles.values()) {
       cancelAnimationFrame(handle);
     }
@@ -1398,6 +1497,7 @@ export class GridSpawnLibrary {
       this.disposeScene(preview.scene);
     }
     this.hoverPreviewScenes.clear();
+    this.hoverPreviewRefreshes.clear();
 
     if (this.previewRenderer) {
       this.previewRenderer.dispose();

@@ -198,6 +198,25 @@ export const BUILD_PERFORMANCE_BUDGETS = {
 export type RenderBudgetMetric = 'drawCalls' | 'triangles' | 'shadowCasters' | 'materials';
 
 /**
+ * The editor's render budget: the gameplay table with the shadow-caster and
+ * draw-call ceilings raised. The editor scene (placed objects + terrain +
+ * gizmo + inspector thumbnails + spawn-library cards) legitimately submits far
+ * more draw calls and shadow casters than gameplay — the material budget is
+ * already raised for the same reason. Installed by the editor on entry and
+ * restored on exit, so gameplay keeps the real 400 / 2 700 ceilings.
+ *
+ * The draw-call ceiling is 10 000 to match the material ceiling: the editor
+ * renders the spawn-library thumbnails and the gizmo grid on top of the placed
+ * scene, which alone pushed a real editor frame to ~2 841 calls — over the
+ * 2 700 gameplay budget with no regression in the game itself.
+ */
+export const EDITOR_RENDER_BUDGET_OVERRIDE: RenderBudgetLimits = {
+  ...RENDER_PERFORMANCE_BUDGETS,
+  maxShadowCasters: 10_000,
+  maxDrawCalls: 10_000,
+};
+
+/**
  * One frame's render cost.
  *
  * THE SCOPE OF EACH FIELD, because two of them are frame metrics and two are

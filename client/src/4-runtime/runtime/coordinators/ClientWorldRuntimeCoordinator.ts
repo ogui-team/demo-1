@@ -2436,8 +2436,8 @@ export class ClientWorldRuntimeCoordinator {
     return this.ensureLevelMountedToEngineScene(level, 'build_minimal_test_arena');
   }
 
-  buildFlatTestMap(sessionId: string, includeGround = true): THREE.Group {
-    const level = buildFlatTestMapHelper(this.getLevelBuilderContext(), sessionId, includeGround);
+  buildFlatTestMap(sessionId: string, includeGround = true, name?: string): THREE.Group {
+    const level = buildFlatTestMapHelper(this.getLevelBuilderContext(), sessionId, includeGround, name);
     return this.ensureLevelMountedToEngineScene(level, 'build_flat_test_map');
   }
 

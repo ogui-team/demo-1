@@ -1057,10 +1057,12 @@ export function pickZoneEnemy(zone: AureliaSpawnZone, random01: number): Aurelia
 }
 
 /**
- * The starting spawn point, derived from the starting zone so the two can
- * never disagree. Centred on the zone and pulled onto walkable ground.
+ * The starting spawn point: the Crownspire square, in front of the citadel
+ * gate (curtain wall z = 44, gate on x = 0). Deliberately NOT derived from
+ * `AURELIA_SPAWN_ZONES[0]` — that array is the mob roster, and coupling the
+ * player spawn to it meant moving the spawn reordered a district's enemies.
  */
 export const AURELIA_STARTING_SPAWN: { x: number; z: number } = {
-  x: AURELIA_SPAWN_ZONES[0].x,
-  z: AURELIA_SPAWN_ZONES[0].z,
+  x: 0,
+  z: 54,
 };

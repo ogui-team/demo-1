@@ -404,6 +404,10 @@ export class TitanContentPipeline {
   // Public sync registration - used by serializeWorld and other critical
   // paths that need assets registered immediately before proceeding.
   refreshAssetRegistry(): void {
+    // Invalidate the spawn-library cache: the caller is about to rebuild it from
+    // the (possibly changed) catalog, and re-scanning 384 prefabs on every call
+    // was a repeated multi-hundred-ms long task.
+    this.spawnLibraryCache = null;
     this.refreshAssetRegistrySync();
   }
 
@@ -553,10 +557,12 @@ export class TitanContentPipeline {
     }
   }
 
+  private spawnLibraryCache: EditorSpawnEntry[] | null = null;
+
   buildEditorSpawnLibrary(): EditorSpawnEntry[] {
-    this.refreshAssetRegistry();
+    if (this.spawnLibraryCache) return this.spawnLibraryCache;
     validateModelIntegrity(this.config.prefabSystem);
-    return this.config.prefabSystem.getSpawnCatalog().map((catalogEntry) => {
+    const entries = this.config.prefabSystem.getSpawnCatalog().map((catalogEntry) => {
       const definition = this.config.prefabSystem.getPrefab(catalogEntry.id);
       return {
         id: catalogEntry.id,
@@ -578,8 +584,8 @@ export class TitanContentPipeline {
         // scale is wanted for the spawn library, it belongs in the prefab's
         // `previewRenderData`, which already carries what the grid draws.
         aliases: catalogEntry.aliases,
-        spawn: (position) => this.spawnPrefab(catalogEntry.id, position),
-        buildSpawnRequest: definition ? (position) => ({
+        spawn: (position: Vector3) => this.spawnPrefab(catalogEntry.id, position),
+        buildSpawnRequest: definition ? (position: Vector3) => ({
           entityType: catalogEntry.entityType,
           position,
           rotation: { x: 0, y: 0, z: 0 },
@@ -587,6 +593,8 @@ export class TitanContentPipeline {
         }) : undefined,
       };
     });
+    this.spawnLibraryCache = entries;
+    return entries;
   }
 
   spawnPrefab(prefabId: string, position: Vector3): Entity | null {

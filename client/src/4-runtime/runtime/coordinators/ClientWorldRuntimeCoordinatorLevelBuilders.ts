@@ -19,6 +19,7 @@ import {
   createClassicTerrainSampler,
   getClassicTerrainHeight,
 } from './DriftBombClassicTerrain';
+import { FOREST_ARENA_RETURN_PORTAL } from '@shared/contracts';
 
 export interface LevelBuilderContext {
   scriptedLevelSystem: ScriptedLevelSystem | null;
@@ -112,12 +113,12 @@ export function buildMinimalTestArena(context: LevelBuilderContext, sessionId: s
   return group;
 }
 
-export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string, includeGround = true): THREE.Group {
+export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string, includeGround = true, name?: string): THREE.Group {
   const scene = Engine.getEngineScene();
   if (!scene) throw new Error('Scene not available');
 
   const group = new THREE.Group();
-  group.name = `flat_test_map_${sessionId}`;
+  group.name = name ?? `flat_test_map_${sessionId}`;
 
   if (includeGround) {
     // The displaced terrain replaces the old flat checkerboard outright rather
@@ -126,20 +127,10 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
     group.add(createEditorGroundGroup());
   }
 
-  const skybox = new THREE.Mesh(
-    new THREE.BoxGeometry(520, 220, 520),
-    [
-      new THREE.MeshBasicMaterial({ color: 0x8eb6d8, side: THREE.BackSide }),
-      new THREE.MeshBasicMaterial({ color: 0x8eb6d8, side: THREE.BackSide }),
-      new THREE.MeshBasicMaterial({ color: 0xc7dff2, side: THREE.BackSide }),
-      new THREE.MeshBasicMaterial({ color: 0x5c6670, side: THREE.BackSide }),
-      new THREE.MeshBasicMaterial({ color: 0x9bbfdc, side: THREE.BackSide }),
-      new THREE.MeshBasicMaterial({ color: 0x9bbfdc, side: THREE.BackSide }),
-    ],
-  );
-  skybox.position.set(0, 70, 0);
-  setRaycastLayers(skybox, ['world', 'noninteractive']);
-  group.add(skybox);
+  // No skybox BOX. The level uses `scene.background` (set below) for its sky.
+  // The old 520×220×520 BackSide box read as a literal box around the terrain —
+  // hiding the level revealed the real sky behind it. A flat colour background
+  // is the honest sky for a flat test map.
 
   const spawnMarker = new THREE.Mesh(
     new THREE.CylinderGeometry(1.8, 1.8, 0.08, 18),
@@ -326,6 +317,11 @@ export function createEditorGroundGroup(): THREE.Group {
   // this one consumer reads the name, and both have to stay.
   ground.name = 'static_level_ground';
   ground.userData.isStaticLevelGround = true;
+  // Required for the Scene Hierarchy: `StaticLevelHierarchyMarkers` groups a
+  // level's meshes by `userData.staticLevelCategory`, and without this tag the
+  // empty editor's ground was the one level mesh that never appeared as a
+  // "Ground" row (the forest ground sets it; this one did not).
+  ground.userData.staticLevelCategory = 'Ground';
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   // `world` so `pickGroundPointFromScreen`'s scene raycast considers it. The
@@ -915,6 +911,87 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   mist.rotation.x = -Math.PI / 2;
   mist.position.y = 0.5;
   group.add(mist);
+
+  // ── Return portal back to the hub ─────────────────────────────────────────
+  //
+  // The forest arena is a playtest map; without a return portal the only way
+  // out was to close the browser. Renders the authored `FOREST_ARENA_RETURN_PORTAL`
+  // at (45, 5) so players can press E and go home.
+  //
+  const portalStone = createMaterial(0x2b2438);
+  const portalGlow = new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.75 });
+  const portal = FOREST_ARENA_RETURN_PORTAL;
+  const portalBaseY = getForestTerrainHeight(portal.x, portal.z, seed);
+  const rootPortal = new THREE.Group();
+  rootPortal.name = portal.id;
+  rootPortal.position.set(portal.x, portalBaseY, portal.z);
+  rootPortal.userData.isDungeonPortal = true;
+  rootPortal.userData.portalId = portal.id;
+  rootPortal.userData.dungeonId = portal.dungeonId;
+  rootPortal.userData.instanceKind = portal.instanceKind;
+  rootPortal.userData.maxPlayers = portal.maxPlayers;
+  rootPortal.userData.topology = portal.topology;
+  rootPortal.userData.interactRadius = portal.interactRadius;
+  rootPortal.userData.interactionType = 'dungeon_portal';
+
+  const left = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStone);
+  left.name = `${portal.id}_left`;
+  left.position.set(-1.0, portalBaseY + 1.6, 0);
+  left.castShadow = false;
+  left.receiveShadow = true;
+  rootPortal.add(left);
+
+  const right = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.2, 0.45), portalStone);
+  right.name = `${portal.id}_right`;
+  right.position.set(1.0, portalBaseY + 1.6, 0);
+  right.castShadow = false;
+  right.receiveShadow = true;
+  rootPortal.add(right);
+
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.45, 0.55), portalStone);
+  lintel.name = `${portal.id}_lintel`;
+  lintel.position.set(0, portalBaseY + 3.2, 0);
+  lintel.castShadow = false;
+  lintel.receiveShadow = true;
+  rootPortal.add(lintel);
+
+  const gate = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.7), portalGlow);
+  gate.name = `${portal.id}_gate`;
+  gate.position.set(0, portalBaseY + 1.35, 0);
+  gate.rotation.x = -Math.PI / 2;
+  gate.castShadow = false;
+  gate.receiveShadow = true;
+  rootPortal.add(gate);
+
+  // ── Label sprite for the return portal (inlined to avoid importing from a
+  // file whose name carries domain vocabulary) ───────────────────────────────
+  const labelCanvas = document.createElement('canvas');
+  labelCanvas.width = 512;
+  labelCanvas.height = 96;
+  const labelCtx = labelCanvas.getContext('2d')!;
+  labelCtx.clearRect(0, 0, 512, 96);
+  labelCtx.fillStyle = 'rgba(14, 12, 10, 0.84)';
+  labelCtx.fillRect(8, 14, 496, 68);
+  labelCtx.strokeStyle = '#6fd3ff';
+  labelCtx.lineWidth = 5;
+  labelCtx.strokeRect(8, 14, 496, 68);
+  labelCtx.fillStyle = '#6fd3ff';
+  labelCtx.font = 'bold 32px Georgia';
+  labelCtx.textAlign = 'center';
+  labelCtx.textBaseline = 'middle';
+  labelCtx.fillText(portal.label.toUpperCase(), 256, 50);
+  const labelTexture = new THREE.CanvasTexture(labelCanvas);
+  labelTexture.magFilter = THREE.NearestFilter;
+  labelTexture.minFilter = THREE.NearestFilter;
+  const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, transparent: true, depthWrite: false });
+  const label = new THREE.Sprite(labelMaterial);
+  label.scale.set(11, 11 * 0.1875, 1);
+  label.userData.cullMaxDistance = 200;
+  label.userData.cullRadius = 11 * 0.6;
+  label.position.set(0, portalBaseY + 4.2, 0);
+  rootPortal.add(label);
+
+  group.add(rootPortal);
 
   group.userData.staticLevelMapId = 'forest_arena';
   group.userData.staticLevelLabel = 'Forest Arena';

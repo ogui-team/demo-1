@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": "../../.artifacts/curious-agent-build",
+    "rootDir": "src",
+    "declaration": false,
+    "isolatedModules": false
+  },
+  "include": ["src/types.ts", "src/logos.ts", "src/phases.ts", "src/artifacts.ts", "src/census.ts", "src/smoke.ts"]
+}

@@ -356,6 +356,13 @@ const engineScope = new ResourceScope();
   systemRegistry.registerSystem('visibilitySystem', visibilitySystem, 'core');
   systemRegistry.registerSystem('effectSystem', gasEffects, 'core');
   systemRegistry.registerSystem('itemInstanceSystem', gasItems, 'core');
+  // The inspector's ComponentInspector.syncEntity resolves the renderer through
+  // `systemContext.systems.entityRenderer`. Without this registration it was
+  // null, so inspector scale/position/rotation writes changed the ECS entity but
+  // never the mesh. Play mode masked it (EntityRenderer.onEntityUpdated ran every
+  // frame), but the editor freezes the loop (timeScale 0), so nothing else wrote
+  // the mesh — the value changed and the object did not.
+  systemRegistry.registerSystem('entityRenderer', entityRenderer, 'core');
 
   const systemContext = createSystemContext({
     eventBus: gameBus,
@@ -561,6 +568,12 @@ const engineScope = new ResourceScope();
     entityManager,
     networkManager,
     renderingPipeline,
+    // Without this, `EngineController.syncRuntimeMode`'s
+    // `s.modeManager?.syncFromController(...)` is a permanent no-op: every
+    // onEnterEditor/onEnterPlay listener (editor controller enable, editor
+    // camera restore, overlay visibility) stays dead and the mode manager's
+    // currentMode never leaves its initial value.
+    modeManager,
   });
 
   const handleWindowResize = (): void => {

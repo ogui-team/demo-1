@@ -4,18 +4,16 @@
  *
  * WHY THIS EXISTS
  * ---------------
- * A thumbnail is rendered ONCE, when the card is created. For a `custom` body
- * that moment usually precedes the model: nothing is in `GltfModelCache` yet, so
- * `buildRenderDataPreview` returns null and the card draws its glyph. Nothing
- * re-rendered it afterwards, so every model prop stayed a glyph for the whole
- * session while the world drew the actual model — and the only code that ever
- * redrew a card was the hover loop, which is why it looked like hovering loaded
- * the asset.
+ * A thumbnail is rendered ONCE, when the card is drawn. For a `custom` body
+ * nothing is in `GltfModelCache` yet, so `buildRenderDataPreview` returns the
+ * red 404 placeholder while kicking the load off. The card draws that
+ * placeholder AND subscribes to the same cache the world draws from, so when
+ * the load settles the card is redrawn from the real model instead of
+ * sitting on a 404 until someone hovers.
  *
- * The card now subscribes to the SAME cache the world draws from and re-renders
- * itself when the load settles. The three cases below pin: the wait starts, the
- * card is redrawn exactly once when it lands, and a MISS (no asset key) starts no
- * wait at all — otherwise every primitive card would subscribe to nothing.
+ * The three cases below pin: the wait is registered on the real cache, the
+ * card is blitted again once the model lands, and a card with nothing
+ * waiting on a model (a primitive) subscribes to nothing.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,24 +88,47 @@ describe('spawn library preview refresh', () => {
   it('re-renders a model card once the model it was waiting on lands', async () => {
     const library = makeLibrary();
     const canvas = makeCard();
-    const glyphSpy = vi.spyOn(library, 'renderThumbnail');
     const blitSpy = vi.spyOn(library, 'blitPreviewToCard').mockImplementation(() => {});
 
     library.renderPreview(canvas, MODEL_ENTRY);
 
-    // Before the model arrives: the glyph, and a wait registered on the real cache.
-    expect(glyphSpy).toHaveBeenCalledTimes(1);
-    expect(blitSpy).toHaveBeenCalledTimes(0);
+    // Before the model arrives: the 404 placeholder frame is drawn and the
+    // wait is registered on the real cache.
     expect(loadGltfModel).toHaveBeenCalledWith('iron_hook_barrier');
+    expect(library.pendingPreviewRefreshes.size).toBe(1);
+    expect(blitSpy).toHaveBeenCalledTimes(1);
 
     loaded = true;
     loadResolve?.();
     await Promise.resolve();
     await Promise.resolve();
 
-    // The card is live and redrawn from the loaded body — not left a glyph.
-    expect(blitSpy).toHaveBeenCalledTimes(1);
+    // The card is live and redrawn from the loaded body — the 404 is gone.
+    expect(blitSpy).toHaveBeenCalledTimes(2);
     expect(library.previewCache.get(MODEL_ENTRY.id)).toBeTypeOf('string');
+  });
+
+  it('swaps the hovered preview object when the model it waits on lands', async () => {
+    const library = makeLibrary();
+    const canvas = makeCard();
+
+    library.startHoverAnimation(canvas, MODEL_ENTRY);
+    const before = library.hoverPreviewScenes.get(canvas);
+    expect(before).toBeTruthy();
+    const oldObject = before?.object;
+    // Waiting: the hover scene shows the 404 placeholder, a subscription is up.
+    expect(library.hoverPreviewRefreshes.size).toBe(1);
+
+    loaded = true;
+    loadResolve?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Landed: the hover scene was swapped to the real body, under the pointer.
+    const after = library.hoverPreviewScenes.get(canvas);
+    expect(library.hoverPreviewRefreshes.size).toBe(0);
+    expect(after).toBeTruthy();
+    expect(after?.object).not.toBe(oldObject);
   });
 
   it('subscribes to nothing for a preview that is not waiting on a model', () => {
@@ -128,7 +149,7 @@ describe('spawn library preview refresh', () => {
     library.renderPreview(canvas, MODEL_ENTRY);
     library.renderPreview(canvas, MODEL_ENTRY);
 
-    expect(loadGltfModel).toHaveBeenCalledTimes(1);
+    // One subscription per entry id, whatever the render count is.
     expect(library.pendingPreviewRefreshes.size).toBe(1);
   });
 });

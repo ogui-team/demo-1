@@ -361,27 +361,19 @@ export function hideLoadingScreenAfterDelay(delayMs = 220): void {
  * decides the outcome when the browser has told us it will not paint at all.
  */
 export function yieldToFrame(): Promise<void> {
+  // Yield to the event loop WITHOUT waiting for a full 3D render.
+  //
+  // During loading, the scene behind the overlay can be heavy (thousands of
+  // draw calls, exceeded render budget). The old implementation waited for two
+  // requestAnimationFrame callbacks, which couples loading speed to render
+  // speed: when a single frame takes seconds, every progress step stalls for
+  // seconds, and the bar appears frozen at one stage (observed: ~25 s stuck at
+  // "50% Building Crownspire Citadel"). A macrotask yield lets the DOM loading
+  // bar paint on the next animation frame — which the browser schedules
+  // independently of whether we waited for it — without blocking on the
+  // renderer. This decouples load time from frame time.
   return new Promise<void>((resolve) => {
-    if (typeof requestAnimationFrame !== 'function') {
-      setTimeout(resolve, 0);
-      return;
-    }
-
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      resolve();
-    };
-
-    // 250 ms is ~15 frames at 60 Hz. Generous enough that no visible tab ever
-    // reaches it, small enough that a backgrounded tab still advances.
-    const guard = setTimeout(finish, 250);
-
-    requestAnimationFrame(() => {
-      requestAnimationFrame(finish);
-    });
+    setTimeout(resolve, 0);
   });
 }
 

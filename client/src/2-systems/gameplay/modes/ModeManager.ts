@@ -36,6 +36,8 @@ export class ModeManager {
   private listeners: Set<ModeListener> = new Set();
   private savedCameraPosition: { x: number; y: number; z: number } | null = null;
   private savedCameraRotation: { x: number; y: number; z: number } | null = null;
+  /** True once the default editor camera pose has been placed (first open only). */
+  private editorCameraDefaultApplied = false;
   private systemContext: SystemContext | null = null;
 
   constructor() {
@@ -96,6 +98,12 @@ export class ModeManager {
     if (mode === this.state.currentMode) {
       if (options.cameraAuthority) {
         setCameraAuthority(options.cameraAuthority);
+      }
+      // The runtime mode defaults to 'editor', so the first openEditor() lands
+      // here and never reaches the restore below. Place the default editor
+      // camera once (guarded so a later mode sync does not yank it back).
+      if (mode === 'editor' && !this.savedCameraPosition) {
+        this.restoreEditorCameraState();
       }
       return;
     }
@@ -198,17 +206,25 @@ export class ModeManager {
 
   /** Restore the editor camera transform captured on editor exit (see contract above). */
   private restoreEditorCameraState(): void {
-    if (!this.savedCameraPosition || !this.savedCameraRotation) {
-      return;
-    }
-
     const adapter = getCameraStateAdapter();
-    if (adapter) {
+    if (!adapter) return;
+
+    if (this.savedCameraPosition && this.savedCameraRotation) {
       adapter.applySnapshot({
         position: this.savedCameraPosition,
         rotation: this.savedCameraRotation,
       }, 'editor');
+      return;
     }
+
+    // No saved pose: place the default ONCE, so a later mode sync while already
+    // in the editor does not yank the camera back to the spawn pose.
+    if (this.editorCameraDefaultApplied) return;
+    this.editorCameraDefaultApplied = true;
+    adapter.applySnapshot(
+      { position: { x: 0, y: 40, z: 60 }, rotation: { x: -0.55, y: 0, z: 0 } },
+      'editor',
+    );
   }
 
   /**

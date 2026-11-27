@@ -55,6 +55,14 @@ export class BlockoutTriggerRuntimeSystem {
         collision.entityA,
         collision.entityB,
       )),
+      // `onTriggerExit` fires once when a trigger pair leaves the physics
+      // `activePairs` set (PhysicsSystem.ts), the mirror of enter. Without it a
+      // door/pressure-plate/lift can only toggle on enter — there is no way to
+      // know the actor left.
+      this.physicsSystem.onTriggerExit((collision) => this.handleTriggerExit(
+        collision.entityA,
+        collision.entityB,
+      )),
     );
     entityManager.getEntities().forEach((entity) => this.syncTriggerBody(entity));
   }
@@ -157,6 +165,23 @@ export class BlockoutTriggerRuntimeSystem {
       });
     }
     this.applyTriggerBehavior(trigger.entity.id, triggerType, enteringEntity, data, position);
+  }
+
+  /**
+   * Mirror of {@link handleTriggerEnter} for the leaving actor. The trigger
+   * entity still exists (only the other body left), so the component resolves;
+   * the leaving entity is not dereferenced (it may already be gone).
+   */
+  private handleTriggerExit(entityA: string, entityB: string): void {
+    const trigger = this.resolveTrigger(entityA, entityB);
+    if (!trigger) return;
+    const leavingEntityId = trigger.entity.id === entityA ? entityB : entityA;
+    if (!leavingEntityId || leavingEntityId === trigger.entity.id) return;
+    this.scriptingSystem?.dispatch(trigger.entity.id, 'trigger.exit', {
+      entityId: leavingEntityId,
+      triggerType: trigger.data.triggerType ?? 'CustomEvent',
+      timestamp: Date.now(),
+    });
   }
 
   private resolveTrigger(entityA: string, entityB: string): { entity: Entity; data: TriggerVolumeComponent } | null {

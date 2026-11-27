@@ -335,6 +335,25 @@ export const AURELIA_VENDORS: readonly AureliaVendorDefinition[] = [
       { id: 'skill-wrath', itemId: 'skill:frontier-wrath', price: 700, stock: 1, kind: 'skill', description: '+30% weapon damage, +20 health.' },
     ],
   },
+  {
+    // Crownspire square vendor — the hub market stall. Placed just off the
+    // square's east side so it does not crowd the well, benches or notice
+    // board. The player spawns at (0, 58), so this is the first vendor they
+    // can reach after leaving the citadel gate.
+    id: 'crownspire-vendor',
+    name: 'Crownspire Trader',
+    x: 26,
+    z: 70,
+    faction: 'crown',
+    inventory: [
+      { id: 'crownspire-health', itemId: 'health_small', price: 25, stock: 12, kind: 'item', description: 'Restores 25 HP.' },
+      { id: 'crownspire-stim', itemId: 'stim_pack', price: 15, stock: 12, kind: 'item', description: 'Restores 10 HP.' },
+      { id: 'crownspire-ammo', itemId: 'ammo_9mm', price: 30, stock: 20, kind: 'item', description: '15-round box of 9 mm ammo.' },
+      { id: 'crownspire-sword', itemId: 'weapon_longsword', price: 650, stock: 1, kind: 'item', description: 'Heavy two-handed blade.' },
+      { id: 'crownspire-elixir', itemId: 'frontier_elixir', price: 180, stock: 8, kind: 'item', description: 'Refinement elixir.' },
+      { id: 'skill-conditioning', itemId: 'skill:frontier-conditioning', price: 120, stock: 1, kind: 'skill', description: '+40 maximum health.' },
+    ],
+  },
 ];
 
 /** Gold granted per enemy kill, by variant. */

@@ -45,8 +45,11 @@ function methodBody(name: string): string {
 
 describe('spawn library preview painting', () => {
   it('copies the rendered frame onto the card in the static render, not only on hover', () => {
-    const renderPreview = methodBody('renderPreview')
-    expect(renderPreview).toContain('this.blitPreviewToCard(canvas)')
+    // The static render delegates to `renderPreviewFrame`, which blits — the
+    // wait handling in `renderPreview` itself has nothing to paint yet.
+    const renderPreviewFrame = methodBody('renderPreviewFrame')
+    expect(renderPreviewFrame).toContain('this.blitPreviewToCard(canvas)')
+    expect(methodBody('renderPreview')).toContain('this.renderPreviewFrame(canvas, entry)')
     // The hover path keeps painting too — a card must not freeze on its first
     // frame after the pointer leaves it.
     expect(methodBody('startHoverAnimation')).toContain('this.blitPreviewToCard(canvas)')

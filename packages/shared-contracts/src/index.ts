@@ -44,6 +44,7 @@ export * from './world/aurelia-landmarks';
 // forbids; the alternative was a second copy in `server/src` waiting to drift.
 // The client's terrain module re-exports these, so no call site changed.
 export * from './world/aurelia-anchors';
+export * from './world/aurelia-seats';
 // Dungeon portals / instance entry points. Explicit shared MMO contracts: overworld
 // hub is persistent; dungeons are separate instances entered via teleporter/portal.
 export * from './world/dungeon-portals';

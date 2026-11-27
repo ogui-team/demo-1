@@ -103,3 +103,17 @@ describe('component inspector — the panel actually emits the event it listens 
     expect(source).toMatch(/componentName: 'transform'/)
   })
 })
+
+describe('component inspector — the renderer it syncs through is registered', () => {
+  it('registers entityRenderer in the system registry, or syncEntity is a no-op', () => {
+    const source = read(CORE_BOOTSTRAP)
+    // `ComponentInspector.syncEntity` resolves `systemContext.systems.entityRenderer`
+    // through the registry. If the renderer is never registered, the inspector
+    // writes the ECS transform and the mesh never updates — and it is visible
+    // ONLY in the editor, because play mode runs `EntityRenderer.onEntityUpdated`
+    // every frame while the editor freezes the loop (timeScale 0), so nothing
+    // else writes the mesh. Scale/position/rotation all read as "the value
+    // changed, the object did not".
+    expect(source).toMatch(/registerSystem\('entityRenderer',\s*entityRenderer/)
+  })
+})

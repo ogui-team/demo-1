@@ -56,7 +56,7 @@ import {
   type TouchActionButton,
 } from './touchActionBar';
 
-const PLAY_CONTROLLER_DEBUG = true;
+const PLAY_CONTROLLER_DEBUG = false;
 
 /**
  * World-up used to derive the fly-mode strafe vector. Module scope so the hot

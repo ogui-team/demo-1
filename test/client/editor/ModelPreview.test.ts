@@ -223,16 +223,17 @@ describe('buildRenderDataPreview — custom type', () => {
     expect(result).toBeNull();
   });
 
-  it('custom with an assetKey that has no loaded model returns null', () => {
+  it('custom with an assetKey that has no loaded model returns the 404 placeholder', () => {
     const renderData: PreviewRenderData = {
       meshType: 'custom',
       color: 0xffffff,
       geometry: { assetKey: 'no_such_glb_key' },
     };
     const result = buildRenderDataPreview(renderData);
-    // No .glb is loaded in the node environment, and no procedural template
-    // exists for this key, so createBestAvailableInstance returns null.
-    expect(result).toBeNull();
+    // No .glb is loaded in the node environment, so the preview is the
+    // red 404 checkerboard — the card shows which assets are missing while
+    // the load it kicked off runs.
+    expect(result).toBeInstanceOf(THREE.Group);
   });
 });
 

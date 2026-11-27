@@ -397,6 +397,14 @@ function createBoneGarland(): THREE.Group {
   // A swagged rope of small bones — a CATENARY, hung between two posts. The
   // droop is the entire character of the shape; a straight line would read as
   // a fence wire.
+  //
+  // The swag is given DEPTH (a gentle S in Z) rather than living in a single
+  // vertical plane. A perfectly flat garland is a 2-D cutout: seen from the
+  // editor's high default camera or the thumbnail's three-quarter view it is
+  // edge-on, and the eleven near-identical bones line up and overlap into what
+  // reads as "several copies mashed together" even though it is one clean
+  // 17-mesh body (see test/client/assets/BoneGarlandMeshCount.test.ts). The
+  // depth wave keeps it reading as a hanging rope from any angle.
   const group = new THREE.Group();
   for (const sign of [-1, 1]) {
     const post = mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.0, 5), WOOD);
@@ -408,13 +416,19 @@ function createBoneGarland(): THREE.Group {
     const x = -0.8 + t * 1.6;
     // Parabolic sag: endpoints at the post tops, midpoint lowest.
     const y = 0.96 - Math.sin(t * Math.PI) * 0.34;
+    // Depth wave: the rope swings toward/away from the viewer along its length,
+    // so the body has real volume instead of being a flat vertical card.
+    const z = Math.sin(t * Math.PI * 2) * 0.14;
     const bone = mesh(new THREE.BoxGeometry(0.1, 0.11, 0.09), BONE);
-    bone.position.set(x, y, 0);
+    bone.position.set(x, y, z);
     bone.rotation.z = Math.cos(t * Math.PI) * 0.4;
+    // Yaw each bone to follow the depth tangent, so the rope twists in 3-D
+    // instead of presenting one flat face to every camera.
+    bone.rotation.y = Math.cos(t * Math.PI * 2) * 0.6;
     group.add(bone);
     if (i % 3 === 0) {
       const bead = glowMesh(new THREE.OctahedronGeometry(0.05, 0), RED, 1.5);
-      bead.position.set(x, y - 0.1, 0);
+      bead.position.set(x, y - 0.1, z);
       group.add(bead);
     }
   }

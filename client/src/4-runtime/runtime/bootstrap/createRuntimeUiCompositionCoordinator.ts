@@ -1751,7 +1751,9 @@ metadata: {
   const disposeModeListener = options.modeManager?.registerListener({
     onEnterEditor: () => {
       options.setPlayExitPolicy?.('discard');
-      topActionBar.setPlayControlsVisible(false);
+      // Play-in-editor maps to runtime mode 'editor', so the stop controls are
+      // owned by the PIE state — show them only while play_in_editor is active.
+      topActionBar.setPlayControlsVisible(options.engineController.is('play_in_editor'));
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
       const editorScene = Engine.getEngineScene();
@@ -1759,7 +1761,9 @@ metadata: {
       if (editorScene && editorRenderer) editorRenderer.rebindSceneMeshes(editorScene);
     },
     onEnterPlay: () => {
-      topActionBar.setPlayControlsVisible(true);
+      // Normal gameplay (in_game) maps to runtime mode 'play' — the editor's
+      // PIE stop controls must NOT show here. They only belong in play_in_editor.
+      topActionBar.setPlayControlsVisible(options.engineController.is('play_in_editor'));
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
       const playScene = Engine.getEngineScene();
@@ -1992,7 +1996,7 @@ metadata: {
   menuIdentityPanel.style.minHeight = '0';
   compositeAccessoryPanel.appendChild(menuIdentityPanel);
 
-  topActionBar.setPlayControlsVisible(options.engineController.is('in_game'));
+  topActionBar.setPlayControlsVisible(options.engineController.is('play_in_editor'));
 
   const uiCoordinator = new UICompositionCoordinator({
     registerModeListener: (listener) => options.modeManager?.registerListener(listener),
@@ -2094,7 +2098,7 @@ metadata: {
       getHasActiveLevel: () => !!options.worldRuntime.getActiveLevelGroup(),
       buildEditorPreviewLevel: () => {
         try {
-          return options.worldRuntime.buildFlatTestMap('editor_preview', true);
+          return options.worldRuntime.buildFlatTestMap('editor_preview', true, 'editor_world');
         } catch (error) {
           console.error('[RuntimeUiCompositionCoordinator] Failed to build editor preview level:', error);
           return null;

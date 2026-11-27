@@ -690,6 +690,12 @@ export class DummyEnemySystem {
   private spatialDormancyEnabled = false;
   private spatialUpdateAccumulator = 0;
 
+  // Editor-placed enemies (Prefab_Enemy with a gameplay component) seeded into
+  // dummy simulation on first play entry. Tracked so the original editor meshes
+  // can be restored on play exit.
+  private hasSeededEditorEnemies = false;
+  private editorSeededEntityIds = new Set<string>();
+
   /**
    * Hit-flash state handed to {@link hitFeedbackTraverse} by
    * {@link applyHitFeedback}, immediately before calling it.
@@ -841,6 +847,12 @@ export class DummyEnemySystem {
     // CRITICAL: Expose system globally so EntityRenderer can discover the kernel
     // This enables lazy-loading of kernel reference in the render loop
     (globalThis as { __dummyEnemySystem?: DummyEnemySystem }).__dummyEnemySystem = this;
+
+    // Editor-placed enemies (entities with a gameplay component and the 'enemy'
+    // tag) are seeded into dummy simulation on first play entry. They are
+    // authored as Prefab_Enemy props but nothing converts them to DummyEnemy
+    // records, so they sit as visual-only props with no AI, health or ticking.
+    // Seed once per play session; restore the original meshes on clearAll().
 
     // Capture the authoritative player ID as soon as the local player is actualized.
     // HealthSystem registers entities under playerId, not entityId, so we must use this key.
@@ -1024,6 +1036,17 @@ export class DummyEnemySystem {
     // editor <-> play cycle would mean the second entry into Aurelia started
     // with the whole map already discovered, skipping the progression.
     this.zoneRegistry?.reset();
+
+    // Restore editor-placed enemy meshes hidden during play seeding, so they
+    // reappear in the editor after the P cycle.
+    for (const id of this.editorSeededEntityIds) {
+      const entity = this.entityManager?.getEntity(id);
+      if (entity) {
+        entity.removeComponent('editorProperties');
+      }
+    }
+    this.editorSeededEntityIds.clear();
+    this.hasSeededEditorEnemies = false;
   }
 
   /**
@@ -2209,6 +2232,83 @@ let fired = false;
   private readonly dummyByVisualEntityId = new Map<string, DummyEnemy>();
 
   /**
+   * Sorted `aiType` names the editor offers in the Inspector
+   * (`AI_TYPE_TO_VARIANT` keys, alphabetized).
+   */
+  static editorAiTypeNames(): string[] {
+    return Object.keys(DummyEnemySystem.AI_TYPE_TO_VARIANT).sort();
+  }
+
+  /**
+   * Maps an editor prefab's gameplay.aiType to a DummyEnemyVariantId so that
+   * different enemy types get distinct models, stats, and colours instead of
+   * all defaulting to decay-husk. Unmapped aiTypes fall back to decay-husk.
+   */
+  private static readonly AI_TYPE_TO_VARIANT: Readonly<Record<string, DummyEnemyVariantId>> = {
+    bloodspawn: 'blood-monarch',
+    shadow_panther: 'nightmare-raptor',
+    mud_golem: 'bog-fiend',
+    witch_doctor: 'bog-witch',
+    swamp_banshee: 'drowned-court',
+    venom_spider: 'canopy-stalker',
+    crawler: 'rot-mask',
+    jungle_stalker: 'canopy-stalker',
+    leech_swarm: 'rot-mask',
+    tusked_brute: 'obsidian-choir',
+    spirit_hunter: 'sun-adept',
+    slug_colossus: 'jungle-titan',
+    shadow_serpent: 'drake-ascendant',
+    root_scourge: 'rootscourge',
+    cursed_hunter: 'ash-covenant',
+    vine_walker: 'canopy-stalker',
+    swamp_hag: 'bog-witch',
+    nightmare_raptor: 'nightmare-raptor',
+    chittering_fiend: 'rot-mask',
+    ghostly_horde: 'rot-mask',
+    oblivion_warden: 'abyssal-lords',
+    toxic_aspirant: 'bog-fiend',
+    pilgrim_husk: 'ash-covenant',
+    hollow_stalker: 'nightmare-raptor',
+  };
+
+  /**
+   * Seeds editor-placed enemies (entities with a gameplay component and the
+   * 'enemy' tag) into dummy simulation on first play entry. Each is converted
+   * to a DummyEnemy at its authored position; the original editor mesh is
+   * hidden via editorProperties.visible=false so the dummy's visual replaces
+   * it without duplicating geometry. Original meshes are restored in clearAll().
+   */
+  private seedFromEditorEntities(): void {
+    if (this.hasSeededEditorEnemies || !this.entityManager) return;
+    this.hasSeededEditorEnemies = true;
+
+    const entities = this.entityManager.getEntities();
+    for (const entity of entities) {
+      if (!entity.hasComponent('gameplay')) continue;
+      const gameplay = entity.getComponent('gameplay')?.data as
+        | { aiType?: string; hp?: number; speed?: number }
+        | undefined;
+      if (!gameplay || gameplay.aiType === 'mount') continue;
+
+      const transform = entity.getTransform();
+      const pos = transform.position;
+      if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number' || typeof pos.z !== 'number')
+        continue;
+
+      const variantId = DummyEnemySystem.AI_TYPE_TO_VARIANT[gameplay.aiType ?? ''] ?? 'decay-husk';
+
+      this.spawnDummy(pos.x, pos.y, pos.z, 'default', variantId, entity.id, 1, null, undefined, 1);
+
+      entity.addComponent({
+        name: 'editorProperties',
+        data: { visible: false },
+      });
+
+      this.editorSeededEntityIds.add(entity.id);
+    }
+  }
+
+  /**
    * Update all dummy entities with Idle-Bob animation.
    * 
    * ZERO-ALLOCATION DATA FLUX: Direct TypedArray manipulation for 500 XOR-diffs per frame.
@@ -2233,6 +2333,7 @@ let fired = false;
     // Spawner processing must run even when no dummies exist yet, otherwise the
     // first enemy can never be created: the spawner loop lives behind the
     // kernel-buffer work below, which is guarded by a dummies.size === 0 check.
+    this.seedFromEditorEntities();
     this.processPrefabSpawners(dt);
 
 // Severed limbs, ticked HERE � above the `dummies.size === 0` guard, not inside the

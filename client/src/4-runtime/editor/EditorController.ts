@@ -73,6 +73,7 @@ export class EditorController {
   private lastMouseY: number = 0;
   private speedOsdHideTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly speedOsd: HTMLDivElement;
+  private readonly hintOsd: HTMLDivElement;
   private readonly onWindowBlur: () => void;
   private readonly onVisibilityChange: () => void;
   private readonly forceSessionResetCallback: ((reason: string) => void) | null;
@@ -108,6 +109,28 @@ export class EditorController {
     ].join(';');
     document.body.appendChild(this.speedOsd);
 
+    // Discoverability: the flycam is RMB-only, and WASD alone are transform
+    // shortcuts. Without this the editor reads as "WASD does nothing".
+    this.hintOsd = document.createElement('div');
+    this.hintOsd.dataset.editorFlycamHint = 'true';
+    this.hintOsd.textContent = 'Hold RIGHT MOUSE to fly · WASD move · Q/E down/up';
+    this.hintOsd.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'bottom:44px',
+      'transform:translateX(-50%)',
+      'padding:6px 12px',
+      'border:1px solid rgba(255,255,255,0.35)',
+      'background:rgba(18,20,24,0.78)',
+      'color:#dfe6ee',
+      'font:600 11px/1.3 monospace',
+      'pointer-events:none',
+      'z-index:1300',
+      'display:none',
+      'white-space:nowrap',
+    ].join(';');
+    document.body.appendChild(this.hintOsd);
+
     this.onWindowBlur = () => this.clearInputState('window_blur');
     this.onVisibilityChange = () => {
       if (typeof document === 'undefined') return;
@@ -137,7 +160,8 @@ export class EditorController {
   enable(): void {
     if (this.enabled) return;
 
-    this.enabled = true;
+this.enabled = true;
+    this.hintOsd.style.display = 'block';
     gameBus.emit('stateMutation', {
       source: 'EditorController',
       path: 'editorController.enabled',
@@ -153,7 +177,8 @@ export class EditorController {
   disable(): void {
     if (!this.enabled) return;
 
-    this.enabled = false;
+this.enabled = false;
+    this.hintOsd.style.display = 'none';
     // CRITICAL: Clear keys immediately to prevent stale key state in next context
     if (this.keys.size > 0) {
       editorWarn('[EditorController] Clearing stale keys on disable', {
@@ -328,8 +353,9 @@ export class EditorController {
     this.keys.clear();
     this.mouseDown = false;
     this.rightMouseDown = false;
-    void reason;
+void reason;
     this.speedOsd.style.display = 'none';
+    this.hintOsd.style.display = this.enabled ? 'block' : 'none';
     if (this.speedOsdHideTimer) {
       clearTimeout(this.speedOsdHideTimer);
       this.speedOsdHideTimer = null;
@@ -372,6 +398,7 @@ export class EditorController {
       e.preventDefault();
       this.mouseDown = true;
       this.rightMouseDown = true;
+      this.hintOsd.style.display = 'none';
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       gameBus.emit('stateMutation', {
@@ -390,6 +417,7 @@ export class EditorController {
       const wasRotating = this.mouseDown;
       this.mouseDown = false;
       this.rightMouseDown = false;
+      if (this.enabled) this.hintOsd.style.display = 'block';
       for (const key of ['w', 'a', 's', 'd', 'q', 'e', 'shift', 'space']) this.keys.delete(key);
       if (wasRotating) {
         gameBus.emit('stateMutation', {
@@ -576,8 +604,9 @@ export class EditorController {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange, true);
     }
-    if (this.speedOsdHideTimer) clearTimeout(this.speedOsdHideTimer);
+if (this.speedOsdHideTimer) clearTimeout(this.speedOsdHideTimer);
     this.speedOsd.remove();
+    this.hintOsd.remove();
   }
 }
 

@@ -26,6 +26,7 @@ import { EngineController, type AppState } from './EngineController';
 import { EntityManager } from './EntityManager';
 import { TransformSystem } from './Transform';
 import type { Transform } from './Entity';
+import { setRenderBudgetOverride, EDITOR_RENDER_BUDGET_OVERRIDE } from './PerformanceBudgets';
 
 export interface PlayEditStateMachineConfig {
   engineController: EngineController;
@@ -102,6 +103,9 @@ export class PlayEditStateMachine {
       }
       engine.setRuntimeMode('play', 'play-edit-state-machine:enter');
       this._inPlayMode = true;
+      // Leaving the editor: restore the gameplay render budget (the editor
+      // raises the shadow-caster ceiling; gameplay must not inherit it).
+      setRenderBudgetOverride(null);
       return true;
     } finally {
       this._transitioning = false;
@@ -139,6 +143,8 @@ export class PlayEditStateMachine {
       }
       engine.setRuntimeMode('editor', 'play-edit-state-machine:exit');
       this._inPlayMode = false;
+      // Back in the editor: re-raise the shadow-caster ceiling.
+      setRenderBudgetOverride(EDITOR_RENDER_BUDGET_OVERRIDE);
       return true;
     } finally {
       this._transitioning = false;

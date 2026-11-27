@@ -194,7 +194,131 @@ export type { UndoRedoAction, UndoRedoSnapshot } from './UndoRedoSystem';
 
 // ─── Scripting System ──────────────────────────────────────────────────────
 export { ScriptingSystem, LifetimeScript, SpinScript } from './ScriptingSystem';
-export type { SpawnDef, ScriptAPI, ScriptEventType, Script } from './ScriptingSystem';
+export type { SpawnDef, ScriptAPI, ScriptHostAPI, ScriptVec3, ScriptEventType, Script, AttachSourceResult } from './ScriptingSystem';
+export {
+  compileScriptSource,
+  readScriptParamDefaults,
+  normalizeScriptHooks,
+  unknownScriptHooks,
+  hasAnyHook,
+  extractAuthorLine,
+  ScriptShapeError,
+  SCRIPT_HOOK_NAMES,
+  SCRIPT_SHADOWED_GLOBALS,
+} from './ScriptSource';
+export type { CompiledScript, ScriptCompileResult, ScriptHookName } from './ScriptSource';
+
+// ─── Editor Transaction Kernel (Milestone 1) ─────────────────────────────────
+export type { IEditorCommand, CommandEntry, HistoryBranch, CoalescePolicy } from './editor/EditorCommand';
+export { adaptLegacyAction } from './editor/EditorCommand';
+export { CommandHistory } from './editor/CommandHistory';
+export type { CommandHistoryOptions } from './editor/CommandHistory';
+export { diffSnapshots, applyPatch } from './editor/SnapshotDiff';
+export type { JsonPatchOp } from './editor/SnapshotDiff';
+export { runCommand, runTransaction, rollback } from './editor/TransactionRunner';
+export type { TransactionResult } from './editor/TransactionRunner';
+
+// ─── Editor architectural contracts (M1–M24 authority of truth) ──────────────
+export type {
+  AssetId, ICommand, ICommandBus, GizmoMode, TransformSpace, PivotMode,
+  IGizmoRaycastHit, IEditorViewport, IAssetMetadata, IVirtualFileSystem, IAssetDatabase,
+  IPrefabOverride, IPrefabInstance, ISelectionManager, PIEState, IPlayInEditorKernel,
+} from './contracts/EditorContracts';
+export { defineCommand, createCommandBus } from './contracts/EditorContracts';
+
+// ─── Schema inspector (M6) ───────────────────────────────────────────────────
+export { buildSchema, commonSchema, isMixed, offsetValues } from './editor/SchemaInspector';
+export type { FieldSchema, FieldType, ComponentMeta } from './editor/SchemaInspector';
+
+// ─── Node graph (M11) ────────────────────────────────────────────────────────
+export { topoSort, reachableFromOutput, deadNodes, coerce } from './nodegraph/NodeGraph';
+export type { GraphNode, GraphEdge, Coercion } from './nodegraph/NodeGraph';
+
+// ─── Assets & VFS (M4) ───────────────────────────────────────────────────────
+export { MemoryVFS, AssetDatabase, contentHash } from './assets/AssetDatabase';
+export type { AssetType } from './assets/AssetDatabase';
+
+// ─── Prefab overrides (M5) ───────────────────────────────────────────────────
+export { computeOverrideDiff, applyOverrides, isOverridden } from './editor/PrefabOverrides';
+
+// ─── Play-in-editor (M12) ────────────────────────────────────────────────────
+export { PlayInEditorKernel } from './editor/PlayInEditorKernel';
+export type { PlayInEditorHooks } from './editor/PlayInEditorKernel';
+
+// ─── Localization (M22) ──────────────────────────────────────────────────────
+export { StringTable, pseudolocalize, toPo } from './localization/Localization';
+
+// ─── Plugin / extension API (M24) ────────────────────────────────────────────
+export { EditorPluginRegistry } from './plugin/EditorPluginRegistry';
+export type { InspectorDrawerRegistration, AssetTypeRegistration, ToolbarActionRegistration, ViewportOverlayRegistration } from './plugin/EditorPluginRegistry';
+
+// ─── Profiler (M13) ──────────────────────────────────────────────────────────
+export { FrameProfiler } from './profiler/FrameProfiler';
+export type { MetricSet, ProfilerSnapshot } from './profiler/FrameProfiler';
+
+// ─── Spline / path (M7) ──────────────────────────────────────────────────────
+export { catmullRom, hermite, bezier, sampleSpline } from './geometry/Spline';
+export type { SplineVec3 } from './geometry/Spline';
+
+// ─── Collision matrix / joints (M9) ──────────────────────────────────────────
+export { LayerCollisionMatrix, clampJoint, clampLinear } from './physics/CollisionMatrix';
+export type { LayerInteraction } from './physics/CollisionMatrix';
+
+// ─── Sequencer (M10) ─────────────────────────────────────────────────────────
+export { evaluateTrack, findKeyframe } from './sequencer/Sequencer';
+export type { Track, Keyframe, Interpolation } from './sequencer/Sequencer';
+
+// ─── Audio graph (M17) ───────────────────────────────────────────────────────
+export { attenuationGain, weightedPick, mixGains } from './audio/AudioGraph';
+export type { AttenuationCurve, AttenuationParams, WeightedEntry } from './audio/AudioGraph';
+
+// ─── UI canvas layout (M21) ──────────────────────────────────────────────────
+export { resolveAnchorRect, flexStack, applySafeZone } from './ui/UiCanvas';
+export type { AnchorPreset, Rect as UiRect, Size as UiSize, Insets } from './ui/UiCanvas';
+
+// ─── Lighting (M8) ───────────────────────────────────────────────────────────
+export { probeLattice, resolvePostVolume, probeWeight } from './lighting/Lighting';
+export type { Bounds as LightBounds, PostVolume } from './lighting/Lighting';
+
+// ─── Replication (M23) ───────────────────────────────────────────────────────
+export { simulateDelivery, rttTicks, fieldsToReplicate, authorityColor } from './replication/Replication';
+export type { NetMode, FieldNetFlag, Authority, NetworkProfile, DeliveryResult } from './replication/Replication';
+
+// ─── Cooking / build (M14) ───────────────────────────────────────────────────
+export { dependencyCrawl, buildManifest } from './build/Cooking';
+export type { CookEntry, CookManifest } from './build/Cooking';
+
+// ─── Material graph (M15) ────────────────────────────────────────────────────
+export { packUniforms, countNodeTypes } from './material/MaterialGraph';
+export type { MaterialNode, MaterialNodeType, UniformSpec, PackedBuffer } from './material/MaterialGraph';
+
+// ─── Particles (M16) ─────────────────────────────────────────────────────────
+export { Spawner, curlNoise, integrate, burst } from './particles/ParticleGraph';
+export type { Particle } from './particles/ParticleGraph';
+
+// ─── Navmesh + behavior tree (M18) ───────────────────────────────────────────
+export { findPath, tickNode } from './nav/NavMesh';
+export type { GridPoint, WalkGrid, BehaviorNode, BehaviorStatus } from './nav/NavMesh';
+
+// ─── Terrain (M19) ───────────────────────────────────────────────────────────
+export { Heightmap, Splatmap } from './terrain/Terrain';
+export type { BrushMode } from './terrain/Terrain';
+
+// ─── World partition / HLOD (M20) ────────────────────────────────────────────
+export { cellOf, cellKey, cellsInBounds, applyStreaming, qemError } from './partition/WorldPartition';
+export type { CellCoord, StreamCell } from './partition/WorldPartition';
+
+// ─── UI shell mount (M24 / M6) ───────────────────────────────────────────────
+export {
+  panel, split, tabs, flattenPanels, findPanel, replacePanel, serializeLayout, deserializeLayout, WORKSPACE_PRESETS,
+} from './shell/DockLayout';
+export type { DockNode } from './shell/DockLayout';
+export { EditorShell } from './shell/EditorShell';
+export type { ShellSelection } from './shell/EditorShell';
+
+// ─── Curious Agent (chain test harness) ──────────────────────────────────────
+export { CuriousAgent, createDefaultAgent, DEFAULT_PROBES, mulberry32 } from './agent/CuriousAgent';
+export type { Finding, Probe } from './agent/CuriousAgent';
 
 // ─── Kernel System (Phase 2: DOD Architecture) ──────────────────────────────
 export { KernelValidator, kernelValidator } from './kernel/KernelValidator';
