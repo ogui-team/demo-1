@@ -774,12 +774,23 @@ export async function bootloader() {
     // its own bootstrap path (parseGameplayDebugAutostart), so it is excluded.
     const autoStartMode = new URLSearchParams(window.location.search).get('autostart');
     if (autoStartMode && autoStartMode !== 'driftbomb' && autoStartMode !== 'driftbomb_debug') {
+      const isAurelia = autoStartMode === 'aurelia' || autoStartMode === 'aurelia_frontier';
+      // Mirror the phase-1 aurelia launch: keep the runtime out of the 'menu'
+      // app-state (startRuntimeUi would force it when __pendingAureliaLaunch is
+      // unset) and re-assert 'in_game' once the async world build settles — the
+      // same belt-and-suspenders the click path uses. Without it the world can
+      // render as an empty skybox behind a stacked, static avatar.
+      if (isAurelia) (window as any).__pendingAureliaLaunch = true;
       void (async () => {
         (window as any).__phase1MenuHandoff = true;
         updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
         const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
         await bootstrapExtendedRuntime();
         menu.hide();
+        if (isAurelia) {
+          delete (window as any).__pendingAureliaLaunch;
+          setTimeout(() => { Engine.setAppState('in_game'); }, 500);
+        }
       })();
     }
 
