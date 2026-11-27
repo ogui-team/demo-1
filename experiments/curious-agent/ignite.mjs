@@ -229,35 +229,41 @@ async function main() {
       }
       log(`       coordinator after START: ${coord2}`);
       if (coord2) {
-        await page.evaluate(() => {
-          try {
-            window.__gameLaunchCoordinator.startLaunchMode('freeplay', {
-              mapId: 'default',
-              roundLengthSeconds: 0,
-              botCount: 0,
-            });
-          } catch {
-            /* ignore */
-          }
-        });
+        await page.evaluate(
+          ({ mode, map }) => {
+            try {
+              window.__gameLaunchCoordinator.startLaunchMode(mode, {
+                mapId: map,
+                roundLengthSeconds: 0,
+                botCount: 0,
+              });
+            } catch {
+              /* ignore */
+            }
+          },
+          { mode: autoStartMode, map: mapId },
+        );
       }
 
       // startGame now lazy-boots the full runtime and calls startLaunchMode; wait
       // for the player body to appear.
 bodyReady = await waitBody(300000);
       if (!bodyReady) {
-        const via = await page.evaluate(() => {
-          const g = window.__gameLaunchCoordinator;
-          if (g && typeof g.startLaunchMode === 'function') {
-            try {
-              g.startLaunchMode('freeplay', { mapId: 'default', roundLengthSeconds: 0, botCount: 0 });
-              return true;
-            } catch (e) {
-              return String(e);
+        const via = await page.evaluate(
+          ({ mode, map }) => {
+            const g = window.__gameLaunchCoordinator;
+            if (g && typeof g.startLaunchMode === 'function') {
+              try {
+                g.startLaunchMode(mode, { mapId: map, roundLengthSeconds: 0, botCount: 0 });
+                return true;
+              } catch (e) {
+                return String(e);
+              }
             }
-          }
-          return false;
-        });
+            return false;
+          },
+          { mode: autoStartMode, map: mapId },
+        );
         log(`       coordinator fallback: ${via}`);
         if (via === true) bodyReady = await waitBody(120000);
       }
