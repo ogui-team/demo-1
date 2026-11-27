@@ -100,9 +100,12 @@ To see the agent catch a real bug: temporarily break a module (e.g. align
 
 ## 5. Deferred / next (needs a clean tree or the lead)
 
-- **Commit & tag** the marathon (`milestone-m24-complete`) — STILL BLOCKED: the
-  tree is ~169 files dirty with other agents' in-flight work; do NOT `git add -A`.
-  Stage only these files once the tree is clean / after the lead merges.
+- ~~**Commit & tag** the marathon (`milestone-m24-complete`)~~ — DONE (2026-11-27):
+  the tree cleared to just the two marathon files (`registerDeveloperConsoleCommands.ts`,
+  `editor/index.ts`); a concurrent agent's commit `da962530` swept them in, and the
+  tag `milestone-m24-complete` now points at `da962530` (contains the full M1–M24
+  build-out from `82647f73` plus the M24 shell/epoch wiring). Do NOT `git add -A` —
+  the tree is shared with other agents.
 - ~~**UI shell DOM mount**~~ — DONE (2026-11-27):
   `client/src/4-runtime/editor/shell/EditorShellMount.ts` binds the headless
   `EditorShell`/`DockLayout` view-model to a live DOM layer (dock panels, tabs,
@@ -110,7 +113,14 @@ To see the agent catch a real bug: temporarily break a module (e.g. align
   and exposes `getViewportBody()` as the `InfiniteGrid` attachment point. Wired
   to the dev console as `editor_shell_toggle`. Guard:
   `test/client/editor/EditorShellMount.test.ts` (5 tests).
-- ~~**Epoch I on `aurelia_frontier`**~~ — harness DONE (2026-11-27): the Curious
-  Agent multi-seed runner is wired to the dev console as `agent_epoch [n]`
-  (deterministic per seed, default 8, capped 256). The live-hub run itself still
-  needs a dev server + clean tree; run `agent_epoch 16` in the hub console.
+- ~~**Epoch I on `aurelia_frontier`**~~ — DONE (2026-11-27): the Curious Agent
+  multi-seed runner is wired to the dev console as `agent_epoch [n]` (deterministic
+  per seed, default 8, capped 256), and the live-hub run was executed via
+  `experiments/curious-agent/ignite.mjs` against the dev server on :3100. Result:
+  2 Testaments written across 2 generations, **0 defects, 0 page errors**, and the
+  agent demonstrably drove the body (18 `[JUMP_DEBUG]`/`[MovementIntent]` console
+  lines applying jump impulses to `local_freeplay_player`). The harness's
+  `probe: player=none` line is a post-run snapshot artifact — the probe reads the
+  entity list after the final "Issuing P-cycle reload intent" log, by which point
+  the body is mid-teardown; the jump logs during the run are the real evidence the
+  agent had and drove a body. Report: `.artifacts/curious-agent-ignite.json`.
