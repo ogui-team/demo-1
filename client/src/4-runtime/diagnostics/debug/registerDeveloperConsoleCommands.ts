@@ -4,6 +4,9 @@ import * as AssetLoader from '../../../2-systems/gameplay/systems/assets/AssetLo
 import { setContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { CommandHistory, defineCommand, type ICommand, type IEditorCommand } from '@engine/1-kernel/core/public-api';
+import { EditorPluginRegistry, EditorShell, WORKSPACE_PRESETS } from '@engine/1-kernel/core/public-api';
+import { EditorShellMount } from '../../editor/shell/EditorShellMount';
+import { EditorSelectionStore } from '../../ui/docking/EditorSelectionStore';
 import { InfiniteGrid } from '../../../2-systems/render/InfiniteGrid';
 import { createDefaultAgent } from '@engine/1-kernel/core/public-api';
 import type { StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
@@ -1036,11 +1039,80 @@ if (row.legAngleL === null) {
     return 'Infinite grid: ON';
   });
 
+  // Milestone 24: UI shell DOM mount. Binds the headless EditorShell/DockLayout
+  // view-model to a live DOM layer, feeds it a live EditorSelectionStore, and
+  // attaches the InfiniteGrid to the `viewport` panel body. Toggle: first call
+  // mounts, second call tears down. Dev-console only; the boot path is untouched.
+  let shellMount: EditorShellMount | null = null;
+  let shellHost: HTMLDivElement | null = null;
+  let shellGrid: InfiniteGrid | null = null;
+  let shellGridUnsub: (() => void) | null = null;
+  devConsole.register('editor_shell_toggle', 'Toggle the M24 editor UI shell (dock layout + inspector + infinite grid viewport)', () => {
+    if (shellMount) {
+      const scene = Engine.getEngineScene();
+      if (scene && shellGrid) scene.remove(shellGrid.mesh);
+      shellGridUnsub?.();
+      shellGridUnsub = null;
+      shellGrid?.dispose();
+      shellGrid = null;
+      shellMount.destroy();
+      shellMount = null;
+      shellHost?.remove();
+      shellHost = null;
+      return 'Editor shell: OFF';
+    }
+    const scene = Engine.getEngineScene();
+    const camera = Engine.getEngineCamera();
+    const registry = new EditorPluginRegistry();
+    registry.registerToolbarAction({ id: 'grid', icon: '#', tooltip: 'Toggle infinite grid', execute: () => {} });
+    const shell = new EditorShell(registry, 'level');
+    const selectionStore = new EditorSelectionStore();
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:12px;top:12px;width:640px;height:420px;z-index:99999;border:1px solid #333;';
+    document.body.appendChild(host);
+    shellHost = host;
+    shellMount = new EditorShellMount({
+      shell,
+      layout: WORKSPACE_PRESETS.level,
+      selectionStore,
+      resolveComponents: (state) => (state.type === 'entity' ? [{ speed: { key: 'speed', type: 'number' } }] : []),
+    });
+    shellMount.mount(host);
+    if (scene && camera) {
+      shellGrid = new InfiniteGrid();
+      scene.add(shellGrid.mesh);
+      shellGrid.update(camera);
+      shellGridUnsub = Engine.onEngineUpdate(() => { if (shellGrid) shellGrid.update(camera); });
+    }
+    selectionStore.selectEntity('preview', 'Preview');
+    return 'Editor shell: ON';
+  });
+
   // Curious Agent: run the chain of property/fuzz probes over the real modules
   // and print any findings. Read-only; deterministic for a given seed.
   devConsole.register('agent_selftest', 'Run the Curious Agent probe chain (fuzz/invariant tests) and print findings', () => {
     const findings = createDefaultAgent().run(1);
     if (findings.length === 0) return 'Curious Agent: no findings across the probe chain';
     return `Curious Agent: ${findings.length} finding(s)\n` + findings.map((f) => `[${f.severity}] ${f.probe}: ${f.message}`).join('\n');
+  });
+
+  // Curious Agent "Epoch": run the probe chain across a range of seeds against
+  // the live hub (deferred item from the M24 handoff). Deterministic for a given
+  // seed, so `agent_epoch 16` is reproducible. Read-only.
+  devConsole.register('agent_epoch', 'Run the Curious Agent across N seeds (default 8) and aggregate findings: agent_epoch [n]', (args) => {
+    const requested = Number(args[0]);
+    const epochs = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 256) : 8;
+    const agent = createDefaultAgent();
+    const byProbe = new Map<string, number>();
+    let total = 0;
+    for (let seed = 1; seed <= epochs; seed++) {
+      for (const finding of agent.run(seed)) {
+        total++;
+        byProbe.set(finding.probe, (byProbe.get(finding.probe) ?? 0) + 1);
+      }
+    }
+    if (total === 0) return `Curious Agent: no findings across ${epochs} epoch(s)`;
+    const lines = Array.from(byProbe.entries()).map(([probe, count]) => `[${count}] ${probe}`);
+    return `Curious Agent: ${total} finding(s) across ${epochs} epoch(s)\n` + lines.join('\n');
   });
 }

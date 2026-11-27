@@ -346,6 +346,16 @@ export function orchestrateCorridorManifest(options: CorridorOrchestrationOption
   if (Object.keys(missingDependencies).length > 0) {
     console.warn('[CorridorOrchestrator] Missing dependencies', missingDependencies);
   }
+  // The summary reports a FAILED COUNT but not which systems failed — a silent
+  // failure is the exact shape this engine keeps getting bitten by. Name them,
+  // with the recorded error, so a boot that "works" with 3 dead systems is
+  // observable instead of a number nobody can act on.
+  if (failedIds.length > 0) {
+    console.warn(
+      '[CorridorOrchestrator] Failed systems',
+      JSON.stringify(failedIds.map((id) => ({ id, error: getSystemStateSnapshot(id).lastError ?? 'unknown' }))),
+    );
+  }
   console.groupEnd();
 
   return {
