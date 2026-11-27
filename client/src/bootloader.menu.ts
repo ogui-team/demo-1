@@ -35,6 +35,29 @@ import {
   setAnalyticsConsent,
 } from './4-runtime/analytics/AnalyticsConsent';
 import { startAnalyticsGateway } from './4-runtime/analytics/AnalyticsGateway';
+import { startEditorBootProfiler, markEditorBootPhase, finishEditorBoot } from '@engine/4-runtime/editor/EditorBootProfiler';
+import { showLoadingScreen, setLoadingProgress, hideLoadingScreenAfterDelay, yieldToFrame } from '@engine/4-runtime/ui/AureliaLoadingScreen';
+
+// EDITOR-BOOT DIAGNOSTIC: log any main-thread task longer than 100ms with its
+// duration. The "editor takes minutes" stall is a long synchronous task AFTER
+// the boot phases (which are already timed), and the long-task API is the only
+// way to see it without a full profiler. The `name` is usually "self", so pair
+// it with the surrounding console lines (content pipeline / gltf cache).
+if (typeof window !== 'undefined' && typeof PerformanceObserver !== 'undefined') {
+  try {
+    const longTaskObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const duration = (entry as PerformanceEntry).duration;
+        if (duration >= 100) {
+          console.warn(`[LongTask] ${duration.toFixed(0)}ms (${entry.name})`); // console-allow: editor-boot diagnostic
+        }
+      }
+    });
+    longTaskObserver.observe({ entryTypes: ['longtask'] });
+  } catch {
+    // Long-task API unavailable — the diagnostic is best-effort.
+  }
+}
 
 interface BootMetricEntry {
   key: 'kernel_init_start' | 'kernel_init_end' | 'extended_init_start' | 'extended_init_end';
@@ -681,14 +704,10 @@ export async function bootloader() {
       void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
     });
     menu.onOpenMultiplayer(startGame);
-    // Open the editor directly: load the lightweight editor runtime
-    // (no gameplay/multiplayer chunk) so the editor opens fast.
-    menu.onOpenEditor(async () => {
-      updateBootloaderMessage('Loading editor…', 'Phase 2/2: Game');
-      const { bootstrapEditorRuntime } = await import('./4-runtime/runtime/bootstrapEditorRuntime');
-      await bootstrapEditorRuntime();
-      menu.hide();
-    });
+    // NOTE: `menu.onOpenEditor` is a single-slot setter (MainMenu.onOpenEditor),
+    // so registering it twice silently keeps only the LAST handler. The editor is
+    // opened by the `openEditor` registration below — do NOT add a second one
+    // here; that is exactly how the earlier lightweight "fast" path went dead.
 
     // Open the map/room editor from the main menu. The editor needs the full
     // game runtime (world build service, docking layout, editor tools), so
@@ -701,29 +720,68 @@ export async function bootloader() {
       // trapped the editor (show() flips the input context to 'ui') and the
       // player read the whole thing as "glitched". Consumed at the show site.
       (window as any).__phase1MenuHandoff = true;
-      updateBootloaderMessage('Opening editor...', 'Phase 2/2: Game');
-      const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
-      await bootstrapExtendedRuntime();
-      menu.hide();
-      const overlay = (window as any).__runtimeOverlayCoordinator;
-      if (!overlay || typeof overlay.openEditor !== 'function') {
-        console.error('[Bootloader] Runtime overlay coordinator not available after runtime bootstrap');
-        return;
-      }
+
+      // Measure every phase of the boot. This is the debug tool for "opening
+      // the editor takes forever": the report lands on window.__editorBootMetrics
+      // and in the console as a table.
+      startEditorBootProfiler();
+
+      // A REAL, visible loading screen. `updateBootloaderMessage` writes into
+      // `#bootloader-ui`, which was hidden above (display:none) — so it rendered
+      // nowhere and the whole multi-second boot looked frozen.
+      showLoadingScreen();
+      setLoadingProgress({ label: 'Loading editor runtime', progress: 0.15 });
+      await yieldToFrame();
+
       try {
-        // Build the Aurelia frontier as a static world (no player, mobs or
-        // gameplay) and mount it as the active level. The regular editor then
-        // opens on it with the flycam — the "import the map" path.
-        if (typeof overlay.buildAureliaHubForEditor === 'function') {
-          updateBootloaderMessage('Building Aurelia Frontier...', 'Editor world');
-          await overlay.buildAureliaHubForEditor();
+        const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
+        markEditorBootPhase('chunk_load');
+
+        setLoadingProgress({ label: 'Booting engine systems', progress: 0.45 });
+        await bootstrapExtendedRuntime();
+        markEditorBootPhase('runtime_bootstrap');
+
+        menu.hide();
+        const overlay = (window as any).__runtimeOverlayCoordinator;
+        if (!overlay || typeof overlay.openEditor !== 'function') {
+          console.error('[Bootloader] Runtime overlay coordinator not available after runtime bootstrap');
+          return;
         }
+
+        // Open an EMPTY editor by default so the user can build the world
+        // themselves. The Aurelia frontier is generated only by the per-mode
+        // "OPEN IN EDITOR" action (onOpenModeInEditor) — NOT here.
+        setLoadingProgress({ label: 'Preparing empty editor', progress: 0.8 });
         await overlay.openEditor();
+        markEditorBootPhase('overlay_open');
       } catch (e) {
         console.error('[Bootloader] Failed to open editor:', e);
+      } finally {
+        // Runs on every exit path (success, early return, or a throw from the
+        // chunk import / runtime bootstrap) so the overlay never gets stranded.
+        hideLoadingScreenAfterDelay();
+        finishEditorBoot();
       }
     };
     menu.onOpenEditor(openEditor);
+
+    // Phase-1 menu: honour `?autostart=` by handing off to the extended runtime.
+    // The phase-1 menu only wires CLICK handlers; the autostart dispatch lives in
+    // the extended runtime's UICompositionCoordinator (startRuntimeUi), which
+    // reads the query and starts the mode — the frontier launch then opens the
+    // character-select gate. Without this handoff an autostart URL just sat on
+    // the phase-1 menu forever (no launch, no character select). Driftbomb has
+    // its own bootstrap path (parseGameplayDebugAutostart), so it is excluded.
+    const autoStartMode = new URLSearchParams(window.location.search).get('autostart');
+    if (autoStartMode && autoStartMode !== 'driftbomb' && autoStartMode !== 'driftbomb_debug') {
+      void (async () => {
+        (window as any).__phase1MenuHandoff = true;
+        updateBootloaderMessage('Starting game...', 'Phase 2/2: Game');
+        const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
+        await bootstrapExtendedRuntime();
+        menu.hide();
+      })();
+    }
 
     // Start telemetry (gated on consent).
     try {
