@@ -233,6 +233,12 @@ async function main() {
               }
             }
             if (typeof prim.indices === 'number') prim.indices += accessorOffset;
+            // The material index lives on the PRIMITIVE, not the node. Without
+            // this offset every model after the first keeps its per-file indices
+            // (0..n) and resolves against the FIRST model's materials — wrong
+            // colours, and out-of-range indices render as three.js's default
+            // white material. This is the "some models have white parts" bug.
+            if (typeof prim.material === 'number') prim.material += materialOffset;
             if (Array.isArray(prim.targets)) {
               for (const t of prim.targets) {
                 if (t && typeof t === 'object') {

@@ -53,6 +53,25 @@ function sourceRootIndex(gltf: any): number {
   return scene?.nodes?.[0] ?? 0
 }
 
+/**
+ * Primitive material indices in a deterministic DFS order, pairing a source
+ * model's primitives with the same primitives after packing.
+ */
+function collectPrimMaterials(gltf: any, rootIdx: number): Array<number | undefined> {
+  const out: Array<number | undefined> = []
+  const walk = (idx: number) => {
+    const node = gltf.nodes?.[idx]
+    if (!node) return
+    if (typeof node.mesh === 'number') {
+      const mesh = gltf.meshes?.[node.mesh]
+      for (const prim of mesh?.primitives ?? []) out.push(prim.material)
+    }
+    if (Array.isArray(node.children)) for (const c of node.children) walk(c)
+  }
+  walk(rootIdx)
+  return out
+}
+
 describe('PackModels round-trip', () => {
   const biome = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
   const cc0 = fs.existsSync(CC0_MANIFEST_PATH) ? JSON.parse(fs.readFileSync(CC0_MANIFEST_PATH, 'utf8')) : { props: [] }
@@ -89,5 +108,42 @@ describe('PackModels round-trip', () => {
   it('animations non-empty when sources had clips (packed preserves them)', () => {
     // Sources in this repo carry no animations; assert the packed array exists.
     expect(Array.isArray(packed.json.animations)).toBe(true)
+  })
+
+  it('primitive material indices are offset per model (white-parts regression)', () => {
+    // THE BUG: the merge loop offset accessor/texture/skin/node indices but NOT
+    // `prim.material`, so every model after the first kept its per-file indices
+    // (0..n) and resolved against the FIRST model's materials — wrong colours,
+    // and out-of-range indices render as three.js's default WHITE material.
+    // The exact invariant: packedIndex === (materials of all preceding models) + srcIndex.
+    const scene = packed.json.scenes?.[packed.json.scene ?? 0]
+    let materialCursor = 0
+    for (const idx of scene.nodes) {
+      const node = packed.json.nodes[idx]
+      const prop = byTemplate.get(node.name)
+      expect(prop).toBeTruthy()
+      const src = parseGlbFile(path.join(MODELS_DIR, prop.file))
+      const srcMats = collectPrimMaterials(src.json, sourceRootIndex(src.json))
+      const packedMats = collectPrimMaterials(packed.json, idx)
+      expect(packedMats.length).toBe(srcMats.length)
+      for (let i = 0; i < srcMats.length; i += 1) {
+        if (typeof srcMats[i] === 'number') {
+          expect(packedMats[i]).toBe(materialCursor + (srcMats[i] as number))
+        } else {
+          expect(packedMats[i]).toBeUndefined()
+        }
+      }
+      materialCursor += src.json.materials?.length ?? 0
+    }
+    // And nothing may point outside the packed material array.
+    const matCount = packed.json.materials?.length ?? 0
+    for (const mesh of packed.json.meshes ?? []) {
+      for (const prim of mesh.primitives ?? []) {
+        if (typeof prim.material === 'number') {
+          expect(prim.material).toBeGreaterThanOrEqual(0)
+          expect(prim.material).toBeLessThan(matCount)
+        }
+      }
+    }
   })
 })
