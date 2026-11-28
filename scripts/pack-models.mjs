@@ -9,7 +9,13 @@
  * a single fetch.
  *
  * Usage:
- *   node scripts/pack-models.mjs
+ *   node scripts/pack-models.mjs                       # biome pack only (default)
+ *   node scripts/pack-models.mjs --manifest=<path>      # biome + the given manifest(s)
+ *
+ * `--manifest` is ADDITIVE: the biome manifest is always packed (the runtime
+ * loads `all_models.glb` for every authored key, so dropping biome would break
+ * the 106 biome props), and each `--manifest` file's props are merged in. Pass
+ * the flag more than once, or comma-separate, to merge several packs.
  */
 
 import * as fs from 'node:fs';
@@ -19,8 +25,26 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const MODELS_DIR = path.join(REPO_ROOT, 'client', 'public', 'assets', 'models');
-const MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'biome_manifest.json');
+const DEFAULT_MANIFEST = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'biome_manifest.json');
 const OUTPUT_PATH = path.join(MODELS_DIR, 'all_models.glb');
+
+/** Resolve the manifest list: the default biome pack plus every `--manifest` file. */
+function resolveManifests(argv) {
+  const extra = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (!token.startsWith('--manifest')) continue;
+    const eq = token.indexOf('=');
+    if (eq !== -1) {
+      extra.push(...token.slice(eq + 1).split(',').map((s) => s.trim()).filter(Boolean));
+    } else if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
+      extra.push(...argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean));
+      i += 1;
+    }
+  }
+  const paths = [DEFAULT_MANIFEST, ...extra].map((p) => path.resolve(p));
+  return paths;
+}
 
 const GLB_MAGIC = 0x46546C67;
 const GLB_VERSION = 2;
@@ -37,7 +61,13 @@ function readChunk(view, offset) {
 function writeGlb(jsonObj, binChunks) {
   const jsonStr = JSON.stringify(jsonObj);
   const jsonBytes = new TextEncoder().encode(jsonStr);
+  // GLB pads the JSON chunk with SPACES (0x20), not zeros: JSON.parse treats
+  // 0x20 as whitespace but 0x00 as a non-whitespace character, so a zero-padded
+  // chunk whose length is not 4-aligned parses as "trailing garbage". The
+  // biome-only pack happened to be 4-aligned and never showed this; merging the
+  // CC0 pack shifted the JSON off-alignment and exposed it.
   const jsonPadded = new Uint8Array(Math.ceil(jsonBytes.length / 4) * 4);
+  jsonPadded.fill(0x20);
   jsonPadded.set(jsonBytes);
 
   const binBytes = binChunks.length > 0 ? new Uint8Array(binChunks.reduce((a, b) => a + b.length, 0)) : new Uint8Array(0);
@@ -132,8 +162,17 @@ function offsetMaterialTextures(mat, textureOffset) {
 }
 
 async function main() {
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const props = manifest.props;
+  const manifestPaths = resolveManifests(process.argv.slice(2));
+  const props = [];
+  for (const manifestPath of manifestPaths) {
+    if (!fs.existsSync(manifestPath)) {
+      console.warn(`  WARN manifest not found, skipping: ${manifestPath}`);
+      continue;
+    }
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    console.log(`  manifest ${path.basename(manifestPath)}: ${manifest.props.length} props`);
+    props.push(...manifest.props);
+  }
 
   console.log(`Packing ${props.length} models into ${OUTPUT_PATH}`);
 

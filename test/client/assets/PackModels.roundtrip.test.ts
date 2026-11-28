@@ -5,6 +5,10 @@ import * as path from 'node:path'
 const REPO_ROOT = path.resolve(__dirname, '../../..')
 const MODELS_DIR = path.join(REPO_ROOT, 'client', 'public', 'assets', 'models')
 const MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'biome_manifest.json')
+// The packer merges the CC0 manifest into the same `all_models.glb` (the runtime
+// loads one packed file for every authored key), so the expected scene roots are
+// the union of the biome pack and the CC0 pack when the latter is present.
+const CC0_MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'cc0_manifest.json')
 const PACKED_PATH = path.join(MODELS_DIR, 'all_models.glb')
 
 const GLB_MAGIC = 0x46546c67
@@ -50,8 +54,10 @@ function sourceRootIndex(gltf: any): number {
 }
 
 describe('PackModels round-trip', () => {
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
-  const templates: string[] = manifest.props.map((p: any) => p.template)
+  const biome = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
+  const cc0 = fs.existsSync(CC0_MANIFEST_PATH) ? JSON.parse(fs.readFileSync(CC0_MANIFEST_PATH, 'utf8')) : { props: [] }
+  const templates: string[] = [...biome.props, ...cc0.props].map((p: any) => p.template)
+  const byTemplate = new Map<string, any>([...biome.props, ...cc0.props].map((p: any) => [p.template, p]))
   const packed = parseGlbFile(PACKED_PATH)
 
   it('scene roots equal template count', () => {
@@ -70,7 +76,7 @@ describe('PackModels round-trip', () => {
     for (const idx of scene.nodes) {
       const node = packed.json.nodes[idx]
       const key = node.name
-      const prop = manifest.props.find((p: any) => p.template === key)
+      const prop = byTemplate.get(key)
       expect(prop).toBeTruthy()
       const srcPath = path.join(MODELS_DIR, prop.file)
       const src = parseGlbFile(srcPath)
