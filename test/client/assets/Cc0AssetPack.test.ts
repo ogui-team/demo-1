@@ -280,7 +280,8 @@ describe('cc0 prop prefabs: placeable and consistent with the pack', () => {
     expect(doors.length, 'no CC0 door prefab has an interactable').toBeGreaterThan(0);
     const wrong: string[] = [];
     for (const [id, prefab] of doors) {
-      const panel = prefab.interactable?.door?.panelName;
+      const door = prefab.interactable?.door;
+      const panel = door?.panelName;
       if (!panel) {
         wrong.push(`${id}: door interactable with no panelName`);
         continue;
@@ -290,6 +291,8 @@ describe('cc0 prop prefabs: placeable and consistent with the pack', () => {
       const gltf = JSON.parse(buffer.subarray(20, 20 + jsonLength).toString('utf8'));
       const names = new Set<string>((gltf.nodes ?? []).map((node: { name?: string }) => node.name));
       if (!names.has(panel)) wrong.push(`${id}: panelName '${panel}' is not a node in the GLB`);
+      if (!(Number(door?.cooldownMs) > 0)) wrong.push(`${id}: door has no per-door cooldown`);
+      if (!(Number(door?.autoCloseMs) > 0)) wrong.push(`${id}: door has no auto-close`);
     }
     expect(wrong, `CC0 doors whose panelName does not resolve:\n${wrong.join('\n')}`).toEqual([]);
   });

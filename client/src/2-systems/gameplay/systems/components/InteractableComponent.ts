@@ -151,6 +151,12 @@ export interface InteractableComponent {
     speed?: number;
     /** Optional: auto-close delay in milliseconds after opening (0/undefined = stay open). */
     autoCloseMs?: number;
+    /**
+     * Optional: per-door re-interaction cooldown in milliseconds. The DOOR (not
+     * the player) is gated — the timestamp lives on this door's own state, so
+     * one door cooling down never blocks opening a different door.
+     */
+    cooldownMs?: number;
     /** Optional: also toggle collider blocking when supported by runtime/physics wiring. */
     toggleCollision?: boolean;
   };

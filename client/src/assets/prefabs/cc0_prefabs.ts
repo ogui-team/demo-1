@@ -64,21 +64,28 @@ function pascalCase(id: string): string {
  * would fight this swing).
  */
 const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable']>> = {
+  // The arch is a SINGLE mesh whose origin is its bottom edge ("bottompivot"),
+  // so it is a whole-unit gate: it swings about the bottom (axis X, hinge at the
+  // origin) like a drawbridge — the frame moves with it because it is one mesh.
+  // For a frame-stays swing, use `prop_door_single` (separate frame_* + panel).
   cc0_q_arch_door: {
     interactionType: 'door',
     pickupable: false,
     highlightable: true,
-    prompt: 'Open Door',
+    prompt: 'Open Gate',
     door: {
       mode: 'swing',
-      axis: 'y',
+      axis: 'x',
       panelName: 'Arch_Door_bottompivot',
-      hinge: { x: -0.9, y: 1.3, z: 0 },
+      hinge: { x: 0, y: 0, z: 0 },
       openAngle: -Math.PI / 2,
       open: false,
-      promptClosed: 'Open Door',
-      promptOpen: 'Close Door',
+      promptClosed: 'Open Gate',
+      promptOpen: 'Close Gate',
       toggleCollision: true,
+      // Per-door cooldown (the gate, not the player) + close after 2 minutes.
+      cooldownMs: 1500,
+      autoCloseMs: 120000,
     },
   },
   cc0_q_trap_door: {
@@ -95,6 +102,8 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
       promptClosed: 'Open Trapdoor',
       promptOpen: 'Close Trapdoor',
       toggleCollision: true,
+      cooldownMs: 1500,
+      autoCloseMs: 120000,
     },
   },
 };

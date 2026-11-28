@@ -363,9 +363,24 @@ export class PickupSystem implements RoutedInputHandler {
           this._syncWorldPrompt();
           return true;
         }
+        // Per-door cooldown: the DOOR is cooling down, not the player. The
+        // timestamp lives on THIS door's own state, so a player can open many
+        // different doors in quick succession — each door gates only itself.
+        const cooldownMs = Number(ic.door.cooldownMs ?? 0);
+        if (cooldownMs > 0) {
+          const lastToggleAt = Number((doorState as Record<string, unknown>).lastToggleAt ?? 0);
+          const now = this._now();
+          if (Number.isFinite(lastToggleAt) && lastToggleAt > 0 && now - lastToggleAt < cooldownMs) {
+            this._lastPromptId = null;
+            this._updatePrompt();
+            this._syncWorldPrompt();
+            return true;
+          }
+        }
         const nextOpen = !currentlyOpen;
         ic.door.open = nextOpen;
         (doorState as Record<string, unknown>).open = nextOpen;
+        (doorState as Record<string, unknown>).lastToggleAt = this._now();
         ic.prompt = nextOpen
           ? (ic.door.promptOpen ?? ic.prompt ?? 'Close')
           : (ic.door.promptClosed ?? ic.prompt ?? 'Open');
