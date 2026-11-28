@@ -20,6 +20,8 @@ import type {
 import { PickupComponent, createPickupComponent } from '../components/PickupComponent';
 import type { InteractableComponent } from '../components/InteractableComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
+import type { WallOpeningComponent } from '../components/WallOpeningComponent';
+import { createWallOpeningComponent } from '../components/WallOpeningComponent';
 import { createAnimationComponent } from '../animation/AnimationComponent';
 import { hasAsset, invalidateAsset, listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
 import { resolvePrefabVisualSource } from '@engine/2-systems/gameplay/systems/assets/PrefabVisualSource';
@@ -429,6 +431,7 @@ export interface PrefabDefinition {
   collider?: PrefabColliderDefinition;
   pickup?: Omit<PickupComponent, 'type'>;
   interactable?: Omit<InteractableComponent, 'type'>;
+  wallOpening?: Omit<WallOpeningComponent, 'type'>;
   components?: PrefabComponentDefinition[];
   tags?: string[];
   metadata?: PrefabMetadata;
@@ -819,6 +822,10 @@ export class PrefabSystem {
 
     if (prefab.interactable) {
       entity.addComponent({ name: 'interactable', data: { type: 'interactable', ...clonePrefab(prefab.interactable) } });
+    }
+
+    if (prefab.wallOpening) {
+      entity.addComponent({ name: 'wallOpening', data: { type: 'wallOpening', ...clonePrefab(prefab.wallOpening) } });
     }
 
     entity.addComponent({
@@ -1375,6 +1382,10 @@ export class PrefabSystem {
 
     if (prefab.interactable) {
       components.push(createInteractableComponent(prefab.interactable));
+    }
+
+    if (prefab.wallOpening) {
+      components.push(createWallOpeningComponent(prefab.wallOpening));
     }
 
     if (prefab.pickup) {

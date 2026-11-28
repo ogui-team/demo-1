@@ -30,6 +30,7 @@ import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/Hord
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import type { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import type { DoorRuntimeSystem } from '../../2-systems/gameplay/systems/world/DoorRuntimeSystem';
+import type { WallOpeningSystem } from '../../2-systems/gameplay/systems/world/WallOpeningSystem';
 import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilityMovementIntent, AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -101,6 +102,7 @@ export class RuntimeAuxiliaryAssembly {
   private readonly pathfindingSystem: PathfindingSystem;
   private readonly objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
   private readonly doorRuntimeSystem: DoorRuntimeSystem;
+  private readonly wallOpeningSystem: WallOpeningSystem;
   private readonly runtimeEventQueue: RuntimeEventQueue;
   private readonly runtimeSimulationDirector: RuntimeSimulationDirector;
   private readonly runtimeDeterminismTrace: RuntimeDeterminismTrace;
@@ -179,6 +181,7 @@ export class RuntimeAuxiliaryAssembly {
     this.pathfindingSystem = config.pathfindingSystem;
     this.objectBehaviorSystem = config.objectBehaviorSystem;
     this.doorRuntimeSystem = config.doorRuntimeSystem;
+    this.wallOpeningSystem = config.wallOpeningSystem;
     this.runtimeEventQueue = new RuntimeEventQueue();
     this.runtimeDeterminismTrace = new RuntimeDeterminismTrace(config.replaySystem);
     const spatialRuntimeView: ISpatialRuntimeView = {
@@ -377,6 +380,10 @@ export class RuntimeAuxiliaryAssembly {
         doorRuntimeSystem: {
           update: (dt: number) => this.doorRuntimeSystem.update(dt),
           getDebugState: () => this.doorRuntimeSystem.getDebugState(),
+        },
+        wallOpeningSystem: {
+          update: (dt: number) => this.wallOpeningSystem.update(dt),
+          getDebugState: () => this.wallOpeningSystem.getDebugState(),
         },
         // Enemy spawners and dummy simulation are PLAY-mode only.
         // EngineController ticks every auxiliary system in EVERY app state

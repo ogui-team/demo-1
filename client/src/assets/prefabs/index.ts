@@ -69,6 +69,7 @@ import propDoorSingle from './prop_door_single.json';
 import propDoorDoubleCathedral from './prop_door_double_cathedral.json';
 import propDoorSliding from './prop_door_sliding.json';
 import propDoorDouble from './prop_door_double.json';
+import wallWithOpening from './wall_with_opening.json';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
@@ -186,6 +187,7 @@ export const BUILTIN_PREFABS = {
   prop_wooden_fence_gate: woodenFenceGate,
   prop_door_single: propDoorSingle,
   prop_door_double: propDoorDouble,
+  wall_with_opening: wallWithOpening,
   prop_door_double_cathedral: propDoorDoubleCathedral,
   prop_door_sliding: propDoorSliding,
   prop_wooden_well: woodenWell,

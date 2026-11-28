@@ -60,6 +60,7 @@ import { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem'
 import { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import { DoorRuntimeSystem } from '../../2-systems/gameplay/systems/world/DoorRuntimeSystem';
+import { WallOpeningSystem } from '../../2-systems/gameplay/systems/world/WallOpeningSystem';
 import { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXController';
@@ -169,6 +170,7 @@ import { TitanContentPipeline } from '../content/TitanContentPipeline';
 import { RuntimeAuxiliaryAssembly } from './RuntimeAuxiliaryAssembly';
 import { AureliaFrontierRuntimeDirector } from '../ui/AureliaFrontierRuntimeDirector';
 import { installMultiplayerProbe } from '../diagnostics/debug/MultiplayerDiagnosticProbe';
+import { installFpsOverlay } from '../diagnostics/debug/FpsOverlay';
 import { FrontierPackPresenter } from '../../2-systems/gameplay/systems/frontier/FrontierPackPresenter';
 import { formatMultiplayerDiagnosis } from '../diagnostics/debug/multiplayerDiagnosis';
 import {
@@ -400,6 +402,10 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   }
   
   isRuntimeInitialized = true;
+
+  // Global FRAPS-style FPS readout (top-right, click-through). Installed once
+  // for the page lifetime; `?fps=0` disables it.
+  installFpsOverlay();
   
   const defaultServerHttpUrl = getDefaultServerHttpUrl();
   const defaultServerWsUrl = getDefaultServerWsUrl();
@@ -1291,6 +1297,10 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     entityRenderer: Engine.getEntityRenderer()!,
     physicsSystem,
   });
+  const wallOpeningSystem = new WallOpeningSystem({
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+  });
   audioManager.registerDefaults();
   audioManager.attachCamera(Engine.getEngineCamera());
 
@@ -1337,6 +1347,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
   doorRuntimeSystem.setSystemContext(appSystemContext);
+  wallOpeningSystem.setSystemContext(appSystemContext);
   // ── THE SCENE, RESOLVED ONCE ─────────────────────────────────────────────
   //
   // `EngineBootstrapCore` creates a `THREE.Group` named 'entityRoot' and adds it
@@ -1898,6 +1909,8 @@ void (async () => {
   runtimeTeardownRegistry.register(() => objectBehaviorSystem.destroy());
   Engine.bindExternalSystemContext('doorRuntimeSystem', doorRuntimeSystem);
   runtimeTeardownRegistry.register(() => doorRuntimeSystem.destroy());
+  Engine.bindExternalSystemContext('wallOpeningSystem', wallOpeningSystem);
+  runtimeTeardownRegistry.register(() => wallOpeningSystem.destroy());
   // PathfindingSystem now holds gameBus subscriptions for grid invalidation;
   // releasing them on teardown prevents stale listeners across reloads.
   runtimeTeardownRegistry.register(() => pathfindingSystem.destroy());
@@ -2330,6 +2343,7 @@ void (async () => {
     pathfindingSystem,
     objectBehaviorSystem,
     doorRuntimeSystem,
+    wallOpeningSystem,
     spatialGridSystem: Engine.getSpatialGridSystem()!,
     visibilitySystem: Engine.getVisibilitySystem()!,
     contentPipeline: titanContentPipeline,

@@ -22,6 +22,7 @@ import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/Hord
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
 import type { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import type { DoorRuntimeSystem } from '../../2-systems/gameplay/systems/world/DoorRuntimeSystem';
+import type { WallOpeningSystem } from '../../2-systems/gameplay/systems/world/WallOpeningSystem';
 import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -106,6 +107,7 @@ export interface RuntimeAuxiliaryAssemblyConfig {
   pathfindingSystem: PathfindingSystem;
   objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
   doorRuntimeSystem: DoorRuntimeSystem;
+  wallOpeningSystem: WallOpeningSystem;
   spatialGridSystem: SpatialGridSystem;
   visibilitySystem: VisibilitySystem;
   contentPipeline: TitanContentPipeline | null;

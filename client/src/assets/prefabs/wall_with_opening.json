@@ -1,0 +1,24 @@
+{
+  "name": "Wall With Opening",
+  "entityType": "Prefab_WallWithOpening",
+  "color": 8947848,
+  "networked": true,
+  "wallOpening": {
+    "wall": { "width": 4, "height": 3, "depth": 0.2 },
+    "opening": { "x": 1.5, "width": 1, "height": 2, "sill": 0 },
+    "frame": { "thickness": 0.15, "margin": 0.05, "color": 6908265 }
+  },
+  "render": {
+    "meshType": "box",
+    "color": "#8a8a8a",
+    "geometry": { "width": 4, "height": 3, "depth": 0.2 }
+  },
+  "tags": ["prop", "wall", "architecture"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Architecture",
+      "displayName": "Wall With Opening",
+      "description": "A wall with a door opening cut out (modular, no CSG). Edit the opening in the Inspector."
+    }
+  }
+}
