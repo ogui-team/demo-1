@@ -268,4 +268,29 @@ describe('cc0 prop prefabs: placeable and consistent with the pack', () => {
       .map(([id]) => id);
     expect(movable).toEqual([]);
   });
+
+  it('door prefabs carry an interactable whose panelName is a real GLB node', () => {
+    // THE BUG: the CC0 door prefab was a generic prop (no `interactable`), so E
+    // showed no prompt and the ScriptLibrary "door" script had no `activate` to
+    // react to. The engine-native fix is an `interactable.door` whose
+    // `panelName` names the mesh node DoorRuntimeSystem rotates.
+    const doors = Object.entries(CC0_PROP_PREFABS).filter(
+      ([, prefab]) => prefab.interactable?.interactionType === 'door',
+    );
+    expect(doors.length, 'no CC0 door prefab has an interactable').toBeGreaterThan(0);
+    const wrong: string[] = [];
+    for (const [id, prefab] of doors) {
+      const panel = prefab.interactable?.door?.panelName;
+      if (!panel) {
+        wrong.push(`${id}: door interactable with no panelName`);
+        continue;
+      }
+      const buffer = readFileSync(path.join(MODELS_DIR, `cc0/${id}.glb`));
+      const jsonLength = buffer.readUInt32LE(12);
+      const gltf = JSON.parse(buffer.subarray(20, 20 + jsonLength).toString('utf8'));
+      const names = new Set<string>((gltf.nodes ?? []).map((node: { name?: string }) => node.name));
+      if (!names.has(panel)) wrong.push(`${id}: panelName '${panel}' is not a node in the GLB`);
+    }
+    expect(wrong, `CC0 doors whose panelName does not resolve:\n${wrong.join('\n')}`).toEqual([]);
+  });
 });

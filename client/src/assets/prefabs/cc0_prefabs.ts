@@ -54,6 +54,51 @@ function pascalCase(id: string): string {
     .join('');
 }
 
+/**
+ * Door-type CC0 props are generic prefabs (no `interactable`), so the E prompt
+ * and the swing never appeared: the prompt + toggle come from PickupSystem
+ * reading `interactable`, and DoorRuntimeSystem animates the named panel. The
+ * `panelName` is the GLB's mesh node (`Arch_Door_bottompivot` / `Trapdoor`).
+ * These are the engine-native config (same shape as `prop_door_single.json`) —
+ * no ScriptLibrary "door" script needed (that one lifts the whole entity and
+ * would fight this swing).
+ */
+const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable']>> = {
+  cc0_q_arch_door: {
+    interactionType: 'door',
+    pickupable: false,
+    highlightable: true,
+    prompt: 'Open Door',
+    door: {
+      mode: 'swing',
+      axis: 'y',
+      panelName: 'Arch_Door_bottompivot',
+      hinge: { x: -0.9, y: 1.3, z: 0 },
+      openAngle: -Math.PI / 2,
+      open: false,
+      promptClosed: 'Open Door',
+      promptOpen: 'Close Door',
+      toggleCollision: true,
+    },
+  },
+  cc0_q_trap_door: {
+    interactionType: 'door',
+    pickupable: false,
+    highlightable: true,
+    prompt: 'Open Trapdoor',
+    door: {
+      mode: 'slide',
+      axis: 'z',
+      panelName: 'Trapdoor',
+      slideDistance: 1.2,
+      open: false,
+      promptClosed: 'Open Trapdoor',
+      promptOpen: 'Close Trapdoor',
+      toggleCollision: true,
+    },
+  },
+};
+
 function colliderFor(entry: Cc0PropEntry): PrefabDefinition['collider'] {
   const width = entry.collision.width ?? 0;
   const depth = entry.collision.depth ?? 0;
@@ -68,12 +113,14 @@ function toPrefab(entry: Cc0PropEntry): PrefabDefinition {
   const registry = CC0_PROP_REGISTRY[entry.template];
   const category = registry ? CATEGORY_BY_CC0[registry.category] : 'Props';
   const displayName = registry?.name ?? entry.template.replace(/_/g, ' ');
+  const interactable = DOOR_OVERRIDES[entry.template];
   return {
     name: entry.template,
     entityType: `Prefab_${pascalCase(entry.template)}`,
     assetKey: entry.template,
     networked: true,
     collider: colliderFor(entry),
+    ...(interactable ? { interactable } : {}),
     tags: ['prop', 'cc0', ...(registry ? [registry.category] : [])],
     metadata: {
       editorMetadata: {
