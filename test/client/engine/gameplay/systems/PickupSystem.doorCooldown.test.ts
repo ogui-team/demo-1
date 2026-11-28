@@ -87,4 +87,14 @@ describe('PickupSystem — per-door cooldown', () => {
     expect(pressE(h.system)).toBe(true)
     expect(h.isOpen('doorC')).toBe(false)
   })
+
+  it('ignores auto-repeat keydown (holding E must not re-toggle)', () => {
+    const h = makeDoorHarness()
+    h.addDoor('doorD', 0)
+    h.target('doorD')
+    expect(pressE(h.system)).toBe(true) // opens
+    const repeat = h.system.handleKeyDown({ key: 'e', repeat: true } as KeyboardEvent)
+    expect(repeat).toBe(false)
+    expect(h.isOpen('doorD')).toBe(true) // still open — the repeat was ignored
+  })
 })

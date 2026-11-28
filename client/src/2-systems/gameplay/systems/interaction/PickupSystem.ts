@@ -314,6 +314,10 @@ export class PickupSystem implements RoutedInputHandler {
 
   handleKeyDown(e: KeyboardEvent): boolean {
     if (!this._enabled) return false;
+    // Edge-triggered: a held key auto-repeats keydown, and the routed chain does
+    // NOT filter `event.repeat` (only the global P/M handlers do). Without this,
+    // holding E re-toggles a door every cooldown — the "loop with a break".
+    if (e.repeat) return false;
     if (isConsoleOpen?.()) return false;
     // The key comes from the binding store, so a player who rebinds "pick up"
     // from E to anything else still picks things up — and the on-screen
