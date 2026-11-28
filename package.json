@@ -73,15 +73,22 @@
     "audit:engine": "ts-node --transpile-only --compiler-options \"{\\\"module\\\":\\\"commonjs\\\",\\\"moduleResolution\\\":\\\"node\\\"}\" engine/audit/runEngineAudit.ts",
     "audit:cycles": "node scripts/audit-import-cycles.mjs",
     "audio:import": "node scripts/convert-combat-audio.mjs",
-    "rosters": "node scripts/export-id-rosters.mjs --write"
+    "rosters": "node scripts/export-id-rosters.mjs --write",
+    "cc0:import": "node scripts/cc0-import/run.mjs"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@vitest/coverage-istanbul": "^4.1.4",
     "@vitest/coverage-v8": "^4.1.4",
     "@webgpu/types": "^0.1.74",
+    "adm-zip": "^0.5.18",
     "c8": "^8.0.0",
     "concurrently": "^8.2.2",
     "happy-dom": "^20.14.6",
+    "meshoptimizer": "^0.22.0",
     "playwright": "^1.63.0",
     "ts-node": "^10.9.1",
     "tsconfig-paths": "^4.2.0",

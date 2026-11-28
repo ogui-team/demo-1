@@ -1,0 +1,477 @@
+{
+  "packName": "cc0_quaternius",
+  "theme": "dystopic/eldritch/ruined low-poly",
+  "baseSeed": 49374,
+  "pipeline": "scripts/cc0-import",
+  "propsCount": 12,
+  "props": [
+    {
+      "file": "cc0/cc0_q_arch_door.glb",
+      "template": "cc0_q_arch_door",
+      "seed": 3616526122,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/MVVMLXOfg1",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 2.6,
+      "scaleFactor": 0.815035,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.9733,
+        "height": 2.6,
+        "depth": 0.2687,
+        "offset": [
+          0,
+          1.3,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1220,
+        "vertices": 2242,
+        "parts": 4,
+        "materials": 4,
+        "height": 2.6,
+        "footprintRadius": 0.9866
+      },
+      "materialMode": "authored",
+      "contentHash": "d78fcf2a2181bff27a7da10b3cac6b6cd5d7794b759b31782cfd4f08537f14d0",
+      "groundOffsetY": 0.0007,
+      "measured": {
+        "minY": -0.0007,
+        "maxY": 2.5993,
+        "height": 2.6
+      }
+    },
+    {
+      "file": "cc0/cc0_q_banner.glb",
+      "template": "cc0_q_banner",
+      "seed": 2309720422,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/svYG8KZxjq",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 2,
+      "scaleFactor": 0.526516,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.2431,
+        "height": 2,
+        "depth": 0.1155,
+        "offset": [
+          0,
+          1,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 564,
+        "vertices": 1111,
+        "parts": 4,
+        "materials": 4,
+        "height": 2,
+        "footprintRadius": 0.6216
+      },
+      "materialMode": "authored",
+      "contentHash": "89ab8966de61191d01901a733a9159a66c0ae4bc9724e6389277ce3b89cf40c8",
+      "groundOffsetY": -0.0019,
+      "measured": {
+        "minY": 0.0019,
+        "maxY": 2.0019,
+        "height": 2
+      }
+    },
+    {
+      "file": "cc0/cc0_q_barrel.glb",
+      "template": "cc0_q_barrel",
+      "seed": 315272726,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/ONdghDBByN",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 1,
+      "scaleFactor": 0.742605,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.7743,
+        "height": 1,
+        "depth": 0.7675,
+        "offset": [
+          0,
+          0.5,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1384,
+        "vertices": 2642,
+        "parts": 3,
+        "materials": 3,
+        "height": 1,
+        "footprintRadius": 0.3871
+      },
+      "materialMode": "authored",
+      "contentHash": "12caae162fada9622d530c29f692355efa35058e3fbb2b11b98962c8d07466d0",
+      "groundOffsetY": -0.0043,
+      "measured": {
+        "minY": 0.0043,
+        "maxY": 1.0043,
+        "height": 1
+      }
+    },
+    {
+      "file": "cc0/cc0_q_chest.glb",
+      "template": "cc0_q_chest",
+      "seed": 3404966660,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/O72u4Drp8k",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 0.8,
+      "scaleFactor": 0.890376,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.05,
+        "height": 0.8,
+        "depth": 0.7335,
+        "offset": [
+          0,
+          0.4,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1676,
+        "vertices": 3338,
+        "parts": 5,
+        "materials": 3,
+        "height": 0.8,
+        "footprintRadius": 0.525
+      },
+      "materialMode": "authored",
+      "contentHash": "caf3ab04b89299d0561792f2bdb2131919700f7b4bb1e998079fc4075e9dbd1d",
+      "groundOffsetY": 0.0012,
+      "measured": {
+        "minY": -0.0012,
+        "maxY": 0.7988,
+        "height": 0.8
+      }
+    },
+    {
+      "file": "cc0/cc0_q_cobweb.glb",
+      "template": "cc0_q_cobweb",
+      "seed": 807342946,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/EHYNWew6JK",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 1.5,
+      "scaleFactor": 1.987533,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.3968,
+        "height": 1.5,
+        "depth": 1.8104,
+        "offset": [
+          0,
+          0.75,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1106,
+        "vertices": 2214,
+        "parts": 1,
+        "materials": 1,
+        "height": 1.5,
+        "footprintRadius": 1.1984
+      },
+      "materialMode": "authored",
+      "contentHash": "301f1362d9994cc5511e33ad66c63cdcf5f38e5dc9e51c6479246c075f30dac6",
+      "groundOffsetY": 0.0643,
+      "measured": {
+        "minY": -0.0643,
+        "maxY": 1.4357,
+        "height": 1.5
+      }
+    },
+    {
+      "file": "cc0/cc0_q_horse_statue.glb",
+      "template": "cc0_q_horse_statue",
+      "seed": 1888722043,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/AK9CmjFnL6",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 2.2,
+      "scaleFactor": 0.375759,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.655,
+        "height": 2.2,
+        "depth": 1.2694,
+        "offset": [
+          0,
+          1.1,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1849,
+        "vertices": 3461,
+        "parts": 2,
+        "materials": 2,
+        "height": 2.2,
+        "footprintRadius": 0.6347
+      },
+      "materialMode": "authored",
+      "contentHash": "70939c7b01c3dcf1192fe97e2e23129364e8dde15a84499889da374606631780",
+      "groundOffsetY": -0.0057,
+      "measured": {
+        "minY": 0.0057,
+        "maxY": 2.2057,
+        "height": 2.2
+      }
+    },
+    {
+      "file": "cc0/cc0_q_pedestal.glb",
+      "template": "cc0_q_pedestal",
+      "seed": 2083743234,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/wUeoDKnFBF",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 1.2,
+      "scaleFactor": 0.518431,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.9036,
+        "height": 1.2,
+        "depth": 0.9036,
+        "offset": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1182,
+        "vertices": 2066,
+        "parts": 1,
+        "materials": 1,
+        "height": 1.2,
+        "footprintRadius": 0.4518
+      },
+      "materialMode": "authored",
+      "contentHash": "7c33660241a633e16cc3d9f9f39d94a9223e30d17d2a362622f5022df8db27e6",
+      "groundOffsetY": -0.0079,
+      "measured": {
+        "minY": 0.0079,
+        "maxY": 1.2079,
+        "height": 1.2
+      }
+    },
+    {
+      "file": "cc0/cc0_q_small_table.glb",
+      "template": "cc0_q_small_table",
+      "seed": 4066413573,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/rAEBvfb1FT",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 0.9,
+      "scaleFactor": 1.053835,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.3752,
+        "height": 0.9,
+        "depth": 2.0857,
+        "offset": [
+          0,
+          0.45,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 804,
+        "vertices": 1564,
+        "parts": 3,
+        "materials": 3,
+        "height": 0.9,
+        "footprintRadius": 1.0429
+      },
+      "materialMode": "authored",
+      "contentHash": "f2608c056dabc93fce03bfde3ee066b162a0a876849f8b8ba0c5f383cbcbc69d",
+      "groundOffsetY": 0.0054,
+      "measured": {
+        "minY": -0.0054,
+        "maxY": 0.8946,
+        "height": 0.9
+      }
+    },
+    {
+      "file": "cc0/cc0_q_table_big.glb",
+      "template": "cc0_q_table_big",
+      "seed": 2022032419,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/KWaAZIDK9F",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 0.9,
+      "scaleFactor": 1.053835,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.6698,
+        "height": 0.9,
+        "depth": 3.4812,
+        "offset": [
+          0,
+          0.45,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 916,
+        "vertices": 1788,
+        "parts": 3,
+        "materials": 3,
+        "height": 0.9,
+        "footprintRadius": 1.7406
+      },
+      "materialMode": "authored",
+      "contentHash": "7885c423efed36b654a4a3efce55a02e7ddc7180d1f9d77dd82ef5c7d496fb0c",
+      "groundOffsetY": 0.0054,
+      "measured": {
+        "minY": -0.0054,
+        "maxY": 0.8946,
+        "height": 0.9
+      }
+    },
+    {
+      "file": "cc0/cc0_q_torch.glb",
+      "template": "cc0_q_torch",
+      "seed": 106897627,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/Gq38E7hFZw",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 1,
+      "scaleFactor": 0.869075,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.2418,
+        "height": 1,
+        "depth": 0.3803,
+        "offset": [
+          0,
+          0.5,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 386,
+        "vertices": 768,
+        "parts": 2,
+        "materials": 2,
+        "height": 1,
+        "footprintRadius": 0.1902
+      },
+      "materialMode": "authored",
+      "contentHash": "065f20db556159df04abbc3983e2c31c13e1c50c49fdb0b40b7e18514e61f2d1",
+      "groundOffsetY": 0.2353,
+      "measured": {
+        "minY": -0.2353,
+        "maxY": 0.7647,
+        "height": 1
+      }
+    },
+    {
+      "file": "cc0/cc0_q_trap_door.glb",
+      "template": "cc0_q_trap_door",
+      "seed": 3377785201,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/PALqVBff9b",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 2.2,
+      "scaleFactor": 10.225399,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 17.8052,
+        "height": 2.2,
+        "depth": 17.3833,
+        "offset": [
+          0,
+          1.1,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 504,
+        "vertices": 1020,
+        "parts": 4,
+        "materials": 4,
+        "height": 2.2,
+        "footprintRadius": 8.9026
+      },
+      "materialMode": "authored",
+      "contentHash": "c954e9717baff36024f4df21547e954565d1a2a2661ff0916719b450fe2dab04",
+      "groundOffsetY": 0.4994,
+      "measured": {
+        "minY": -0.4994,
+        "maxY": 1.7006,
+        "height": 2.2
+      }
+    },
+    {
+      "file": "cc0/cc0_q_wall_modular.glb",
+      "template": "cc0_q_wall_modular",
+      "seed": 1752981930,
+      "source": "quaternius",
+      "sourceUrl": "https://poly.pizza/m/itasw0GWNf",
+      "license": "CC0-1.0",
+      "aiGenerated": false,
+      "defaultHeight": 2.5,
+      "scaleFactor": 1.246638,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.4942,
+        "height": 2.5,
+        "depth": 0.5461,
+        "offset": [
+          0,
+          1.25,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1670,
+        "vertices": 3232,
+        "parts": 3,
+        "materials": 3,
+        "height": 2.5,
+        "footprintRadius": 1.2471
+      },
+      "materialMode": "authored",
+      "contentHash": "687c61aa33df1adc39a9d2f2c050b2c93e4829a105865901618ac4d011306547",
+      "groundOffsetY": 1.2492,
+      "measured": {
+        "minY": -1.2492,
+        "maxY": 1.2508,
+        "height": 2.5
+      }
+    }
+  ]
+}

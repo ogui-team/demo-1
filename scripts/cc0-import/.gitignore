@@ -1,0 +1,3 @@
+# The importer's on-disk cache: downloaded source blobs, cursors, provenance log.
+# Reproducible from source; tens of MB; never committed.
+.cache/

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { registerModelTemplate, registerAuthoredModelAsset } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import {
+  registerModelTemplate as registerModelTemplateRaw,
+  registerAuthoredModelAsset,
+  type AssetTemplateOptions,
+} from '../../2-systems/gameplay/systems/assets/AssetRegistry';
 import { mesh } from './shared';
 import { getTiledSurfaceTexture } from '../../2-systems/render/textures/SurfaceTextureLibrary';
 import { ALTAR_MODELS } from './altars';
@@ -9,6 +13,30 @@ import { ENEMY_MODELS } from './enemies';
 import { registerAllTropicalDarkFantasyModels } from './tropical_dark_fantasy_bundle';
 import { createGroundPlate, createRoadSection, ROAD_SECTION_BEND } from './road_kit';
 import { BIOME_MANIFEST } from '../props';
+import { CC0_PROP_REGISTRY } from '../props/cc0Assets';
+import { CC0_OVERRIDE_KEY_SET } from './cc0Overrides';
+
+/**
+ * `registerModelTemplate`, guarded by the CC0 override set — the ONE local
+ * wrapper every registration call site already goes through.
+ *
+ * A key in `CC0_OVERRIDE_KEYS` has an authored `.glb` that must be the ONLY
+ * body. The live renderer already prefers a loaded `.glb` over a procedural
+ * template (`GltfModelCache.createBestAvailableInstance`), so the override works
+ * without this guard — but leaving a procedural template registered under the
+ * same key makes `hasModelTemplate(key)` true, which is the "a builder will win
+ * over the file" question every integrity/visual-source consumer asks. Skipping
+ * the registration here is the single choke point that makes the file the
+ * unambiguous body. Reversible: an empty override set makes this a pass-through.
+ */
+function registerModelTemplate(
+  key: string,
+  factory: () => THREE.Object3D,
+  options?: AssetTemplateOptions,
+): void {
+  if (CC0_OVERRIDE_KEY_SET.has(key)) return;
+  registerModelTemplateRaw(key, factory, options);
+}
 
 function createCrate(): THREE.Group {
   const group = new THREE.Group();
@@ -626,5 +654,19 @@ export function registerBuiltinModelAssets(): void {
   // key unregistered here — there is no second list to update.
   for (const prop of BIOME_MANIFEST.props) {
     registerAuthoredModelAsset(prop.template, `/assets/models/${prop.file}`);
+  }
+
+  // ── CC0 additive pack ───────────────────────────────────────────────
+  //
+  // Authored `.glb` bodies with NO procedural template (keys are `cc0_*`),
+  // table-driven from the generated registry so a new CC0 prop cannot leave a
+  // key unregistered here — there is no second list to update.
+  // `Cc0AssetPack.test.ts` asserts registry == manifest == disk.
+  //
+  // A CC0 key that ALSO had a procedural template would be skipped by
+  // `registerAuthoredModelAsset` (first-wins); the guarded `registerModelTemplate`
+  // above is what prevents that for the blockout keys a CC0 body overrides.
+  for (const key of Object.keys(CC0_PROP_REGISTRY)) {
+    registerAuthoredModelAsset(key, `/assets/models/${key}.glb`);
   }
 }
