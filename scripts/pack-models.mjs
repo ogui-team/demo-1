@@ -201,6 +201,15 @@ async function main() {
 
   const sceneNodes = [];
 
+  // glTF REQUIRES every extension a material/mesh uses to be declared in the
+  // top-level `extensionsUsed` (and `extensionsRequired`). The merge dropped
+  // both, so a KHR_materials_unlit / KHR_materials_emissive_strength material
+  // crashed GLTFLoader's material path ("...reading 'getMaterialType'") and the
+  // WHOLE packed file failed to parse — every authored key then re-parsed the
+  // 3.4 MB file and threw, which is the editor lag.
+  const extensionsUsed = new Set();
+  const extensionsRequired = new Set();
+
   for (const prop of props) {
     const { template, file } = prop;
     const filePath = path.join(MODELS_DIR, file);
@@ -220,6 +229,9 @@ async function main() {
     binOffset += srcBin.length;
 
     const remapped = remapGltf(srcGltf, srcBinOffset, template);
+
+    for (const e of remapped.extensionsUsed ?? []) extensionsUsed.add(e);
+    for (const e of remapped.extensionsRequired ?? []) extensionsRequired.add(e);
 
     // Merge meshes (offset accessor indices)
     if (remapped.meshes) {
@@ -373,6 +385,10 @@ async function main() {
       version: '2.0',
       generator: 'pack-models.mjs',
     },
+    // Union of every source model's extension declarations. Without this the
+    // file uses KHR_materials_* with no declaration and GLTFLoader throws.
+    extensionsUsed: [...extensionsUsed],
+    extensionsRequired: [...extensionsRequired],
     scene: 0,
     scenes: [
       {

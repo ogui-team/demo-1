@@ -110,6 +110,22 @@ describe('PackModels round-trip', () => {
     expect(Array.isArray(packed.json.animations)).toBe(true)
   })
 
+  it('declares the union of source extensionsUsed/Required (GLTFLoader material path)', () => {
+    // THE BUG: the merge dropped the top-level `extensionsUsed` /
+    // `extensionsRequired`. A KHR_materials_unlit / KHR_materials_emissive_strength
+    // material then crashed GLTFLoader ("...reading 'getMaterialType'") and the
+    // WHOLE packed file failed to parse, so every authored key re-parsed the
+    // 3.4 MB file and threw (the editor lag).
+    const packedUsed = new Set<string>(packed.json.extensionsUsed ?? []);
+    const packedRequired = new Set<string>(packed.json.extensionsRequired ?? []);
+    for (const key of templates) {
+      const prop = byTemplate.get(key);
+      const src = parseGlbFile(path.join(MODELS_DIR, prop.file));
+      for (const e of src.json.extensionsUsed ?? []) expect(packedUsed.has(e)).toBe(true);
+      for (const e of src.json.extensionsRequired ?? []) expect(packedRequired.has(e)).toBe(true);
+    }
+  });
+
   it('primitive material indices are offset per model (white-parts regression)', () => {
     // THE BUG: the merge loop offset accessor/texture/skin/node indices but NOT
     // `prim.material`, so every model after the first kept its per-file indices
