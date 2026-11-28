@@ -64,10 +64,10 @@ function pascalCase(id: string): string {
  * would fight this swing).
  */
 const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable']>> = {
-  // The arch is a SINGLE mesh whose origin is its bottom edge ("bottompivot"),
-  // so it is a whole-unit gate: it swings about the bottom (axis X, hinge at the
-  // origin) like a drawbridge — the frame moves with it because it is one mesh.
-  // For a frame-stays swing, use `prop_door_single` (separate frame_* + panel).
+  // The arch is a SINGLE mesh, so the whole thing swings (frame included) — but
+  // about a VERTICAL side hinge at mid-height (axis Y), like a normal door, not
+  // a bottom pivot (which fell over). For a frame-stays swing, use
+  // `prop_door_single` (separate frame_* + panel).
   cc0_q_arch_door: {
     interactionType: 'door',
     pickupable: false,
@@ -75,9 +75,9 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
     prompt: 'Open Gate',
     door: {
       mode: 'swing',
-      axis: 'x',
+      axis: 'y',
       panelName: 'Arch_Door_bottompivot',
-      hinge: { x: 0, y: 0, z: 0 },
+      hinge: { x: -0.9, y: 1.3, z: 0 },
       openAngle: -Math.PI / 2,
       open: false,
       promptClosed: 'Open Gate',
