@@ -100,6 +100,7 @@ function readDoorConfig(ic: InteractableComponent) {
     speed: typeof door.speed === 'number' && Number.isFinite(door.speed) ? Math.max(0.1, door.speed) : 6,
     autoCloseMs: typeof door.autoCloseMs === 'number' && Number.isFinite(door.autoCloseMs) ? Math.max(0, door.autoCloseMs) : 0,
     toggleCollision: door.toggleCollision === true,
+    frame: door.frame,
     promptClosed: door.promptClosed ?? 'Open',
     promptOpen: door.promptOpen ?? 'Close',
   };
@@ -325,8 +326,57 @@ export class DoorRuntimeSystem {
     }
 
     this.attachPanels(record, cfg, entity.id, true);
+    this.ensureFrame(entity, record, cfg);
     this.syncCollision(entity, cfg.open, cfg.toggleCollision, record);
     this.apply(record);
+  }
+
+  /**
+   * Builds a STATIC frame (two posts + lintel) around the panel, as a sibling of
+   * the panel under the entity root — so the panel swings inside it and the
+   * frame never moves. Generated from the panel's measured bounds (root-local).
+   */
+  private ensureFrame(entity: Entity, record: DoorRuntimeRecord, cfg: ReturnType<typeof readDoorConfig>): void {
+    const opts = cfg.frame;
+    if (!opts || opts.enabled !== true) return;
+    const root = this.entityRenderer.getMeshForEntity?.(entity.id) ?? null;
+    const panel = record.panel;
+    if (!root || !panel) return;
+    if (root.getObjectByName('door_frame') || root.userData?.doorFrameBuilt === true) {
+      root.userData.doorFrameBuilt = true;
+      return;
+    }
+    root.updateWorldMatrix(true, true);
+    panel.updateWorldMatrix(true, false);
+    const box = new THREE.Box3().setFromObject(panel);
+    if (box.isEmpty()) return;
+    box.applyMatrix4(new THREE.Matrix4().copy(root.matrixWorld).invert());
+
+    const t = Number.isFinite(opts.thickness) ? Math.max(0.02, opts.thickness as number) : 0.15;
+    const m = Number.isFinite(opts.margin) ? Math.max(0, opts.margin as number) : 0.05;
+    const min = box.min.clone().addScalar(-m);
+    const max = box.max.clone().addScalar(m);
+    const w = max.x - min.x;
+    const h = max.y - min.y;
+    const d = max.z - min.z;
+    const cx = (min.x + max.x) / 2;
+    const cz = (min.z + max.z) / 2;
+
+    const material = new THREE.MeshLambertMaterial({ color: opts.color ?? 0x6b6b6b, flatShading: true });
+    const group = new THREE.Group();
+    group.name = 'door_frame';
+    group.userData.doorFrame = true;
+    const post = (x: number) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(t, h + t, d + t), material);
+      mesh.position.set(x, min.y + (h + t) / 2, cz);
+      return mesh;
+    };
+    group.add(post(min.x - t / 2), post(max.x + t / 2));
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(w + 2 * t, t, d + t), material);
+    lintel.position.set(cx, max.y + t / 2, cz);
+    group.add(lintel);
+    root.add(group);
+    root.userData.doorFrameBuilt = true;
   }
 
   private attachPanels(record: DoorRuntimeRecord, cfg: ReturnType<typeof readDoorConfig>, entityId: string, force: boolean): void {

@@ -157,6 +157,13 @@ export interface InteractableComponent {
      * one door cooling down never blocks opening a different door.
      */
     cooldownMs?: number;
+    /**
+     * Optional: build a STATIC frame (two posts + lintel) around the door so the
+     * panel swings inside it. The frame is a sibling of the panel (it never
+     * swings) and is generated from the panel's measured bounds. Off by default
+     * — doors that already ship a frame (e.g. prop_door_single) leave it unset.
+     */
+    frame?: { enabled?: boolean; thickness?: number; margin?: number; color?: number };
     /** Optional: also toggle collider blocking when supported by runtime/physics wiring. */
     toggleCollision?: boolean;
   };

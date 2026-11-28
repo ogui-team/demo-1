@@ -86,6 +86,7 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
       // Per-door cooldown (the gate, not the player) + close after 2 minutes.
       cooldownMs: 1500,
       autoCloseMs: 120000,
+      frame: { enabled: true, thickness: 0.15, margin: 0.05, color: 0x6b6b6b },
     },
   },
   cc0_q_trap_door: {
