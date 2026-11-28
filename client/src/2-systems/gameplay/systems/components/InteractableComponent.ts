@@ -132,6 +132,13 @@ export interface InteractableComponent {
     axis?: 'x' | 'y' | 'z';
     /** Swing angle in radians when open (per panel). */
     openAngle?: number;
+    /**
+     * Directional (push) door: the swing SIGN is chosen from which side the
+     * player is on when it opens, so it always swings AWAY from the player.
+     */
+    directional?: boolean;
+    /** Maximal opening angle (radians) for a directional door; defaults to |openAngle| or 90°. */
+    maxAngle?: number;
     /** Opposite swing for right/second leaf when double. */
     openAngleRight?: number;
     /** Slide distance in local units when open. */

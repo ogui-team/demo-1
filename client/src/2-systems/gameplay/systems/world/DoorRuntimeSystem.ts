@@ -95,6 +95,8 @@ function readDoorConfig(ic: InteractableComponent) {
     hinge,
     hingeRight,
     openAngle: typeof door.openAngle === 'number' ? door.openAngle : (mode === 'swing' || mode === 'double_swing' ? Math.PI / 2 : 0),
+    directional: door.directional === true,
+    maxAngle: typeof door.maxAngle === 'number' ? door.maxAngle : undefined,
     openAngleRight: typeof door.openAngleRight === 'number' ? door.openAngleRight : -(typeof door.openAngle === 'number' ? door.openAngle : Math.PI / 2),
     slideDistance: typeof door.slideDistance === 'number' ? door.slideDistance : 1.5,
     speed: typeof door.speed === 'number' && Number.isFinite(door.speed) ? Math.max(0.1, door.speed) : 6,
@@ -136,6 +138,7 @@ export class DoorRuntimeSystem {
   private readonly entityManager: EntityManagerAdapter;
   private readonly entityRenderer: EntityRendererAdapter;
   private readonly physicsSystem: PhysicsSystemAdapter | null;
+  private readonly getPlayerPosition?: () => { x: number; y: number; z: number } | null;
   private systemContext: SystemContext | null = null;
   private readonly records = new Map<string, DoorRuntimeRecord>();
   private readonly unsubscribers: Array<() => void> = [];
@@ -144,10 +147,12 @@ export class DoorRuntimeSystem {
     entityManager: EntityManagerAdapter;
     entityRenderer: EntityRendererAdapter;
     physicsSystem?: PhysicsSystemAdapter | null;
+    getPlayerPosition?: () => { x: number; y: number; z: number } | null;
   }) {
     this.entityManager = config.entityManager;
     this.entityRenderer = config.entityRenderer;
     this.physicsSystem = config.physicsSystem ?? null;
+    this.getPlayerPosition = config.getPlayerPosition;
   }
 
   init(ctx: SystemContext): void {
@@ -187,17 +192,35 @@ export class DoorRuntimeSystem {
       record.target = cfg.open ? 1 : 0;
       record.mode = cfg.mode;
       record.axis = cfg.axis;
-      record.openAngle = cfg.openAngle;
       record.openAngleRight = cfg.openAngleRight;
       record.slideDistance = cfg.slideDistance;
       record.speed = cfg.speed;
       record.autoCloseMs = cfg.autoCloseMs;
       record.toggleCollision = cfg.toggleCollision;
+      if (!cfg.directional) record.openAngle = cfg.openAngle;
       record.hinge = cfg.hinge?.clone();
       record.hingeRight = cfg.hingeRight?.clone();
 
       if (wasOpen !== cfg.open) {
         record.openElapsedMs = 0;
+        // Directional (push) door: pick the swing sign from the player's side so
+        // it opens AWAY from them, to the maximal angle.
+        if (cfg.open && cfg.directional) {
+          const max = Number.isFinite(cfg.maxAngle)
+            ? Math.abs(cfg.maxAngle as number)
+            : (Math.abs(cfg.openAngle) || Math.PI / 2);
+          const player = this.getPlayerPosition?.();
+          const root = this.entityRenderer.getMeshForEntity?.(entity.id) ?? null;
+          let sign = cfg.openAngle < 0 ? -1 : 1;
+          if (player && root) {
+            root.updateWorldMatrix(true, false);
+            const local = root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
+            // Left hinge (x<0): +angle swings the free edge toward -Z. Push away
+            // from the player: player on +Z -> swing to -Z -> +angle.
+            sign = local.z >= 0 ? 1 : -1;
+          }
+          record.openAngle = sign * max;
+        }
         gameBus.emit('stateMutation', {
           source: 'doorRuntimeSystem',
           path: cfg.open ? 'interaction.door.opened' : 'interaction.door.closed',

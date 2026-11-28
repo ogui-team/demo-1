@@ -1296,6 +1296,8 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
     physicsSystem,
+    // Directional doors read the local player to pick the swing side.
+    getPlayerPosition: () => worldRuntime?.getLocalPlayerEntity()?.getPosition() ?? null,
   });
   const wallOpeningSystem = new WallOpeningSystem({
     entityManager: Engine.getEntityManager()!,

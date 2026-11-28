@@ -79,6 +79,8 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
       panelName: 'Arch_Door_bottompivot',
       hinge: { x: -0.9, y: 1.3, z: 0 },
       openAngle: -Math.PI / 3,
+      directional: true,
+      maxAngle: Math.PI / 2,
       open: false,
       promptClosed: 'Open Gate',
       promptOpen: 'Close Gate',
