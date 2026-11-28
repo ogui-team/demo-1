@@ -92,3 +92,30 @@ describe('PrefabPlacementSystem placement band', () => {
     expect(hit!.entityId).toBe('platform');
   });
 });
+
+describe('PrefabPlacementSystem skybox rejection', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    state.physicsHit = null;
+  });
+
+  it('rejects a Skybox-typed mesh as a placement surface (the +270 top)', () => {
+    // The skybox is a 12000x400x12000 box at y=70 -> top at y=270. Its mesh is
+    // named `entity_<id>` with no `noninteractive` layer, so only the entity
+    // TYPE can exclude it; without this the ray hits the top and places +270.
+    const system = makeSystem();
+    const skybox = new THREE.Mesh(new THREE.BoxGeometry(12000, 400, 12000), new THREE.MeshBasicMaterial());
+    skybox.position.set(0, 70, 0);
+    skybox.userData.entityType = 'Skybox';
+
+    expect((system as unknown as { isPlacementSurface: (o: THREE.Object3D) => boolean }).isPlacementSurface(skybox)).toBe(false);
+  });
+
+  it('still accepts a static level ground mesh', () => {
+    const system = makeSystem();
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshBasicMaterial());
+    ground.userData.isStaticLevelGround = true;
+
+    expect((system as unknown as { isPlacementSurface: (o: THREE.Object3D) => boolean }).isPlacementSurface(ground)).toBe(true);
+  });
+});

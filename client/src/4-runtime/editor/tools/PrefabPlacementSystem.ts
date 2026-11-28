@@ -677,7 +677,17 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
 
     for (let current: THREE.Object3D | null = object; current; current = current.parent) {
       const name = current.name.toLowerCase();
-      if (current.userData?.isEditorHelper || /(?:^|[-_\s])(skybox|sky[-_\s]?dome|sky)(?:$|[-_\s])/.test(name)) {
+      // The skybox is a 12000x400x12000 box centred at y=70, so its TOP sits at
+      // y=270 — the recurring "+270 in the sky" placement. Its MESH is named
+      // `entity_<id>` (not "skybox") and carries no `noninteractive` layer, so
+      // the name/layer guards below never saw it; the entity TYPE is the only
+      // reliable signal, and it must be checked on the object AND its ancestors.
+      const entityType = String(current.userData?.entityType ?? '').toLowerCase();
+      if (
+        current.userData?.isEditorHelper ||
+        entityType === 'skybox' ||
+        /(?:^|[-_\s])(skybox|sky[-_\s]?dome|sky)(?:$|[-_\s])/.test(name)
+      ) {
         return false;
       }
     }
