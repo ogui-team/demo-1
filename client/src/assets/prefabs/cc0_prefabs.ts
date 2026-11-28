@@ -83,9 +83,10 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
       promptClosed: 'Open Gate',
       promptOpen: 'Close Gate',
       toggleCollision: true,
-      // Per-door cooldown (the gate, not the player) + close after 2 minutes.
+      // Per-door cooldown (the gate, not the player). autoCloseMs 0 = stays open
+      // (set e.g. 120000 to close after 2 minutes).
       cooldownMs: 1500,
-      autoCloseMs: 120000,
+      autoCloseMs: 0,
       frame: { enabled: true, thickness: 0.15, margin: 0.05, color: 0x6b6b6b },
     },
   },
@@ -104,7 +105,7 @@ const DOOR_OVERRIDES: Record<string, NonNullable<PrefabDefinition['interactable'
       promptOpen: 'Close Trapdoor',
       toggleCollision: true,
       cooldownMs: 1500,
-      autoCloseMs: 120000,
+      autoCloseMs: 0,
     },
   },
 };

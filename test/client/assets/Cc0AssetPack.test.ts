@@ -292,7 +292,8 @@ describe('cc0 prop prefabs: placeable and consistent with the pack', () => {
       const names = new Set<string>((gltf.nodes ?? []).map((node: { name?: string }) => node.name));
       if (!names.has(panel)) wrong.push(`${id}: panelName '${panel}' is not a node in the GLB`);
       if (!(Number(door?.cooldownMs) > 0)) wrong.push(`${id}: door has no per-door cooldown`);
-      if (!(Number(door?.autoCloseMs) > 0)) wrong.push(`${id}: door has no auto-close`);
+      // autoCloseMs may be 0 (stay open) — it must be a finite number, not absent.
+      if (!Number.isFinite(Number(door?.autoCloseMs))) wrong.push(`${id}: door has no autoCloseMs`);
     }
     expect(wrong, `CC0 doors whose panelName does not resolve:\n${wrong.join('\n')}`).toEqual([]);
   });
