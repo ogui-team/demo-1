@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createBestAvailableInstance, hasLoadedGltfModel, loadGltfModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
+import { getPreviewModel, resolveModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 
 export interface PreviewRenderData {
   meshType: string;
@@ -101,7 +101,7 @@ export function pendingPreviewAssetKey(renderData: PreviewRenderData): string | 
   if (renderData.meshType !== 'custom') return null;
   const assetKey = String(renderData.geometry.assetKey ?? '');
   if (!assetKey) return null;
-  return hasLoadedGltfModel(assetKey) ? null : assetKey;
+  return resolveModel(assetKey).state === 'loading' ? assetKey : null;
 }
 
 /**
@@ -151,35 +151,57 @@ function create404Placeholder(): THREE.Object3D {
   return group;
 }
 
+const missingLogged = new Set<string>();
+
+/**
+ * A GREY "MISSING" slab for a key with no `.glb` AND no procedural template.
+ * Distinct from the red 404 (still loading) and from a procedural stand-in
+ * (which reads as a buggy model): a dangling key says so, once.
+ */
+function createMissingGlyph(key: string): THREE.Object3D {
+  if (!missingLogged.has(key)) {
+    missingLogged.add(key);
+    console.warn(`[RenderDataPreview] Missing model asset "${key}" — no .glb and no procedural template.`);
+  }
+  const group = new THREE.Group();
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#8a8a8a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 120, 120);
+    ctx.fillStyle = '#c8c8c8';
+    ctx.font = 'bold 22px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MISSING', 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, flatShading: true });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), material);
+  slab.castShadow = true;
+  group.add(slab);
+  return group;
+}
+
 export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Object3D | null {
   if (renderData.meshType === 'custom') {
     const assetKey = String(renderData.geometry.assetKey ?? '');
     if (!assetKey) return null;
-    // THE SAME CALL THE RENDERER MAKES, ON PURPOSE.
-    //
-    // This used to resolve through `AssetRegistry.createInstance` alone, which
-    // reads `AssetLoader`/templates. The world draws through
-    // `createBestAvailableInstance`, which prefers `GltfModelCache` and only then
-    // falls back to the registry. Two different answers to "which body is this
-    // key", so a card could show a colourful procedural body while the placed
-    // prefab showed the flat-coloured `.glb` (or a wireframe box while the file
-    // was still arriving) — and the user reads that as "textured in the library,
-    // not in the game".
-    //
-    // One rule, called by both. The load it kicks off is a bonus: it is the same
-    // fetch the placement would have made, and a hover re-renders this card.
-    //
-    // GARRY'S MOD 404: when the authored `.glb` is NOT loaded, the renderer
-    // would draw a procedural stand-in — which reads as a "buggy model" and
-    // hides which assets are actually broken. The preview instead shows an
-    // unmistakable red 404 checkerboard so a missing/unloaded asset is obvious
-    // at a glance. The load is still kicked off, so the card re-renders (via
-    // the hover loop / pendingPreviewAssetKey) once the real model lands.
-    if (!hasLoadedGltfModel(assetKey)) {
-      void loadGltfModel(assetKey);
-      return create404Placeholder();
-    }
-    return createBestAvailableInstance(assetKey);
+    // THE one resolution rule (loaded / loading / missing), via the NON-EVICTING
+    // preview cache — a card that drew the real model never flips to a 404 on
+    // hover (the old path re-resolved through the evictable world LRU).
+    const preview = getPreviewModel(assetKey);
+    if (preview) return preview;
+    const res = resolveModel(assetKey);
+    if (res.state === 'missing') return createMissingGlyph(assetKey);
+    return create404Placeholder(); // loading — re-rendered when it lands
   }
 
   const color = new THREE.Color(renderData.color ?? 0x888888);

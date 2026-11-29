@@ -865,6 +865,66 @@ export function createBestAvailableInstance(key: string): THREE.Object3D | null 
   return createProceduralInstance(key);
 }
 
+/**
+ * A NON-EVICTING cache of prototypes for PREVIEWS (spawn-library cards, hover,
+ * model browser, inspector). The world cache is an LRU 32; a card that rendered
+ * a model could be evicted, and the hover then re-resolved to a 404. Previews
+ * hold their prototype here so a loaded card never flips to 404.
+ */
+const previewModelCache = new Map<string, CacheEntry>();
+
+export type ModelResolution =
+  | { state: 'loaded'; object: THREE.Object3D }
+  | { state: 'loading' }
+  | { state: 'missing' };
+
+/**
+ * THE one rule for "which body is this key" — used by the card, the hover, the
+ * inspector, the model browser and the world. Three states, no 404 flicker:
+ *  - loaded   — a prototype (authored or procedural) exists.
+ *  - loading  — a load is in flight (or about to start); re-render on settle.
+ *  - missing  — no `.glb` AND no procedural template (terminal; a "missing"
+ *               glyph, not a red 404 or a buggy stand-in).
+ */
+export function resolveModel(key: string): ModelResolution {
+  const entry = cache.get(key);
+  if (entry) {
+    const object = instantiate(entry, key);
+    if (object) return { state: 'loaded', object };
+  }
+  if (pending.has(key)) return { state: 'loading' };
+  // A procedural template is a real body — "loaded", not "missing".
+  const procedural = createProceduralInstance(key);
+  if (procedural) return { state: 'loaded', object: procedural };
+  const report = reports.get(key);
+  if (report?.status === 'missing' || report?.status === 'invalid' || report?.status === 'failed') {
+    return { state: 'missing' };
+  }
+  void loadGltfModel(key);
+  return { state: 'loading' };
+}
+
+/**
+ * The preview object for a key, from the NON-EVICTING preview cache. Returns a
+ * clone (marked `sharedAssetInstance`, so the preview's dispose skips it) or
+ * null while loading. Never 404s a model that was once loaded.
+ */
+export function getPreviewModel(key: string): THREE.Object3D | null {
+  const entry = previewModelCache.get(key) ?? cache.get(key);
+  if (entry) {
+    previewModelCache.set(key, entry);
+    return instantiate(entry, key);
+  }
+  const report = reports.get(key);
+  if (report?.status === 'missing' || report?.status === 'invalid' || report?.status === 'failed') {
+    return createProceduralInstance(key);
+  }
+  const procedural = createProceduralInstance(key);
+  if (procedural) return procedural;
+  if (!pending.has(key)) void loadGltfModel(key);
+  return null;
+}
+
 export function getGltfModelReport(key: string): GltfModelReport | null {
   return reports.get(key) ?? null;
 }
@@ -962,6 +1022,9 @@ export function clearGltfModelCache(): void {
   // re-fetch (HMR) and test isolation both re-fetch cleanly.
   packedBytes = null;
   packedFetchPromise = null;
+  // Preview prototypes are (mostly) shared with the world cache above; drop the
+  // references. A preview-only entry is a minor teardown leak, not a live one.
+  previewModelCache.clear();
   warnedModels.clear();
 }
 
