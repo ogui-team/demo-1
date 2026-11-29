@@ -5,6 +5,14 @@ import * as path from 'node:path'
 import { clearGltfModelCache, createGltfInstance, getAuthoredAnimationClips, loadGltfModel } from '../../../client/src/2-systems/gameplay/systems/assets/GltfModelCache'
 import { registerClipsForKey } from '../../../client/src/2-systems/gameplay/systems/animation/AnimationClipRegistry'
 
+// The packed file embeds textures (e.g. the Avramania palette); three's
+// GLTFLoader needs `self` and image decoding, neither of which exists in the
+// node test env. The browser has both, so this is a test-env shim only.
+if (typeof (globalThis as any).self === 'undefined') (globalThis as any).self = globalThis
+if (typeof (globalThis as any).createImageBitmap === 'undefined') {
+  ;(globalThis as any).createImageBitmap = async () => ({ width: 1, height: 1, close() {} })
+}
+
 const REPO_ROOT = path.resolve(__dirname, '../../..')
 const PACKED_PATH = path.join(REPO_ROOT, 'client', 'public', 'assets', 'models', 'all_models.glb')
 const MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'biome_manifest.json')

@@ -593,6 +593,23 @@ function instantiate(entry: CacheEntry, key: string): THREE.Object3D | null {
   return instance;
 }
 
+type ParsedGltf = { scene: THREE.Object3D; animations?: THREE.AnimationClip[] };
+// Parse the packed file ONCE and reuse the parsed scene for every key. Without
+// this, each authored key re-parsed the whole all_models.glb (the editor lag).
+// Keyed by the bytes identity: a re-fetch (HMR) yields a new reference → miss.
+let packedParseBytes: any = null;
+let packedParsePromise: Promise<ParsedGltf> | null = null;
+function parsePackedCached(
+  bytes: any,
+  parse: (b: any, p: string) => Promise<ParsedGltf>,
+  path: string,
+): Promise<ParsedGltf> {
+  if (packedParseBytes === bytes && packedParsePromise) return packedParsePromise;
+  packedParseBytes = bytes;
+  packedParsePromise = parse(bytes, path);
+  return packedParsePromise;
+}
+
 async function buildPrototype(key: string): Promise<CacheEntry | null> {
   const fetched = await fetchModelBytes(key);
   if (!fetched.bytes) {
@@ -631,14 +648,24 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
    // arrived with no clip to play and nothing said so.
    let clips: THREE.AnimationClip[] = [];
    try {
-     if (typeof parseAsync === 'function') {
-       const parsed = await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`);
-       // The packed file holds EVERY model in one scene; extract this key's
-       // subgraph by node name instead of adopting the whole scene.
-       const rootScene = parsed.scene;
-       const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
-       const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
-       scene = (found ? found.clone(true) : rootScene) as THREE.Object3D;
+      if (typeof parseAsync === 'function') {
+        const parsed = await parsePackedCached(
+          bytes,
+          (b, p) => parseAsync.call(parser, b, p) as Promise<ParsedGltf>,
+          `${MODEL_URL_PREFIX}${key}.glb`,
+        );
+        // The packed file holds EVERY model in one scene; extract this key's
+        // subgraph by node name. A key that is NOT present must be `missing` —
+        // adopting the whole scene (the old fallback) is the "all models
+        // stacked inside each other" bug.
+        const rootScene = parsed.scene;
+        const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
+        const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
+        if (!found) {
+          reports.set(key, { key, status: 'missing', meshCount: 0, armPivotsResolved: false, originNormalized: false, detail: `Key ${key} not found in packed all_models.glb.` });
+          return null;
+        }
+        scene = found.clone(true) as THREE.Object3D;
        // Keep only the clips whose tracks touch this subgraph's nodes.
        const packedClips = parsed.animations ?? [];
        if (found) {
@@ -651,23 +678,30 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
        } else {
          clips = packedClips;
        }
-     } else {
-       // `parseAsync` exists on GLTFLoader in every Three.js version this project
-       // supports, but a loader without it must not silently produce nothing.
-       const parsed = await new Promise<{ scene: THREE.Object3D; animations?: THREE.AnimationClip[] }>(
-         (resolve, reject) => {
-           parser.parse(
-             bytes,
-             `${MODEL_URL_PREFIX}${key}.glb`,
-             (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
-             reject,
-           );
-         },
-       );
-       const rootScene = parsed.scene;
-       const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
-       const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
-       scene = (found ? found.clone(true) : rootScene) as THREE.Object3D;
+      } else {
+        // `parseAsync` exists on GLTFLoader in every Three.js version this project
+        // supports, but a loader without it must not silently produce nothing.
+        const parsed = await parsePackedCached(
+          bytes,
+          (b, p) =>
+            new Promise<ParsedGltf>((resolve, reject) => {
+              parser.parse(
+                b,
+                p,
+                (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
+                reject,
+              );
+            }),
+          `${MODEL_URL_PREFIX}${key}.glb`,
+        );
+        const rootScene = parsed.scene;
+        const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
+        const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
+        if (!found) {
+          reports.set(key, { key, status: 'missing', meshCount: 0, armPivotsResolved: false, originNormalized: false, detail: `Key ${key} not found in packed all_models.glb.` });
+          return null;
+        }
+        scene = found.clone(true) as THREE.Object3D;
        const packedClips = parsed.animations ?? [];
        if (found) {
          const names = new Set<string>();
@@ -734,7 +768,10 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
       : 'No arm pivot nodes found — the model will render but procedural arm animation will be a no-op.',
   };
   reports.set(key, report);
-  if (!armPivotsResolved && !warnedModels.has(key)) {
+  // Only ENEMY/rigged keys need arm pivots; a static prop (barrel, beam) never
+  // has them, so warning for every authored prop is pure console spam.
+  const isEnemyKey = key.startsWith('enemy') || key.startsWith('model_enemy');
+  if (isEnemyKey && !armPivotsResolved && !warnedModels.has(key)) {
     warnedModels.add(key);
     getEngineLogger().warn('GltfModelCache', 'Authored model exposes no shoulder pivots.', {
       key,
@@ -946,6 +983,14 @@ export function clearGltfModelCache(): void {
   cache.clear();
   pending.clear();
   reports.clear();
+  // The parsed packed scene is memoized by bytes identity; drop it on teardown
+  // so a re-fetch (HMR) and test isolation both re-parse cleanly.
+  packedParseBytes = null;
+  packedParsePromise = null;
+  // The fetched packed bytes (and in-flight fetch) are memoized too; a stale
+  // consumed Response reused across tests yields empty bytes and a false miss.
+  packedBytes = null;
+  packedFetchPromise = null;
 }
 
 /**
