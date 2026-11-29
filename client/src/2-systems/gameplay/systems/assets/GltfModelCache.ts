@@ -198,7 +198,7 @@ export class BoundedCache<K, V> {
  * hours: without it, every distinct key ever loaded stays on the GPU
  * for the session's lifetime, which is the leak this cache had.
  */
-export const MAX_CACHED_MODELS = 256;
+export const MAX_CACHED_MODELS = 32;
 
 /**
  * How many load reports stay resident.
@@ -314,24 +314,6 @@ let packedBytes: ArrayBuffer | null = null;
 let packedFetchPromise: Promise<ArrayBuffer | null> | null = null;
 
 /**
- * Content hash of the last packed fetch, appended as `?v=` so a re-authored
- * file asks for a DIFFERENT URL (a literal `?v=1` never invalidates). Kept
- * across `clearGltfModelCache` — it is the bust, not the cache.
- */
-let packedHash: string | null = null;
-/** The parsed master scene (shared by every key); disposed on teardown. */
-let packedScene: THREE.Object3D | null = null;
-function hashBytes(bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes);
-  let h = 2166136261;
-  for (let i = 0; i < view.length; i += 1) {
-    h ^= view[i];
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36);
-}
-
-/**
  * Fetches the packed models file once, then resolves with its bytes.
  *
  * Every key shares this single fetch: instead of 106 HTTP requests (one per
@@ -363,8 +345,7 @@ async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
 
   const attempt = (async (): Promise<ArrayBuffer | null> => {
     try {
-      const url = packedHash ? `${PACKED_MODEL_URL}?v=${packedHash}` : PACKED_MODEL_URL;
-      const result = await AssetLoader.getFetchBudget().fetchBytes(url, {
+      const result = await AssetLoader.getFetchBudget().fetchBytes(PACKED_MODEL_URL, {
         requestInit: { cache: 'no-cache' },
         rejectResponse: (response) => {
           const contentType = response.headers.get('content-type') ?? '';
@@ -374,7 +355,6 @@ async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
         },
       });
       packedBytes = result.bytes;
-      packedHash = hashBytes(result.bytes);
       return result.bytes;
     } catch (error: unknown) {
       getEngineLogger().logDeduped('warn', 'GltfModelCache', 'Packed models fetch failed; procedural templates serve', {
@@ -613,26 +593,6 @@ function instantiate(entry: CacheEntry, key: string): THREE.Object3D | null {
   return instance;
 }
 
-type ParsedGltf = { scene: THREE.Object3D; animations?: THREE.AnimationClip[] };
-// Parse the packed file ONCE and reuse the parsed scene for every key. Without
-// this, each authored key re-parsed the whole all_models.glb (the editor lag).
-// Keyed by the bytes identity: a re-fetch (HMR) yields a new reference → miss.
-let packedParseBytes: any = null;
-let packedParsePromise: Promise<ParsedGltf> | null = null;
-function parsePackedCached(
-  bytes: any,
-  parse: (b: any, p: string) => Promise<ParsedGltf>,
-  path: string,
-): Promise<ParsedGltf> {
-  if (packedParseBytes === bytes && packedParsePromise) return packedParsePromise;
-  packedParseBytes = bytes;
-  packedParsePromise = parse(bytes, path).then((result) => {
-    packedScene = result.scene;
-    return result;
-  });
-  return packedParsePromise;
-}
-
 async function buildPrototype(key: string): Promise<CacheEntry | null> {
   const fetched = await fetchModelBytes(key);
   if (!fetched.bytes) {
@@ -672,11 +632,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
    let clips: THREE.AnimationClip[] = [];
    try {
       if (typeof parseAsync === 'function') {
-        const parsed = await parsePackedCached(
-          bytes,
-          (b, p) => parseAsync.call(parser, b, p) as Promise<ParsedGltf>,
-          `${MODEL_URL_PREFIX}${key}.glb`,
-        );
+        const parsed = await parseAsync.call(parser, bytes, `${MODEL_URL_PREFIX}${key}.glb`) as { scene: THREE.Object3D; animations?: THREE.AnimationClip[] };
         // The packed file holds EVERY model in one scene; extract this key's
         // subgraph by node name. A key that is NOT present must be `missing` —
         // adopting the whole scene (the old fallback) is the "all models
@@ -704,19 +660,9 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
       } else {
         // `parseAsync` exists on GLTFLoader in every Three.js version this project
         // supports, but a loader without it must not silently produce nothing.
-        const parsed = await parsePackedCached(
-          bytes,
-          (b, p) =>
-            new Promise<ParsedGltf>((resolve, reject) => {
-              parser.parse(
-                b,
-                p,
-                (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
-                reject,
-              );
-            }),
-          `${MODEL_URL_PREFIX}${key}.glb`,
-        );
+        const parsed = await new Promise<{ scene: THREE.Object3D; animations?: THREE.AnimationClip[] }>((resolve, reject) => {
+          parser.parse(bytes, `${MODEL_URL_PREFIX}${key}.glb`, (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }), reject);
+        });
         const rootScene = parsed.scene;
         const direct = rootScene?.children?.find((c: THREE.Object3D) => c.name === key);
         const found = direct ?? rootScene?.getObjectByName?.(key) ?? null;
@@ -769,10 +715,6 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
     if (!(object instanceof THREE.Mesh)) return;
     object.castShadow = true;
     object.receiveShadow = true;
-    // Clone geometry PER KEY. The cached packed scene is SHARED, so a prototype
-    // that kept the master's geometry would have it disposed when the LRU
-    // evicts this key — corrupting every later clone (the click-to-spawn crash).
-    object.geometry = object.geometry.clone();
     if (Array.isArray(object.material)) {
       object.material = object.material.map((material) => material.clone());
     } else if (object.material) {
@@ -1016,30 +958,10 @@ export function clearGltfModelCache(): void {
   cache.clear();
   pending.clear();
   reports.clear();
-  // The parsed packed scene is memoized by bytes identity; drop it on teardown
-  // so a re-fetch (HMR) and test isolation both re-parse cleanly.
-  packedParseBytes = null;
-  packedParsePromise = null;
-  // The fetched packed bytes (and in-flight fetch) are memoized too; a stale
-  // consumed Response reused across tests yields empty bytes and a false miss.
+  // The fetched packed bytes (and in-flight fetch) are memoized; drop them so a
+  // re-fetch (HMR) and test isolation both re-fetch cleanly.
   packedBytes = null;
   packedFetchPromise = null;
-  // Dispose the shared master scene's GPU resources (prototypes own clones).
-  if (packedScene) {
-    packedScene.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry?.dispose();
-      const material = object.material as THREE.Material | THREE.Material[] | undefined;
-      const materials = Array.isArray(material) ? material : [material];
-      for (const m of materials) {
-        if (!m) continue;
-        (m as unknown as { map?: THREE.Texture | null }).map?.dispose();
-        m.dispose();
-      }
-    });
-    packedScene = null;
-  }
-  // `packedHash` is the cache-BUST (persists across clears), not the cache.
   warnedModels.clear();
 }
 

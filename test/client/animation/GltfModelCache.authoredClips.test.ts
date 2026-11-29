@@ -222,11 +222,10 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
     expect(getAuthoredAnimationClips(procedural)).toEqual([]);
   });
 
-  it('busts the URL with the content hash, so a re-authored file is not served from the cache', async () => {
-    // The cache-bust used to be a literal `?v=1`, which is a bust that NEVER
-    // invalidates anything: the same query on every request means the browser
-    // may serve the file it already has. The bust is now the content hash of
-    // the bytes last fetched, so a re-authored file asks for a DIFFERENT url.
+  it('re-fetches after clearGltfModelCache, so a re-authored file is not served from the memo', async () => {
+    // The packed bytes are memoized (one fetch for every key). The bust is
+    // `clearGltfModelCache` dropping that memo: a re-authored file is fetched
+    // again rather than served from the in-memory copy.
     const urls: string[] = [];
     let body = buildPackedRigGlb('rig_busted', 'Walk');
     globalThis.fetch = vi.fn(async (url: string) => {
@@ -236,18 +235,11 @@ describe('GltfModelCache — the authored clips survive the loader', () => {
 
     await loadGltfModel('rig_busted');
     expect(urls.length).toBe(1);
-    // The manifest cache is SHARED and persistent (the budget's, not the
-    // model cache's): the first request may already carry the last known
-    // hash from an earlier test — that IS the bust working. The property
-    // that matters is the SECOND request's bust.
-    // The model is re-authored and the cache is cleared, so it is fetched
-    // again. The second request carries the hash of the FIRST file's bytes.
+
     clearGltfModelCache();
     body = buildPackedRigGlb('rig_busted', 'Run');
     await loadGltfModel('rig_busted');
 
-    expect(urls.length).toBe(2);
-    expect(urls[1]).toContain('?v=');
-    expect(urls[1]).not.toBe(urls[0]);
+    expect(urls.length).toBe(2); // re-fetched, not served from the memo
   });
 });
