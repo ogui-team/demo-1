@@ -198,7 +198,7 @@ export class BoundedCache<K, V> {
  * hours: without it, every distinct key ever loaded stays on the GPU
  * for the session's lifetime, which is the leak this cache had.
  */
-export const MAX_CACHED_MODELS = 32;
+export const MAX_CACHED_MODELS = 256;
 
 /**
  * How many load reports stay resident.
@@ -913,9 +913,13 @@ export function createBestAvailableInstance(key: string): THREE.Object3D | null 
   // with neither is already reported by AssetIntegrityValidator. And only pay
   // once: `reports` already records the terminal outcome of the last attempt.
   const report = reports.get(key);
-  // Re-fetch if never tried OR was loaded then EVICTED (report 'loaded'). A
-  // terminal 'missing'/'invalid' is NOT re-fetched (avoids 404 storms).
-  if (!cache.has(key) && (report === undefined || report.status === 'loaded')) void loadGltfModel(key);
+  // Only pay for a fetch if a procedural template exists to stand in — a key
+  // with neither is already reported by AssetIntegrityValidator. And only pay
+  // once: `reports` records the terminal outcome. (Re-fetching EVICTED keys
+  // here caused a per-frame clone storm in the hover preview — LRU < card
+  // count — so an evicted key falls back to procedural until its report ages
+  // out, exactly as before.)
+  if (!cache.has(key) && report === undefined) void loadGltfModel(key);
   return createProceduralInstance(key);
 }
 

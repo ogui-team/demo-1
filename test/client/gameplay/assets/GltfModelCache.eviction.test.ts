@@ -260,7 +260,7 @@ describe('GltfModelCache bounds', () => {
 
     // One more distinct key forces exactly one eviction, and it
     // must take glb_lru_2, not the model still in use.
-    await loadGltfModel('glb_lru_33')
+    await loadGltfModel(`glb_lru_${MAX_CACHED_MODELS + 1}`)
 
     expect(hasLoadedGltfModel('glb_lru_2')).toBe(false)
     expect(hasLoadedGltfModel('glb_lru_1')).toBe(true)
