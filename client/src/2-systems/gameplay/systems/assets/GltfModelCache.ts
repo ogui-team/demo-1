@@ -319,6 +319,8 @@ let packedFetchPromise: Promise<ArrayBuffer | null> | null = null;
  * across `clearGltfModelCache` — it is the bust, not the cache.
  */
 let packedHash: string | null = null;
+/** The parsed master scene (shared by every key); disposed on teardown. */
+let packedScene: THREE.Object3D | null = null;
 function hashBytes(bytes: ArrayBuffer): string {
   const view = new Uint8Array(bytes);
   let h = 2166136261;
@@ -624,7 +626,10 @@ function parsePackedCached(
 ): Promise<ParsedGltf> {
   if (packedParseBytes === bytes && packedParsePromise) return packedParsePromise;
   packedParseBytes = bytes;
-  packedParsePromise = parse(bytes, path);
+  packedParsePromise = parse(bytes, path).then((result) => {
+    packedScene = result.scene;
+    return result;
+  });
   return packedParsePromise;
 }
 
@@ -764,6 +769,10 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
     if (!(object instanceof THREE.Mesh)) return;
     object.castShadow = true;
     object.receiveShadow = true;
+    // Clone geometry PER KEY. The cached packed scene is SHARED, so a prototype
+    // that kept the master's geometry would have it disposed when the LRU
+    // evicts this key — corrupting every later clone (the click-to-spawn crash).
+    object.geometry = object.geometry.clone();
     if (Array.isArray(object.material)) {
       object.material = object.material.map((material) => material.clone());
     } else if (object.material) {
@@ -1011,6 +1020,21 @@ export function clearGltfModelCache(): void {
   // consumed Response reused across tests yields empty bytes and a false miss.
   packedBytes = null;
   packedFetchPromise = null;
+  // Dispose the shared master scene's GPU resources (prototypes own clones).
+  if (packedScene) {
+    packedScene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry?.dispose();
+      const material = object.material as THREE.Material | THREE.Material[] | undefined;
+      const materials = Array.isArray(material) ? material : [material];
+      for (const m of materials) {
+        if (!m) continue;
+        (m as unknown as { map?: THREE.Texture | null }).map?.dispose();
+        m.dispose();
+      }
+    });
+    packedScene = null;
+  }
   // `packedHash` is the cache-BUST (persists across clears), not the cache.
   warnedModels.clear();
 }
