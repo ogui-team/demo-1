@@ -164,7 +164,6 @@ export class CullingSystem {
    * read inside the loop and by nothing else.
    */
   private readonly cameraPositionScratch: THREE.Vector3 = new THREE.Vector3();
-  private readonly frustumScratch: THREE.Sphere = new THREE.Sphere();
 
   /**
    * Scratch for the LOD pass's camera position.
@@ -601,9 +600,9 @@ export class CullingSystem {
       } else {
         sphereCenter.setFromMatrixPosition(object.matrixWorld);
       }
-      const baseRadius = (customRadius !== undefined && Number.isFinite(customRadius) && customRadius > 0)
-        ? customRadius
-        : entry.boundingSphere.radius;
+      if (customRadius !== undefined && Number.isFinite(customRadius) && customRadius > 0) {
+        entry.boundingSphere.radius = customRadius;
+      }
 
       // RENDER → WORLD. One translation, applied per entry, immediately after the
       // centre is resolved and before either test. Both branches above can produce a
@@ -618,21 +617,6 @@ export class CullingSystem {
         sphereCenter.z += origin.z;
       }
 
-      // Scale the cull sphere by the object's WORLD scale. A scaled-up model's
-      // cull sphere must grow with it, or the (unscaled) sphere leaves the
-      // frustum while the (huge) model is still on screen — culled for a frame,
-      // visible the next: the "scale a model up and look up -> stutter" pop.
-      // Read the scale from the already-updated matrixWorld (getWorldScale would
-      // call updateWorldMatrix, which a custom-centre entry must not pay for).
-      const me = object.matrixWorld.elements;
-      const maxScale = Math.max(
-        Math.hypot(me[0], me[1], me[2]),
-        Math.hypot(me[4], me[5], me[6]),
-        Math.hypot(me[8], me[9], me[10]),
-      ) || 1;
-      const effectiveRadius = baseRadius * maxScale;
-      this.frustumScratch.set(sphereCenter, effectiveRadius);
-
       // `maxDistance === undefined || maxDistance <= 0` replaces the original
       // `!Number.isFinite(maxDistance) || maxDistance <= 0`. The narrowing above
       // makes `NaN` unreachable for a `number`-typed source, but a caller can
@@ -642,7 +626,7 @@ export class CullingSystem {
       const withinDistance = maxDistance === undefined
         || Number.isNaN(maxDistance)
         || maxDistance <= 0
-        || cameraPosition.distanceTo(sphereCenter) <= maxDistance + effectiveRadius;
+        || cameraPosition.distanceTo(sphereCenter) <= maxDistance + (customRadius ?? 0);
       // `userData.editorHidden` is the flag the editor's hierarchy eye writes
       // (`setMarkerVisible` / `setHierarchyVisibility`). This pass used to
       // consult only `forceHidden` and then assign `object.visible` outright,
@@ -651,7 +635,7 @@ export class CullingSystem {
       // every reader of it, not by the writer: this is the second reader.
       const editorHidden = userData.editorHidden === true;
       const visible = withinDistance
-        && frustum.intersectsSphere(this.frustumScratch)
+        && frustum.intersectsSphere(entry.boundingSphere)
         && userData.forceHidden !== true
         && !editorHidden;
       object.visible = visible;
