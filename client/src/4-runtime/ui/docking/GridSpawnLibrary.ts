@@ -759,6 +759,12 @@ export class GridSpawnLibrary {
       });
 
       if (!this.grid) return;
+      // Stop any hover render loop before detaching the cards it animates —
+      // otherwise filtering while a card is hovered leaves a perpetual rAF loop.
+      for (const canvas of [...this.hoverAnimationHandles.keys()]) this.stopHoverAnimation(canvas);
+      // The preview cache is a render cache; drop it so a removed/changed card
+      // cannot replay a stale (or 404) frame.
+      this.previewCache.clear();
       this.grid.replaceChildren?.();
 
       if (this.filteredEntries.length === 0) {
@@ -1010,7 +1016,7 @@ export class GridSpawnLibrary {
     // in, and the cache must not serve the wait state.
     if (renderData && pendingPreviewAssetKey(renderData)) {
       this.previewCache.delete(entry.id);
-      this.renderPreviewFrame(canvas, entry);
+      this.renderPreviewFrame(canvas, entry, false);
       this.refreshPreviewWhenModelLands(canvas, entry);
       return;
     }
@@ -1037,7 +1043,7 @@ export class GridSpawnLibrary {
    * it lives in `renderPreview`, because which state applies is decided by
    * `pendingPreviewAssetKey` at the top of that function.
    */
-  private renderPreviewFrame(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+  private renderPreviewFrame(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata, cacheable = true): void {
     const cacheKey = entry.id;
     const renderData = entry.previewRenderData;
     if (!renderData) {
@@ -1099,7 +1105,7 @@ export class GridSpawnLibrary {
 
     try {
       const dataUrl = this.previewRendererCanvas?.toDataURL('image/png');
-      if (dataUrl) {
+      if (dataUrl && cacheable) {
         this.previewCache.set(cacheKey, dataUrl);
       }
     } catch (error) {

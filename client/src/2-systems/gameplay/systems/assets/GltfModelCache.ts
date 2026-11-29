@@ -314,6 +314,22 @@ let packedBytes: ArrayBuffer | null = null;
 let packedFetchPromise: Promise<ArrayBuffer | null> | null = null;
 
 /**
+ * Content hash of the last packed fetch, appended as `?v=` so a re-authored
+ * file asks for a DIFFERENT URL (a literal `?v=1` never invalidates). Kept
+ * across `clearGltfModelCache` — it is the bust, not the cache.
+ */
+let packedHash: string | null = null;
+function hashBytes(bytes: ArrayBuffer): string {
+  const view = new Uint8Array(bytes);
+  let h = 2166136261;
+  for (let i = 0; i < view.length; i += 1) {
+    h ^= view[i];
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/**
  * Fetches the packed models file once, then resolves with its bytes.
  *
  * Every key shares this single fetch: instead of 106 HTTP requests (one per
@@ -345,7 +361,8 @@ async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
 
   const attempt = (async (): Promise<ArrayBuffer | null> => {
     try {
-      const result = await AssetLoader.getFetchBudget().fetchBytes(PACKED_MODEL_URL, {
+      const url = packedHash ? `${PACKED_MODEL_URL}?v=${packedHash}` : PACKED_MODEL_URL;
+      const result = await AssetLoader.getFetchBudget().fetchBytes(url, {
         requestInit: { cache: 'no-cache' },
         rejectResponse: (response) => {
           const contentType = response.headers.get('content-type') ?? '';
@@ -355,6 +372,7 @@ async function fetchPackedBytes(): Promise<ArrayBuffer | null> {
         },
       });
       packedBytes = result.bytes;
+      packedHash = hashBytes(result.bytes);
       return result.bytes;
     } catch (error: unknown) {
       getEngineLogger().logDeduped('warn', 'GltfModelCache', 'Packed models fetch failed; procedural templates serve', {
@@ -886,7 +904,9 @@ export function createBestAvailableInstance(key: string): THREE.Object3D | null 
   // with neither is already reported by AssetIntegrityValidator. And only pay
   // once: `reports` already records the terminal outcome of the last attempt.
   const report = reports.get(key);
-  if (!cache.has(key) && report === undefined) void loadGltfModel(key);
+  // Re-fetch if never tried OR was loaded then EVICTED (report 'loaded'). A
+  // terminal 'missing'/'invalid' is NOT re-fetched (avoids 404 storms).
+  if (!cache.has(key) && (report === undefined || report.status === 'loaded')) void loadGltfModel(key);
   return createProceduralInstance(key);
 }
 
@@ -991,6 +1011,8 @@ export function clearGltfModelCache(): void {
   // consumed Response reused across tests yields empty bytes and a false miss.
   packedBytes = null;
   packedFetchPromise = null;
+  // `packedHash` is the cache-BUST (persists across clears), not the cache.
+  warnedModels.clear();
 }
 
 /**

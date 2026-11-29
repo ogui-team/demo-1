@@ -1633,6 +1633,23 @@ export class InspectorPanel {
     });
   }
 
+  /** Disposes a preview object's GPU resources — geometry, materials AND their maps. */
+  private disposePreviewObject(object: THREE.Object3D | null): void {
+    object?.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.geometry?.dispose();
+      const material = node.material as THREE.Material | THREE.Material[] | undefined;
+      const materials = Array.isArray(material) ? material : [material];
+      for (const m of materials) {
+        if (!m) continue;
+        // material.dispose() does NOT dispose its map (the CanvasTexture trap).
+        const map = (m as unknown as { map?: THREE.Texture | null }).map;
+        map?.dispose();
+        m.dispose();
+      }
+    });
+  }
+
   /** Replaces the current preview object; the caller owns `previewScene`. */
   private rebuildPreviewObject(): void {
     const scene = this.previewScene;
@@ -1640,14 +1657,7 @@ export class InspectorPanel {
     const renderData = this.previewRenderData;
     if (!scene || !oldObject || !renderData) return;
     scene.remove(oldObject);
-    oldObject.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.geometry?.dispose();
-        const material = object.material as THREE.Material | THREE.Material[] | undefined;
-        const materials = Array.isArray(material) ? material : [material];
-        materials.forEach((m) => m?.dispose());
-      }
-    });
+    this.disposePreviewObject(oldObject);
     // Same shape as `startPreview`: the rebuilt object replaces the placeholder.
     const fresh = buildRenderDataPreview({
       meshType: String(renderData.meshType ?? 'box'),
@@ -1801,6 +1811,10 @@ export class InspectorPanel {
 
   private disposePreview(): void {
     this.stopPreviewSpin();
+    // Dispose the preview object's GPU resources BEFORE dropping the scene —
+    // scene.clear() alone leaks every geometry/material/texture (the
+    // CanvasTexture 404 placeholder included).
+    this.disposePreviewObject(this.previewObject);
     this.previewScene?.clear();
     this.previewScene = null;
     this.previewObject = null;
