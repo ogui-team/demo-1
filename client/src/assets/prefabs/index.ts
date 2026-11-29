@@ -70,6 +70,7 @@ import propDoorDoubleCathedral from './prop_door_double_cathedral.json';
 import propDoorSliding from './prop_door_sliding.json';
 import propDoorDouble from './prop_door_double.json';
 import wallWithOpening from './wall_with_opening.json';
+import { MODEL_PREFABS } from '../packRegistry';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
@@ -203,6 +204,7 @@ export const BUILTIN_PREFABS = {
   ...AURELIA_FRONTIER_PREFABS,
   ...BIOME_PROP_PREFABS,
   ...CC0_PROP_PREFABS,
+  ...MODEL_PREFABS,
   ...ROAD_KIT_PREFABS,
   universal_dummy: universalDummy,
   enemy_spawn_point: enemySpawnPoint,

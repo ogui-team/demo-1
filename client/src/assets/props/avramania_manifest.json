@@ -1,0 +1,756 @@
+{
+  "packName": "avramania",
+  "propsCount": 30,
+  "props": [
+    {
+      "file": "avramania/mdvl_village_beam_01.glb",
+      "template": "mdvl_village_beam_01",
+      "defaultHeight": 0.18,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.18,
+        "depth": 0.29,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 68,
+        "parts": 1,
+        "height": 0.18
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_ceiling_01.glb",
+      "template": "mdvl_village_ceiling_01",
+      "defaultHeight": 0.2,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.2,
+        "depth": 1.99,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 304,
+        "parts": 1,
+        "height": 0.2
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_ceiling_beam_01.glb",
+      "template": "mdvl_village_ceiling_beam_01",
+      "defaultHeight": 0.3,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.3,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 132,
+        "parts": 1,
+        "height": 0.3
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_chimney_01.glb",
+      "template": "mdvl_village_chimney_01",
+      "defaultHeight": 2.08,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.66,
+        "height": 2.08,
+        "depth": 0.66,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1248,
+        "parts": 1,
+        "height": 2.08
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_cottage_01.glb",
+      "template": "mdvl_village_cottage_01",
+      "defaultHeight": 7.32,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 6.78,
+        "height": 7.32,
+        "depth": 6.94,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 14656,
+        "parts": 1,
+        "height": 7.32
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_dirt_light_01.glb",
+      "template": "mdvl_village_dirt_light_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.69,
+        "height": 0.03,
+        "depth": 0.73,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 256,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_door_plank_01.glb",
+      "template": "mdvl_village_door_plank_01",
+      "defaultHeight": 2.04,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.76,
+        "height": 2.04,
+        "depth": 0.13,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 200,
+        "parts": 1,
+        "height": 2.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_fire_02.glb",
+      "template": "mdvl_village_fire_02",
+      "defaultHeight": 0.21,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.55,
+        "height": 0.21,
+        "depth": 0.58,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 260,
+        "parts": 1,
+        "height": 0.21
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_floor_wood_01.glb",
+      "template": "mdvl_village_floor_wood_01",
+      "defaultHeight": 0.08,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.08,
+        "depth": 1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 108,
+        "parts": 1,
+        "height": 0.08
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_hearth_01.glb",
+      "template": "mdvl_village_hearth_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.56,
+        "height": 2.4,
+        "depth": 0.92,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 588,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_inwall_door_01.glb",
+      "template": "mdvl_village_inwall_door_01",
+      "defaultHeight": 2.39,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.39,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 228,
+        "parts": 1,
+        "height": 2.39
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_inwall_plain_01.glb",
+      "template": "mdvl_village_inwall_plain_01",
+      "defaultHeight": 2.39,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.39,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 92,
+        "parts": 1,
+        "height": 2.39
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_ladder_01.glb",
+      "template": "mdvl_village_ladder_01",
+      "defaultHeight": 2.6,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.44,
+        "height": 2.6,
+        "depth": 0.05,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 268,
+        "parts": 1,
+        "height": 2.6
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_sign_inn_01.glb",
+      "template": "mdvl_village_sign_inn_01",
+      "defaultHeight": 0.67,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.13,
+        "height": 0.67,
+        "depth": 0.54,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 456,
+        "parts": 1,
+        "height": 0.67
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_stair_rail_01.glb",
+      "template": "mdvl_village_stair_rail_01",
+      "defaultHeight": 3.5,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.12,
+        "height": 3.5,
+        "depth": 3.24,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 880,
+        "parts": 1,
+        "height": 3.5
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_stair_wood_01.glb",
+      "template": "mdvl_village_stair_wood_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.9,
+        "height": 2.4,
+        "depth": 3.16,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 712,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_stall_01.glb",
+      "template": "mdvl_village_stall_01",
+      "defaultHeight": 2.3,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.23,
+        "height": 2.3,
+        "depth": 1.17,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 752,
+        "parts": 1,
+        "height": 2.3
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_thatch_ridge_01.glb",
+      "template": "mdvl_village_thatch_ridge_01",
+      "defaultHeight": 0.58,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.01,
+        "height": 0.58,
+        "depth": 0.76,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 68,
+        "parts": 1,
+        "height": 0.58
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_thatch_ridge_end_01.glb",
+      "template": "mdvl_village_thatch_ridge_end_01",
+      "defaultHeight": 0.58,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.39,
+        "height": 0.58,
+        "depth": 0.76,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 72,
+        "parts": 1,
+        "height": 0.58
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_thatch_straight_01.glb",
+      "template": "mdvl_village_thatch_straight_01",
+      "defaultHeight": 2.76,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.01,
+        "height": 2.76,
+        "depth": 2.47,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 384,
+        "parts": 1,
+        "height": 2.76
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_thatch_verge_01.glb",
+      "template": "mdvl_village_thatch_verge_01",
+      "defaultHeight": 2.72,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.34,
+        "height": 2.72,
+        "depth": 2.47,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 128,
+        "parts": 1,
+        "height": 2.72
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_corner_01.glb",
+      "template": "mdvl_village_wall_corner_01",
+      "defaultHeight": 2.42,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.34,
+        "height": 2.42,
+        "depth": 0.34,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 132,
+        "parts": 1,
+        "height": 2.42
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_door_01.glb",
+      "template": "mdvl_village_wall_door_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.4,
+        "depth": 0.21,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 324,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_gable_01.glb",
+      "template": "mdvl_village_wall_gable_01",
+      "defaultHeight": 2.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 2.03,
+        "depth": 0.22,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 216,
+        "parts": 1,
+        "height": 2.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_plain_01.glb",
+      "template": "mdvl_village_wall_plain_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.4,
+        "depth": 0.21,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 104,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_quoin_01.glb",
+      "template": "mdvl_village_wall_quoin_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.32,
+        "height": 2.4,
+        "depth": 0.32,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 252,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_wall_window_01.glb",
+      "template": "mdvl_village_wall_window_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.4,
+        "depth": 0.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 272,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_well_01.glb",
+      "template": "mdvl_village_well_01",
+      "defaultHeight": 2.22,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.68,
+        "height": 2.22,
+        "depth": 1.44,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1004,
+        "parts": 1,
+        "height": 2.22
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_window_box_01.glb",
+      "template": "mdvl_village_window_box_01",
+      "defaultHeight": 0.46,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.01,
+        "height": 0.46,
+        "depth": 0.34,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1330,
+        "parts": 1,
+        "height": 0.46
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_window_open_01.glb",
+      "template": "mdvl_village_window_open_01",
+      "defaultHeight": 0.84,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.79,
+        "height": 0.84,
+        "depth": 0.08,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 312,
+        "parts": 1,
+        "height": 0.84
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    }
+  ]
+}

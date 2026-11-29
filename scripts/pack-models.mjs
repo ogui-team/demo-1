@@ -228,7 +228,7 @@ async function main() {
     allBuffers.push(Buffer.from(srcBin));
     binOffset += srcBin.length;
 
-    const remapped = remapGltf(srcGltf, srcBinOffset, template);
+    const remapped = remapGltf(srcGltf, srcBinOffset, null);
 
     for (const e of remapped.extensionsUsed ?? []) extensionsUsed.add(e);
     for (const e of remapped.extensionsRequired ?? []) extensionsRequired.add(e);
@@ -350,24 +350,28 @@ async function main() {
       }
     }
 
-    // Merge nodes (offset indices); first node is the model root
+    // Merge nodes (offset indices), then wrap ALL source scene roots under one
+    // node named `template`. A multi-root source (a group + a mesh as separate
+    // roots — e.g. an empty parent beside its mesh) would otherwise lose every
+    // root but the first, so its mesh vanished from the packed file.
     const modelNodeStart = nodeOffset;
     if (remapped.nodes) {
-      remapped.nodes.forEach((node, localIdx) => {
+      remapped.nodes.forEach((node) => {
         const newNode = JSON.parse(JSON.stringify(node));
-        if (localIdx === 0) newNode.name = template;
         if (Array.isArray(newNode.children)) newNode.children = newNode.children.map(c => c + nodeOffset);
         if (newNode.mesh !== undefined) newNode.mesh += meshOffset;
         if (newNode.material !== undefined) newNode.material += materialOffset;
         if (newNode.skin !== undefined) newNode.skin += skinOffset;
         allNodes.push(newNode);
       });
-      // Only the first node of each source model is a scene root.
-      sceneNodes.push(modelNodeStart);
+      const srcRoots = remapped.scenes?.[remapped.scene ?? 0]?.nodes ?? [0];
+      const wrapperIdx = allNodes.length;
+      allNodes.push({ name: template, children: srcRoots.map((r) => modelNodeStart + r) });
+      sceneNodes.push(wrapperIdx);
     }
 
     // Update offsets
-    nodeOffset += remapped.nodes ? remapped.nodes.length : 0;
+    nodeOffset += remapped.nodes ? remapped.nodes.length + 1 : 0; // +1 for the wrapper node
     meshOffset += remapped.meshes ? remapped.meshes.length : 0;
     materialOffset += remapped.materials ? remapped.materials.length : 0;
     textureOffset += remapped.textures ? remapped.textures.length : 0;
