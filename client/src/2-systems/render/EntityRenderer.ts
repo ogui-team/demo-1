@@ -2966,6 +2966,10 @@ private onDummyArmySpawned(payload: unknown): void {
         : null;
       if (!entityId) return;
       this.meshMap.set(entityId, object);
+      // A clone can arrive with visible=false (culled before the swap); the cull
+      // tick would otherwise keep it hidden. Reset so the cull re-evaluates fresh
+      // (editorHidden is re-applied by the cull pass).
+      object.visible = true;
       this.cullingSystem?.registerForCulling(object, entityId);
     });
   }
