@@ -551,6 +551,9 @@ export class CullingSystem {
     for (const entry of this.cullEntries.values()) {
       const object = entry.object;
       const userData = object.userData;
+      // Editor-placed entities are few and must NEVER be culled — culling them
+      // made previously placed models vanish when placing another one.
+      if (userData.editorPlacement) continue;
       const rawCenter = userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
       const centerX = rawCenter?.x;
       const centerY = rawCenter?.y;
