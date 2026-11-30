@@ -90,6 +90,12 @@ const LIBRARY_PACKS: ReadonlyArray<{ readonly id: string; readonly label: string
     label: 'Avramania',
     test: /^mdvl_/,
   },
+  {
+    // Gorgious medieval pack (CC0) — castle_aujac, medieval_house_*, windmill.
+    id: 'blendswap',
+    label: 'Medieval',
+    test: /^(?:castle_|medieval_|windmill)/,
+  },
 ];
 
 /** Which pack owns this entry, or null for the flat lanes. First match wins. */
