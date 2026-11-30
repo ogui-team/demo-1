@@ -1,0 +1,156 @@
+{
+  "packName": "blendswap",
+  "propsCount": 6,
+  "props": [
+    {
+      "file": "blendswap/castle_aujac.glb",
+      "template": "castle_aujac",
+      "defaultHeight": 46.67,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 80.55,
+        "height": 46.67,
+        "depth": 84.19,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 46403,
+        "parts": 32,
+        "height": 46.67
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    },
+    {
+      "file": "blendswap/medieval_church_interior.glb",
+      "template": "medieval_church_interior",
+      "defaultHeight": 20,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 11.66,
+        "height": 20,
+        "depth": 16.74,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 4092,
+        "parts": 18,
+        "height": 20
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    },
+    {
+      "file": "blendswap/medieval_house_001.glb",
+      "template": "medieval_house_001",
+      "defaultHeight": 9.14,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.73,
+        "height": 9.14,
+        "depth": 6,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 590,
+        "parts": 65,
+        "height": 9.14
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    },
+    {
+      "file": "blendswap/medieval_house_005_blacksmith.glb",
+      "template": "medieval_house_005_blacksmith",
+      "defaultHeight": 11.6,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 11.95,
+        "height": 11.6,
+        "depth": 13.56,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 4992,
+        "parts": 62,
+        "height": 11.6
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    },
+    {
+      "file": "blendswap/medieval_house_009_tavern.glb",
+      "template": "medieval_house_009_tavern",
+      "defaultHeight": 2.98,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.82,
+        "height": 2.98,
+        "depth": 1.94,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 5007,
+        "parts": 88,
+        "height": 2.98
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    },
+    {
+      "file": "blendswap/windmill.glb",
+      "template": "windmill",
+      "defaultHeight": 12,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 47.66,
+        "height": 12,
+        "depth": 37.2,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2990,
+        "parts": 37,
+        "height": 12
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "blendswap"
+    }
+  ]
+}

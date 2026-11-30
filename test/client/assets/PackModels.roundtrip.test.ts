@@ -10,6 +10,7 @@ const MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', '
 // the union of the biome pack and the CC0 pack when the latter is present.
 const CC0_MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'cc0_manifest.json')
 const AVRAMANIA_MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'avramania_manifest.json')
+const BLENDSWAP_MANIFEST_PATH = path.join(REPO_ROOT, 'client', 'src', 'assets', 'props', 'blendswap_manifest.json')
 const PACKED_PATH = path.join(MODELS_DIR, 'all_models.glb')
 
 const GLB_MAGIC = 0x46546c67
@@ -30,9 +31,9 @@ function parseGlbFile(filePath: string): { json: any; bin: Buffer } {
   return { json, bin: buf }
 }
 
-function countPrimitives(gltf: any, rootIdx: number): number {
+function countPrimitives(gltf: any, rootIdxs: number[]): number {
   const visited = new Set<number>()
-  const stack = [rootIdx]
+  const stack = [...rootIdxs]
   let total = 0
   while (stack.length) {
     const idx = stack.pop()!
@@ -49,16 +50,16 @@ function countPrimitives(gltf: any, rootIdx: number): number {
   return total
 }
 
-function sourceRootIndex(gltf: any): number {
+function sourceRootIndices(gltf: any): number[] {
   const scene = gltf.scenes?.[gltf.scene ?? 0]
-  return scene?.nodes?.[0] ?? 0
+  return scene?.nodes ?? [0]
 }
 
 /**
  * Primitive material indices in a deterministic DFS order, pairing a source
  * model's primitives with the same primitives after packing.
  */
-function collectPrimMaterials(gltf: any, rootIdx: number): Array<number | undefined> {
+function collectPrimMaterials(gltf: any, rootIdxs: number[]): Array<number | undefined> {
   const out: Array<number | undefined> = []
   const walk = (idx: number) => {
     const node = gltf.nodes?.[idx]
@@ -69,7 +70,7 @@ function collectPrimMaterials(gltf: any, rootIdx: number): Array<number | undefi
     }
     if (Array.isArray(node.children)) for (const c of node.children) walk(c)
   }
-  walk(rootIdx)
+  rootIdxs.forEach(walk)
   return out
 }
 
@@ -77,7 +78,8 @@ describe('PackModels round-trip', () => {
   const biome = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
   const cc0 = fs.existsSync(CC0_MANIFEST_PATH) ? JSON.parse(fs.readFileSync(CC0_MANIFEST_PATH, 'utf8')) : { props: [] }
   const avramania = fs.existsSync(AVRAMANIA_MANIFEST_PATH) ? JSON.parse(fs.readFileSync(AVRAMANIA_MANIFEST_PATH, 'utf8')) : { props: [] }
-  const allProps = [...biome.props, ...cc0.props, ...avramania.props]
+  const blendswap = fs.existsSync(BLENDSWAP_MANIFEST_PATH) ? JSON.parse(fs.readFileSync(BLENDSWAP_MANIFEST_PATH, 'utf8')) : { props: [] }
+  const allProps = [...biome.props, ...cc0.props, ...avramania.props, ...blendswap.props]
   const templates: string[] = allProps.map((p: any) => p.template)
   const byTemplate = new Map<string, any>(allProps.map((p: any) => [p.template, p]))
   const packed = parseGlbFile(PACKED_PATH)
@@ -102,8 +104,8 @@ describe('PackModels round-trip', () => {
       expect(prop).toBeTruthy()
       const srcPath = path.join(MODELS_DIR, prop.file)
       const src = parseGlbFile(srcPath)
-      const srcCount = countPrimitives(src.json, sourceRootIndex(src.json))
-      const packedCount = countPrimitives(packed.json, idx)
+      const srcCount = countPrimitives(src.json, sourceRootIndices(src.json))
+      const packedCount = countPrimitives(packed.json, [idx])
       expect(packedCount).toBe(srcCount)
     }
   })
@@ -142,8 +144,8 @@ describe('PackModels round-trip', () => {
       const prop = byTemplate.get(node.name)
       expect(prop).toBeTruthy()
       const src = parseGlbFile(path.join(MODELS_DIR, prop.file))
-      const srcMats = collectPrimMaterials(src.json, sourceRootIndex(src.json))
-      const packedMats = collectPrimMaterials(packed.json, idx)
+      const srcMats = collectPrimMaterials(src.json, sourceRootIndices(src.json))
+      const packedMats = collectPrimMaterials(packed.json, [idx])
       expect(packedMats.length).toBe(srcMats.length)
       for (let i = 0; i < srcMats.length; i += 1) {
         if (typeof srcMats[i] === 'number') {
