@@ -1,0 +1,204 @@
+pack,name,group,edition,width_m,depth_m,height_m,triangles
+Nature & Terrain,mdvl_nature_bank_01,water edges,free,2.00,1.75,0.75,524
+Nature & Terrain,mdvl_nature_birch_01,trees,free,2.88,3.26,4.97,3765
+Nature & Terrain,mdvl_nature_boulder_01,rocks,free,1.54,1.34,0.77,64
+Nature & Terrain,mdvl_nature_bridge_plank_01,crossings and wear,free,4.54,1.65,1.43,584
+Nature & Terrain,mdvl_nature_bush_01,ground cover,free,1.05,1.13,1.08,750
+Nature & Terrain,mdvl_nature_cave_01,cliffs and landforms,free,4.00,1.25,3.01,2610
+Nature & Terrain,mdvl_nature_cliff_01,cliffs and landforms,free,4.00,1.25,3.01,2710
+Nature & Terrain,mdvl_nature_cliff_02,cliffs and landforms,free,4.00,1.25,3.01,2460
+Nature & Terrain,mdvl_nature_cliff_03,cliffs and landforms,free,4.00,1.25,1.77,2512
+Nature & Terrain,mdvl_nature_cliff_corner_01,cliffs and landforms,free,4.00,3.99,3.00,2768
+Nature & Terrain,mdvl_nature_cobble_01,cobble and paving,free,1.00,0.78,0.09,362
+Nature & Terrain,mdvl_nature_deadtree_01,trees,free,2.80,4.43,4.88,1486
+Nature & Terrain,mdvl_nature_fern_01,ground cover,free,1.26,1.31,0.46,468
+Nature & Terrain,mdvl_nature_flowers_01,ground cover,free,0.44,0.45,0.36,644
+Nature & Terrain,mdvl_nature_grass_01,ground cover,free,0.30,0.26,0.30,330
+Nature & Terrain,mdvl_nature_ivy_01,small growth,free,2.00,0.14,2.25,1352
+Nature & Terrain,mdvl_nature_kerb_01,cobble and paving,free,0.99,0.20,0.16,96
+Nature & Terrain,mdvl_nature_lilypad_01,water edges,free,0.53,0.81,0.09,284
+Nature & Terrain,mdvl_nature_log_01,stumps and logs,free,1.53,2.60,1.49,946
+Nature & Terrain,mdvl_nature_mound_01,cliffs and landforms,free,3.53,3.50,1.75,756
+Nature & Terrain,mdvl_nature_mushrooms_01,small growth,free,0.39,0.48,0.45,746
+Nature & Terrain,mdvl_nature_oak_01,trees,free,2.69,4.25,4.32,3100
+Nature & Terrain,mdvl_nature_oak_sapling_01,trees,free,0.64,0.59,1.39,768
+Nature & Terrain,mdvl_nature_path_corner_01,dirt paths,free,0.99,0.99,0.13,338
+Nature & Terrain,mdvl_nature_path_dirt_01,dirt paths,free,1.00,0.98,0.09,282
+Nature & Terrain,mdvl_nature_path_end_01,dirt paths,free,0.99,0.98,0.16,359
+Nature & Terrain,mdvl_nature_paving_01,cobble and paving,free,1.00,1.00,0.09,316
+Nature & Terrain,mdvl_nature_pebbles_01,rocks,free,1.05,0.85,0.17,364
+Nature & Terrain,mdvl_nature_pine_01,trees,free,3.73,3.63,7.05,3032
+Nature & Terrain,mdvl_nature_pine_sapling_01,trees,free,0.60,0.60,1.45,720
+Nature & Terrain,mdvl_nature_riverbed_01,water edges,free,2.00,2.00,0.17,292
+Nature & Terrain,mdvl_nature_rock_mossy_01,small growth,free,1.21,1.26,0.61,580
+Nature & Terrain,mdvl_nature_rocks_01,rocks,free,1.13,1.04,0.89,236
+Nature & Terrain,mdvl_nature_ruts_01,crossings and wear,free,1.00,0.68,0.00,24
+Nature & Terrain,mdvl_nature_slab_01,rocks,free,1.61,1.31,0.18,276
+Nature & Terrain,mdvl_nature_steppingstones_01,water edges,free,3.08,0.81,0.19,244
+Nature & Terrain,mdvl_nature_steps_dirt_01,crossings and wear,free,2.13,1.95,1.03,1434
+Nature & Terrain,mdvl_nature_streamrock_01,water edges,free,1.46,1.22,0.41,182
+Nature & Terrain,mdvl_nature_stump_01,stumps and logs,free,1.56,1.57,0.67,1248
+Nature & Terrain,mdvl_nature_walkway_01,crossings and wear,free,2.00,1.30,0.17,120
+Nature & Terrain,mdvl_nature_worn_01,crossings and wear,free,0.83,0.55,0.15,304
+Village Builder,mdvl_village_beam_01,detail,free,2.00,0.29,0.18,68
+Village Builder,mdvl_village_ceiling_01,inside,free,2.00,1.99,0.20,304
+Village Builder,mdvl_village_ceiling_beam_01,inside,free,2.00,0.26,0.30,132
+Village Builder,mdvl_village_chimney_01,detail,free,0.66,0.66,2.08,1248
+Village Builder,mdvl_village_cottage_01,prefabs,free,6.78,6.94,7.32,14656
+Village Builder,mdvl_village_dirt_light_01,dirt,free,0.69,0.73,0.03,256
+Village Builder,mdvl_village_door_plank_01,openings,free,0.76,0.14,2.04,200
+Village Builder,mdvl_village_fire_01,fire,free,0.55,0.58,0.57,454
+Village Builder,mdvl_village_fire_02,fire,free,0.55,0.58,0.21,260
+Village Builder,mdvl_village_floor_wood_01,floors,free,1.00,1.00,0.09,108
+Village Builder,mdvl_village_hearth_01,inside,free,1.56,0.92,2.40,588
+Village Builder,mdvl_village_inwall_door_01,inside,free,2.00,0.14,2.39,228
+Village Builder,mdvl_village_inwall_plain_01,inside,free,2.00,0.14,2.39,92
+Village Builder,mdvl_village_ladder_01,detail,free,0.44,0.05,2.60,268
+Village Builder,mdvl_village_sign_inn_01,signs,free,0.13,0.54,0.67,456
+Village Builder,mdvl_village_stair_rail_01,stairs,free,0.12,3.24,3.50,880
+Village Builder,mdvl_village_stair_wood_01,stairs,free,0.90,3.16,2.40,712
+Village Builder,mdvl_village_stall_01,market,free,2.23,1.17,2.30,752
+Village Builder,mdvl_village_thatch_ridge_01,roofing,free,2.01,0.76,0.58,68
+Village Builder,mdvl_village_thatch_ridge_end_01,roofing,free,0.39,0.76,0.58,72
+Village Builder,mdvl_village_thatch_straight_01,roofing,free,2.01,2.47,2.76,384
+Village Builder,mdvl_village_thatch_verge_01,roofing,free,0.34,2.47,2.72,128
+Village Builder,mdvl_village_wall_corner_01,walls,free,0.34,0.34,2.42,132
+Village Builder,mdvl_village_wall_door_01,walls,free,2.00,0.21,2.40,324
+Village Builder,mdvl_village_wall_gable_01,walls,free,4.00,0.22,2.03,216
+Village Builder,mdvl_village_wall_plain_01,walls,free,2.00,0.21,2.40,104
+Village Builder,mdvl_village_wall_quoin_01,walls,free,0.32,0.32,2.40,252
+Village Builder,mdvl_village_wall_window_01,walls,free,2.00,0.25,2.40,272
+Village Builder,mdvl_village_well_01,prefabs,free,1.69,1.44,2.22,1004
+Village Builder,mdvl_village_window_box_01,dressing,free,1.01,0.34,0.46,1330
+Village Builder,mdvl_village_window_open_01,openings,free,0.79,0.07,0.84,312
+Castle & Siege,mdvl_castle_banner_01,dressing,free,1.19,0.16,1.59,1290
+Castle & Siege,mdvl_castle_brazier_01,dressing,free,0.71,0.72,1.18,688
+Castle & Siege,mdvl_castle_curtain_01,curtain wall,free,2.02,1.89,4.92,1880
+Castle & Siege,mdvl_castle_curtain_corner_01,curtain wall,free,2.27,2.27,4.92,3216
+Castle & Siege,mdvl_castle_curtain_gate_01,curtain wall,free,4.02,2.15,7.04,5744
+Castle & Siege,mdvl_castle_curtain_slit_01,curtain wall,free,2.02,1.89,4.92,2408
+Castle & Siege,mdvl_castle_curtain_stair_01,curtain wall,free,6.09,1.48,4.52,1904
+Castle & Siege,mdvl_castle_gate_doors_01,gates and entry,free,2.39,0.16,3.14,1464
+Castle & Siege,mdvl_castle_portcullis_01,gates and entry,free,2.48,0.08,3.33,870
+Castle & Siege,mdvl_castle_tower_round_base_01,towers,free,4.08,4.08,2.40,828
+Castle & Siege,mdvl_castle_tower_round_door_01,towers,free,3.98,3.70,4.80,3116
+Castle & Siege,mdvl_castle_tower_round_mid_01,towers,free,3.62,3.62,2.40,1052
+Castle & Siege,mdvl_castle_tower_round_roof_01,towers,free,4.26,4.26,2.45,586
+Castle & Siege,mdvl_castle_tower_round_top_01,towers,free,4.44,4.48,2.01,1292
+Interiors & Furniture,mdvl_interiors_altar_01,chapel,free,1.42,0.82,1.31,2428
+Interiors & Furniture,mdvl_interiors_anvil_01,workstations,free,0.64,0.64,0.72,394
+Interiors & Furniture,mdvl_interiors_bed_01,sleeping,free,1.97,1.27,1.19,1056
+Interiors & Furniture,mdvl_interiors_bench_01,seating,free,1.24,0.48,0.96,616
+Interiors & Furniture,mdvl_interiors_candle_01,lighting,free,0.15,0.12,0.24,430
+Interiors & Furniture,mdvl_interiors_cauldron_01,kitchen,free,0.55,0.55,0.68,1397
+Interiors & Furniture,mdvl_interiors_chair_01,seating,free,0.47,0.47,0.98,428
+Interiors & Furniture,mdvl_interiors_chest_01,storage,free,0.84,0.53,0.34,816
+Interiors & Furniture,mdvl_interiors_chest_lid_01,storage,free,0.74,0.51,0.27,256
+Interiors & Furniture,mdvl_interiors_curtain_01,soft,free,1.19,0.11,1.04,372
+Interiors & Furniture,mdvl_interiors_cushion_01,soft,free,0.40,0.40,0.15,340
+Interiors & Furniture,mdvl_interiors_flame_01,lighting,free,0.03,0.02,0.06,58
+Interiors & Furniture,mdvl_interiors_flame_02,lighting,free,0.17,0.15,0.23,256
+Interiors & Furniture,mdvl_interiors_lantern_01,lighting,free,0.13,0.13,0.29,338
+Interiors & Furniture,mdvl_interiors_painting_01,walldecor,free,0.86,0.06,0.72,716
+Interiors & Furniture,mdvl_interiors_pew_01,chapel,free,1.84,0.49,1.07,1008
+Interiors & Furniture,mdvl_interiors_pot_01,kitchen,free,0.25,0.31,0.24,680
+Interiors & Furniture,mdvl_interiors_potcrane_01,kitchen,free,0.21,0.96,1.43,1028
+Interiors & Furniture,mdvl_interiors_pottedplant_01,walldecor,free,0.73,0.67,0.78,802
+Interiors & Furniture,mdvl_interiors_rug_01,soft,free,1.60,1.60,0.03,532
+Interiors & Furniture,mdvl_interiors_shelf_01,storage,free,1.00,0.23,0.26,72
+Interiors & Furniture,mdvl_interiors_table_01,seating,free,0.77,1.39,0.76,464
+Interiors & Furniture,mdvl_interiors_walltorch_01,lighting,free,0.16,0.29,0.67,516
+Interiors & Furniture,mdvl_interiors_woodpile_01,kitchen,free,1.02,0.89,0.70,804
+Interiors & Furniture,mdvl_interiors_workbench_01,workstations,free,1.60,0.84,1.00,1064
+"Props, Tools & Fencing",mdvl_props_axe_01,hand tools,free,0.33,0.06,0.92,334
+"Props, Tools & Fencing",mdvl_props_barrel_01,containers,free,0.62,0.62,0.78,2348
+"Props, Tools & Fencing",mdvl_props_basket_01,containers,free,0.52,0.52,0.59,2200
+"Props, Tools & Fencing",mdvl_props_cart_wheel_01,transport,free,0.35,0.84,0.84,765
+"Props, Tools & Fencing",mdvl_props_crate_01,containers,free,0.51,0.49,0.53,1529
+"Props, Tools & Fencing",mdvl_props_feed_trough_01,fencing,free,0.72,1.20,0.65,764
+"Props, Tools & Fencing",mdvl_props_fence_wood_01,fencing,free,1.00,0.10,1.26,264
+"Props, Tools & Fencing",mdvl_props_fence_wood_end_01,fencing,free,0.05,0.10,1.26,24
+"Props, Tools & Fencing",mdvl_props_grave_marker_01,memorial,free,0.53,0.31,0.80,340
+"Props, Tools & Fencing",mdvl_props_hammer_01,hand tools,free,0.19,0.10,0.47,280
+"Props, Tools & Fencing",mdvl_props_pot_01,pottery,free,0.37,0.29,0.27,339
+"Props, Tools & Fencing",mdvl_props_public_bench_01,public fixtures,free,1.40,0.51,0.99,616
+"Props, Tools & Fencing",mdvl_props_rope_coil_01,rope and rigging,free,0.65,0.66,0.33,1388
+"Props, Tools & Fencing",mdvl_props_sack_01,containers,free,0.52,0.54,0.64,1529
+"Props, Tools & Fencing",mdvl_props_shovel_01,hand tools,free,0.21,0.06,1.37,368
+"Props, Tools & Fencing",mdvl_props_signpost_01,public fixtures,free,1.34,0.14,2.07,192
+"Props, Tools & Fencing",mdvl_props_tombstone_01,memorial,free,0.74,0.35,1.00,304
+"Props, Tools & Fencing",mdvl_props_wall_stone_01,fencing,free,1.01,0.32,0.99,792
+"Props, Tools & Fencing",mdvl_props_water_trough_01,public fixtures,free,1.34,0.68,0.65,1304
+"Props, Tools & Fencing",mdvl_props_wheelbarrow_01,transport,free,1.52,0.46,0.72,1736
+Weapons & Shields,mdvl_weapons_armingsword_01,swords,free,0.22,0.07,1.01,708
+Weapons & Shields,mdvl_weapons_arrow_01,ranged,free,0.04,0.03,0.78,194
+Weapons & Shields,mdvl_weapons_bolt_01,ranged,free,0.04,0.02,0.35,166
+Weapons & Shields,mdvl_weapons_buckler_01,shields,free,0.35,0.15,0.35,674
+Weapons & Shields,mdvl_weapons_crossbow_01,ranged,free,0.64,0.10,0.83,588
+Weapons & Shields,mdvl_weapons_dagger_01,daggers,free,0.11,0.04,0.41,484
+Weapons & Shields,mdvl_weapons_handaxe_01,axes and blunt,free,0.17,0.04,0.51,504
+Weapons & Shields,mdvl_weapons_knife_01,daggers,free,0.03,0.04,0.28,320
+Weapons & Shields,mdvl_weapons_mace_01,axes and blunt,free,0.12,0.12,0.70,846
+Weapons & Shields,mdvl_weapons_quiver_01,ranged,free,0.14,0.13,0.78,1104
+Weapons & Shields,mdvl_weapons_rack_01,display,free,1.25,0.42,1.54,436
+Weapons & Shields,mdvl_weapons_scabbard_01,display,free,0.09,0.03,0.84,430
+Weapons & Shields,mdvl_weapons_shield_round_01,shields,free,0.65,0.11,0.65,1156
+Weapons & Shields,mdvl_weapons_shield_wooden_01,training set,free,0.55,0.10,0.55,456
+Weapons & Shields,mdvl_weapons_shortbow_01,ranged,free,0.06,0.23,1.04,356
+Weapons & Shields,mdvl_weapons_shortsword_01,swords,free,0.14,0.04,0.72,556
+Weapons & Shields,mdvl_weapons_spear_01,polearms,free,0.06,0.06,2.17,614
+Weapons & Shields,mdvl_weapons_staff_01,arcane,free,0.14,0.14,2.04,710
+Weapons & Shields,mdvl_weapons_sword_wooden_01,training set,free,0.14,0.05,0.81,544
+Food & Market,mdvl_food_ale_mug_01,drink,free,0.14,0.10,0.12,388
+Food & Market,mdvl_food_apple_01,fruit,free,0.09,0.08,0.08,418
+Food & Market,mdvl_food_bowl_01,tableware,free,0.24,0.14,0.07,388
+Food & Market,mdvl_food_cabbage_01,vegetables,free,0.17,0.17,0.13,1448
+Food & Market,mdvl_food_carrot_01,vegetables,free,0.23,0.11,0.06,370
+Food & Market,mdvl_food_cask_01,drink,free,0.35,0.40,0.43,1300
+Food & Market,mdvl_food_cheese_wheel_01,dairy,free,0.29,0.30,0.11,1270
+Food & Market,mdvl_food_coin_01,money,free,0.03,0.03,0.00,148
+Food & Market,mdvl_food_coin_stack_01,money,free,0.06,0.05,0.03,396
+Food & Market,mdvl_food_cutlery_01,tableware,free,0.28,0.15,0.03,1004
+Food & Market,mdvl_food_fish_01,meat,free,0.37,0.12,0.06,600
+Food & Market,mdvl_food_grain_sack_01,grain,free,0.36,0.35,0.52,938
+Food & Market,mdvl_food_grapes_01,fruit,free,0.08,0.09,0.18,708
+Food & Market,mdvl_food_ham_01,meat,free,0.40,0.22,0.11,750
+Food & Market,mdvl_food_herb_bundle_01,market fixtures,free,0.34,0.34,0.28,666
+Food & Market,mdvl_food_loaf_01,bread,free,0.22,0.21,0.11,350
+Food & Market,mdvl_food_onion_01,vegetables,free,0.08,0.08,0.10,386
+Food & Market,mdvl_food_plate_01,tableware,free,0.24,0.24,0.03,376
+Food & Market,mdvl_food_potion_01,consumables,free,0.08,0.07,0.11,494
+Food & Market,mdvl_food_produce_crate_01,market fixtures,free,0.53,0.35,0.12,240
+Food & Market,mdvl_food_roll_01,bread,free,0.09,0.09,0.06,190
+Food & Market,mdvl_food_scales_01,market fixtures,free,0.52,0.20,0.56,686
+Dungeon & Ruins,mdvl_dungeon_arch_01,modular dungeon,free,2.02,0.27,2.40,582
+Dungeon & Ruins,mdvl_dungeon_bars_01,cells and restraint,free,2.09,0.09,2.30,336
+Dungeon & Ruins,mdvl_dungeon_chest_01,treasure,free,0.80,0.56,0.66,2420
+Dungeon & Ruins,mdvl_dungeon_corner_01,modular dungeon,free,0.35,0.35,2.40,260
+Dungeon & Ruins,mdvl_dungeon_door_cell_01,cells and restraint,free,1.11,0.09,2.04,380
+Dungeon & Ruins,mdvl_dungeon_flame_01,modular dungeon,free,0.15,0.13,0.22,104
+Dungeon & Ruins,mdvl_dungeon_floor_01,modular dungeon,free,2.00,2.06,0.10,272
+Dungeon & Ruins,mdvl_dungeon_junction_01,modular dungeon,free,2.01,2.01,0.62,622
+Dungeon & Ruins,mdvl_dungeon_pillar_01,modular dungeon,free,0.70,0.70,2.40,540
+Dungeon & Ruins,mdvl_dungeon_rubble_01,ruins,free,0.93,1.06,0.50,764
+Dungeon & Ruins,mdvl_dungeon_skull_01,bones and decay,free,0.12,0.16,0.16,339
+Dungeon & Ruins,mdvl_dungeon_stair_01,modular dungeon,free,2.06,3.14,2.45,1776
+Dungeon & Ruins,mdvl_dungeon_vault_01,modular dungeon,free,2.01,2.15,0.68,268
+Dungeon & Ruins,mdvl_dungeon_vault_end_01,modular dungeon,free,2.16,0.26,0.62,348
+Dungeon & Ruins,mdvl_dungeon_wall_01,modular dungeon,free,2.02,0.26,2.40,464
+Dungeon & Ruins,mdvl_dungeon_wall_torch_01,modular dungeon,free,2.02,0.58,2.40,604
+Dungeon & Ruins,mdvl_dungeon_web_01,bones and decay,free,0.63,0.63,0.11,360
+Farm & Harvest,mdvl_farm_apple_tree_01,orchard,free,3.60,3.42,4.40,1044
+Farm & Harvest,mdvl_farm_beehive_01,structures,free,0.56,0.55,0.88,758
+Farm & Harvest,mdvl_farm_cabbage_stage_01,crops,free,0.09,0.09,0.09,510
+Farm & Harvest,mdvl_farm_cabbage_stage_02,crops,free,0.16,0.16,0.12,806
+Farm & Harvest,mdvl_farm_cabbage_stage_03,crops,free,0.27,0.27,0.18,1040
+Farm & Harvest,mdvl_farm_chicken_coop_01,structures,free,1.89,1.82,1.93,1520
+Farm & Harvest,mdvl_farm_feed_trough_01,props,free,1.22,0.72,0.51,252
+Farm & Harvest,mdvl_farm_fruit_basket_01,orchard,free,0.49,0.49,0.53,3646
+Farm & Harvest,mdvl_farm_furrow_01,crops,free,1.00,1.00,0.13,660
+Farm & Harvest,mdvl_farm_hay_bale_01,hay,free,0.58,0.81,0.52,332
+Farm & Harvest,mdvl_farm_haystack_02,hay,free,1.34,0.99,0.98,2768
+Farm & Harvest,mdvl_farm_milking_stool_01,props,free,0.36,0.35,0.39,96
+Farm & Harvest,mdvl_farm_scarecrow_01,props,free,1.38,0.57,1.89,1714
+Farm & Harvest,mdvl_farm_well_cover_01,structures,free,1.79,1.52,2.38,2400

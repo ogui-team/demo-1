@@ -40,7 +40,7 @@ import { SpatialPartitionSystem } from '@engine/2-systems/gameplay/systems/physi
 import { ResourceManager } from '@engine/2-systems/gameplay/systems/assets/ResourceManager';
 import { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';
 import { setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
-import { onRender, onUpdate } from './GameLoop';
+import { getFps, getLastFrameMs, onRender, onUpdate } from './GameLoop';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { updateCameraAspect } from '@engine/2-systems/render/Camera';
@@ -487,6 +487,11 @@ const engineScope = new ResourceScope();
   // back, because that is the moment the reason stops being true.
 
   const renderUnsub = onRender(() => {
+    // Mirror the loop's real frame timing into diagnostics from the RENDER
+    // path. The loop owns the number; the diagnostics class must not derive one
+    // from the update delta (a fixed step or a time-scaled value).
+    engineDiagnostics.recordFrameTiming(getFps(), getLastFrameMs());
+
     const activeCamera = getCamera() ?? camera;
     if (!activeCamera) {
       return;

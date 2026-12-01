@@ -14,7 +14,8 @@
 
 import { createEngineWorldReader, type EngineFacadeLike } from './describeWorld';
 import { DomSyntheticInputSink, IntentExecutor } from './executor';
-import { ScriptedDirector, type Director } from './director';
+import { type Director } from './director';
+import { directorFromConfig, readDirectorConfig, type DirectorConfig } from './config';
 import { TheoremStore } from './logos';
 import { BrowserArtifactSink, LocalMemoryStore } from './artifacts';
 import { CuriousAgentRunner, type TickSource } from './runner';
@@ -25,6 +26,8 @@ interface EngineFacadeWithTick extends EngineFacadeLike {
 
 export interface BootstrapOptions {
   director?: Director;
+  /** Overrides URL/localStorage resolution (tests, the fleet runner). */
+  directorConfig?: DirectorConfig;
   reload?: () => void;
   epochDurationMs?: number;
 }
@@ -36,7 +39,13 @@ export function bootstrap(engine: EngineFacadeWithTick, options: BootstrapOption
     readSnapshot: () => reader.read(),
   });
 
-  const director: Director = options.director ?? new ScriptedDirector(1);
+  const config: DirectorConfig =
+    options.directorConfig ??
+    readDirectorConfig(
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams(),
+      typeof localStorage !== 'undefined' ? localStorage : null,
+    );
+  const director: Director = options.director ?? directorFromConfig(config);
 
   return new CuriousAgentRunner({
     reader,

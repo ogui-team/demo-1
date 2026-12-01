@@ -93,13 +93,67 @@ let lastTime = performance.now();
 let deltaTime = 0;
 let frameIndex = 0;
 let activeFrameRequest: number | null = null;
-let fpsWindowStartedAt = performance.now();
-let fpsWindowFrames = 0;
-let fps = 0;
 let lastFrameMs = 0;
 let lastUpdateMs = 0;
 let lastRenderMs = 0;
 let droppedFrameCount = 0;
+
+/**
+ * The FPS readout is a SLIDING AVERAGE over the last few seconds — the common
+ * way a counter behaves — computed from real `requestAnimationFrame`
+ * timestamps in the RENDER path.
+ *
+ * It is deliberately NOT derived from the update delta. That delta is
+ * `FIXED_TIMESTEP_SECONDS` on a stepped frame and `deltaTime * timeScale`
+ * otherwise, so a counter built on it reports a constant 60 while stepping and
+ * drifts by `1 / timeScale` under slow motion or pause — a frame-time sample
+ * taken in the update path, which the doctrine forbids. The timestamps here
+ * are wall-clock presentation times and are never scaled.
+ *
+ * The window is a fixed ring buffer: no per-frame allocation, and a hitch ages
+ * out of the average after {@link FPS_AVERAGE_WINDOW_SECONDS} seconds instead
+ * of pinning the number for a whole tumbling window.
+ */
+export const FPS_AVERAGE_WINDOW_SECONDS = 3;
+const FPS_RING_CAPACITY = 2048; // > 3 s at any refresh rate a browser presents
+const fpsRing = new Float64Array(FPS_RING_CAPACITY);
+let fpsRingHead = 0; // next write
+let fpsRingTail = 0; // oldest valid sample
+let fpsRingCount = 0;
+let fps = 0;
+
+function resetFpsWindow(): void {
+  fpsRingHead = 0;
+  fpsRingTail = 0;
+  fpsRingCount = 0;
+  fps = 0;
+}
+
+/** Record one presented frame and recompute the windowed average. */
+function sampleFps(nowMs: number): void {
+  fpsRing[fpsRingHead] = nowMs;
+  fpsRingHead = (fpsRingHead + 1) % FPS_RING_CAPACITY;
+  if (fpsRingCount < FPS_RING_CAPACITY) {
+    fpsRingCount += 1;
+  } else {
+    // The write overwrote the oldest sample; the tail moves with it.
+    fpsRingTail = fpsRingHead;
+  }
+
+  const cutoff = nowMs - FPS_AVERAGE_WINDOW_SECONDS * 1000;
+  while (fpsRingCount > 0 && fpsRing[fpsRingTail] < cutoff) {
+    fpsRingTail = (fpsRingTail + 1) % FPS_RING_CAPACITY;
+    fpsRingCount -= 1;
+  }
+
+  if (fpsRingCount >= 2) {
+    const newest = fpsRing[(fpsRingHead - 1 + FPS_RING_CAPACITY) % FPS_RING_CAPACITY];
+    const spanMs = newest - fpsRing[fpsRingTail];
+    fps = spanMs > 0 ? ((fpsRingCount - 1) * 1000) / spanMs : 0;
+  } else {
+    fps = 0;
+  }
+}
 
 /**
  * The fixed step, in seconds. ONE definition, owned by `TickManager` — the
@@ -352,6 +406,7 @@ export function startGameLoop(): void {
   if (isRunning) return;
   isRunning = true;
   lastTime = performance.now();
+  resetFpsWindow();
 
   function tick(currentTime: number) {
     if (!isRunning) {
@@ -426,13 +481,9 @@ export function startGameLoop(): void {
     lastRenderMs = performance.now() - renderStartedAt;
     lastFrameMs = performance.now() - frameStartedAt;
 
-    fpsWindowFrames += 1;
-    const fpsWindowElapsed = currentTime - fpsWindowStartedAt;
-    if (fpsWindowElapsed >= 1000) {
-      fps = (fpsWindowFrames * 1000) / fpsWindowElapsed;
-      fpsWindowFrames = 0;
-      fpsWindowStartedAt = currentTime;
-    }
+    // FPS is sampled from the rAF timestamp in the render path, never from the
+    // update delta — see the ring-buffer note above.
+    sampleFps(currentTime);
 
     runtimeFrameCostProfiler.endFrame(deltaTime * 1000);
 
@@ -504,6 +555,19 @@ export function onRender(callback: RenderCallback): () => void {
 
 export function getDeltaTime(): number {
   return deltaTime;
+}
+
+/**
+ * The windowed presentation FPS. A scalar accessor so the render path can read
+ * it without allocating a `GameLoopStats` object every frame.
+ */
+export function getFps(): number {
+  return fps;
+}
+
+/** The last frame's full render cost, in milliseconds. */
+export function getLastFrameMs(): number {
+  return lastFrameMs;
 }
 
 export function isGameLoopRunning(): boolean {

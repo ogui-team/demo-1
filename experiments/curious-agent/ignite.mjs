@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const artifacts = path.resolve(here, '..', '..', '.artifacts');
+const defaultArtifacts = path.resolve(here, '..', '..', '.artifacts');
 const agentBundle = path.join(here, 'dist', 'agent.js');
 
 const args = process.argv.slice(2);
@@ -31,13 +31,39 @@ const flag = (name, fallback) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit === undefined ? fallback : hit.slice(name.length + 3);
 };
+const hasFlag = (name) => args.includes(`--${name}`);
 
 const baseUrl = flag('url', 'http://127.0.0.1:3000');
 const autoStartMode = flag('autostart', 'freeplay');
 const mapId = flag('map', 'default');
 const epochsWanted = Number.parseInt(flag('epochs', '2'), 10);
 const epochMs = Number.parseInt(flag('epochMs', '15000'), 10);
-const url = `${baseUrl}/?agent=curious&epochMs=${epochMs}&reload=0`;
+const runId = flag('run-id', 'run');
+const seed = Number.parseInt(flag('seed', '1'), 10);
+const skipBuild = hasFlag('skip-build');
+
+// Director selection. Non-secret (mode/model/base/seed) → URL params; the API key
+// is secret → env → injected into localStorage before the agent runs, never in the
+// URL and never in the bundle.
+const directorMode = flag('director', 'scripted');
+const model = flag('model', '');
+const llmBase = flag('base', '');
+const llmKey = process.env.CURIOUS_LLM_API_KEY ?? process.env.OPENAI_API_KEY ?? '';
+
+const outDir = path.resolve(flag('out', defaultArtifacts));
+
+const params = new URLSearchParams({
+  agent: 'curious',
+  epochMs: String(epochMs),
+  reload: '0',
+  seed: String(seed),
+});
+if (directorMode === 'llm') {
+  params.set('director', 'llm');
+  if (model) params.set('model', model);
+  if (llmBase) params.set('base', llmBase);
+}
+const url = `${baseUrl}/?${params.toString()}`;
 
 const LINE = '='.repeat(78);
 const log = (...p) => console.log(...p);
@@ -61,8 +87,17 @@ function buildAgent() {
 }
 
 async function main() {
-  fs.mkdirSync(artifacts, { recursive: true });
-  buildAgent();
+  fs.mkdirSync(outDir, { recursive: true });
+  if (skipBuild) {
+    if (!fs.existsSync(agentBundle)) {
+      console.error(`FAIL: --skip-build set but ${agentBundle} is missing.`);
+      process.exit(1);
+    }
+    log(`\n[1/4] skipping agent build (--skip-build), using ${path.relative(process.cwd(), agentBundle)}`);
+  } else {
+    buildAgent();
+  }
+  log(`       run=${runId} director=${directorMode}${model ? ` model=${model}` : ''} seed=${seed}`);
 
   let chromium;
   try {
@@ -291,6 +326,23 @@ bodyReady = await waitBody(300000);
         : null;
 
       log('       injecting agent bundle…');
+      if (directorMode === 'llm') {
+        if (llmKey) {
+          await page.evaluate((k) => {
+            try {
+              localStorage.setItem('curious-agent:llm:key', k);
+            } catch {
+              /* storage blocked; the agent degrades to ScriptedDirector */
+            }
+          }, llmKey);
+          log('       LLM key injected into localStorage (from env).');
+        } else {
+          log(
+            '       director=llm requested but no CURIOUS_LLM_API_KEY/OPENAI_API_KEY in env — ' +
+              'agent will fall back to ScriptedDirector.',
+          );
+        }
+      }
       await page.addScriptTag({ path: agentBundle });
 
       log(`       waiting for ${epochsWanted} Testament(s) (epochMs=${epochMs})…`);
@@ -310,7 +362,10 @@ bodyReady = await waitBody(300000);
       // Perceptual probe: did the agent actually have a body to drive? Read the
       // facade directly (the same seam describeWorld uses) so the report says
       // whether the world was real or the agent spun on an empty snapshot.
-      const probe = await page.evaluate(() => {
+      // Captured at IGNITION (body guaranteed alive) — the post-run read below
+      // is best-effort, because the final P-cycle reload intent can tear the body
+      // down before we get here (a probe-timing artifact, not an engine defect).
+      const probeAtIgnition = await page.evaluate(() => {
         const E = window.__Engine;
         let entities = 0;
         let player = null;
@@ -331,12 +386,39 @@ bodyReady = await waitBody(300000);
         }
         return { hasEngine: !!E, entities, player };
       });
+      // Best-effort post-run read (may be mid-teardown after the reload intent).
+      const probePost = await page.evaluate(() => {
+        const E = window.__Engine;
+        let entities = 0;
+        let player = null;
+        try {
+          const em = E && E.getEntityManager && E.getEntityManager();
+          const list = em && em.getEntities ? em.getEntities() : null;
+          entities = list ? [...list].length : 0;
+          if (list) {
+            for (const e of list) {
+              if (e && e.hasComponent && e.hasComponent('localPlayer')) {
+                player = e.getPosition ? e.getPosition() : { x: 0, y: 0, z: 0 };
+                break;
+              }
+            }
+          }
+        } catch {
+          entities = -1;
+        }
+        return { hasEngine: !!E, entities, player };
+      });
+      // The ignition probe is authoritative for "had a body"; the post-run read
+      // only adds the moved distance when the body survived the reload.
+      const probe = probeAtIgnition.player
+        ? { ...probePost, player: probePost.player ?? probeAtIgnition.player, entities: probeAtIgnition.entities }
+        : probePost;
       const moved =
-        initialPlayer && probe.player
+        probeAtIgnition.player && probe.player
           ? Math.hypot(
-              probe.player.x - initialPlayer.x,
-              probe.player.y - initialPlayer.y,
-              probe.player.z - initialPlayer.z,
+              probe.player.x - probeAtIgnition.player.x,
+              probe.player.y - probeAtIgnition.player.y,
+              probe.player.z - probeAtIgnition.player.z,
             )
           : 0;
       probe.moved = moved;
@@ -353,15 +435,21 @@ bodyReady = await waitBody(300000);
         failures.push(`probe: the agent did not drive the body (moved ${moved.toFixed(2)}m)`);
 
       const report = {
+        runId,
         url,
+        director: directorMode,
+        model: directorMode === 'llm' ? model || null : null,
+        seed,
         epochsWanted,
+        ok: failures.length === 0,
+        failures,
         testaments: records,
         probe,
         pageErrors,
         consoleTail: consoleTail.slice(-30),
         generatedAt: new Date().toISOString(),
       };
-      const reportPath = path.join(artifacts, 'curious-agent-ignite.json');
+      const reportPath = path.join(outDir, 'curious-agent-ignite.json');
       fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
       log(`\n[4/4] report → ${path.relative(process.cwd(), reportPath)}`);
 

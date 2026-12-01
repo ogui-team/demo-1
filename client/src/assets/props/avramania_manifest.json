@@ -1,7 +1,3832 @@
 {
   "packName": "avramania",
-  "propsCount": 30,
+  "propsCount": 203,
   "props": [
+    {
+      "file": "avramania/mdvl_castle_banner_01.glb",
+      "template": "mdvl_castle_banner_01",
+      "defaultHeight": 1.59,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.19,
+        "height": 1.59,
+        "depth": 0.16,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1290,
+        "parts": 1,
+        "height": 1.59
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_brazier_01.glb",
+      "template": "mdvl_castle_brazier_01",
+      "defaultHeight": 0.99,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.71,
+        "height": 0.99,
+        "depth": 0.72,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 688,
+        "parts": 1,
+        "height": 0.99
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_curtain_01.glb",
+      "template": "mdvl_castle_curtain_01",
+      "defaultHeight": 4.92,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.02,
+        "height": 4.92,
+        "depth": 1.89,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1880,
+        "parts": 1,
+        "height": 4.92
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_curtain_corner_01.glb",
+      "template": "mdvl_castle_curtain_corner_01",
+      "defaultHeight": 4.92,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.27,
+        "height": 4.92,
+        "depth": 2.27,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3216,
+        "parts": 1,
+        "height": 4.92
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_curtain_gate_01.glb",
+      "template": "mdvl_castle_curtain_gate_01",
+      "defaultHeight": 7.04,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.02,
+        "height": 7.04,
+        "depth": 2.15,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 5744,
+        "parts": 1,
+        "height": 7.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_curtain_slit_01.glb",
+      "template": "mdvl_castle_curtain_slit_01",
+      "defaultHeight": 4.92,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.02,
+        "height": 4.92,
+        "depth": 1.89,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2408,
+        "parts": 1,
+        "height": 4.92
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_curtain_stair_01.glb",
+      "template": "mdvl_castle_curtain_stair_01",
+      "defaultHeight": 4.52,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 6.09,
+        "height": 4.52,
+        "depth": 1.47,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1904,
+        "parts": 1,
+        "height": 4.52
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_gate_doors_01.glb",
+      "template": "mdvl_castle_gate_doors_01",
+      "defaultHeight": 3.14,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.81,
+        "height": 3.14,
+        "depth": 0.16,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1464,
+        "parts": 1,
+        "height": 3.14
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_portcullis_01.glb",
+      "template": "mdvl_castle_portcullis_01",
+      "defaultHeight": 3.33,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.48,
+        "height": 3.33,
+        "depth": 0.08,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 870,
+        "parts": 1,
+        "height": 3.33
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_tower_round_base_01.glb",
+      "template": "mdvl_castle_tower_round_base_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.08,
+        "height": 2.4,
+        "depth": 4.08,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 828,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_tower_round_door_01.glb",
+      "template": "mdvl_castle_tower_round_door_01",
+      "defaultHeight": 4.8,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.98,
+        "height": 4.8,
+        "depth": 3.7,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3116,
+        "parts": 1,
+        "height": 4.8
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_tower_round_mid_01.glb",
+      "template": "mdvl_castle_tower_round_mid_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.62,
+        "height": 2.4,
+        "depth": 3.62,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1052,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_tower_round_roof_01.glb",
+      "template": "mdvl_castle_tower_round_roof_01",
+      "defaultHeight": 2.45,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.26,
+        "height": 2.45,
+        "depth": 4.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 586,
+        "parts": 1,
+        "height": 2.45
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_castle_tower_round_top_01.glb",
+      "template": "mdvl_castle_tower_round_top_01",
+      "defaultHeight": 2.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.44,
+        "height": 2.01,
+        "depth": 4.48,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1292,
+        "parts": 1,
+        "height": 2.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_arch_01.glb",
+      "template": "mdvl_dungeon_arch_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.02,
+        "height": 2.4,
+        "depth": 0.27,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 582,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_bars_01.glb",
+      "template": "mdvl_dungeon_bars_01",
+      "defaultHeight": 2.3,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.09,
+        "height": 2.3,
+        "depth": 0.09,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 336,
+        "parts": 1,
+        "height": 2.3
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_chest_01.glb",
+      "template": "mdvl_dungeon_chest_01",
+      "defaultHeight": 0.66,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.8,
+        "height": 0.66,
+        "depth": 0.56,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2407,
+        "parts": 1,
+        "height": 0.66
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_corner_01.glb",
+      "template": "mdvl_dungeon_corner_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.35,
+        "height": 2.4,
+        "depth": 0.35,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 260,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_door_cell_01.glb",
+      "template": "mdvl_dungeon_door_cell_01",
+      "defaultHeight": 2.04,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.11,
+        "height": 2.04,
+        "depth": 0.09,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 380,
+        "parts": 1,
+        "height": 2.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_flame_01.glb",
+      "template": "mdvl_dungeon_flame_01",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.1,
+        "height": 0.13,
+        "depth": 0.11,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 104,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_floor_01.glb",
+      "template": "mdvl_dungeon_floor_01",
+      "defaultHeight": 0.1,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.1,
+        "depth": 2.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 272,
+        "parts": 1,
+        "height": 0.1
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_junction_01.glb",
+      "template": "mdvl_dungeon_junction_01",
+      "defaultHeight": 0.62,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.01,
+        "height": 0.62,
+        "depth": 2.01,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 622,
+        "parts": 1,
+        "height": 0.62
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_pillar_01.glb",
+      "template": "mdvl_dungeon_pillar_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.7,
+        "height": 2.4,
+        "depth": 0.7,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 540,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_rubble_01.glb",
+      "template": "mdvl_dungeon_rubble_01",
+      "defaultHeight": 0.5,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.93,
+        "height": 0.5,
+        "depth": 1.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 764,
+        "parts": 1,
+        "height": 0.5
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_skull_01.glb",
+      "template": "mdvl_dungeon_skull_01",
+      "defaultHeight": 0.16,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.12,
+        "height": 0.16,
+        "depth": 0.16,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 339,
+        "parts": 1,
+        "height": 0.16
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_stair_01.glb",
+      "template": "mdvl_dungeon_stair_01",
+      "defaultHeight": 2.45,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.06,
+        "height": 2.45,
+        "depth": 3.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1776,
+        "parts": 1,
+        "height": 2.45
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_vault_01.glb",
+      "template": "mdvl_dungeon_vault_01",
+      "defaultHeight": 0.68,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.01,
+        "height": 0.68,
+        "depth": 2.15,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 268,
+        "parts": 1,
+        "height": 0.68
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_vault_end_01.glb",
+      "template": "mdvl_dungeon_vault_end_01",
+      "defaultHeight": 0.62,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.16,
+        "height": 0.62,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 348,
+        "parts": 1,
+        "height": 0.62
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_wall_01.glb",
+      "template": "mdvl_dungeon_wall_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.02,
+        "height": 2.4,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 464,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_wall_torch_01.glb",
+      "template": "mdvl_dungeon_wall_torch_01",
+      "defaultHeight": 2.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.02,
+        "height": 2.4,
+        "depth": 0.58,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 604,
+        "parts": 1,
+        "height": 2.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_dungeon_web_01.glb",
+      "template": "mdvl_dungeon_web_01",
+      "defaultHeight": 0.11,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.63,
+        "height": 0.11,
+        "depth": 0.63,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 360,
+        "parts": 1,
+        "height": 0.11
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_apple_tree_01.glb",
+      "template": "mdvl_farm_apple_tree_01",
+      "defaultHeight": 4.4,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.6,
+        "height": 4.4,
+        "depth": 3.42,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1044,
+        "parts": 1,
+        "height": 4.4
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_beehive_01.glb",
+      "template": "mdvl_farm_beehive_01",
+      "defaultHeight": 0.88,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.56,
+        "height": 0.88,
+        "depth": 0.55,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 758,
+        "parts": 1,
+        "height": 0.88
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_cabbage_stage_01.glb",
+      "template": "mdvl_farm_cabbage_stage_01",
+      "defaultHeight": 0.09,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.09,
+        "height": 0.09,
+        "depth": 0.09,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 510,
+        "parts": 1,
+        "height": 0.09
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_cabbage_stage_02.glb",
+      "template": "mdvl_farm_cabbage_stage_02",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.16,
+        "height": 0.13,
+        "depth": 0.16,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 806,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_cabbage_stage_03.glb",
+      "template": "mdvl_farm_cabbage_stage_03",
+      "defaultHeight": 0.19,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.27,
+        "height": 0.19,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1040,
+        "parts": 1,
+        "height": 0.19
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_chicken_coop_01.glb",
+      "template": "mdvl_farm_chicken_coop_01",
+      "defaultHeight": 1.92,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.89,
+        "height": 1.92,
+        "depth": 1.82,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1520,
+        "parts": 1,
+        "height": 1.92
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_feed_trough_01.glb",
+      "template": "mdvl_farm_feed_trough_01",
+      "defaultHeight": 0.51,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.22,
+        "height": 0.51,
+        "depth": 0.72,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 252,
+        "parts": 1,
+        "height": 0.51
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_fruit_basket_01.glb",
+      "template": "mdvl_farm_fruit_basket_01",
+      "defaultHeight": 0.53,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.49,
+        "height": 0.53,
+        "depth": 0.49,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3646,
+        "parts": 1,
+        "height": 0.53
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_furrow_01.glb",
+      "template": "mdvl_farm_furrow_01",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.13,
+        "depth": 1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 660,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_haystack_02.glb",
+      "template": "mdvl_farm_haystack_02",
+      "defaultHeight": 0.98,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.34,
+        "height": 0.98,
+        "depth": 0.99,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2768,
+        "parts": 1,
+        "height": 0.98
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_hay_bale_01.glb",
+      "template": "mdvl_farm_hay_bale_01",
+      "defaultHeight": 0.52,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.58,
+        "height": 0.52,
+        "depth": 0.81,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 332,
+        "parts": 1,
+        "height": 0.52
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_milking_stool_01.glb",
+      "template": "mdvl_farm_milking_stool_01",
+      "defaultHeight": 0.39,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.36,
+        "height": 0.39,
+        "depth": 0.35,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 96,
+        "parts": 1,
+        "height": 0.39
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_scarecrow_01.glb",
+      "template": "mdvl_farm_scarecrow_01",
+      "defaultHeight": 1.88,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.38,
+        "height": 1.88,
+        "depth": 0.57,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1714,
+        "parts": 1,
+        "height": 1.88
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_farm_well_cover_01.glb",
+      "template": "mdvl_farm_well_cover_01",
+      "defaultHeight": 2.38,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.79,
+        "height": 2.38,
+        "depth": 1.52,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2400,
+        "parts": 1,
+        "height": 2.38
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_ale_mug_01.glb",
+      "template": "mdvl_food_ale_mug_01",
+      "defaultHeight": 0.12,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 0.12,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 388,
+        "parts": 1,
+        "height": 0.12
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_apple_01.glb",
+      "template": "mdvl_food_apple_01",
+      "defaultHeight": 0.08,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.09,
+        "height": 0.08,
+        "depth": 0.08,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 418,
+        "parts": 1,
+        "height": 0.08
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_bowl_01.glb",
+      "template": "mdvl_food_bowl_01",
+      "defaultHeight": 0.07,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.24,
+        "height": 0.07,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 388,
+        "parts": 1,
+        "height": 0.07
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_cabbage_01.glb",
+      "template": "mdvl_food_cabbage_01",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.17,
+        "height": 0.13,
+        "depth": 0.17,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1448,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_carrot_01.glb",
+      "template": "mdvl_food_carrot_01",
+      "defaultHeight": 0.06,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.23,
+        "height": 0.06,
+        "depth": 0.11,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 370,
+        "parts": 1,
+        "height": 0.06
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_cask_01.glb",
+      "template": "mdvl_food_cask_01",
+      "defaultHeight": 0.43,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.35,
+        "height": 0.43,
+        "depth": 0.4,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1300,
+        "parts": 1,
+        "height": 0.43
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_cheese_wheel_01.glb",
+      "template": "mdvl_food_cheese_wheel_01",
+      "defaultHeight": 0.11,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.29,
+        "height": 0.11,
+        "depth": 0.3,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1270,
+        "parts": 1,
+        "height": 0.11
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_coin_01.glb",
+      "template": "mdvl_food_coin_01",
+      "defaultHeight": 0,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.03,
+        "height": 0,
+        "depth": 0.03,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 148,
+        "parts": 1,
+        "height": 0
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_coin_stack_01.glb",
+      "template": "mdvl_food_coin_stack_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.06,
+        "height": 0.03,
+        "depth": 0.05,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 396,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_cutlery_01.glb",
+      "template": "mdvl_food_cutlery_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.28,
+        "height": 0.03,
+        "depth": 0.15,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1004,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_fish_01.glb",
+      "template": "mdvl_food_fish_01",
+      "defaultHeight": 0.06,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.37,
+        "height": 0.06,
+        "depth": 0.12,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 600,
+        "parts": 1,
+        "height": 0.06
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_grain_sack_01.glb",
+      "template": "mdvl_food_grain_sack_01",
+      "defaultHeight": 0.52,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.36,
+        "height": 0.52,
+        "depth": 0.35,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 938,
+        "parts": 1,
+        "height": 0.52
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_grapes_01.glb",
+      "template": "mdvl_food_grapes_01",
+      "defaultHeight": 0.18,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.08,
+        "height": 0.18,
+        "depth": 0.09,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 708,
+        "parts": 1,
+        "height": 0.18
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_ham_01.glb",
+      "template": "mdvl_food_ham_01",
+      "defaultHeight": 0.11,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.4,
+        "height": 0.11,
+        "depth": 0.22,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 750,
+        "parts": 1,
+        "height": 0.11
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_herb_bundle_01.glb",
+      "template": "mdvl_food_herb_bundle_01",
+      "defaultHeight": 0.28,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.34,
+        "height": 0.28,
+        "depth": 0.34,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 666,
+        "parts": 1,
+        "height": 0.28
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_loaf_01.glb",
+      "template": "mdvl_food_loaf_01",
+      "defaultHeight": 0.11,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.22,
+        "height": 0.11,
+        "depth": 0.21,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 350,
+        "parts": 1,
+        "height": 0.11
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_onion_01.glb",
+      "template": "mdvl_food_onion_01",
+      "defaultHeight": 0.1,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.08,
+        "height": 0.1,
+        "depth": 0.08,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 386,
+        "parts": 1,
+        "height": 0.1
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_plate_01.glb",
+      "template": "mdvl_food_plate_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.24,
+        "height": 0.03,
+        "depth": 0.24,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 376,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_potion_01.glb",
+      "template": "mdvl_food_potion_01",
+      "defaultHeight": 0.11,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.08,
+        "height": 0.11,
+        "depth": 0.07,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 494,
+        "parts": 1,
+        "height": 0.11
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_produce_crate_01.glb",
+      "template": "mdvl_food_produce_crate_01",
+      "defaultHeight": 0.12,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.53,
+        "height": 0.12,
+        "depth": 0.35,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 240,
+        "parts": 1,
+        "height": 0.12
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_roll_01.glb",
+      "template": "mdvl_food_roll_01",
+      "defaultHeight": 0.06,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.09,
+        "height": 0.06,
+        "depth": 0.09,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 190,
+        "parts": 1,
+        "height": 0.06
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_food_scales_01.glb",
+      "template": "mdvl_food_scales_01",
+      "defaultHeight": 0.56,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.52,
+        "height": 0.56,
+        "depth": 0.2,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 686,
+        "parts": 1,
+        "height": 0.56
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_altar_01.glb",
+      "template": "mdvl_interiors_altar_01",
+      "defaultHeight": 1.31,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.42,
+        "height": 1.31,
+        "depth": 0.82,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2428,
+        "parts": 1,
+        "height": 1.31
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_anvil_01.glb",
+      "template": "mdvl_interiors_anvil_01",
+      "defaultHeight": 0.72,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.64,
+        "height": 0.72,
+        "depth": 0.64,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 394,
+        "parts": 1,
+        "height": 0.72
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_bed_01.glb",
+      "template": "mdvl_interiors_bed_01",
+      "defaultHeight": 1.19,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.97,
+        "height": 1.19,
+        "depth": 1.27,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1056,
+        "parts": 1,
+        "height": 1.19
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_bench_01.glb",
+      "template": "mdvl_interiors_bench_01",
+      "defaultHeight": 0.96,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.24,
+        "height": 0.96,
+        "depth": 0.48,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 616,
+        "parts": 1,
+        "height": 0.96
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_candle_01.glb",
+      "template": "mdvl_interiors_candle_01",
+      "defaultHeight": 0.18,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.16,
+        "height": 0.18,
+        "depth": 0.12,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 430,
+        "parts": 1,
+        "height": 0.18
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_cauldron_01.glb",
+      "template": "mdvl_interiors_cauldron_01",
+      "defaultHeight": 0.68,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.55,
+        "height": 0.68,
+        "depth": 0.55,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1397,
+        "parts": 1,
+        "height": 0.68
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_chair_01.glb",
+      "template": "mdvl_interiors_chair_01",
+      "defaultHeight": 0.98,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.47,
+        "height": 0.98,
+        "depth": 0.47,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 428,
+        "parts": 1,
+        "height": 0.98
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_chest_01.glb",
+      "template": "mdvl_interiors_chest_01",
+      "defaultHeight": 0.34,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.84,
+        "height": 0.34,
+        "depth": 0.52,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 816,
+        "parts": 1,
+        "height": 0.34
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_chest_lid_01.glb",
+      "template": "mdvl_interiors_chest_lid_01",
+      "defaultHeight": 0.27,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.74,
+        "height": 0.27,
+        "depth": 0.51,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 256,
+        "parts": 1,
+        "height": 0.27
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_curtain_01.glb",
+      "template": "mdvl_interiors_curtain_01",
+      "defaultHeight": 1.04,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.19,
+        "height": 1.04,
+        "depth": 0.11,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 372,
+        "parts": 1,
+        "height": 1.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_cushion_01.glb",
+      "template": "mdvl_interiors_cushion_01",
+      "defaultHeight": 0.15,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.4,
+        "height": 0.15,
+        "depth": 0.4,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 340,
+        "parts": 1,
+        "height": 0.15
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_flame_01.glb",
+      "template": "mdvl_interiors_flame_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.03,
+        "height": 0.03,
+        "depth": 0.02,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 58,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_flame_02.glb",
+      "template": "mdvl_interiors_flame_02",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 0.13,
+        "depth": 0.13,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 256,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_lantern_01.glb",
+      "template": "mdvl_interiors_lantern_01",
+      "defaultHeight": 0.29,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.13,
+        "height": 0.29,
+        "depth": 0.13,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 338,
+        "parts": 1,
+        "height": 0.29
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_painting_01.glb",
+      "template": "mdvl_interiors_painting_01",
+      "defaultHeight": 0.72,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.86,
+        "height": 0.72,
+        "depth": 0.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 716,
+        "parts": 1,
+        "height": 0.72
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_pew_01.glb",
+      "template": "mdvl_interiors_pew_01",
+      "defaultHeight": 1.07,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.84,
+        "height": 1.07,
+        "depth": 0.49,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1008,
+        "parts": 1,
+        "height": 1.07
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_potcrane_01.glb",
+      "template": "mdvl_interiors_potcrane_01",
+      "defaultHeight": 1.43,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.21,
+        "height": 1.43,
+        "depth": 0.96,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1028,
+        "parts": 1,
+        "height": 1.43
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_pottedplant_01.glb",
+      "template": "mdvl_interiors_pottedplant_01",
+      "defaultHeight": 0.78,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.73,
+        "height": 0.78,
+        "depth": 0.67,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 802,
+        "parts": 1,
+        "height": 0.78
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_pot_01.glb",
+      "template": "mdvl_interiors_pot_01",
+      "defaultHeight": 0.24,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.25,
+        "height": 0.24,
+        "depth": 0.31,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 680,
+        "parts": 1,
+        "height": 0.24
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_rug_01.glb",
+      "template": "mdvl_interiors_rug_01",
+      "defaultHeight": 0.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.6,
+        "height": 0.03,
+        "depth": 1.6,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 532,
+        "parts": 1,
+        "height": 0.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_shelf_01.glb",
+      "template": "mdvl_interiors_shelf_01",
+      "defaultHeight": 0.26,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.26,
+        "depth": 0.23,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 72,
+        "parts": 1,
+        "height": 0.26
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_table_01.glb",
+      "template": "mdvl_interiors_table_01",
+      "defaultHeight": 0.76,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.77,
+        "height": 0.76,
+        "depth": 1.39,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 464,
+        "parts": 1,
+        "height": 0.76
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_walltorch_01.glb",
+      "template": "mdvl_interiors_walltorch_01",
+      "defaultHeight": 0.45,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.16,
+        "height": 0.45,
+        "depth": 0.33,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 516,
+        "parts": 1,
+        "height": 0.45
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_woodpile_01.glb",
+      "template": "mdvl_interiors_woodpile_01",
+      "defaultHeight": 0.7,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.02,
+        "height": 0.7,
+        "depth": 0.89,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 804,
+        "parts": 1,
+        "height": 0.7
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_interiors_workbench_01.glb",
+      "template": "mdvl_interiors_workbench_01",
+      "defaultHeight": 1.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.6,
+        "height": 1.01,
+        "depth": 0.84,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1064,
+        "parts": 1,
+        "height": 1.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_bank_01.glb",
+      "template": "mdvl_nature_bank_01",
+      "defaultHeight": 0.75,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.75,
+        "depth": 1.75,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 524,
+        "parts": 1,
+        "height": 0.75
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_birch_01.glb",
+      "template": "mdvl_nature_birch_01",
+      "defaultHeight": 4.97,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.88,
+        "height": 4.97,
+        "depth": 3.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3765,
+        "parts": 1,
+        "height": 4.97
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_boulder_01.glb",
+      "template": "mdvl_nature_boulder_01",
+      "defaultHeight": 0.77,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.54,
+        "height": 0.77,
+        "depth": 1.34,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 64,
+        "parts": 1,
+        "height": 0.77
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_bridge_plank_01.glb",
+      "template": "mdvl_nature_bridge_plank_01",
+      "defaultHeight": 1.43,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4.54,
+        "height": 1.43,
+        "depth": 1.65,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 584,
+        "parts": 1,
+        "height": 1.43
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_bush_01.glb",
+      "template": "mdvl_nature_bush_01",
+      "defaultHeight": 1.08,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.05,
+        "height": 1.08,
+        "depth": 1.13,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 750,
+        "parts": 1,
+        "height": 1.08
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cave_01.glb",
+      "template": "mdvl_nature_cave_01",
+      "defaultHeight": 3.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 3.01,
+        "depth": 1.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2610,
+        "parts": 1,
+        "height": 3.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cliff_01.glb",
+      "template": "mdvl_nature_cliff_01",
+      "defaultHeight": 3.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 3.01,
+        "depth": 1.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2710,
+        "parts": 1,
+        "height": 3.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cliff_02.glb",
+      "template": "mdvl_nature_cliff_02",
+      "defaultHeight": 3.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 3.01,
+        "depth": 1.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2460,
+        "parts": 1,
+        "height": 3.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cliff_03.glb",
+      "template": "mdvl_nature_cliff_03",
+      "defaultHeight": 1.77,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 1.77,
+        "depth": 1.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2512,
+        "parts": 1,
+        "height": 1.77
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cliff_corner_01.glb",
+      "template": "mdvl_nature_cliff_corner_01",
+      "defaultHeight": 3,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 4,
+        "height": 3,
+        "depth": 3.99,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2768,
+        "parts": 1,
+        "height": 3
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_cobble_01.glb",
+      "template": "mdvl_nature_cobble_01",
+      "defaultHeight": 0.09,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.09,
+        "depth": 0.78,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 362,
+        "parts": 1,
+        "height": 0.09
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_deadtree_01.glb",
+      "template": "mdvl_nature_deadtree_01",
+      "defaultHeight": 4.88,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.8,
+        "height": 4.88,
+        "depth": 4.43,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1486,
+        "parts": 1,
+        "height": 4.88
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_fern_01.glb",
+      "template": "mdvl_nature_fern_01",
+      "defaultHeight": 0.46,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.26,
+        "height": 0.46,
+        "depth": 1.31,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 468,
+        "parts": 1,
+        "height": 0.46
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_flowers_01.glb",
+      "template": "mdvl_nature_flowers_01",
+      "defaultHeight": 0.36,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.44,
+        "height": 0.36,
+        "depth": 0.45,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 644,
+        "parts": 1,
+        "height": 0.36
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_grass_01.glb",
+      "template": "mdvl_nature_grass_01",
+      "defaultHeight": 0.3,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.3,
+        "height": 0.3,
+        "depth": 0.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 330,
+        "parts": 1,
+        "height": 0.3
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_ivy_01.glb",
+      "template": "mdvl_nature_ivy_01",
+      "defaultHeight": 2.25,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 2.25,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1352,
+        "parts": 1,
+        "height": 2.25
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_kerb_01.glb",
+      "template": "mdvl_nature_kerb_01",
+      "defaultHeight": 0.16,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.99,
+        "height": 0.16,
+        "depth": 0.2,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 96,
+        "parts": 1,
+        "height": 0.16
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_lilypad_01.glb",
+      "template": "mdvl_nature_lilypad_01",
+      "defaultHeight": 0.09,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.53,
+        "height": 0.09,
+        "depth": 0.81,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 284,
+        "parts": 1,
+        "height": 0.09
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_log_01.glb",
+      "template": "mdvl_nature_log_01",
+      "defaultHeight": 1.49,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.53,
+        "height": 1.49,
+        "depth": 2.6,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 946,
+        "parts": 1,
+        "height": 1.49
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_mound_01.glb",
+      "template": "mdvl_nature_mound_01",
+      "defaultHeight": 1.75,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.53,
+        "height": 1.75,
+        "depth": 3.5,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 756,
+        "parts": 1,
+        "height": 1.75
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_mushrooms_01.glb",
+      "template": "mdvl_nature_mushrooms_01",
+      "defaultHeight": 0.45,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.39,
+        "height": 0.45,
+        "depth": 0.48,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 746,
+        "parts": 1,
+        "height": 0.45
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_oak_01.glb",
+      "template": "mdvl_nature_oak_01",
+      "defaultHeight": 4.32,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.69,
+        "height": 4.32,
+        "depth": 4.25,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3100,
+        "parts": 1,
+        "height": 4.32
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_oak_sapling_01.glb",
+      "template": "mdvl_nature_oak_sapling_01",
+      "defaultHeight": 1.39,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.64,
+        "height": 1.39,
+        "depth": 0.59,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 768,
+        "parts": 1,
+        "height": 1.39
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_path_corner_01.glb",
+      "template": "mdvl_nature_path_corner_01",
+      "defaultHeight": 0.13,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.99,
+        "height": 0.13,
+        "depth": 0.99,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 338,
+        "parts": 1,
+        "height": 0.13
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_path_dirt_01.glb",
+      "template": "mdvl_nature_path_dirt_01",
+      "defaultHeight": 0.09,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.09,
+        "depth": 0.98,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 282,
+        "parts": 1,
+        "height": 0.09
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_path_end_01.glb",
+      "template": "mdvl_nature_path_end_01",
+      "defaultHeight": 0.16,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.99,
+        "height": 0.16,
+        "depth": 0.98,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 359,
+        "parts": 1,
+        "height": 0.16
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_paving_01.glb",
+      "template": "mdvl_nature_paving_01",
+      "defaultHeight": 0.09,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0.09,
+        "depth": 1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 316,
+        "parts": 1,
+        "height": 0.09
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_pebbles_01.glb",
+      "template": "mdvl_nature_pebbles_01",
+      "defaultHeight": 0.17,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.05,
+        "height": 0.17,
+        "depth": 0.85,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 364,
+        "parts": 1,
+        "height": 0.17
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_pine_01.glb",
+      "template": "mdvl_nature_pine_01",
+      "defaultHeight": 7.05,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.73,
+        "height": 7.05,
+        "depth": 3.63,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 3032,
+        "parts": 1,
+        "height": 7.05
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_pine_sapling_01.glb",
+      "template": "mdvl_nature_pine_sapling_01",
+      "defaultHeight": 1.45,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.6,
+        "height": 1.45,
+        "depth": 0.6,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 720,
+        "parts": 1,
+        "height": 1.45
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_riverbed_01.glb",
+      "template": "mdvl_nature_riverbed_01",
+      "defaultHeight": 0.17,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.17,
+        "depth": 2,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 292,
+        "parts": 1,
+        "height": 0.17
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_rocks_01.glb",
+      "template": "mdvl_nature_rocks_01",
+      "defaultHeight": 0.89,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.13,
+        "height": 0.89,
+        "depth": 1.04,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 236,
+        "parts": 1,
+        "height": 0.89
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_rock_mossy_01.glb",
+      "template": "mdvl_nature_rock_mossy_01",
+      "defaultHeight": 0.61,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.21,
+        "height": 0.61,
+        "depth": 1.26,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 580,
+        "parts": 1,
+        "height": 0.61
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_ruts_01.glb",
+      "template": "mdvl_nature_ruts_01",
+      "defaultHeight": 0,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 0,
+        "depth": 0.68,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 24,
+        "parts": 1,
+        "height": 0
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_slab_01.glb",
+      "template": "mdvl_nature_slab_01",
+      "defaultHeight": 0.18,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.61,
+        "height": 0.18,
+        "depth": 1.31,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 276,
+        "parts": 1,
+        "height": 0.18
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_steppingstones_01.glb",
+      "template": "mdvl_nature_steppingstones_01",
+      "defaultHeight": 0.19,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 3.08,
+        "height": 0.19,
+        "depth": 0.81,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 244,
+        "parts": 1,
+        "height": 0.19
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_steps_dirt_01.glb",
+      "template": "mdvl_nature_steps_dirt_01",
+      "defaultHeight": 1.03,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2.13,
+        "height": 1.03,
+        "depth": 1.95,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1434,
+        "parts": 1,
+        "height": 1.03
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_streamrock_01.glb",
+      "template": "mdvl_nature_streamrock_01",
+      "defaultHeight": 0.41,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.46,
+        "height": 0.41,
+        "depth": 1.22,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 182,
+        "parts": 1,
+        "height": 0.41
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_stump_01.glb",
+      "template": "mdvl_nature_stump_01",
+      "defaultHeight": 0.67,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.56,
+        "height": 0.67,
+        "depth": 1.57,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1248,
+        "parts": 1,
+        "height": 0.67
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_walkway_01.glb",
+      "template": "mdvl_nature_walkway_01",
+      "defaultHeight": 0.18,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 2,
+        "height": 0.18,
+        "depth": 1.3,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 120,
+        "parts": 1,
+        "height": 0.18
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_nature_worn_01.glb",
+      "template": "mdvl_nature_worn_01",
+      "defaultHeight": 0.15,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.83,
+        "height": 0.15,
+        "depth": 0.55,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 304,
+        "parts": 1,
+        "height": 0.15
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_axe_01.glb",
+      "template": "mdvl_props_axe_01",
+      "defaultHeight": 0.92,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.33,
+        "height": 0.92,
+        "depth": 0.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 334,
+        "parts": 1,
+        "height": 0.92
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_barrel_01.glb",
+      "template": "mdvl_props_barrel_01",
+      "defaultHeight": 0.78,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.62,
+        "height": 0.78,
+        "depth": 0.62,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2348,
+        "parts": 1,
+        "height": 0.78
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_basket_01.glb",
+      "template": "mdvl_props_basket_01",
+      "defaultHeight": 0.59,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.52,
+        "height": 0.59,
+        "depth": 0.52,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 2200,
+        "parts": 1,
+        "height": 0.59
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_cart_wheel_01.glb",
+      "template": "mdvl_props_cart_wheel_01",
+      "defaultHeight": 0.84,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.35,
+        "height": 0.84,
+        "depth": 0.84,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 765,
+        "parts": 1,
+        "height": 0.84
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_crate_01.glb",
+      "template": "mdvl_props_crate_01",
+      "defaultHeight": 0.53,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.51,
+        "height": 0.53,
+        "depth": 0.49,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1529,
+        "parts": 1,
+        "height": 0.53
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_feed_trough_01.glb",
+      "template": "mdvl_props_feed_trough_01",
+      "defaultHeight": 0.65,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.72,
+        "height": 0.65,
+        "depth": 1.2,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 764,
+        "parts": 1,
+        "height": 0.65
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_fence_wood_01.glb",
+      "template": "mdvl_props_fence_wood_01",
+      "defaultHeight": 1.26,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1,
+        "height": 1.26,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 264,
+        "parts": 1,
+        "height": 1.26
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_fence_wood_end_01.glb",
+      "template": "mdvl_props_fence_wood_end_01",
+      "defaultHeight": 1.26,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.05,
+        "height": 1.26,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 24,
+        "parts": 1,
+        "height": 1.26
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_grave_marker_01.glb",
+      "template": "mdvl_props_grave_marker_01",
+      "defaultHeight": 0.8,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.53,
+        "height": 0.8,
+        "depth": 0.31,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 340,
+        "parts": 1,
+        "height": 0.8
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_hammer_01.glb",
+      "template": "mdvl_props_hammer_01",
+      "defaultHeight": 0.47,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.19,
+        "height": 0.47,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 280,
+        "parts": 1,
+        "height": 0.47
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_pot_01.glb",
+      "template": "mdvl_props_pot_01",
+      "defaultHeight": 0.27,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.37,
+        "height": 0.27,
+        "depth": 0.29,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 339,
+        "parts": 1,
+        "height": 0.27
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_public_bench_01.glb",
+      "template": "mdvl_props_public_bench_01",
+      "defaultHeight": 0.99,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.4,
+        "height": 0.99,
+        "depth": 0.51,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 616,
+        "parts": 1,
+        "height": 0.99
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_rope_coil_01.glb",
+      "template": "mdvl_props_rope_coil_01",
+      "defaultHeight": 0.33,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.65,
+        "height": 0.33,
+        "depth": 0.66,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1388,
+        "parts": 1,
+        "height": 0.33
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_sack_01.glb",
+      "template": "mdvl_props_sack_01",
+      "defaultHeight": 0.64,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.52,
+        "height": 0.64,
+        "depth": 0.54,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1529,
+        "parts": 1,
+        "height": 0.64
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_shovel_01.glb",
+      "template": "mdvl_props_shovel_01",
+      "defaultHeight": 1.37,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.21,
+        "height": 1.37,
+        "depth": 0.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 368,
+        "parts": 1,
+        "height": 1.37
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_signpost_01.glb",
+      "template": "mdvl_props_signpost_01",
+      "defaultHeight": 2.07,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.34,
+        "height": 2.07,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 192,
+        "parts": 1,
+        "height": 2.07
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_tombstone_01.glb",
+      "template": "mdvl_props_tombstone_01",
+      "defaultHeight": 1,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.74,
+        "height": 1,
+        "depth": 0.35,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 304,
+        "parts": 1,
+        "height": 1
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_wall_stone_01.glb",
+      "template": "mdvl_props_wall_stone_01",
+      "defaultHeight": 0.99,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.01,
+        "height": 0.99,
+        "depth": 0.32,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 792,
+        "parts": 1,
+        "height": 0.99
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_water_trough_01.glb",
+      "template": "mdvl_props_water_trough_01",
+      "defaultHeight": 0.65,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.34,
+        "height": 0.65,
+        "depth": 0.68,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1304,
+        "parts": 1,
+        "height": 0.65
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_props_wheelbarrow_01.glb",
+      "template": "mdvl_props_wheelbarrow_01",
+      "defaultHeight": 0.72,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.52,
+        "height": 0.72,
+        "depth": 0.46,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1736,
+        "parts": 1,
+        "height": 0.72
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
     {
       "file": "avramania/mdvl_village_beam_01.glb",
       "template": "mdvl_village_beam_01",
@@ -172,6 +3997,31 @@
         "triangles": 200,
         "parts": 1,
         "height": 2.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_village_fire_01.glb",
+      "template": "mdvl_village_fire_01",
+      "defaultHeight": 0.28,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.55,
+        "height": 0.28,
+        "depth": 0.58,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 454,
+        "parts": 1,
+        "height": 0.28
       },
       "materialMode": "authored",
       "groundOffsetY": 0,
@@ -747,6 +4597,481 @@
         "triangles": 312,
         "parts": 1,
         "height": 0.84
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_armingsword_01.glb",
+      "template": "mdvl_weapons_armingsword_01",
+      "defaultHeight": 1.01,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.22,
+        "height": 1.01,
+        "depth": 0.07,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 708,
+        "parts": 1,
+        "height": 1.01
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_arrow_01.glb",
+      "template": "mdvl_weapons_arrow_01",
+      "defaultHeight": 0.78,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.04,
+        "height": 0.78,
+        "depth": 0.03,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 194,
+        "parts": 1,
+        "height": 0.78
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_bolt_01.glb",
+      "template": "mdvl_weapons_bolt_01",
+      "defaultHeight": 0.35,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.04,
+        "height": 0.35,
+        "depth": 0.02,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 166,
+        "parts": 1,
+        "height": 0.35
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_buckler_01.glb",
+      "template": "mdvl_weapons_buckler_01",
+      "defaultHeight": 0.35,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.35,
+        "height": 0.35,
+        "depth": 0.15,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 674,
+        "parts": 1,
+        "height": 0.35
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_crossbow_01.glb",
+      "template": "mdvl_weapons_crossbow_01",
+      "defaultHeight": 0.83,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.12,
+        "height": 0.83,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 588,
+        "parts": 1,
+        "height": 0.83
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_dagger_01.glb",
+      "template": "mdvl_weapons_dagger_01",
+      "defaultHeight": 0.41,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.11,
+        "height": 0.41,
+        "depth": 0.04,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 484,
+        "parts": 1,
+        "height": 0.41
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_handaxe_01.glb",
+      "template": "mdvl_weapons_handaxe_01",
+      "defaultHeight": 0.51,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.17,
+        "height": 0.51,
+        "depth": 0.04,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 504,
+        "parts": 1,
+        "height": 0.51
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_knife_01.glb",
+      "template": "mdvl_weapons_knife_01",
+      "defaultHeight": 0.28,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.03,
+        "height": 0.28,
+        "depth": 0.04,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 320,
+        "parts": 1,
+        "height": 0.28
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_mace_01.glb",
+      "template": "mdvl_weapons_mace_01",
+      "defaultHeight": 0.7,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.12,
+        "height": 0.7,
+        "depth": 0.12,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 846,
+        "parts": 1,
+        "height": 0.7
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_quiver_01.glb",
+      "template": "mdvl_weapons_quiver_01",
+      "defaultHeight": 0.78,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 0.78,
+        "depth": 0.13,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1104,
+        "parts": 1,
+        "height": 0.78
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_rack_01.glb",
+      "template": "mdvl_weapons_rack_01",
+      "defaultHeight": 1.54,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 1.25,
+        "height": 1.54,
+        "depth": 0.42,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 436,
+        "parts": 1,
+        "height": 1.54
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_scabbard_01.glb",
+      "template": "mdvl_weapons_scabbard_01",
+      "defaultHeight": 0.84,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.09,
+        "height": 0.84,
+        "depth": 0.03,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 430,
+        "parts": 1,
+        "height": 0.84
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_shield_round_01.glb",
+      "template": "mdvl_weapons_shield_round_01",
+      "defaultHeight": 0.65,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.65,
+        "height": 0.65,
+        "depth": 0.11,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 1156,
+        "parts": 1,
+        "height": 0.65
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_shield_wooden_01.glb",
+      "template": "mdvl_weapons_shield_wooden_01",
+      "defaultHeight": 0.55,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.55,
+        "height": 0.55,
+        "depth": 0.1,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 456,
+        "parts": 1,
+        "height": 0.55
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_shortbow_01.glb",
+      "template": "mdvl_weapons_shortbow_01",
+      "defaultHeight": 0.53,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.06,
+        "height": 0.53,
+        "depth": 0.12,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 356,
+        "parts": 1,
+        "height": 0.53
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_shortsword_01.glb",
+      "template": "mdvl_weapons_shortsword_01",
+      "defaultHeight": 0.72,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 0.72,
+        "depth": 0.04,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 556,
+        "parts": 1,
+        "height": 0.72
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_spear_01.glb",
+      "template": "mdvl_weapons_spear_01",
+      "defaultHeight": 2.17,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.06,
+        "height": 2.17,
+        "depth": 0.06,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 614,
+        "parts": 1,
+        "height": 2.17
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_staff_01.glb",
+      "template": "mdvl_weapons_staff_01",
+      "defaultHeight": 2.04,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 2.04,
+        "depth": 0.14,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 710,
+        "parts": 1,
+        "height": 2.04
+      },
+      "materialMode": "authored",
+      "groundOffsetY": 0,
+      "source": "avramania"
+    },
+    {
+      "file": "avramania/mdvl_weapons_sword_wooden_01.glb",
+      "template": "mdvl_weapons_sword_wooden_01",
+      "defaultHeight": 0.81,
+      "decorative": false,
+      "collision": {
+        "type": "box",
+        "width": 0.14,
+        "height": 0.81,
+        "depth": 0.05,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      "stats": {
+        "triangles": 544,
+        "parts": 1,
+        "height": 0.81
       },
       "materialMode": "authored",
       "groundOffsetY": 0,

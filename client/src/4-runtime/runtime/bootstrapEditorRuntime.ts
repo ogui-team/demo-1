@@ -18,6 +18,7 @@
  */
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { getFps } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { EditorTopbarUI } from '@engine/4-runtime/editor/EditorTopbarUI';
 import { EditorLayoutManager } from '@engine/4-runtime/editor/EditorLayoutManager';
 import { applyStudioTheme, destroyStudioTheme, editorToast } from '@engine/4-runtime/editor/EditorStudioTheme';
@@ -226,6 +227,9 @@ export class EditorRuntimeBootstrap {
         const mode = Engine.getEngineController()?.getRuntimeMode?.();
         return (mode === 'editor' || mode === 'play') ? mode as EditorMode : null;
       },
+      // The topbar FPS pill had no source and read a constant 0; the loop owns
+      // the real windowed number.
+      getFps: () => getFps(),
       isSimulationPlaying: () => Engine.getEngineController()?.getRuntimeMode?.() === 'play',
       isSimulationPaused: () => false,
       onSetGizmoMode: () => {},
