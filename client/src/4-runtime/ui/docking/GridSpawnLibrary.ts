@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera, fitPreviewCameraToObject, pendingPreviewAssetKey } from '../preview/RenderDataPreview';
 import { loadGltfModel } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
+import { getEditorRuntimeContext } from '../../editor/EditorRuntimeContext';
 import { normalizeSpawnEntry } from '../SpawnLibraryMetadata';
 
 /**
@@ -975,11 +976,7 @@ export class GridSpawnLibrary {
       card.style.cursor = 'grabbing';
       card.style.borderColor = 'var(--suite-accent)';
       this.options.onDragStart?.(prefabId);
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-start', {
-        detail: payload,
-        bubbles: true,
-        composed: true,
-      }));
+      getEditorRuntimeContext().notifySpawnLibraryDragStart(prefabId);
       if (e.dataTransfer) {
         e.dataTransfer.setData('EDITOR_SPAWN_PREFAB', prefabId);
         e.dataTransfer.setData('application/x-editor-prefab', prefabId);
@@ -1004,11 +1001,7 @@ export class GridSpawnLibrary {
       card.style.cursor = 'grab';
       card.style.borderColor = 'var(--suite-border)';
       this.options.onDragEnd?.(prefabId);
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-end', {
-        detail: { prefabId },
-        bubbles: true,
-        composed: true,
-      }));
+      getEditorRuntimeContext().notifySpawnLibraryDragEnd();
     }, this.listenerOptions);
 
     card.append(thumbnailContainer, label, category);

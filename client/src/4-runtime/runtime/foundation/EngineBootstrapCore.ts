@@ -178,6 +178,24 @@ const engineScope = new ResourceScope();
       ...(window as any).__Engine ?? {},
       getWebGLContextInfo,
     };
+    // ONE explicit debug handle, and only with `?debug=1`.
+    //
+    // This is the seam the typed `EditorRuntimeContext` replaces: nothing in the
+    // engine may read it, and no editor code may depend on it. It exists so a
+    // browser probe can reach the live systems without the legacy
+    // `window.__Engine = Engine` assignment (whose module,
+    // `runtime/bootstrap/runtimeWindowUtilities.ts`, has no call site at all).
+    try {
+      if (new URLSearchParams(window.location.search).get('debug') === '1') {
+        // Dynamic, not static: `Engine` imports this module, so a static edge
+        // here would be a cycle. The handle is for probes only.
+        void import('./Engine').then((module) => {
+          (window as any).__engineDebug = module;
+        });
+      }
+    } catch {
+      /* best effort: a probe handle, never load-bearing */
+    }
   }
 
   initLights();

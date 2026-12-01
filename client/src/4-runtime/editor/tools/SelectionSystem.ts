@@ -28,6 +28,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import { matchesRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { EditorPointerPicker, type EditorPick } from './EditorPointerPicker';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { editorError, editorLog, editorWarn } from '../EditorLogger';
 
@@ -75,6 +76,7 @@ export class SelectionSystem {
   // Mouse tracking
   private mouse: THREE.Vector2;
   private readonly raycastManager: ViewportRaycastManager;
+  private readonly picker: EditorPointerPicker;
 
   // Selection state
   private selectedEntityIds: Set<string> = new Set();
@@ -129,6 +131,7 @@ export class SelectionSystem {
     // Mouse tracking
     this.mouse = new THREE.Vector2();
     this.raycastManager = new ViewportRaycastManager({ raycastDistance: this.config.raycastDistance });
+    this.picker = new EditorPointerPicker(this.raycastManager);
 
     this.outlineGroup.name = 'selectionOutlineGroup';
     this.outlineGroup.userData.isGizmo = true;
@@ -318,13 +321,22 @@ export class SelectionSystem {
 
     // Always update coords from this exact click position
     this.updateMouseCoords(event);
+    if (!this.camera) return false;
+
+    // ONE pick for the whole click. The gizmo test and the selection test used
+    // to be two traversals of the scene and two raycasts; they are now one of
+    // each, and the hit is classified rather than re-discovered.
+    const pick = this.picker.pick(this.mouse, this.camera, {
+      gizmoObjects: this.collectGizmoObjects(),
+      selectableObjects: this.getSelectableObjects(),
+    });
 
     // If the click lands on a gizmo handle, do not change selection
-    if (this.isClickOnGizmo()) {
+    if (pick.kind === 'gizmo') {
       return false;
     }
 
-    const selectionHit = this.performSelection(event.shiftKey || event.ctrlKey || event.metaKey);
+    const selectionHit = this.performSelection(event.shiftKey || event.ctrlKey || event.metaKey, pick);
 
     if (this.config.enableLogging) {
       editorLog(
@@ -372,58 +384,42 @@ export class SelectionSystem {
   }
 
   /**
-   * Check if the current mouse position is over a gizmo handle.
-   * Objects belonging to the gizmo have userData.isGizmo = true.
+   * Collect the gizmo handles once, for the single pick.
+   *
+   * Was inlined in `isClickOnGizmo`, which ran a full `traverseVisible` and then
+   * its own raycast. The traversal is still O(scene) — the outline group and the
+   * gizmo are both small, but they are found by walking — and it now feeds the
+   * shared pick instead of a second cast.
    */
-  private isClickOnGizmo(): boolean {
-    if (!this.camera) return false;
+  private collectGizmoObjects(): THREE.Object3D[] {
     const gizmoObjects: THREE.Object3D[] = [];
     this.scene.traverseVisible((obj) => {
       if (obj.userData?.isGizmo) gizmoObjects.push(obj);
     });
-    const hits = this.raycastManager.raycastObjects(this.mouse, this.camera, gizmoObjects, false);
-    return hits.length > 0;
+    return gizmoObjects;
   }
 
   /**
    * Perform raycast and select entity if hit
    */
-  private performSelection(additive: boolean): boolean {
+  private performSelection(additive: boolean, pick?: EditorPick): boolean {
     if (!this.camera || !this.scene) return false;
 
-    // Get all selectable entities' meshes
-    const selectableObjects = this.getSelectableObjects();
+    const hit = pick ?? this.picker.pick(this.mouse, this.camera, {
+      gizmoObjects: this.collectGizmoObjects(),
+      selectableObjects: this.getSelectableObjects(),
+    });
 
-    if (selectableObjects.length === 0) {
-      if (this.selectedEntityIds.size > 0) this.clearSelection();
-      return false;
-    }
+    if (hit.kind === 'gizmo') return false;
 
-    // Raycast against selectable objects
-    const intersects = this.raycastManager.raycastObjects(this.mouse, this.camera, selectableObjects, true);
-
-    if (intersects.length > 0) {
-      // Get the closest intersected object
-      const hitObject = intersects[0].object;
-      const entityId = this.getEntityIdFromMesh(hitObject);
-      // Was an unconditional console.log on every viewport click. Clicking
-      // through a scene filled the developer console, which directly
-      // contradicts the invariant stated in EditorLogger.ts: editor systems
-      // route diagnostics through that module precisely so production editor
-      // sessions run without console spam. A miss stays silent; a hit is not
-      // interesting enough to be worth a log line.
-
-      if (entityId) {
-        if (additive) {
-          this.toggleEntity(entityId);
-        } else {
-          this.selectEntity(entityId);
-        }
-        return true;
+    if (hit.kind === 'entity' && hit.entityId) {
+      const entityId = hit.entityId;
+      if (additive) {
+        this.toggleEntity(entityId);
+      } else {
+        this.selectEntity(entityId);
       }
-
-      if (this.selectedEntityIds.size > 0) this.clearSelection();
-      return false;
+      return true;
     }
 
     if (!additive && this.selectedEntityIds.size > 0) {
