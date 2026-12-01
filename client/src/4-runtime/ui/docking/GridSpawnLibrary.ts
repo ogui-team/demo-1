@@ -83,18 +83,24 @@ const LIBRARY_PACKS: ReadonlyArray<{ readonly id: string; readonly label: string
     test: /^(?:prop|enemy)_(?:altar|tree_bleeding_palm|vine_strangler|plant_flytrap|mushroom_bioluminescent|log_swamp_rot|briar_barrier|fungus_glow_cluster|palm_cursed|shrub_thorn_mire|fern_shadow|tangle_root|liana_cord|carnivorous_fern|swamp_lichen_spire|nightbloom_orchid|spore_pillar|venom_ivy_tangle|fungi_oil_puddle|bog_reed_stalk|rattle_pod|twisted_stalk|corrupted_large_mushroom|mask_|chime_bone|drum_ritual|effigy_straw|stake_bleeding|fetish_wreath|twig_idol|bone_garland|spear_rune|pendant_spirit|shrine_bone_ring|pouch_talismans|lantern_goat|scroll_voodoo|brazier_hellfire|plinth_aftermath|rattle_spirit|panther_shadow|mud_golem|witch_doctor|swamp_banshee|spider_venomous|jungle_slug|jungle_stalker|leech_swarm|tusked_brute)/,
   },
   {
-    // Avramania Free Collection (CC0) — imported by scripts/import-models.mjs;
-    // its keys are `mdvl_*`. Gives the pack its own folder instead of sinking
-    // into the Props catch-all.
+  {
+    // Avramania Free Collection (CC0)
     id: 'avramania',
     label: 'Avramania',
     test: /^mdvl_/,
   },
   {
-    // Gorgious medieval pack (CC0) — castle_aujac, medieval_house_*, windmill.
+    // Gorgious medieval pack (CC0)
     id: 'blendswap',
     label: 'Medieval',
     test: /^(?:castle_|medieval_|windmill)/,
+  },
+  {
+    // CC0 import pack
+    id: 'cc0',
+    label: 'CC0 Imports',
+    test: /^cc0_/,
+  }
   },
 ];
 
