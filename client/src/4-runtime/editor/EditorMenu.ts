@@ -1,4 +1,5 @@
 import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
+import { getEditorRuntimeContext } from './EditorRuntimeContext';
 /**
  * Editor Menu
  * In-game UI for object placement, property editing, and entity management
@@ -153,9 +154,10 @@ export class EditorMenu {
     const canonicalAliases = new Set(entries.flatMap((entry) => entry.aliases ?? []));
     this.builtinSpawnEntries = this.immutableBuiltinSpawnEntries.filter((entry) => !canonicalAliases.has(entry.id));
     this.renderSpawnCatalog();
-    window.dispatchEvent(new CustomEvent('editor:spawn-library-updated', {
-      detail: { entries: this.getSpawnLibraryEntries() },
-    }));
+    // Typed channel, not a `window` CustomEvent: the host subscribes through
+    // `EditorRuntimeContext`, so a rename is a type error and the listener set
+    // has one owner.
+    getEditorRuntimeContext().notifySpawnLibraryUpdated();
   }
 
   getSpawnLibraryEntries(): EditorSpawnEntry[] {

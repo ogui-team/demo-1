@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { Entity, FeatureManager, FeatureKey, FEATURE_META } from '@engine/1-kernel/core/public-api';
-import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';import { editorWarn, editorInfo, editorError } from '../../editor/EditorLogger';import { PrefabDefinition } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';import { editorWarn, editorInfo, editorError } from '../../editor/EditorLogger';import { getEditorRuntimeContext } from '../../editor/EditorRuntimeContext';import { PrefabDefinition } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import { getSavedLevelNames, loadLevelFromStorage, runWithLoading } from '../../ui/LevelPersistence';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
@@ -341,7 +341,7 @@ export async function createRuntimeUiCompositionCoordinator(
     }
     markDirty();
     hierarchyPanel.renderRows();
-    window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+    getEditorRuntimeContext().notifySpawnLibraryUpdated();
   };
   const newLevel = (): void => {
     const persistence = options.levelPersistenceService;
@@ -354,7 +354,7 @@ export async function createRuntimeUiCompositionCoordinator(
     selectionStore.clear();
     markDirty();
     hierarchyPanel.renderRows();
-    window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+    getEditorRuntimeContext().notifySpawnLibraryUpdated();
     console.info('[LevelPersistence] New level created', cleared);
   };
   const exportCurrentMap = async (): Promise<void> => {
@@ -429,7 +429,7 @@ export async function createRuntimeUiCompositionCoordinator(
       markDirty();
       selectionStore.clear();
       hierarchyPanel.renderRows();
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+      getEditorRuntimeContext().notifySpawnLibraryUpdated();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Import failed.');
     } finally {
@@ -457,15 +457,16 @@ export async function createRuntimeUiCompositionCoordinator(
       markDirty();
       selectionStore.clear();
       hierarchyPanel.renderRows();
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+      getEditorRuntimeContext().notifySpawnLibraryUpdated();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Import failed.');
     } finally {
       persistenceActionInFlight = false;
     }
   };
-  window.addEventListener('editor:save-shortcut', (() => { void saveCurrentMap(); }) as EventListener);
-  window.addEventListener('editor:save-as', (() => { void saveCurrentMapAs(); }) as EventListener);
+  const editorContext = getEditorRuntimeContext();
+  cleanupFns.push(editorContext.onSave(() => { void saveCurrentMap(); }));
+  cleanupFns.push(editorContext.onSaveAs(() => { void saveCurrentMapAs(); }));
   // Seed the slot cache so the first map list already includes saved versions.
   void options.levelPersistenceService?.refreshSlots();
   const selectionSystem = Engine.getSelectionSystem();
@@ -967,7 +968,7 @@ metadata: {
       });
     },
     onToggleEditorPlay: () => {
-      window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
+      editorContext.requestToggleEditorPlay();
     },
     getPlayExitPolicy: options.getPlayExitPolicy ?? (() => 'discard'),
     setPlayExitPolicy: options.setPlayExitPolicy ?? (() => {}),
@@ -1141,19 +1142,13 @@ metadata: {
     }));
   };
   syncInspectorSpawnLibrary();
-  const spawnLibraryUpdatedHandler = ((event: Event) => {
-    const detail = (event as CustomEvent<{ entries?: Array<{
-      id: string;
-      label: string;
-      category: string;
-      description?: string;
-      glyph?: string;
-      accentColor?: string;
-    }> }>).detail;
-    syncInspectorSpawnLibrary(detail?.entries);
-  }) as EventListener;
-  window.addEventListener('editor:spawn-library-updated', spawnLibraryUpdatedHandler);
-  cleanupFns.push(() => window.removeEventListener('editor:spawn-library-updated', spawnLibraryUpdatedHandler));
+  // Typed channel: the payload used to ride on `CustomEvent.detail`; the
+  // listener now re-reads the catalogue from its owner, which is the same
+  // answer and cannot go stale.
+  const spawnLibraryUpdatedHandler = (): void => {
+    syncInspectorSpawnLibrary();
+  };
+  cleanupFns.push(getEditorRuntimeContext().onSpawnLibraryUpdated(spawnLibraryUpdatedHandler));
   cleanupFns.push(gameBus.on('EDITOR_PREFAB_PLACED', () => hierarchyPanel.renderRows()));
   cleanupFns.push(gameBus.on('EDITOR_HIERARCHY_INVALIDATED', () => hierarchyPanel.renderRows()));
 
@@ -1326,8 +1321,7 @@ metadata: {
   // Track the dragged prefabId via custom event because dataTransfer.getData()
   // returns empty string during 'dragover' (browser security restriction).
   let activeDragPrefabId: string | null = null;
-  window.addEventListener('editor:spawn-library-drag-start', (evt) => {
-    const prefabId = (evt as CustomEvent<{ prefabId: string }>).detail?.prefabId ?? null;
+  const offDragStart = editorContext.onSpawnLibraryDragStart((prefabId) => {
     activeDragPrefabId = prefabId;
     if (prefabId) {
       const prefabSystem = Engine.getPrefabSystem();
@@ -1336,10 +1330,14 @@ metadata: {
         options.editorAuthorityCoordinator.syncEditorPrefabLibrary();
       }
     }
-  }, { capture: true, signal: placementSignal });
-  window.addEventListener('editor:spawn-library-drag-end', () => {
+  });
+  const offDragEnd = editorContext.onSpawnLibraryDragEnd(() => {
     activeDragPrefabId = null;
-  }, { capture: true, signal: placementSignal });
+  });
+  placementSignal.addEventListener('abort', () => {
+    offDragStart();
+    offDragEnd();
+  }, { once: true });
 
   const releasePlacementSession = (): void => {
     placementSession.state = 'idle';
@@ -1743,7 +1741,7 @@ metadata: {
         label: 'Toggle Editor/Play',
         hint: 'P',
         run: () => {
-          window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
+          editorContext.requestToggleEditorPlay();
         },
       },
       {
@@ -1819,7 +1817,7 @@ metadata: {
       if (!prefabSystem) return;
       prefabSystem.registerModelPrefab(assetKey);
       options.editorAuthorityCoordinator.syncEditorPrefabLibrary();
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+      getEditorRuntimeContext().notifySpawnLibraryUpdated();
     },
   });
 

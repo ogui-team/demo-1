@@ -6,6 +6,7 @@ import {
   shouldAdoptFogColorAsSky,
 } from '@engine/2-systems/render/fogDefaults';
 import { CollisionVisualizer } from './CollisionVisualizer';
+import { getEditorRuntimeContext } from './EditorRuntimeContext';
 
 interface ModeManagerAdapter {
   registerListener(listener: {
@@ -269,7 +270,7 @@ export class WorldEnvironmentService {
     const state = Engine.getSelectionSystem()?.getSelected?.();
     if (!state) {
       const globalSelection = document.querySelector('[data-suite-panel="Inspector"]');
-      if (globalSelection) window.dispatchEvent(new CustomEvent('editor:world-settings-refresh'));
+      if (globalSelection) getEditorRuntimeContext().notifyWorldSettingsRefresh();
     }
   }
 }

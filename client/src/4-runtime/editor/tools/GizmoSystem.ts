@@ -34,6 +34,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import * as TransformSystem from '@engine/1-kernel/core/public-api';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { EditorPointerPicker } from './EditorPointerPicker';
 
 export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
 export type AxisType = 'x' | 'y' | 'z';
@@ -150,6 +151,7 @@ export class GizmoSystem {
   // Interaction
   private raycaster: THREE.Raycaster = new THREE.Raycaster();
   private raycastManager: ViewportRaycastManager = new ViewportRaycastManager({ raycastDistance: 10000 });
+  private readonly picker: EditorPointerPicker = new EditorPointerPicker(this.raycastManager);
   private mouse: THREE.Vector2 = new THREE.Vector2();
   private draggedAxis: AxisType | null = null;
   private isDraggingBody: boolean = false;        // free-drag on entity mesh
@@ -870,15 +872,20 @@ export class GizmoSystem {
 
     this.updateMouse(event);
 
-    // --- 1. Try to hit a gizmo axis arrow ---
+    // --- ONE pick: axis arrow first, then the body, then nothing ---
     const arrowObjects: THREE.Object3D[] = [];
     for (const axis of this.axes.values()) {
       if (axis.arrow) arrowObjects.push(axis.arrow);
     }
+    const entityMesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`) ?? null;
 
-    const axisHits = this.raycastManager.raycastObjects(this.mouse, this.camera!, arrowObjects, true);
-    if (axisHits.length > 0) {
-      const hitObject = axisHits[0].object;
+    const pick = this.picker.pick(this.mouse, this.camera!, {
+      gizmoObjects: arrowObjects,
+      bodyObject: entityMesh,
+    });
+
+    if (pick.kind === 'gizmo' && pick.object) {
+      const hitObject = pick.object;
       for (const [axisName, axis] of this.axes) {
         if (axis.arrow && axis.arrow.getObjectById(hitObject.id)) {
           if (this.toolCoordinator && !this.toolCoordinator.beginGizmoDrag(`axis:${axisName}`)) {
@@ -886,7 +893,7 @@ export class GizmoSystem {
           }
           this.draggedAxis = axisName as AxisType;
           this.isDraggingBody = false;
-          this.setupDragPlane(axisHits[0].point);
+          if (pick.point) this.setupDragPlane(pick.point);
           if (this.config.enableLogging) {
             editorLog(`[GizmoSystem] Axis drag start: ${axisName}`);
           }
@@ -896,22 +903,18 @@ export class GizmoSystem {
       return true;
     }
 
-    // --- 2. Try to hit the entity mesh directly (free-body drag) ---
-    const entityMesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    if (entityMesh) {
-      const bodyHits = this.raycastManager.raycastObjects(this.mouse, this.camera!, [entityMesh], true);
-      if (bodyHits.length > 0) {
-        if (this.toolCoordinator && !this.toolCoordinator.beginGizmoDrag('body_drag')) {
-          return false;
-        }
-        this.isDraggingBody = true;
-        this.draggedAxis = null;
-        this.setupDragPlane(bodyHits[0].point);
-        if (this.config.enableLogging) {
-          editorLog('[GizmoSystem] Free-body drag start');
-        }
-        return true;
+    // --- 2. Free-body drag on the entity mesh itself ---
+    if (pick.kind === 'body') {
+      if (this.toolCoordinator && !this.toolCoordinator.beginGizmoDrag('body_drag')) {
+        return false;
       }
+      this.isDraggingBody = true;
+      this.draggedAxis = null;
+      if (pick.point) this.setupDragPlane(pick.point);
+      if (this.config.enableLogging) {
+        editorLog('[GizmoSystem] Free-body drag start');
+      }
+      return true;
     }
 
     return false;
@@ -924,9 +927,28 @@ export class GizmoSystem {
    * 
    * Stores the entity position, rotation, and ray-plane intersection at drag start.
    */
+  /**
+   * End a drag that never acquired a valid origin.
+   *
+   * Every early return in `setupDragPlane` used to leave `isDraggingBody` /
+   * `draggedAxis` set and `dragStartPlanePoint` at the PREVIOUS drag's value.
+   * `handlePointerDown` had already returned `true`, so the click was consumed
+   * and the next `handlePointerMove` computed a delta from a stale origin — the
+   * body teleported out of view. A drag that cannot start must not stay armed.
+   */
+  private abortDrag(): void {
+    this.isDraggingBody = false;
+    this.draggedAxis = null;
+    this.dragSelectionIds = [];
+    this.dragStartSnapshots.clear();
+  }
+
   private setupDragPlane(hitPoint: THREE.Vector3): void {
     if (!this.ensureRuntimeBindings('setupDragPlane')) return;
-    if (!this.selectedEntityId || !this.camera) return;
+    if (!this.selectedEntityId || !this.camera) {
+      this.abortDrag();
+      return;
+    }
 
     this.dragSelectionIds = this.getTransformSelectionIds()
       .filter((entityId) => !this.isEntityTransformLocked(entityId));
@@ -939,9 +961,15 @@ export class GizmoSystem {
     }
 
     const primarySnapshot = this.selectedEntityId ? this.dragStartSnapshots.get(this.selectedEntityId) : null;
-    if (!primarySnapshot) return;
+    if (!primarySnapshot) {
+      this.abortDrag();
+      return;
+    }
     const centroid = this.getSelectionCentroid();
-    if (!centroid) return;
+    if (!centroid) {
+      this.abortDrag();
+      return;
+    }
 
     // Use camera forward as the drag plane normal so the plane always faces the camera.
     const camDir = new THREE.Vector3();
@@ -957,8 +985,24 @@ export class GizmoSystem {
 
     // Cache ray-plane intersection at drag start
     // This represents where the current mouse ray intersects the drag plane at the entity center
+    //
+    // THE RETURN VALUE IS LOAD-BEARING. `intersectPlane` returns `null` when the
+    // ray misses the plane, and it leaves the target vector untouched — so the
+    // previous code copied a `startHit` that was still (0,0,0) into
+    // `dragStartPlanePoint`. The next `handlePointerMove` then computed
+    // `worldDelta = currentPoint - (0,0,0)`, i.e. the ABSOLUTE world point under
+    // the cursor, and `applyBodyDrag` added that to the entity's position. The
+    // body left the viewport in one frame. That is the reported "I can move it
+    // fine, then I click it and it vanishes": the drag that set the plane up
+    // succeeded, and the NEXT one inherited a zero origin.
+    //
+    // Abort the drag instead. A drag with no origin must not fall through to a
+    // delta measured from the world origin.
     const startHit = new THREE.Vector3();
-    this.raycaster.ray.intersectPlane(this.dragPlane, startHit);
+    if (!this.raycaster.ray.intersectPlane(this.dragPlane, startHit)) {
+      this.abortDrag();
+      return;
+    }
     this.dragStartPlanePoint.copy(startHit);
   }
 
@@ -978,7 +1022,12 @@ export class GizmoSystem {
 
     // Current ray-plane intersection
     const currentPoint = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(this.dragPlane, currentPoint)) return false;
+    if (!this.raycaster.ray.intersectPlane(this.dragPlane, currentPoint)) {
+      // Same trap as `setupDragPlane`: a miss must end the drag, not leave it
+      // armed with a stale origin for the next move.
+      this.abortDrag();
+      return false;
+    }
 
     // World-space delta from drag start
     const worldDelta = new THREE.Vector3().subVectors(currentPoint, this.dragStartPlanePoint);

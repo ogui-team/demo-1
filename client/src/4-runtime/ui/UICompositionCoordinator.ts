@@ -4,6 +4,7 @@ import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
+import { getEditorRuntimeContext } from '../editor/EditorRuntimeContext';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
 import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
@@ -268,6 +269,7 @@ export class UICompositionCoordinator {
   private readonly spawnLibraryDragStartHandler: () => void;
   private readonly spawnLibraryDragEndHandler: () => void;
   private modeListenerDisposers: Array<() => void> = [];
+  private editorContextDisposers: Array<() => void> = [];
   private currentDockRoot: HTMLElement | null = null;
   /**
    * Game mode of the current play session, used to resume the SAME mode when
@@ -319,7 +321,10 @@ export class UICompositionCoordinator {
       if (isSave && (this.config.keyboard.canSwitchModes() || inEditorWorkspace)) {
         event.preventDefault();
         this.config.mainMenu.log('[Editor] Save shortcut triggered (Ctrl/Cmd+S)');
-        window.dispatchEvent(new CustomEvent('editor:save-shortcut'));
+        // Typed channel (4-runtime -> 4-runtime). `ui:hard-reset-input-stack`
+        // below stays a window event: `InputRouter` listens for it from layer 1,
+        // which may not import this context.
+        getEditorRuntimeContext().requestSave();
         return;
       }
 
@@ -433,8 +438,15 @@ export class UICompositionCoordinator {
     document.addEventListener('pointerlockchange', this.pointerLockChangeHandler, true);
     window.addEventListener('ui:toggle-editor-play', this.toggleEditorPlayHandler as EventListener);
     window.addEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
-    window.addEventListener('editor:spawn-library-drag-start', this.spawnLibraryDragStartHandler as EventListener, true);
-    window.addEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
+    // Typed channels for the 4-runtime-only events. `ui:toggle-editor-play` and
+    // `ui:hard-reset-input-stack` stay window events: `InputRouter` (layer 1)
+    // listens for both and may not import an editor-layer context.
+    this.editorContextDisposers.push(
+      getEditorRuntimeContext().onSpawnLibraryDragStart(() => this.spawnLibraryDragStartHandler()),
+    );
+    this.editorContextDisposers.push(
+      getEditorRuntimeContext().onSpawnLibraryDragEnd(() => this.spawnLibraryDragEndHandler()),
+    );
     // Dev-only, and the bare `process.env.NODE_ENV` comparison is deliberate:
     // webpack's `mode` replaces it textually, so this branch folds to `false`
     // in a production bundle and the strip is dead-code-eliminated rather than
@@ -632,13 +644,14 @@ export class UICompositionCoordinator {
     while (this.modeListenerDisposers.length > 0) {
       this.modeListenerDisposers.pop()?.();
     }
+    while (this.editorContextDisposers.length > 0) {
+      this.editorContextDisposers.pop()?.();
+    }
     window.removeEventListener('keydown', this.keyboardHandler, true);
     window.removeEventListener('keyup', this.keyupHandler, true);
     document.removeEventListener('pointerlockchange', this.pointerLockChangeHandler, true);
     window.removeEventListener('ui:toggle-editor-play', this.toggleEditorPlayHandler as EventListener);
     window.removeEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
-    window.removeEventListener('editor:spawn-library-drag-start', this.spawnLibraryDragStartHandler as EventListener, true);
-    window.removeEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
     this.detachSpawnLibraryDragDelegates();
     this.mainMenu?.destroy();
     this.serverBrowser?.destroy();
@@ -697,21 +710,13 @@ export class UICompositionCoordinator {
 
     this.detachSpawnLibraryDragDelegates();
     this.currentDockRoot = nextDockRoot;
-    if (!this.currentDockRoot) {
-      return;
-    }
-
-    this.currentDockRoot.addEventListener('editor:spawn-library-drag-start', this.spawnLibraryDragStartHandler as EventListener, true);
-    this.currentDockRoot.addEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
+    // The dock-root listeners that used to be attached here were dead: both
+    // dispatchers emitted on `window`, and an event dispatched on `window` does
+    // not propagate down to an element. The typed channel replaced them.
   }
 
   private detachSpawnLibraryDragDelegates(): void {
-    if (!this.currentDockRoot) {
-      return;
-    }
-
-    this.currentDockRoot.removeEventListener('editor:spawn-library-drag-start', this.spawnLibraryDragStartHandler as EventListener, true);
-    this.currentDockRoot.removeEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
+    // No element listeners to remove: see `attachSpawnLibraryDragDelegates`.
     this.currentDockRoot = null;
   }
 
@@ -994,6 +999,12 @@ export class UICompositionCoordinator {
       // Show the dock/toolbar only after the scene root is rebound so the
       // toolbar does not pop in mid-transition while the world is still
       // restoring.
+      //
+      // NOTE: an `EditorMenu.open()` fallback was tried here and REVERTED. The
+      // dock is absent in this tree, so the fallback made the LEGACY menu the
+      // spawn surface — a different library with different drag/drop
+      // positioning, which read as "dragging in is misplaced". Which surface is
+      // authoritative is a product decision, not a fallback.
       this.config.dockLayout?.setEditorMode(true);
 
       this.config.keyboard.setEngineMode('editor');

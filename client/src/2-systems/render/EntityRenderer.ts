@@ -1111,8 +1111,7 @@ let geometry!: THREE.BufferGeometry;
     for (const entityId of pending) {
       const entity = this.entityManager.getEntity(entityId);
       if (!entity) continue;
-      this.removeMeshForEntity(entity);
-      this.createMeshForEntity(entity);
+      this.rebuildMeshForEntity(entity);
     }
   }
 
@@ -1148,8 +1147,7 @@ let geometry!: THREE.BufferGeometry;
         for (const waitingId of waiters) {
           const waiting = this.entityManager.getEntity(waitingId);
           if (!waiting) continue;
-          this.removeMeshForEntity(waiting);
-          this.createMeshForEntity(waiting);
+          this.rebuildMeshForEntity(waiting);
         }
       });
     }
@@ -2376,6 +2374,29 @@ let geometry!: THREE.BufferGeometry;
   }
 
   /**
+   * Rebuild an entity's body, keeping the render-data bookkeeping consistent.
+   *
+   * The asynchronous model loads (`onPendingAssetReady`,
+   * `onPendingAuthoredModel`) used to call `removeMeshForEntity` followed by
+   * `createMeshForEntity` inline. `removeMeshForEntity` clears
+   * `meshRenderDataSources`, and the inline pair never put it back, so the next
+   * `syncEntity` saw "no record" and rebuilt again -- a rebuild that disposes
+   * the geometry it just created. Every rebuild after an async load was
+   * therefore paid twice, and the second one is what a click triggered.
+   *
+   * One owner for "rebuild this body", so the record cannot be dropped by a
+   * caller that forgot it.
+   */
+  private rebuildMeshForEntity(entity: Entity): void {
+    const renderData = entity.getComponent('render')?.data;
+    this.removeMeshForEntity(entity);
+    this.createMeshForEntity(entity);
+    if (this.meshMap.has(entity.id)) {
+      this.meshRenderDataSources.set(entity.id, renderData);
+    }
+  }
+
+  /**
    * Remove Three.js mesh for entity
    */
   private removeMeshForEntity(entity: Entity): void {
@@ -2566,7 +2587,19 @@ private onDummyArmySpawned(payload: unknown): void {
       // unconditional remove-and-recreate did that by accident, and doing it
       // unconditionally every frame is what left a trail of disposed
       // geometries behind fast-moving entities.
-      if (this.meshRenderDataSources.get(entity.id) === renderData) {
+      //
+      // A MISSING entry is NOT a difference. `meshRenderDataSources` records
+      // what the last `syncEntity` built; the asynchronous model rebuild
+      // (`onPendingAssetReady`, `onPendingAuthoredModel`) builds a body
+      // WITHOUT going through this method, and `removeMeshForEntity` clears
+      // the entry. Reading that absence as "the data changed" rebuilt a body
+      // that was already correct -- and, because the rebuild disposes the
+      // previous geometry, a body that was on screen the frame before. That is
+      // the "placed model vanishes when I click it" report: the click is only
+      // the first `syncEntity` after the model finished loading.
+      const builtFrom = this.meshRenderDataSources.get(entity.id);
+      if (builtFrom === undefined || builtFrom === renderData) {
+        if (builtFrom === undefined) this.meshRenderDataSources.set(entity.id, renderData);
         this.updateMeshForEntity(entity);
         return;
       }

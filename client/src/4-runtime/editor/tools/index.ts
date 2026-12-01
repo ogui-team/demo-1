@@ -1,6 +1,7 @@
 // Barrel file for editor/tools domain
 export { TransformGizmo, type GizmoMode } from './TransformGizmo';
 export { GizmoSystem } from './GizmoSystem';
+export { EditorPointerPicker, type EditorPick, type EditorPickKind, type EditorPickTargets } from './EditorPointerPicker';
 export { SelectionSystem } from './SelectionSystem';
 export { ViewportRaycastManager } from './ViewportRaycastManager';
 export { TerrainPenTool } from './TerrainPenTool';

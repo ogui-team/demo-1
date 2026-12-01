@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EditorSelectionStore } from './EditorSelectionStore';
 import { getGlobalSelectionStore } from './GlobalSelectionStore';
+import { getEditorRuntimeContext } from '../../editor/EditorRuntimeContext';
 import { gameBus, type Entity, type EditorEntitySelectionPayload, type EditorEntityTransformSnapshot, type EditorComponentSnapshot, type GameEvents } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
@@ -267,8 +268,7 @@ export class InspectorPanel {
       if (this.options.selectionStore.getState().type === 'none') this.renderWorldSettings();
       else this.safeReplaceChildren(this.componentSection);
     }));
-    this.destroyFns.push(() => window.removeEventListener('editor:world-settings-refresh', this.handleWorldSettingsRefresh));
-    window.addEventListener('editor:world-settings-refresh', this.handleWorldSettingsRefresh);
+    this.destroyFns.push(getEditorRuntimeContext().onWorldSettingsRefresh(this.handleWorldSettingsRefresh));
 
     // Listen for editor mode changes to update tool options
     this.destroyFns.push(gameBus.on('EDITOR_TOOL_CHANGED', this.handleEditorToolChanged));

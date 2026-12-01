@@ -67,6 +67,7 @@ import {
   loadGltfModel,
 } from '@engine/2-systems/gameplay/systems/assets/GltfModelCache';
 import { listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
+import { getEditorRuntimeContext } from '../../editor/EditorRuntimeContext';
 import {
   collectUnresolvedAssetKeys,
   type UnresolvedAssetKey,
@@ -788,22 +789,14 @@ export class ModelBrowserPanel {
       // ignore
     }
       }
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-start', {
-        detail: payload,
-        bubbles: true,
-        composed: true,
-      }));
+      getEditorRuntimeContext().notifySpawnLibraryDragStart(entry.key);
     }, this.listenerOptions);
 
     card.addEventListener('dragend', () => {
       const assetKey = entry.key;
       card.style.cursor = 'grab';
       card.style.borderColor = 'var(--suite-border)';
-      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-end', {
-        detail: { prefabId: assetKey },
-        bubbles: true,
-        composed: true,
-      }));
+      getEditorRuntimeContext().notifySpawnLibraryDragEnd();
     }, this.listenerOptions);
     return card;
   }
