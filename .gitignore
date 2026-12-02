@@ -26,6 +26,10 @@ Thumbs.db
 node_modules/
 dist/
 build/
+# ...but a source directory that happens to be named `build` is source, not
+# output. M14 Cooking lives at client/src/1-kernel/core/build/ and was swept
+# out of the repo by the generic rule above, then lost with an untracked tree.
+!client/src/1-kernel/core/build/
 .cache/
 
 # Test and coverage output
