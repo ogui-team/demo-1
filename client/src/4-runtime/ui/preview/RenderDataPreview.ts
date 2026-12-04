@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getEngineLogger } from '@engine/0-foundation/logging';
 import { getPreviewModel, resolveModel } from '../../../2-systems/gameplay/systems/assets/GltfModelCache';
 
 export interface PreviewRenderData {
@@ -161,7 +162,7 @@ const missingLogged = new Set<string>();
 function createMissingGlyph(key: string): THREE.Object3D {
   if (!missingLogged.has(key)) {
     missingLogged.add(key);
-    console.warn(`[RenderDataPreview] Missing model asset "${key}" — no .glb and no procedural template.`);
+    getEngineLogger().warn('Render', `Missing model asset "${key}" — no .glb and no procedural template.`);
   }
   const group = new THREE.Group();
   const canvas = document.createElement('canvas');

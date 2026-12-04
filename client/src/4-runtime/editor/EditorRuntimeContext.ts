@@ -32,6 +32,7 @@
  * here, so the context cannot become a second service locator.
  */
 import type * as EngineModule from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
+import { getEngineLogger } from '@engine/0-foundation/logging';
 
 export type EditorContextListener = () => void;
 
@@ -88,7 +89,7 @@ class Channel<Payload = void> {
         // One listener throwing must not starve the rest: the old
         // `dispatchEvent` had the same isolation, and losing it here would turn
         // a bad panel into a dead spawn library.
-        console.error('[EditorRuntimeContext] listener failed', error);
+        getEngineLogger().error('Editor', 'EditorRuntimeContext listener failed', error);
       }
     }
   }
