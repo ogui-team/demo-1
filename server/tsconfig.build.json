@@ -1,0 +1,33 @@
+{
+  // Build-mode entry for `npm run type-check`.
+  //
+  // WHY A SEPARATE FILE INSTEAD OF FLIPPING FLAGS ON tsconfig.json:
+  //
+  //   `server/tsconfig.json` is a real EMITTING project: `npm --prefix server run
+  //   build` runs plain `tsc` and writes dist/ (gitignored). Adding `noEmit`
+  //   there would break that build. This file layers `composite` + `noEmit` on
+  //   top for the type-check path only, leaving the build path untouched.
+  //
+  // WHAT IS TYPE-CHECKED IS IDENTICAL: the base `include` (`src/**/*`) already
+  //   covers the server's own JSON; it is extended below ONLY to enumerate the
+  //   `@shared/contracts` source the program already pulls in through `paths`.
+  //   `composite` requires every program file to be listed (TS6307); that source
+  //   was already type-checked by `tsc --noEmit`, so this changes bookkeeping,
+  //   not coverage. `noEmit` keeps the old semantics; the inherited
+  //   `declaration`/`declarationMap` are inert under noEmit but satisfy
+  //   composite's declaration requirement. `composite` is what lets
+  //   `tsc --build` skip this project on a later run when nothing changed - the
+  //   base project had NO incremental cache at all, so it re-checked every file
+  //   on every run.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "tsBuildInfoFile": "./.typescript_cache.build.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*",
+    "../packages/shared-contracts/src/**/*.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}
