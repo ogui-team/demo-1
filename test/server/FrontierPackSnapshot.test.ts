@@ -36,6 +36,10 @@ function makeMob(overrides: Partial<FrontierPackMob> = {}): FrontierPackMob {
     // The zone tier, replicated as `lv`. Defaulted so every existing case keeps
     // its shape; the level assertions override it per case.
     level: 7,
+    skillId: 'none',
+    skillCooldownSeconds: 0,
+    skillActionSeconds: 0,
+    skillHitLanded: false,
     ...overrides,
   }
 }

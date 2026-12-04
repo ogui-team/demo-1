@@ -150,7 +150,7 @@ describe('GameSession', () => {
       'account_session_test',
       'Aurelia',
       null,
-      'tropicalhorror_ravager',
+      'basalt-guardian',
       'arcanist',
       archetype.baseAllocation,
       'character_inventory_loadout_test',

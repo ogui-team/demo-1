@@ -182,7 +182,7 @@ function killQuest(id: string, tier: number, required: number, chains = true): Q
     chains,
     tier,
     objectives: [{ kind: 'kill', enemyFamily: null, required }],
-    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
+    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0, xp: 0 },
   };
 }
 
@@ -194,6 +194,7 @@ describe('FrontierQuestRuntime registration', () => {
       spendGold: () => false,
       creditItem: () => true,
       grantPlusTierSteps: () => true,
+      grantXp: () => undefined,
     });
 
     // 4 ladder rungs + 1 daily + 1 island probe + 2 castle king = 8.
@@ -217,6 +218,7 @@ describe('FrontierQuestRuntime registration', () => {
       spendGold: () => false,
       creditItem: () => true,
       grantPlusTierSteps: () => true,
+      grantXp: () => undefined,
     });
 
     // The empty string is the case a type check misses: `typeof '' === 'string'`.
@@ -229,7 +231,7 @@ describe('FrontierQuestRuntime registration', () => {
       chains: false,
       tier: 0,
       objectives: [{ kind: 'visit', npcId: '', required: 1 }],
-      rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
+      rewards: { gold: 0, items: [], weaponPlusTierSteps: 0, xp: 0 },
     };
 
     expect(runtime.registerQuest(bad)).toBe(false);
@@ -382,7 +384,7 @@ describe('payout', () => {
       chains: false,
       tier: 0,
       objectives: [{ kind: 'kill', enemyFamily: null, required: 1 }],
-      rewards: { gold: 500, items: [], weaponPlusTierSteps: 0 },
+      rewards: { gold: 500, items: [], weaponPlusTierSteps: 0, xp: 0 },
     });
     runtime.accept(PLAYER, 'priced');
     harness.kill(null, 1);
@@ -422,6 +424,7 @@ describe('a refused WEAPON step — the partial payout', () => {
         gold: 0,
         items: [{ itemId: 'health_potion_sm', count: 2 }],
         weaponPlusTierSteps: 3,
+        xp: 0,
       },
     };
   }

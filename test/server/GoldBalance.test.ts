@@ -52,6 +52,7 @@ function makeInventory(items: GridItem[]): GridInventory {
     equipment: {},
     equippedWeapon: null,
     equippedArmor: null,
+    toolbarPins: {},
     version: 1,
   };
 }

@@ -16,9 +16,9 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
 
   function broadcastOnce(
     entity: Record<string, unknown>,
-    snapshots: Map<string, Record<string, unknown>>,
+    snapshots: Map<string, Map<string, Record<string, unknown>>>,
   ): { entities: Array<Record<string, unknown>>; bytes: number } {
-    const sentPayloads: Array<{ payload: string }> = []
+    const sentPayloads: Array<{ payload: string | Buffer }> = []
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     broadcastWorldDelta({
       tick: 1,
@@ -27,7 +27,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
       events: [],
       players: [player],
       entities: [entity] as never,
-      snapshots,
+      snapshots: snapshots as Map<string, Map<string, Record<string, unknown>>>,
       snapshotDiagnostics: createInitialSnapshotDiagnostics(),
       relevanceRadius: 0,
       canSendToPlayer: () => true,
@@ -41,13 +41,14 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
     return { entities: message.entities, bytes: sentPayloads[0].payload.length }
   }
 
-  const mob = () => ({
+  const mob = (overrides: Record<string, unknown> = {}) => ({
     id: 'player-1',
     type: 'player',
     position: { x: 1, y: 0, z: 2 },
     rotation: { x: 0, y: 0, z: 0 },
     health: 80,
     name: 'Hero',
+    ...overrides,
   })
 
   beforeEach(() => {
@@ -66,7 +67,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
   })
 
   it('sends an unchanged entity as id plus position, never omitting it', () => {
-    const snapshots = new Map<string, Record<string, unknown>>()
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>()
     const first = broadcastOnce(mob(), snapshots)
     expect(Object.keys(first.entities[0]).length).toBeGreaterThan(3)
 
@@ -84,7 +85,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
     // absent from the snapshot it applied. An entity record WITHOUT a position is
     // therefore dropped and then read as gone â€” the deletion bug, one layer up
     // from where it looks like it belongs.
-    const snapshots = new Map<string, Record<string, unknown>>()
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>()
     broadcastOnce(mob(), snapshots)
 
     for (const second of [broadcastOnce(mob(), snapshots), broadcastOnce(mob({ activeWeaponId: 'sword-1' }), snapshots)]) {
@@ -96,7 +97,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
   })
 
   it('sends the changed field alone when something moved', () => {
-    const snapshots = new Map<string, Record<string, unknown>>()
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>()
     broadcastOnce(mob(), snapshots)
 
     const moved = { ...mob(), position: { x: 4, y: 0, z: 2 } }
@@ -137,7 +138,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('sends a player snapshot payload to connected players', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
 
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
@@ -180,7 +181,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('filters grunt entities from the snapshot broadcast', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
 
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
@@ -225,7 +226,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('recovers from a failed initial clone by adding an emergency local player payload', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -269,7 +270,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('logs a payload validation failure when snapshot payload is empty and player is not in the snapshot data', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const distantNpc = {
@@ -307,7 +308,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('skips sending an empty snapshot when no relevant entities exist', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
 
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
@@ -343,7 +344,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('includes a determinism hash on snapshot ticks divisible by 100', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = { id: 'player-1', type: 'player', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }
@@ -373,7 +374,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('does not send snapshots when canSendToPlayer returns false', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = { id: 'player-1', type: 'player', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }
@@ -403,7 +404,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('skips sending when there are no entities at all', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
 
@@ -434,7 +435,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('updates snapshot diagnostics statistics correctly after a broadcast', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = { id: 'player-1', type: 'player', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, health: 100 }
@@ -468,7 +469,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('includes an owned entity when ownership matches the snapshot player', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -506,7 +507,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('filters entities using includeEntityInSnapshot before processing', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -542,7 +543,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('still includes local player entities when they are outside the relevance radius', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -583,7 +584,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('includes entities controlled by a player via controllerId in snapshots', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -622,7 +623,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('includes entities controlled by networkEntityId in snapshots', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -661,7 +662,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('filters grunts by npc_enemy_grunt id and Prefab_EnemyGrunt type', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const gruntById = {
@@ -731,7 +732,7 @@ describe('SnapshotBroadcast', () => {
 
   it('returns false for non-array inputs in arraysEqual', () => {
     const cloneSpy = vi.fn((modifier) => ({ ...(modifier as Record<string, unknown>) }))
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {
@@ -842,7 +843,7 @@ describe('SnapshotBroadcast', () => {
     const snapshots = new Map<string, Map<string, Record<string, unknown>>>()
     snapshots.set(player.id, previousSnapshot)
 
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     broadcastWorldDelta({
       tick: 30,
       timestamp: 123480,
@@ -868,7 +869,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('deep clones entity payloads so mutating the sent snapshot does not affect original entities', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const originalEntity = {
       id: 'player-1',
@@ -916,7 +917,7 @@ describe('SnapshotBroadcast', () => {
   })
 
   it('removes stale snapshot entries when entities are no longer relevant', () => {
-    const sentPayloads: Array<{ playerId: string; payload: string }> = []
+    const sentPayloads: Array<{ playerId: string; payload: string | Buffer }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
     const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
     const entity = {

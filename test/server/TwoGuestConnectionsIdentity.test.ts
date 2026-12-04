@@ -422,7 +422,7 @@ describe('two guest connections, one account id (NET-001)', () => {
     for (const pool of pools) {
       expect(typeof pool.health).toBe('number')
       expect(pool.health).toBeGreaterThan(0)
-      expect(pool.health).toBeLessThanOrEqual(pool.maxHealth ?? pool.health)
+      expect(pool.health).toBeLessThanOrEqual((pool.maxHealth ?? pool.health)!)
     }
 
     // ── Aggregate proof from the server's own unauthenticated diagnostics ──

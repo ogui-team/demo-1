@@ -49,6 +49,11 @@ function makeMob(overrides: Partial<FrontierPackMob> = {}): FrontierPackMob {
     stateSeconds: 0,
     wanderPhase: 0,
     wanderRadius: 5,
+    level: 1,
+    skillId: 'none',
+    skillCooldownSeconds: 0,
+    skillActionSeconds: 0,
+    skillHitLanded: false,
     ...overrides,
   }
 }

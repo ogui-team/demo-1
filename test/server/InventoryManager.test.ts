@@ -193,10 +193,10 @@ describe('InventoryManager', () => {
     const free = findFreeCell(inventory, item)
     expect(free).not.toBeNull()
 
-    const validMove = manager.moveItem('player-4', item.instanceId, free.x, free.y)
+    const validMove = manager.moveItem('player-4', item.instanceId, free!.x, free!.y)
     expect(validMove.ok).toBe(true)
-    expect(item.gridX).toBe(free.x)
-    expect(item.gridY).toBe(free.y)
+    expect(item.gridX).toBe(free!.x)
+    expect(item.gridY).toBe(free!.y)
 
     const invalidMove = manager.moveItem('player-4', item.instanceId, 100, 100)
     expect(invalidMove.ok).toBe(false)

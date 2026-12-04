@@ -236,7 +236,7 @@ describe('lobby ping is the client-reported RTT', () => {
       protocol: clientProtocolHandshake(),
     });
     const lobbyUpdate = await guest.waitFor<{ lobby: { players: LobbyPlayerWire[] } }>('LOBBY_UPDATE');
-    const hostPing = pingOf(lobbyUpdate, 'Alpha');
+    const hostPing = pingOf(lobbyUpdate as never, 'Alpha');
 
     expect(hostPing).toBe(37);
     // The regression's exact shape: the raw epoch must never appear as a ping.
@@ -260,6 +260,6 @@ describe('lobby ping is the client-reported RTT', () => {
     host.send({ type: 'ACTION', action: 'LOBBY_SETTINGS', data: { name: 'Ping Room 2' } });
     const update = await guest.waitFor<{ lobby: { players: LobbyPlayerWire[] } }>('LOBBY_UPDATE');
 
-    expect(pingOf(update, 'Alpha')).toBe(0);
+    expect(pingOf(update as never, 'Alpha')).toBe(0);
   }, 40_000)
 })

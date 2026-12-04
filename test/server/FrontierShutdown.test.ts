@@ -132,9 +132,9 @@ describe('what happens when SIGTERM actually fires', () => {
     process.emit('SIGTERM' as never)
     await vi.waitFor(() => expect(exitStub).toHaveBeenCalled())
 
-    const lines = logStub.mock.calls.map((call) => String(call[0]))
-    expect(lines.some((l) => l.includes('SIGTERM: saving frontier worlds'))).toBe(true)
-    expect(lines.some((l) => /SIGTERM: saved \d+ frontier world\(s\)\. Exiting\./.test(l))).toBe(true)
+    const lines = logStub.mock.calls.map((call: unknown[]) => String(call[0]))
+    expect(lines.some((l: string) => l.includes('SIGTERM: saving frontier worlds'))).toBe(true)
+    expect(lines.some((l: string) => /SIGTERM: saved \d+ frontier world\(s\)\. Exiting\./.test(l))).toBe(true)
   })
 
   it('does NOT exit 0 on SIGINT, which must keep its default disposition', () => {

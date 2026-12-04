@@ -1,5 +1,8 @@
 import { CollisionAuthoritySystem } from '../../server/src/collision/CollisionAuthoritySystem'
 
+const metricsOf = (system: CollisionAuthoritySystem) =>
+  system.getDiagnostics().metrics as { dynamicColliderCount: number; mutationCount: number }
+
 describe('CollisionAuthoritySystem', () => {
   it('provides handshake metadata and static layout info', () => {
     const system = new CollisionAuthoritySystem('map_default', 'session-1')
@@ -18,18 +21,18 @@ describe('CollisionAuthoritySystem', () => {
     const unsubscribe = system.onChanged((payload) => events.push(payload))
 
     system.upsertDynamicCollider('dyn-1', { x: 10, y: 0, z: 10 }, { x: 1, y: 1, z: 1 })
-    expect(system.getDiagnostics().metrics.dynamicColliderCount).toBe(1)
-    expect(system.getDiagnostics().metrics.mutationCount).toBe(1)
+    expect(metricsOf(system).dynamicColliderCount).toBe(1)
+    expect(metricsOf(system).mutationCount).toBe(1)
     expect(events).toEqual([{ action: 'upsert', id: 'dyn-1' }])
 
     system.removeDynamicCollider('dyn-1')
-    expect(system.getDiagnostics().metrics.dynamicColliderCount).toBe(0)
-    expect(system.getDiagnostics().metrics.mutationCount).toBe(2)
+    expect(metricsOf(system).dynamicColliderCount).toBe(0)
+    expect(metricsOf(system).mutationCount).toBe(2)
     expect(events).toContainEqual({ action: 'remove', id: 'dyn-1' })
 
     system.clearDynamicColliders()
-    expect(system.getDiagnostics().metrics.dynamicColliderCount).toBe(0)
-    expect(system.getDiagnostics().metrics.mutationCount).toBe(3)
+    expect(metricsOf(system).dynamicColliderCount).toBe(0)
+    expect(metricsOf(system).mutationCount).toBe(3)
     expect(events).toContainEqual({ action: 'clear' })
 
     unsubscribe()

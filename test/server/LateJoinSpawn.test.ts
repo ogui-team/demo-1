@@ -116,7 +116,7 @@ function identity(playerId: string): IdentitySnapshot {
     permissions: ['play'],
     provider: 'test',
     sessionId: null,
-  } as IdentitySnapshot
+  } as unknown as IdentitySnapshot
 }
 
 /** The handshake shape `validateClientProtocol` compares (version + checksum). */

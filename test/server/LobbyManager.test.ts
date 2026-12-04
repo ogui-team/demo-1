@@ -37,7 +37,7 @@ describe('LobbyManager', () => {
     lobby.joinRoom(ws1, room.id, 'p1', 'Alice')
     lobby.joinRoom(ws2, room.id, 'p2', 'Bob')
 
-    const ws3 = { readyState: WebSocket.OPEN, send: vi.fn() }
+    const ws3: any = { readyState: WebSocket.OPEN, send: vi.fn() }
     const notJoined = lobby.joinRoom(ws3, room.id, 'p3', 'Carol')
 
     expect(notJoined).toBe(false)
@@ -332,7 +332,7 @@ it('allows bots only in non-persistent free-for-all rooms and respects the human
   it('publishes persistence to the client in the lobby update', () => {
     // Without this a client renders a countdown for a world that has no deadline.
     const room = lobby.createRoom({ persistent: true })
-    const ws = { readyState: WebSocket.OPEN, send: vi.fn() }
+    const ws: any = { readyState: WebSocket.OPEN, send: vi.fn() }
     lobby.joinRoom(ws, room.id, 'p1', 'Alice')
     lobby.broadcastRoomState(room.id)
 
@@ -356,8 +356,8 @@ describe('LobbyManager — a host gets their own room back', () => {
   // twice meant two rooms, two orphaned worlds, and the player starting fresh in the
   // one they did not want. Reuse fixes the list and the world in the same move.
   let lobby: LobbyManager
-  let host: { readyState: number; send: ReturnType<typeof vi.fn> }
-  let friend: { readyState: number; send: ReturnType<typeof vi.fn> }
+  let host: any
+  let friend: any
 
   // Exactly what `UICompositionCoordinator`'s character-host path sends: a persistent
   // frontier, named after the character. `satisfies` rather than `as` so a rename of

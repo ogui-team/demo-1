@@ -83,7 +83,7 @@ function broadcast(options: {
   nowMs: number;
   snapshots?: Map<string, Map<string, Record<string, unknown>>>;
 }): WireResult {
-  const sent: Array<{ payload: string }> = [];
+  const sent: Array<{ payload: string | Buffer }> = [];
   broadcastWorldDelta({
     tick: 1,
     timestamp: options.nowMs,
@@ -104,7 +104,7 @@ function broadcast(options: {
     statusMovementModifiersEqual: () => true,
     visibility: { probe: options.probe, memory: options.memory, nowMs: () => options.nowMs },
   });
-  const message = JSON.parse(sent[0].payload);
+  const message = JSON.parse(sent[0].payload.toString());
   return { entityIds: message.entities.map((e: { id: string }) => e.id), bytes: sent[0].payload.length };
 }
 
@@ -200,7 +200,7 @@ describe('server line of sight on the entity channel', () => {
       relevanceRadius: 0,
       canSendToPlayer: () => true,
       sendToPlayer: (player, payload) => {
-        sent.push({ playerId: player.id, entityIds: JSON.parse(payload).entities.map((e: { id: string }) => e.id) });
+        sent.push({ playerId: player.id, entityIds: JSON.parse(payload.toString()).entities.map((e: { id: string }) => e.id) });
       },
       lastProcessedInputSeqForPlayer: () => 0,
       lastProcessedInputTickForPlayer: () => 0,
@@ -222,7 +222,7 @@ describe('server line of sight on the entity channel', () => {
     // The pre-point-17 path, still reachable: a caller that passes no probe gets
     // the unconditional player include. This is what keeps every other snapshot
     // test in the suite describing the old filter.
-    const sent: string[] = [];
+    const sent: Array<string | Buffer> = [];
     broadcastWorldDelta({
       tick: 1,
       timestamp: 10_000,
@@ -240,6 +240,6 @@ describe('server line of sight on the entity channel', () => {
       cloneStatusMovementModifier: (modifier) => modifier,
       statusMovementModifiersEqual: () => true,
     });
-    expect(JSON.parse(sent[0]).entities.map((e: { id: string }) => e.id)).toContain('target');
+    expect(JSON.parse(sent[0].toString()).entities.map((e: { id: string }) => e.id)).toContain('target');
   });
 });

@@ -156,11 +156,12 @@ describe('GameSession pack AoI routing', () => {
     process.env.FRONTIER_PACK_AOI = '0'
     const gameSession = new GameSession(createRoom(), 60)
     const diag = gameSession.getNetworkDiagnostics()
-    expect(diag.frontierPackAoi.enabled).toBe(false)
-    expect(diag.frontierPackAoi.radiusMetres).toBe(120)
+    const packAoi = diag.frontierPackAoi as { enabled: boolean; radiusMetres: number }
+    expect(packAoi.enabled).toBe(false)
+    expect(packAoi.radiusMetres).toBe(120)
 
     delete process.env.FRONTIER_PACK_AOI
     const enabled = new GameSession(createRoom(), 60)
-    expect(enabled.getNetworkDiagnostics().frontierPackAoi.enabled).toBe(true)
+    expect((enabled.getNetworkDiagnostics().frontierPackAoi as { enabled: boolean }).enabled).toBe(true)
   })
 })

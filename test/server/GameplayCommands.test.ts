@@ -1,7 +1,21 @@
 import { executeGameplayCommand, mapLegacyGameplayAction, readTradeItems } from '../../server/src/gameplay/GameplayCommands'
-import { CARAVAN_COMMANDS } from '@shared/contracts'
 
-const createDefaultOptions = () => ({
+// The caravan command literals live in the `GameplayCommand` union in
+// `server/src/gameplay/GameplayCommands.ts`. The shared `CARAVAN_COMMANDS`
+// table the production comment refers to is not exported from
+// `@shared/contracts`, so the literals are pinned here to keep this suite
+// exercising the real switch cases.
+const CARAVAN_COMMANDS = {
+  start: 'caravan_start',
+  waypoint: 'caravan_waypoint',
+  attack: 'caravan_attack',
+  loot: 'caravan_loot',
+  arrived: 'caravan_arrived',
+} as const
+
+type TestGameplayOptions = Parameters<typeof executeGameplayCommand>[0]
+
+const createDefaultOptions = (): TestGameplayOptions => ({
   actor: {
     id: 'player-1',
     dead: false,
@@ -66,7 +80,7 @@ describe('GameplayCommands', () => {
     options.command = 'use_ability'
     options.data = { abilityId: 'ability_arcane_burst' }
     options.validateAbilityUse = () => ({ accepted: true, cooldownSec: 2, manaCost: 10 })
-    options.buildAbilityMovementIntent = () => ({ direction: { x: 1, y: 0, z: 0 }, speed: 1 })
+    options.buildAbilityMovementIntent = () => ({ direction: { x: 1, y: 0, z: 0 }, speed: 1 }) as never
 
     executeGameplayCommand(options)
 
@@ -220,7 +234,7 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    const weaponState = options.weaponStates.get('player-1')
+    const weaponState = options.weaponStates.get('player-1')!
     expect(weaponState.isReloading).toBe(true)
     expect(weaponState.reloadEndsAt).toBeGreaterThan(0)
     expect(options.syncPlayerEntity).toHaveBeenCalledWith('player-1')
@@ -363,7 +377,7 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    const state = options.weaponStates.get('player-1')
+    const state = options.weaponStates.get('player-1')!
     expect(state.equippedWeaponId).toBe('shortsword')
     expect(state.currentAmmo).toBe(-1)
     expect(state.reserveAmmo).toBe(-1)
@@ -383,13 +397,13 @@ describe('GameplayCommands', () => {
     options.command = 'weapon_equip'
     options.data = { weaponId: 'shortsword' }
     executeGameplayCommand(options)
-    expect(options.weaponStates.get('player-1').currentAmmo).toBe(-1)
+    expect(options.weaponStates.get('player-1')!.currentAmmo).toBe(-1)
 
     options.command = 'weapon_equip'
     options.data = { weaponId: 'pistol' }
     executeGameplayCommand(options)
 
-    const state = options.weaponStates.get('player-1')
+    const state = options.weaponStates.get('player-1')!
     expect(state.equippedWeaponId).toBe('pistol')
     expect(state.currentAmmo).toBe(5)
     expect(state.reserveAmmo).toBe(41)
@@ -422,13 +436,13 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    const state = options.weaponStates.get('player-1')
+    const state = options.weaponStates.get('player-1')!
     expect(options.pushGameplayEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'player_shoot', shooterId: 'player-1' }),
     )
     expect(state.currentAmmo).toBe(-1)
     // The pistol's magazine survived the swing — melee used to decrement it.
-    expect(state.ammoByWeapon.get('pistol').currentAmmo).toBe(12)
+    expect(state.ammoByWeapon!.get('pistol')!.currentAmmo).toBe(12)
   })
 
   it('a melee-first spawn does not poison the pistol with -1/-1', () => {
@@ -464,7 +478,7 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    const state = options.weaponStates.get('player-1')
+    const state = options.weaponStates.get('player-1')!
     expect(state.currentAmmo).toBe(pistolRule.magazineSize - 1)
     expect(options.pushGameplayEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'player_shoot', shooterId: 'player-1' }),
@@ -486,7 +500,7 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    expect(options.weaponStates.get('player-1').isReloading).toBe(false)
+    expect(options.weaponStates.get('player-1')!.isReloading).toBe(false)
     expect(options.pushGameplayEvent).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'weapon_reload' }),
     )

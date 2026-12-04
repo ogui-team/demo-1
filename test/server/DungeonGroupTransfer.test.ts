@@ -40,7 +40,7 @@ function identity(playerId: string): IdentitySnapshot {
     permissions: ['play'],
     provider: 'test',
     sessionId: null,
-  } as IdentitySnapshot
+  } as unknown as IdentitySnapshot
 }
 
 function protocolFor(roomId: string): Record<string, unknown> {

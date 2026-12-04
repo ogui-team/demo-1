@@ -26,6 +26,7 @@ import {
   MAX_FRONTIER_PACK_ACTORS,
   PACK_ARCHETYPES_BY_ID,
   type FrontierPackRuntimePorts,
+  type FrontierMobDeath,
   type PackZone,
 } from '../../server/src/actor/FrontierPackRuntime'
 import {
@@ -313,9 +314,9 @@ describe('FrontierPackRuntime damage and loot', () => {
     // `FrontierLootDrop[]` return was `[]` for both "survived" and "died dry",
     // so nothing here could have distinguished a kill from a scratch.
     expect(outcome.died).toBe(true)
-    expect(outcome.killedByPlayerId).toBe('player_1')
-    expect(outcome.drops).toHaveLength(1)
-    expect(outcome.drops[0].itemId).toBe('gold_small')
+    expect((outcome as FrontierMobDeath).killedByPlayerId).toBe('player_1')
+    expect((outcome as FrontierMobDeath).drops).toHaveLength(1)
+    expect((outcome as FrontierMobDeath).drops[0].itemId).toBe('gold_small')
   })
 
   it('reports a death that dropped nothing', () => {
@@ -332,8 +333,8 @@ describe('FrontierPackRuntime damage and loot', () => {
     const outcome = runtime.damageMob(mob.index, 10_000, 'player_1')
 
     expect(outcome.died).toBe(true)
-    expect(outcome.drops).toHaveLength(0)
-    expect(outcome.archetypeId).toBe(mob.archetypeId)
+    expect((outcome as FrontierMobDeath).drops).toHaveLength(0)
+    expect((outcome as FrontierMobDeath).archetypeId).toBe(mob.archetypeId)
     expect(runtime.getMob(mob.index)).toBeUndefined()
   })
 

@@ -5,6 +5,7 @@ describe('GhostGeometryDiagnostic', () => {
     mapId: 'test-map',
     sessionId: 'session-1',
     bounds: null,
+    blocksMovement: true,
     boxes: [
       { id: 'box-1', position: { x: 1, y: 2, z: 3 }, halfExtents: { x: 1, y: 1, z: 1 } },
       { id: 'box-2', position: { x: 4, y: 5, z: 6 }, halfExtents: { x: 2, y: 2, z: 2 } },

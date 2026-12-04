@@ -90,6 +90,7 @@ function makeGrid(
     equipment: { weapon: items[items.length - 1].instanceId },
     equippedWeapon: items[items.length - 1].instanceId,
     equippedArmor: null,
+    toolbarPins: {},
     version: 1,
   };
 }

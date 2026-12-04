@@ -1,5 +1,5 @@
 import { applyAbilityMovementStatuses, applyMovementStatus } from '../../server/src/gameplay/StatusEffects'
-import { ABILITY_STATUS_APPLICATIONS } from '../../server/src/rules/AbilityRules'
+import { ABILITY_STATUS_APPLICATIONS, type PlayerMovementStatus } from '../../server/src/rules/AbilityRules'
 
 describe('StatusEffects', () => {
   it('adds a new movement status and refreshes player state', () => {
@@ -9,7 +9,7 @@ describe('StatusEffects', () => {
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
 
     applyMovementStatus(player, 'status_rooted', 1000, syncPlayerEntity)
@@ -19,7 +19,7 @@ describe('StatusEffects', () => {
       statusId: 'status_rooted',
       sourceAbilityId: undefined,
     })
-    expect(player.activeMovementStatuses?.[0].expiresAt).toBe(3000)
+    expect(player.activeMovementStatuses?.[0]?.expiresAt).toBe(3000)
     expect(syncPlayerEntity).toHaveBeenCalledWith('player-1')
   })
 
@@ -32,7 +32,7 @@ describe('StatusEffects', () => {
       rotation: { x: 0, y: 0, z: 0 },
       activeMovementStatuses: [
         { statusId: 'status_rooted', expiresAt: 1200, sourceAbilityId: 'ability_old' },
-      ],
+      ] as PlayerMovementStatus[],
     }
 
     applyMovementStatus(player, 'status_rooted', 1300, syncPlayerEntity, 'ability_new')
@@ -42,7 +42,7 @@ describe('StatusEffects', () => {
       statusId: 'status_rooted',
       sourceAbilityId: 'ability_new',
     })
-    expect(player.activeMovementStatuses?.[0].expiresAt).toBe(3300)
+    expect(player.activeMovementStatuses?.[0]?.expiresAt).toBe(3300)
     expect(syncPlayerEntity).toHaveBeenCalledTimes(1)
   })
 
@@ -53,25 +53,25 @@ describe('StatusEffects', () => {
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const target = {
       id: 'target-1',
       dead: false,
       position: { x: 1, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const distant = {
       id: 'target-2',
       dead: false,
       position: { x: 100, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
 
     const abilityId = Object.keys(ABILITY_STATUS_APPLICATIONS).find(
-      (id) => ABILITY_STATUS_APPLICATIONS[id].kind === 'aoe_sphere',
+      (id) => ABILITY_STATUS_APPLICATIONS[id]!.kind === 'aoe_sphere',
     ) as string
 
     applyAbilityMovementStatuses({
@@ -90,7 +90,7 @@ describe('StatusEffects', () => {
     })
 
     expect(target.activeMovementStatuses).toHaveLength(1)
-    expect(target.activeMovementStatuses?.[0].statusId).toBe(ABILITY_STATUS_APPLICATIONS[abilityId].statusId)
+    expect(target.activeMovementStatuses?.[0]?.statusId).toBe(ABILITY_STATUS_APPLICATIONS[abilityId]!.statusId)
     expect(distant.activeMovementStatuses).toHaveLength(0)
     expect(syncPlayerEntity).toHaveBeenCalledWith('target-1')
   })
@@ -102,18 +102,18 @@ describe('StatusEffects', () => {
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const target = {
       id: 'target-1',
       dead: false,
       position: { x: 5, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
 
     const abilityId = Object.keys(ABILITY_STATUS_APPLICATIONS).find(
-      (id) => ABILITY_STATUS_APPLICATIONS[id].kind === 'hitscan',
+      (id) => ABILITY_STATUS_APPLICATIONS[id]!.kind === 'hitscan',
     ) as string
 
     applyAbilityMovementStatuses({
@@ -132,7 +132,7 @@ describe('StatusEffects', () => {
     })
 
     expect(target.activeMovementStatuses).toHaveLength(1)
-    expect(target.activeMovementStatuses?.[0].statusId).toBe(ABILITY_STATUS_APPLICATIONS[abilityId].statusId)
+    expect(target.activeMovementStatuses?.[0]?.statusId).toBe(ABILITY_STATUS_APPLICATIONS[abilityId]!.statusId)
     expect(syncPlayerEntity).toHaveBeenCalledWith('target-1')
   })
 
@@ -143,14 +143,14 @@ describe('StatusEffects', () => {
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const target = {
       id: 'target-1',
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
 
     applyAbilityMovementStatuses({
@@ -179,25 +179,25 @@ describe('StatusEffects', () => {
       dead: false,
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const innerTarget = {
       id: 'inner',
       dead: false,
       position: { x: 2, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
     const ringTarget = {
       id: 'ring',
       dead: false,
       position: { x: 8, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
-      activeMovementStatuses: [],
+      activeMovementStatuses: [] as PlayerMovementStatus[],
     }
 
     const abilityId = Object.keys(ABILITY_STATUS_APPLICATIONS).find(
-      (id) => ABILITY_STATUS_APPLICATIONS[id].kind === 'aoe_ring',
+      (id) => ABILITY_STATUS_APPLICATIONS[id]!.kind === 'aoe_ring',
     ) as string
 
     applyAbilityMovementStatuses({

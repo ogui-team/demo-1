@@ -340,6 +340,7 @@ describe('the Prometheus exposition', () => {
       shedCount: 0,
       admissionRefusalCount: 0,
       logSuppressedCount: 7,
+      collectionCount: 0,
       diagnostics: new Map(),
       ...overrides,
     });

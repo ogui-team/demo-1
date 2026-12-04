@@ -107,7 +107,8 @@ describe('a token failure has a name', () => {
   })
 
   it('names the malformed and unsupported-algorithm cases instead of lumping them in', () => {
-    expect(inspectGameApiJwt('not-a-token', SECRET).ok === false && inspectGameApiJwt('not-a-token', SECRET).failure)
+    const malformed = inspectGameApiJwt('not-a-token', SECRET)
+    expect(malformed.ok === false && malformed.failure)
       .toBe('malformed')
 
     // alg: none, signed with an empty string. The classic downgrade. It must be refused by the

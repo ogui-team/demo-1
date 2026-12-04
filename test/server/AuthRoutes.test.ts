@@ -24,7 +24,7 @@ const routeRegistry = vi.hoisted(() => ({
 }))
 
 const characterStoreRef = vi.hoisted(() => ({
-  store: null as { markPlayed: (id: string, now?: number) => boolean; awardXp: (id: string, amount: number, now?: number) => { character: { characterId: string } | null; levelsGained: number; creditsEarned: number } | null; count: () => number; findById: (id: string) => { characterId: string; name: string; archetypeId: string; playedAt: number | null } | null } | null,
+  store: null as { markPlayed: (id: string, now?: number) => boolean; awardXp: (id: string, amount: number, now?: number) => { character: { characterId: string } | null; levelsGained: number; creditsEarned: number } | null; count: () => number; clear: () => void; findById: (id: string) => { characterId: string; name: string; archetypeId: string; playedAt: number | null } | null } | null,
 }))
 
 vi.mock('express', () => {
@@ -104,12 +104,41 @@ function sheet(overrides: Record<string, unknown> = {}): Record<string, unknown>
   }
 }
 
+interface CharacterRecord {
+  characterId: string
+  ownerUserId?: string
+  name?: string
+  archetypeId?: string
+  hardcore?: boolean
+  jobId?: string
+  gender?: string
+  skills?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+interface AuthPayload {
+  ok?: boolean
+  created?: boolean
+  locked?: boolean
+  updated?: boolean
+  deleted?: string
+  character?: CharacterRecord | null
+  characters?: unknown[]
+  error?: unknown
+  field?: unknown
+  refused?: unknown
+  gameApiJwt?: unknown
+  expiresInSeconds?: number
+  identitySnapshot?: unknown
+  [key: string]: unknown
+}
+
 interface FakeResponse {
   statusCode: number
-  payload: Record<string, unknown> | undefined
+  payload: AuthPayload | undefined
   setHeader: (key: string, value: string) => void
   status: (code: number) => FakeResponse
-  json: (body: Record<string, unknown>) => FakeResponse
+  json: (body: unknown) => FakeResponse
 }
 
 function makeResponse(): FakeResponse {
@@ -118,7 +147,7 @@ function makeResponse(): FakeResponse {
     payload: undefined,
     setHeader: () => undefined,
     status(code: number) { res.statusCode = code; return res },
-    json(body: Record<string, unknown>) { res.payload = body; return res },
+    json(body: unknown) { res.payload = body as AuthPayload; return res },
   }
   return res
 }

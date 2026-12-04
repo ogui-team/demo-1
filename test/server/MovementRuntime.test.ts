@@ -32,11 +32,12 @@ describe('MovementRuntime', () => {
       },
       jumpBufferRemaining: 0,
       coyoteTimeRemaining: 0,
+      airJumpsRemaining: 0,
     }
   })
 
   it('clamps horizontal velocity magnitude', () => {
-    const vector = { x: 10, y: 5, z: 10, z: 10 }
+    const vector = { x: 10, y: 5, z: 10 }
     const clamped = clampHorizontalMagnitude(vector, 5)
 
     const magnitude = Math.sqrt(clamped.x * clamped.x + clamped.z * clamped.z)
@@ -114,6 +115,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: () => ({ x: 0, y: 0, z: 0 }),
@@ -148,6 +150,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -187,6 +190,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -234,6 +238,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ x: position.x, y: position.y + 1, z: position.z }),
@@ -275,6 +280,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -314,6 +320,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -348,6 +355,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -383,6 +391,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -422,6 +431,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -459,6 +469,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -497,6 +508,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -541,6 +553,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -575,6 +588,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -613,6 +627,7 @@ describe('MovementRuntime', () => {
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
         playerStandingHalfHeight: 1.8,
+        maxCorrectionDistance: 2.0,
       },
       syncPlayerEntity,
       resolveMovement: () => ({ x: 0, y: 0, z: 0 }),
@@ -650,6 +665,7 @@ describe('MovementRuntime', () => {
     playerCollisionRadius: 0.5,
     playerCrouchHalfHeight: 0.5,
     playerStandingHalfHeight: 1.8,
+    maxCorrectionDistance: 2.0,
   })
 
   it('samples terrain at the RESOLVED position and clamps to the sampled floor', () => {

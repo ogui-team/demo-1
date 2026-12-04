@@ -64,10 +64,10 @@ describe('LobbyManager instance transfers', () => {
     dungeon.status = 'in_game'
     expect(lobby.joinRoomForTransfer(ws, dungeon.id, 'p1', 'Alice')).toBe(true)
 
-    const second = { readyState: WebSocket.OPEN, send: vi.fn() }
+    const second: any = { readyState: WebSocket.OPEN, send: vi.fn() }
     expect(lobby.joinRoomForTransfer(second, dungeon.id, 'p2', 'Bob')).toBe(true)
 
-    const third = { readyState: WebSocket.OPEN, send: vi.fn() }
+    const third: any = { readyState: WebSocket.OPEN, send: vi.fn() }
     expect(lobby.joinRoomForTransfer(third, dungeon.id, 'p3', 'Carol')).toBe(false)
     expect(dungeon.players.has('p3')).toBe(false)
   })

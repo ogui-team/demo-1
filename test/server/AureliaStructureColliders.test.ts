@@ -548,7 +548,7 @@ describe('the boxes are SIGHT geometry, not a movement veto', () => {
     // Conflating "I have geometry" with "my geometry may refuse a step" is how a
     // map ends up reporting a healthy box count while every step into it is
     // refused. `/status` carries this.
-    const metrics = new CollisionAuthoritySystem('aurelia_frontier', 'session-diag').getDiagnostics().metrics;
+    const metrics = new CollisionAuthoritySystem('aurelia_frontier', 'session-diag').getDiagnostics().metrics as { staticColliderCount: number; staticBoxesBlockMovement: boolean };
 
     expect(metrics.staticColliderCount).toBe(BOXES.length);
     expect(metrics.staticBoxesBlockMovement).toBe(false);

@@ -232,7 +232,7 @@ describe('POST /auth/characters/:id/attributes (route level)', () => {
     ownerId = `usr_route_${Math.floor(Math.random() * 1e9).toString(16)}`;
   });
 
-  function spent(): Record<string, number> {
+  function spent(): { characterId: string; ownerId: string } {
     const created = routeStore().createOrFetch(ownerId, sheet());
     routeStore().markPlayed(created.character.characterId, 1_000);
     return { characterId: created.character.characterId, ownerId };

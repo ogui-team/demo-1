@@ -14,7 +14,7 @@ vi.mock('express', () => {
     post: vi.fn(),
     static: vi.fn(() => app),
   }
-  const express = vi.fn(() => app)
+  const express: any = vi.fn(() => app)
   express.json = vi.fn(() => vi.fn())
   express.static = app.static
   const router = {
@@ -29,7 +29,7 @@ vi.mock('express', () => {
 })
 
 vi.mock('ws', () => {
-  class WebSocket {}
+  const WebSocket: any = class {}
   WebSocket.OPEN = 1
   class WebSocketServer {
     on = vi.fn()

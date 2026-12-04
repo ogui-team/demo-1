@@ -18,7 +18,7 @@ import { ServerRateLimiter } from '../../../server/src/security/ServerRateLimite
 // ─── Mock WebSocket ──────────────────────────────────────────────────────────
 
 class MockWebSocket {
-  readyState = WebSocket.OPEN;
+  readyState: number = WebSocket.OPEN;
   readonly id: string;
   private readonly messages: Array<{ data: Uint8Array }> = [];
   private readonly handlers: Map<string, Array<(event: { data: unknown }) => void>> = new Map();

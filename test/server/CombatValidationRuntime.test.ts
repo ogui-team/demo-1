@@ -11,7 +11,7 @@ describe('CombatValidationRuntime', () => {
       ['entity-1', { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } }],
     ])
 
-    const frame = captureEntityHistoryFrame(entities, 5, 1000)
+    const frame = captureEntityHistoryFrame(entities as never, 5, 1000)
     expect(frame.tick).toBe(5)
     expect(frame.timestamp).toBe(1000)
     expect(frame.entities.get('entity-1')).toEqual(entities.get('entity-1'))

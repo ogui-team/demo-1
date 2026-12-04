@@ -129,7 +129,7 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
     const result = new SpawnSystem().spawnPlayer(player as never, 'player_v1', { x: 0, y: 1, z: 0 });
 
     expect(result.player.equipment.length).toBeGreaterThan(0);
-    expect(result.entity.equipment.length).toBeGreaterThan(0);
+    expect(result.entity.equipment!.length).toBeGreaterThan(0);
   });
 
   it('falls back for a player record with no equipment field at all', () => {
@@ -145,7 +145,7 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
     const result = new SpawnSystem().spawnPlayer(player as never, 'player_v1', { x: 0, y: 1, z: 0 });
 
     expect(result.player.equipment.length).toBeGreaterThan(0);
-    expect(result.entity.equipment.length).toBeGreaterThan(0);
+    expect(result.entity.equipment!.length).toBeGreaterThan(0);
   });
 
   describe('the grid the toolbar is fed from', () => {

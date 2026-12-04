@@ -12,16 +12,16 @@ describe('SnapshotFilter', () => {
     const grunt = { id: 'npc_1', type: 'Prefab_EnemyGrunt' }
     const player = { id: 'player_1', type: 'player' }
 
-    expect(isEntityAllowedForSnapshot(grunt)).toBe(false)
+    expect(isEntityAllowedForSnapshot(grunt as never)).toBe(false)
     expect(warnSpy).toHaveBeenCalled()
-    expect(isEntityAllowedForSnapshot(player)).toBe(true)
+    expect(isEntityAllowedForSnapshot(player as never)).toBe(true)
 
     warnSpy.mockRestore()
   })
 
   it('permits world objects only when entityType is allowed', () => {
-    expect(isWorldObjectAllowedForSnapshot({ entityType: 'player' })).toBe(true)
-    expect(isWorldObjectAllowedForSnapshot({ entityType: 'prefab_enemygrunt' })).toBe(false)
+    expect(isWorldObjectAllowedForSnapshot({ entityType: 'player' } as never)).toBe(true)
+    expect(isWorldObjectAllowedForSnapshot({ entityType: 'prefab_enemygrunt' } as never)).toBe(false)
   })
 
   it('returns the filtered entity and world object collections', () => {

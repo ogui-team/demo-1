@@ -155,7 +155,7 @@ describe('a persistent frontier is a place, not a match', () => {
     it('still ends an ordinary round on both counts', () => {
       // The backstop again: the two guards must not have been written so broadly that an
       // arena became infinite.
-      const room = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120 }
+      const room = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120, persistent: false }
       const state = activateRoundState(createScheduledRoundState(room, 0, 0, 100), 1_000, 120_000)
       expect(advanceActiveRoundClock(state, state.endsAt + 1).timedOut).toBe(true)
       expect(hasReachedKillLimit(10, state)).toBe(true)

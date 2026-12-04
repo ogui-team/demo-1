@@ -80,7 +80,7 @@ function identity(playerId: string): IdentitySnapshot {
     permissions: ['play'],
     provider: 'test',
     sessionId: null,
-  } as IdentitySnapshot;
+  } as unknown as IdentitySnapshot;
 }
 
 /** The protocol handshake the server expects, built from the same pieces it uses. */

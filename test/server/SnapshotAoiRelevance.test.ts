@@ -99,7 +99,7 @@ describe('the AOI grid in the broadcast query path', () => {
   it('consults the grid and stops scanning the whole world for every player', () => {
     const entities = makeWorld(400)
     const aoi = new AoiBroadcaster({ cellSize: 100, relevanceRadius: RELEVANCE_RADIUS })
-    aoi.buildGrid(entities)
+    aoi.buildGrid(entities as never)
     const query = vi.spyOn(aoi, 'collectCandidateEntityIds')
 
     const { diagnostics } = runBroadcast({ entities, aoi })
@@ -118,7 +118,7 @@ describe('the AOI grid in the broadcast query path', () => {
   it('still ships the entity inside the relevance radius', () => {
     const entities = makeWorld(400)
     const aoi = new AoiBroadcaster({ cellSize: 100, relevanceRadius: RELEVANCE_RADIUS })
-    aoi.buildGrid(entities)
+    aoi.buildGrid(entities as never)
 
     const { payloads } = runBroadcast({ entities, aoi })
 
@@ -152,7 +152,7 @@ describe('the AOI grid in the broadcast query path', () => {
       { id: 'remote-player', type: 'player', position: { x: 900, y: 0, z: 900 }, rotation: { x: 0, y: 0, z: 0 } },
     ]
     const aoi = new AoiBroadcaster({ cellSize: 100, relevanceRadius: RELEVANCE_RADIUS })
-    aoi.buildGrid(entities)
+    aoi.buildGrid(entities as never)
 
     const { payloads } = runBroadcast({ entities, aoi })
 

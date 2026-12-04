@@ -20,7 +20,7 @@ async function loadHelper(): Promise<typeof DiagnosticsHelperType> {
 }
 
 function calls(name: string, spy: ReturnType<typeof vi.spyOn>): number {
-  return spy.mock.calls.filter((call) => String(call[0]).includes(name)).length;
+  return spy.mock.calls.filter((call: unknown[]) => String(call[0]).includes(name)).length;
 }
 
 describe('DiagnosticsHelper — the per-tick audit is off by default', () => {

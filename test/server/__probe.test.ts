@@ -15,6 +15,7 @@ describe('PROBE spawn walkability', () => {
     const anyAuthority = new CollisionAuthoritySystem('forest_arena', 'probe_room') as unknown as {
       staticLayout: { bounds?: { halfWidth: number; halfDepth: number }; blocksMovement: boolean; boxes: unknown[] };
       getMovementBlockingBoxes(frame?: unknown): { position: { x: number; y: number; z: number }; halfExtents: { x: number; y: number; z: number }; id?: string }[];
+      isPositionValid(position: { x: number; y: number; z: number }, radius: number, frame?: unknown, playerHalfHeight?: number): boolean;
     };
     for (const map of MAPS) {
       const authority = new CollisionAuthoritySystem(map, 'probe_room') as unknown as typeof anyAuthority;

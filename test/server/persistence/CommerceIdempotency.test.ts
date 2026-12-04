@@ -93,7 +93,7 @@ describe('ledger write results', () => {
     store.recordCapture(payment)
 
     const refund = {
-      provider: 'stripe',
+      provider: 'stripe' as const,
       eventId: `evt_ref_${Math.random().toString(36).slice(2)}`,
       paymentId: payment.paymentId,
       amountMinor: 500,
@@ -121,7 +121,7 @@ describe('ledger write results', () => {
     expect(store.hasCosmetic(owner, 'prod-a')).toBe(true)
 
     const chargeback = {
-      provider: 'stripe',
+      provider: 'stripe' as const,
       eventId: `evt_cb_${Math.random().toString(36).slice(2)}`,
       paymentId: payment.paymentId,
       amountMinor: 1000,

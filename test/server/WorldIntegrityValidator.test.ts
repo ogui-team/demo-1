@@ -43,7 +43,7 @@ describe('WorldIntegrityValidator', () => {
         { id: 'ent-1', networkEntityId: 'n1', type: 'static_collider' },
         { id: 'ent-2' },
         { id: 'ent-3', networkEntityId: 'n3', type: 'unknown_type' },
-      ],
+      ] as never,
       new Set(['static_collider']),
     )
 
@@ -111,7 +111,7 @@ describe('WorldIntegrityValidator', () => {
 
   it('does not mark entities with allowed replication type as orphaned', () => {
     const result = findOrphanedEntities(
-      [{ id: 'ent-4', networkEntityId: 'n4', type: 'static_collider' }],
+      [{ id: 'ent-4', networkEntityId: 'n4', type: 'static_collider' }] as never,
       new Set(['static_collider']),
     )
 

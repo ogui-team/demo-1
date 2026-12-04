@@ -23,9 +23,9 @@ import {
   sanitizePlayerInput,
   type MovementRuntimePlayer,
   type MovementRuntimeConfig,
-  type ApplyPlayerMovementStepOptions,
 } from '../../../server/src/movement/MovementRuntime'
 import { SERVER_TICK_RATE_HZ } from '../../../server/src/net/ServerNetcodeRelay'
+import type { Vec3 } from '../../../server/src/sessionContracts'
 
 const makePlayer = (overrides: Partial<MovementRuntimePlayer> = {}): MovementRuntimePlayer => ({
   id: 'p1',
@@ -58,7 +58,7 @@ const makeConfig = (overrides: Partial<MovementRuntimeConfig> = {}): MovementRun
   ...overrides,
 })
 
-const makeResolveMovement = (): ApplyPlayerMovementStepOptions<MovementRuntimePlayer>['resolveMovement'] =>
+const makeResolveMovement = (): Parameters<typeof applyPlayerMovementStep>[0]['resolveMovement'] =>
   (_id, position, desiredMovement) => ({
     x: position.x + desiredMovement.x,
     y: position.y + desiredMovement.y,

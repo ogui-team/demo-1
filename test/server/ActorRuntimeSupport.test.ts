@@ -65,7 +65,7 @@ describe('ActorRuntimeSupport', () => {
     ] as any
 
     const closest = findClosestActivePlayer(players, { x: 0, y: 0, z: 0 }, 10)
-    expect(closest?.id).toBe('near')
+    expect((closest as unknown as { id: string } | undefined)?.id).toBe('near')
   })
 
   it('selects a nearby valid spawn point when the primary spawn is blocked', () => {

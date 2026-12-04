@@ -1,7 +1,7 @@
 import { activateRoundState, advanceActiveRoundClock, buildPlayerScoreSummary, completeRoundState, createScheduledRoundState, hasReachedKillLimit, selectRoundWinner } from '../../server/src/session/roundLifecycle'
 
 describe('RoundLifecycle', () => {
-  const room = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120 }
+  const room = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120, persistent: false }
 
   it('creates scheduled round state with warmup', () => {
     const now = 1000
@@ -80,7 +80,7 @@ describe('RoundLifecycle — persistent worlds', () => {
   // The round-based room, redeclared: it lives inside the describe above, and a
   // persistent test that reaches out of its own block is a test whose meaning depends on
   // where it was pasted.
-  const roundRoom = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120 }
+  const roundRoom = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120, persistent: false }
 
   // Deliberately hostile numbers: a persistent room's limits are ignored, so whatever the
   // host happened to send must not matter. The old sentinel encoding passed 0 here and
@@ -127,7 +127,7 @@ describe('RoundLifecycle — persistent worlds', () => {
   it('keeps the round-based behaviour when the flag is absent', () => {
     // Optional on the wire, so absent must mean "a normal round" — not "no limit".
     // Getting this backwards would make every existing arena infinite.
-    const scheduled = createScheduledRoundState({ ...roundRoom, persistent: undefined }, 0, 1_000, 500)
+    const scheduled = createScheduledRoundState({ ...roundRoom, persistent: undefined as never }, 0, 1_000, 500)
     expect(scheduled.persistent).toBe(false)
     expect(scheduled.endsAt).toBe(scheduled.startedAt + 120_000)
 
