@@ -21,9 +21,10 @@ function makeMockWorker(id: number, delayMs = 0, shouldFail = false): WorkerLike
       setTimeout(() => {
         const listenersFor = listeners.get('message');
         if (listenersFor) {
-      const data = shouldFail
-        ? { error: `worker ${id} failed`, taskId: message.id }
-        : { taskId: message.id, output: message.input * 2, durationMs: delayMs };
+          const task = message as Task<number, number>;
+          const data = shouldFail
+            ? { error: `worker ${id} failed`, taskId: task.id }
+            : { taskId: task.id, output: task.input * 2, durationMs: delayMs };
           for (const cb of listenersFor) cb({ data });
         }
       }, delayMs);
@@ -97,7 +98,7 @@ describe('WorkerThreadPoolDispatcher', () => {
 
   it('rejects when worker fails', async () => {
     const dispatcher = new WorkerThreadPoolDispatcher<number, number>(1, makeWorkerConstructor(1, true), 'worker.js');
-    await expect(dispatcher.enqueue({ kind: 'k', input: 1 })).rejects.toThrow(/failed/);
+    await expect(dispatcher.enqueue({ kind: 'k', input: 1, priority: 0 })).rejects.toThrow(/failed/);
     dispatcher.shutdown();
   });
 
@@ -105,7 +106,7 @@ describe('WorkerThreadPoolDispatcher', () => {
     const dispatcher = new WorkerThreadPoolDispatcher<number, number>(1, makeWorkerConstructor(5000), 'worker.js', {
       maxTaskAgeMs: 10,
     });
-    await expect(dispatcher.enqueue({ kind: 'k', input: 1 })).rejects.toThrow(/expired/);
+    await expect(dispatcher.enqueue({ kind: 'k', input: 1, priority: 0 })).rejects.toThrow(/expired/);
     dispatcher.shutdown();
   });
 
@@ -120,7 +121,7 @@ describe('WorkerThreadPoolDispatcher', () => {
 
   it('markWorkerDead fails pending tasks', async () => {
     const dispatcher = new WorkerThreadPoolDispatcher<number, number>(2, makeWorkerConstructor(100), 'worker.js');
-    const p = dispatcher.enqueue({ kind: 'k', input: 1 });
+    const p = dispatcher.enqueue({ kind: 'k', input: 1, priority: 0 });
     const workerId = dispatcher.stats[0].id;
     dispatcher.markWorkerDead(workerId);
     // the pending task assigned to worker 0 should fail
@@ -130,8 +131,8 @@ describe('WorkerThreadPoolDispatcher', () => {
 
   it('workerStats tracks completed tasks and time', async () => {
     const dispatcher = new WorkerThreadPoolDispatcher<number, number>(2, makeWorkerConstructor(3), 'worker.js');
-    await dispatcher.enqueue({ kind: 'k', input: 1 });
-    await dispatcher.enqueue({ kind: 'k', input: 2 });
+    await dispatcher.enqueue({ kind: 'k', input: 1, priority: 0 });
+    await dispatcher.enqueue({ kind: 'k', input: 2, priority: 0 });
     const stats = dispatcher.stats;
     let completed = 0;
     for (const s of stats) completed += s.tasksCompleted;

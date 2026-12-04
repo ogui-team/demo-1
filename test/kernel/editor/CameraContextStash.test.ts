@@ -40,8 +40,11 @@ describe('CameraContextStash', () => {
   it('restore returns a copy: mutating it does not affect the stash', () => {
     stash.stash('fly', makeCtx({ name: 'fly', mode: 'fly' }));
     const restored = stash.restore('fly')!;
+    // CameraContext is readonly, so the "mutation" is a derived copy — the
+    // assertion is still that the stash keeps its own values.
     restored.position.x = 999;
-    restored.fov = 120;
+    const mutated: CameraContext = { ...restored, fov: 120 };
+    expect(mutated.fov).toBe(120);
 
     const again = stash.restore('fly')!;
     expect(again.position.x).not.toBe(999);

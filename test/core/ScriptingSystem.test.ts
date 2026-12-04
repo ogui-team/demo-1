@@ -40,7 +40,8 @@ describe('ScriptingSystem', () => {
     scripting.detach(instanceId)
 
     const debugState = scripting.getDebugState()
-    expect(debugState.metrics.instanceCount).toBe(0)
+    const metrics = debugState.metrics as { instanceCount: number }
+    expect(metrics.instanceCount).toBe(0)
     expect(emitSpy).toHaveBeenCalledWith('stateMutation', expect.objectContaining({ source: 'scriptingSystem', path: 'scripts.events.onHit' }))
   })
 
@@ -62,7 +63,8 @@ describe('ScriptingSystem', () => {
     const instanceId = scripting.attach('obj3', SpinScript(2))
     scripting.update(0.1)
 
-    expect(scripting.getDebugState().metrics.instanceCount).toBe(1)
+    const metrics = scripting.getDebugState().metrics as { instanceCount: number }
+    expect(metrics.instanceCount).toBe(1)
     scripting.detach(instanceId)
   })
 })

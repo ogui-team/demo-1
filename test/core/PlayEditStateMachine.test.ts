@@ -28,7 +28,13 @@ function makeEntity(id: string, type: string, transform: Transform) {
     getScale: () => ({ ...transform.scale }),
     setScale: vi.fn(),
     hasComponent: () => false,
-  } as unknown as { id: string; type: string; getTransform: () => Transform; setTransform: (t: Partial<Transform>) => void };
+  } as unknown as {
+    id: string;
+    type: string;
+    getTransform: () => Transform;
+    setTransform: (t: Partial<Transform>) => void;
+    setPosition: (p: { x: number; y: number; z: number }) => void;
+  };
 }
 
 function makeEntityManager(entities: { id: string; type: string; transform: Transform }[]) {
@@ -110,7 +116,7 @@ function makeConfig(overrides: Partial<PlayEditStateMachineConfig> = {}) {
       transformSystem,
       onBuffersDirty,
       ...overrides,
-    },
+    } as unknown as PlayEditStateMachineConfig,
   };
 }
 
@@ -155,7 +161,7 @@ describe('PlayEditStateMachine — Editor ↔ Play cycle', () => {
 
     // An authoring entity is moved during play.
     const authorA = entityManager.getEntity('author_a');
-    authorA.setPosition({ x: 99, y: 99, z: 99 });
+    authorA!.setPosition({ x: 99, y: 99, z: 99 });
 
     const ok = machine.exitPlayMode();
     expect(ok).toBe(true);
@@ -212,7 +218,7 @@ describe('PlayEditStateMachine — Editor ↔ Play cycle', () => {
     machine.enterPlayMode();
 
     const b = entityManager.getEntity('author_b');
-    b.setPosition({ x: 777, y: 777, z: 777 });
+    b!.setPosition({ x: 777, y: 777, z: 777 });
 
     machine.exitPlayMode();
     expect(transformSystem.__store.get('author_b')?.position).toEqual({ x: 4, y: 5, z: 6 });

@@ -6,13 +6,14 @@ import {
   RttTracker,
   type PredictionEntry,
 } from '../../../client/src/1-kernel/netcode/ClientPredictionMath';
+import { Vec3 } from '../../../client/src/1-kernel/core/runtime';
 
 function makeEntry(tick: number, x: number, y = 0, z = 0): PredictionEntry {
   return {
     tick,
     input: { forward: 1 },
-    predictedPosition: { x, y, z },
-    predictedVelocity: { x: 0, y: 0, z: 0 },
+    predictedPosition: new Vec3(x, y, z),
+    predictedVelocity: new Vec3(0, 0, 0),
   };
 }
 

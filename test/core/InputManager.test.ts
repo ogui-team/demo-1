@@ -15,7 +15,22 @@
 import { InputManager } from '../../client/src/1-kernel/core/InputManager'
 import { InputRouter } from '../../client/src/1-kernel/core/InputRouter'
 
-class FakeRouter implements InputRouter {
+// InputRouter is a class with private state, so a fake cannot `implements` it.
+// Pick the public surface InputManager actually drives: that keeps the
+// "the fake covers the interface" guarantee without inheriting the real one.
+type FakeRouterSurface = Pick<
+  InputRouter,
+  | 'handleKeyDown'
+  | 'handleKeyUp'
+  | 'handlePointerDown'
+  | 'handlePointerMove'
+  | 'handlePointerUp'
+  | 'handleDoubleClick'
+  | 'handleWheel'
+  | 'handlePointerLockChange'
+>
+
+class FakeRouter implements FakeRouterSurface {
   handleKeyDown = vi.fn(() => true)
   handleKeyUp = vi.fn(() => true)
   handlePointerDown = vi.fn(() => true)

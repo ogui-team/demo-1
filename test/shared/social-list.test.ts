@@ -39,6 +39,7 @@ describe('social lists', () => {
     const state = createSocialListState();
     const added = addFriend(state, OWNER, FRIEND, 1_000, 'met in town');
     expect(added.ok).toBe(true);
+    if (!added.ok) throw new Error(`addFriend was refused: ${added.reason}`);
     expect(added.entry).toEqual({ kind: 'friend', playerId: FRIEND, addedOn: 1_000, note: 'met in town' });
 
     const next = added.nextState;
@@ -62,6 +63,7 @@ describe('social lists', () => {
 
     const ignored = addIgnore(friended.nextState, OWNER, IGNORE, 2_000);
     expect(ignored.ok).toBe(false);
+    if (ignored.ok) throw new Error('addIgnore should have refused a friended target');
     expect(ignored.reason).toBe('already-friend');
 
     // Friending an ignored target is also refused.
@@ -70,13 +72,19 @@ describe('social lists', () => {
     expect(ignoredFirst.ok).toBe(true);
     const friendedAgain = addFriend(ignoredFirst.nextState, OWNER, FRIEND, 2_000);
     expect(friendedAgain.ok).toBe(false);
+    if (friendedAgain.ok) throw new Error('addFriend should have refused an ignored target');
     expect(friendedAgain.reason).toBe('already-ignored');
   });
 
   it('adding oneself is refused on both lists', () => {
     const state = createSocialListState();
-    expect(addFriend(state, OWNER, OWNER, 1_000).reason).toBe('self');
-    expect(addIgnore(state, OWNER, OWNER, 1_000).reason).toBe('self');
+    const selfFriend = addFriend(state, OWNER, OWNER, 1_000);
+    const selfIgnore = addIgnore(state, OWNER, OWNER, 1_000);
+    expect(selfFriend.ok).toBe(false);
+    expect(selfIgnore.ok).toBe(false);
+    if (selfFriend.ok || selfIgnore.ok) throw new Error('adding oneself should be refused');
+    expect(selfFriend.reason).toBe('self');
+    expect(selfIgnore.reason).toBe('self');
   });
 
   it('duplicate add is idempotent (updates the note)', () => {
@@ -124,8 +132,13 @@ describe('social lists', () => {
 
   it('removing a non-present entry is refused', () => {
     const state = createSocialListState();
-    expect(removeFriend(state, OWNER, FRIEND).reason).toBe('not-present');
-    expect(removeIgnore(state, OWNER, IGNORE).reason).toBe('not-present');
+    const missingFriend = removeFriend(state, OWNER, FRIEND);
+    const missingIgnore = removeIgnore(state, OWNER, IGNORE);
+    expect(missingFriend.ok).toBe(false);
+    expect(missingIgnore.ok).toBe(false);
+    if (missingFriend.ok || missingIgnore.ok) throw new Error('removing an absent entry should be refused');
+    expect(missingFriend.reason).toBe('not-present');
+    expect(missingIgnore.reason).toBe('not-present');
   });
 
   it('lists are per-owner, never shared across players', () => {

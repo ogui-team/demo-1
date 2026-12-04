@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { EntityReplicationBuffer, type ReplicationFrame } from '../../../client/src/1-kernel/netcode/EntityReplicationBuffer';
+import { Vec3 } from '../../../client/src/1-kernel/core/runtime';
 
 function frame(tick: number, x: number, y = 0, z = 0, yaw = 0, receivedAtMs = 0): ReplicationFrame {
   return {
     tick,
-    position: { x, y, z },
-    velocity: { x: 0, y: 0, z: 0 },
+    position: new Vec3(x, y, z),
+    velocity: new Vec3(0, 0, 0),
     yaw,
     receivedAtMs,
   };

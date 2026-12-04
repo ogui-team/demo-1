@@ -1,4 +1,6 @@
 
+/// <reference types="vite/client" />
+
 const kernelModules = import.meta.glob('../../client/src/1-kernel/core/kernel/**/*.ts', { eager: true })
 
 describe('kernel module imports', () => {

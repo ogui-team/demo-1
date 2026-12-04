@@ -45,6 +45,7 @@ import {
   getAureliaSurfaceHeight,
   getDeterministicSurfaceHeight,
   getDeterministicForestDensityAtAurelia,
+  type TerrainFormulaConfig,
 } from '../../packages/shared-contracts/src/spatial/aurelia-terrain';
 
 const BOXES = buildLandmarkBoxes();
@@ -545,7 +546,7 @@ describe('the authored relief', () => {
     // reasons (the dry floor crushed the fbm's lower half) and it is what
     // catches a retuned or deleted base lift. With the pass in, it is what the
     // player walks over. A 10 km map whose lowlands roll under 10 m is a slab.
-    const range = (config: typeof BARE_CONFIG): number => {
+    const range = (config: TerrainFormulaConfig): number => {
       let min = Number.POSITIVE_INFINITY;
       let max = Number.NEGATIVE_INFINITY;
       for (let x = -600; x <= 600; x += 40) {

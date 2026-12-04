@@ -117,6 +117,7 @@ describe('encodePlayerInput / decodePacket PLAYER_INPUT', () => {
     const blob = encodePlayerInput(pkt);
     const decoded = decodePacket(blob);
     expect(decoded.tag).toBe(PacketTag.PLAYER_INPUT);
+    if (decoded.tag !== PacketTag.PLAYER_INPUT) throw new Error('unreachable');
     const back = decoded.packet;
     expect(back.seq).toBe(42);
     expect(back.tick).toBe(1000);
@@ -143,6 +144,7 @@ describe('encodePlayerInput / decodePacket PLAYER_INPUT', () => {
     };
     const blob = encodePlayerInput(pkt);
     const decoded = decodePacket(blob);
+    if (decoded.tag !== PacketTag.PLAYER_INPUT) throw new Error('unreachable');
     expect(decoded.packet.forward).toBeCloseTo(1, 4);
     expect(decoded.packet.right).toBeCloseTo(-1, 4);
   });
@@ -161,6 +163,7 @@ describe('encodeMoveCmd / decodePacket MOVE_CMD', () => {
     const blob = encodeMoveCmd(pkt);
     const decoded = decodePacket(blob);
     expect(decoded.tag).toBe(PacketTag.MOVE_CMD);
+    if (decoded.tag !== PacketTag.MOVE_CMD) throw new Error('unreachable');
     const back = decoded.packet;
     expect(back.seq).toBe(7);
     expect(back.tick).toBe(500);
@@ -185,6 +188,7 @@ describe('encodeSnapshotDiff / decodePacket SNAPSHOT_DIFF', () => {
     const blob = encodeSnapshotDiff(pkt);
     const decoded = decodePacket(blob);
     expect(decoded.tag).toBe(PacketTag.SNAPSHOT_DIFF);
+    if (decoded.tag !== PacketTag.SNAPSHOT_DIFF) throw new Error('unreachable');
     const back = decoded.packet;
     expect(back.tick).toBe(1234);
     expect(back.ack).toBe(56);
@@ -203,6 +207,7 @@ describe('encodePingPong / decodePacket PING/PONG', () => {
     const pkt: PingPongPacket = { ts: 999, rttMs: 42 };
     const blob = encodePingPong(pkt, false);
     const decoded = decodePacket(blob);
+    if (decoded.tag !== PacketTag.PING) throw new Error('unreachable');
     expect(decoded.tag).toBe(PacketTag.PING);
     expect(decoded.packet.ts).toBe(999);
     expect(decoded.packet.rttMs).toBe(42);
@@ -212,6 +217,7 @@ describe('encodePingPong / decodePacket PING/PONG', () => {
     const pkt: PingPongPacket = { ts: 999 };
     const blob = encodePingPong(pkt, true);
     const decoded = decodePacket(blob);
+    if (decoded.tag !== PacketTag.PONG) throw new Error('unreachable');
     expect(decoded.tag).toBe(PacketTag.PONG);
     expect(decoded.packet.ts).toBe(999);
     expect(decoded.packet.rttMs).toBeUndefined();

@@ -175,7 +175,7 @@ describe('Road corridor depth carve', () => {
   // default depth 0.35 m. Sampling starts at t=0.85 to stay outside the
   // citadel town flat zone (outer edge 184 m, which would otherwise level the
   // road carve) and outside the castle feather (outer edge 109 m).
-  const road = AURELIA_ROADS.find((r) => r.a.x === 0 && r.a.z === 18 && r.b.x === 190)
+  const road = AURELIA_ROADS.find((r) => r.a.x === 0 && r.a.z === 18 && r.b.x === 190)!
 
   const dx = road.b.x - road.a.x
   const dz = road.b.z - road.a.z

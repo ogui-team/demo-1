@@ -12,8 +12,8 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { LifecycleOrchestrator } from '../../client/src/engine/debug/LifecycleOrchestrator'
-import { Logger } from '../../client/src/engine/debug/Logger'
+import { LifecycleOrchestrator } from '../../client/src/4-runtime/debug/LifecycleOrchestrator'
+import { Logger } from '../../client/src/4-runtime/debug/Logger'
 import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 
 describe('LifecycleOrchestrator', () => {
@@ -59,7 +59,7 @@ describe('LifecycleOrchestrator', () => {
 
   it('transitions to SPAWN_READY when FULL_SYNC_DATA arrives and sync is confirmed', () => {
     config.hasFullNetworkSync = () => true
-    gameBus.emit('FULL_SYNC_DATA', { playerId: 'player-1' })
+    gameBus.emit('FULL_SYNC_DATA', { playerId: 'player-1', tick: 1, entityCount: 0, timestamp: 0 })
 
     expect(orchestrator.getPhase()).toBe('SPAWN_READY')
   })
@@ -78,6 +78,8 @@ describe('LifecycleOrchestrator', () => {
       playerId: 'player-1',
       tick: 123,
       networkEntityId: 'entity-1',
+      timestamp: 0,
+      reason: 'test',
     })
 
     expect(orchestrator.getPhase()).toBe('BOOT')
@@ -87,6 +89,8 @@ describe('LifecycleOrchestrator', () => {
       playerId: 'player-1',
       tick: 123,
       networkEntityId: 'entity-1',
+      timestamp: 0,
+      reason: 'test',
     })
 
     expect(orchestrator.getPhase()).toBe('PLAY_ACTIVE')
@@ -102,6 +106,9 @@ describe('LifecycleOrchestrator', () => {
     gameBus.emit('LOCAL_PLAYER_ACTUALIZED', {
       playerId: 'player-1',
       entityId: 'entity-2',
+      tick: null,
+      forced: false,
+      latencyMs: null,
       source: 'auth',
     })
 
@@ -110,7 +117,7 @@ describe('LifecycleOrchestrator', () => {
 
   it('returns debug dump state and resets cleanly', () => {
     config.hasFullNetworkSync = () => true
-    gameBus.emit('FULL_SYNC_DATA', { playerId: 'player-1' })
+    gameBus.emit('FULL_SYNC_DATA', { playerId: 'player-1', tick: 1, entityCount: 0, timestamp: 0 })
 
     const dump = orchestrator.debugDump()
     expect(dump.currentPhase).toBe('SPAWN_READY')

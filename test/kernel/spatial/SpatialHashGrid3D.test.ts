@@ -5,7 +5,7 @@ import {
 } from '../../../client/src/1-kernel/spatial/SpatialHashGrid3D';
 import { Vec3 } from '../../../client/src/1-kernel/core/runtime';
 
-const v = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
+const v = (x: number, y: number, z: number): Vec3 => new Vec3(x, y, z);
 
 describe('SpatialHashGrid3D', () => {
   it('inserts and reports count / has', () => {

@@ -41,6 +41,7 @@ import {
   getInitiallyDiscoveredZoneIds,
   getAureliaSpawnZone,
   isAureliaFrontierMap,
+  type AureliaZoneId,
 } from '@shared/contracts';
 import { isAureliaWalkable } from '../../client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain';
 import { AureliaZoneRegistry } from '../../client/src/4-runtime/runtime/coordinators/AureliaZoneRegistry';
@@ -133,7 +134,9 @@ describe('the Aurelia zone table covers the map (MOB-003)', () => {
     for (const zone of AURELIA_SPAWN_ZONES) {
       expect(getAureliaSpawnZone(zone.id)?.id).toBe(zone.id);
     }
-    expect(getAureliaSpawnZone('tide-wrack-typo')).toBeNull();
+    // The wire is untyped JSON, so the unknown id is cast back to the union it
+    // is not: that is exactly the input the guard has to refuse.
+    expect(getAureliaSpawnZone('tide-wrack-typo' as unknown as AureliaZoneId)).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Entity } from '../../client/src/1-kernel/core/Entity'
-import { EntityRenderer } from '../../client/src/engine/core/EntityRenderer'
+import { EntityRenderer } from '../../client/src/2-systems/render/EntityRenderer'
 
 vi.mock('../../client/src/engine/gameplay/systems/assets/AssetRegistry', () => ({
   createInstance: vi.fn(() => null),

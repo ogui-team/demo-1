@@ -184,8 +184,9 @@ describe('SystemRegistry (canonical, scoped)', () => {
     const diag = registry.getDiagnostics();
     expect(diag.totalSystems).toBe(4);
     expect(diag.systemsByScope).toEqual({ kernel: 1, phase: 3 });
-    expect(diag.systemsByPhase['core']).toBe(2);
-    expect(diag.systemsByPhase['play']).toBe(1);
+    const systemsByPhase = diag.systemsByPhase as Record<string, number>;
+    expect(systemsByPhase['core']).toBe(2);
+    expect(systemsByPhase['play']).toBe(1);
     expect(diag.registrations).toBe(4);
   });
 

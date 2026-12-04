@@ -56,12 +56,16 @@ describe('avatar emotes — the shared contract', () => {
   });
 
   it('guards the id type, because the wire is untyped JSON', () => {
+    // The wire hands this function whatever JSON held, so the non-string cases
+    // are cast back to the declared parameter type: that is the input the guard
+    // exists to refuse.
+    const asWire = (value: unknown): string => value as string;
     expect(isAvatarEmoteId('wave')).toBe(true);
     expect(isAvatarEmoteId(' Wave ')).toBe(false);
     expect(isAvatarEmoteId('wave2')).toBe(false);
-    expect(isAvatarEmoteId(undefined)).toBe(false);
-    expect(isAvatarEmoteId(42)).toBe(false);
-    expect(isAvatarEmoteId(null)).toBe(false);
+    expect(isAvatarEmoteId(asWire(undefined))).toBe(false);
+    expect(isAvatarEmoteId(asWire(42))).toBe(false);
+    expect(isAvatarEmoteId(asWire(null))).toBe(false);
   });
 
   it('names the wire message after itself', () => {

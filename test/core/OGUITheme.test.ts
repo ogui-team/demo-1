@@ -12,7 +12,7 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { OGUI, injectOGUIStylesheet } from '../../client/src/engine/ui/OGUITheme'
+import { OGUI, injectOGUIStylesheet } from '../../client/src/2-systems/render/ui/OGUITheme'
 
 describe('OGUITheme', () => {
   it('exports expected design tokens', () => {

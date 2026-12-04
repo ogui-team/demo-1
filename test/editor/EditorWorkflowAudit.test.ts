@@ -29,7 +29,7 @@ mockCanvas.height = 600;
 
 const mockSelectionSystem = {
   getSelected: vi.fn(() => null),
-  getSelectedEntity: vi.fn(() => null),
+  getSelectedEntity: vi.fn((): any => null),
   getSelectedIds: vi.fn((): string[] => []),
 };
 
@@ -94,7 +94,7 @@ import { HierarchyPanel } from '@engine/4-runtime/ui/docking/HierarchyPanel';
 import { InspectorPanel } from '@engine/4-runtime/ui/docking/InspectorPanel';
 import { ModelBrowserPanel } from '@engine/4-runtime/ui/docking/ModelBrowserPanel';
 import { EditorTopbarUI } from '@engine/4-runtime/editor/EditorTopbarUI';
-import { EditorStudioTheme, applyStudioTheme, destroyStudioTheme } from '@engine/4-runtime/editor/EditorStudioTheme';
+import { applyStudioTheme, destroyStudioTheme } from '@engine/4-runtime/editor/EditorStudioTheme';
 import { EditorEventRouter } from '@engine/4-runtime/editor/EditorEventRouter';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -162,7 +162,7 @@ function buildTopbar(overrides: Partial<{
     onToggleGizmoOrientation: () => {},
     onSetGridSnap: () => {},
     onToggleSnap: () => {},
-    getEditorMode: () => 'editor',
+    getEditorMode: () => 'OBJECT_SELECT',
     isSimulationPlaying: () => false,
     isSimulationPaused: () => false,
     getFps: () => 0,
@@ -242,7 +242,7 @@ describe('Editor workflow audit', () => {
       const el = hierarchy.getElement();
       document.body.appendChild(el);
       const rows = Array.from(el.querySelectorAll('button[data-node-id]'));
-      expect(rows.map((r) => r.dataset.label).sort()).toEqual(['Crate', 'Goblin', 'Sun']);
+      expect(rows.map((r) => (r as HTMLElement).dataset.label).sort()).toEqual(['Crate', 'Goblin', 'Sun']);
       hierarchy.destroy();
       el.remove();
     });
@@ -267,7 +267,7 @@ describe('Editor workflow audit', () => {
       // timed out at 30 s — a failure indistinguishable from a hang).
       await new Promise((resolve) => setTimeout(resolve, 0));
       const rowsAfter = Array.from(el.querySelectorAll('button[data-node-id]'));
-      expect(rowsAfter.map((r) => r.dataset.label)).toEqual(['Goblin']);
+      expect(rowsAfter.map((r) => (r as HTMLElement).dataset.label)).toEqual(['Goblin']);
       hierarchy.destroy();
       el.remove();
     });
@@ -452,7 +452,7 @@ describe('Editor workflow audit', () => {
 
       const deleteBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Delete');
       expect(deleteBtn).not.toBeNull();
-      deleteBtn.click();
+      deleteBtn!.click();
       expect(gameBus.emit as any).toHaveBeenCalledWith('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: 'e1' });
 
       hierarchy.destroy();
@@ -515,21 +515,21 @@ describe('Editor workflow audit', () => {
 
       const fileBtn = Array.from(topbar.getElement().querySelectorAll('button')).find((b) => b.textContent === 'File');
       expect(fileBtn).not.toBeNull();
-      fileBtn.click();
+      fileBtn!.click();
 
       const newItem = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'New World');
       expect(newItem).not.toBeNull();
-      newItem.click();
+      newItem!.click();
       expect(onNewWorld).toHaveBeenCalled();
 
       const saveItem = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Save World');
       expect(saveItem).not.toBeNull();
-      saveItem.click();
+      saveItem!.click();
       expect(onSaveWorld).toHaveBeenCalled();
 
       const loadItem = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Load World');
       expect(loadItem).not.toBeNull();
-      loadItem.click();
+      loadItem!.click();
       expect(onLoadWorld).toHaveBeenCalled();
 
       teardown(dock, topbar);
@@ -550,8 +550,8 @@ describe('Editor workflow audit', () => {
 
       const playBtn = Array.from(topbar.getElement().querySelectorAll('button')).find((b) => b.textContent?.startsWith('Play'));
       expect(playBtn).not.toBeNull();
-      expect(playBtn.disabled).toBe(false);
-      playBtn.click();
+      expect(playBtn!.disabled).toBe(false);
+      playBtn!.click();
       expect(vi.mocked(Engine.setEngineMode)).toHaveBeenCalledWith('play');
 
       teardown(dock, topbar);
@@ -573,7 +573,7 @@ describe('Editor workflow audit', () => {
         onStop: () => void Engine.setEngineMode('editor'), onSingleStep: () => {},
         onSetGizmoMode: () => {}, onToggleGizmoOrientation: () => {},
         onSetGridSnap: () => {}, onToggleSnap: () => {},
-        getEditorMode: () => 'editor',
+        getEditorMode: () => 'OBJECT_SELECT',
         isSimulationPlaying: () => true,
         isSimulationPaused: () => false,
         getFps: () => 0, getVramMb: () => 0,
@@ -582,8 +582,8 @@ describe('Editor workflow audit', () => {
 
       const stopBtn = Array.from(topbar2.getElement().querySelectorAll('button')).find((b) => b.textContent?.startsWith('Stop'));
       expect(stopBtn).not.toBeNull();
-      expect(stopBtn.disabled).toBe(false);
-      stopBtn.click();
+      expect(stopBtn!.disabled).toBe(false);
+      stopBtn!.click();
       expect(vi.mocked(Engine.setEngineMode)).toHaveBeenCalledWith('editor');
 
       topbar2.destroy();
@@ -611,17 +611,17 @@ describe('Editor workflow audit', () => {
       expect(stopBtn).not.toBeNull(); expect(stepBtn).not.toBeNull();
 
       // In editor mode, not playing: Play enabled; Pause/Stop/Step disabled.
-      expect(playBtn.disabled).toBe(false);
-      expect(pauseBtn.disabled).toBe(true);
-      expect(stopBtn.disabled).toBe(true);
-      expect(stepBtn.disabled).toBe(true);
+      expect(playBtn!.disabled).toBe(false);
+      expect(pauseBtn!.disabled).toBe(true);
+      expect(stopBtn!.disabled).toBe(true);
+      expect(stepBtn!.disabled).toBe(true);
 
       // Play is clickable and fires its callback.
-      playBtn.click();
+      playBtn!.click();
       expect(onPlay).toHaveBeenCalled();
 
       // Stop remains disabled while not playing (correct — nothing to stop).
-      expect(stopBtn.disabled).toBe(true);
+      expect(stopBtn!.disabled).toBe(true);
 
       teardown(dock, topbar);
       assertNoConsoleErrors('W9 topbar actions');

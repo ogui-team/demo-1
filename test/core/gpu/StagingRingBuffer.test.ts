@@ -60,7 +60,11 @@ class FakeBuffer implements StagingBufferLike {
     if (this.gpuReading) {
       throw new Error(`[FakeBuffer ${this.label}] getMappedRange while the GPU is reading this buffer`)
     }
-    return this.bytes.buffer.slice(offset, offset + size)
+    // `Uint8Array.buffer` is ArrayBufferLike (it may be a SharedArrayBuffer),
+    // so copy into a fresh ArrayBuffer rather than slicing the like-typed view.
+    const copy = new ArrayBuffer(size)
+    new Uint8Array(copy).set(this.bytes.subarray(offset, offset + size))
+    return copy
   }
 
   unmap(): void {

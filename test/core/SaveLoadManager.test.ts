@@ -37,7 +37,7 @@ describe('SaveLoadManager', () => {
   }
 
   function makeStateManager() {
-    let state = {
+    let state: Record<string, any> = {
       mode: 'editor',
       fog: { density: 0.1, color: 123, enabled: true },
       lighting: { ambientIntensity: 0.5, directionalIntensity: 0.7 },
@@ -82,14 +82,14 @@ describe('SaveLoadManager', () => {
     const manager = new SaveLoadManager(makeEntityManager(), makeStateManager(), null, {
       enableLogging: false,
     })
-    const downloaded: string[] = []
+    const downloaded: Blob[] = []
     const originalCreateObjectURL = URL.createObjectURL.bind(URL)
     const originalRevokeObjectURL = URL.revokeObjectURL.bind(URL)
     const originalCreateElement = document.createElement.bind(document)
 
     try {
-      URL.createObjectURL = ((blob: BlobPart) => {
-        downloaded.push(blob as Blob)
+      URL.createObjectURL = ((blob: Blob) => {
+        downloaded.push(blob)
         return 'blob:mock-download'
       }) as typeof URL.createObjectURL
       URL.revokeObjectURL = (() => undefined) as typeof URL.revokeObjectURL

@@ -18,9 +18,9 @@ describe('BinaryWorldWriter / BinaryWorldReader', () => {
     const bytes = writer.finish();
 
     const reader = new BinaryWorldReader(bytes);
-    const magic = reader.readUint32();
-    const version = reader.readUint16();
-    expect(magic).toBe(WORLD_SERIALIZATION_MAGIC);
+    // readHeader() consumes and validates the magic itself (it throws on a
+    // mismatch), then returns the version.
+    const version = reader.readHeader();
     expect(version).toBe(WORLD_SERIALIZATION_VERSION);
     reader.assertEnd();
   });
@@ -103,7 +103,7 @@ describe('BinaryWorldWriter / BinaryWorldReader', () => {
     expect(first.length).toBe(4);
 
     writer.reset();
-    writer.writeUint16(42);
+    writer.writeInt16(42);
     const second = writer.finish();
     expect(second.length).toBe(2);
     expect(second[0]).toBe(42);
@@ -121,14 +121,14 @@ describe('BinaryWorldWriter / BinaryWorldReader', () => {
 
   it('assertEnd catches trailing bytes', () => {
     const writer = new BinaryWorldWriter();
-    writer.writeUint8(1);
+    writer.writeBool(true);
     const bytes = writer.finish();
     const reader = new BinaryWorldReader(bytes);
-    reader.readUint8();
+    reader.readBool();
     expect(() => reader.assertEnd()).not.toThrow();
 
     const reader2 = new BinaryWorldReader(new Uint8Array([1, 2]));
-    reader2.readUint8();
+    reader2.readBool();
     expect(() => reader2.assertEnd()).toThrow(/trailing bytes/);
   });
 

@@ -90,6 +90,8 @@ describe('ReplaySystem', () => {
     const second = rng.nextInt(1, 10)
     expect(first).toBeGreaterThanOrEqual(0)
     expect(second).toBeGreaterThanOrEqual(1)
-    expect(rng.getDiagnostics().metrics.count).toBe(2)
+    const diagnostics = rng.getDiagnostics()
+    const metrics = diagnostics.metrics as { count: number }
+    expect(metrics.count).toBe(2)
   })
 })

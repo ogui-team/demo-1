@@ -112,7 +112,7 @@ describe('EntityManager', () => {
   })
 
   it('serializes and deserializes entities including scene/transform integrations', () => {
-    const entity = manager.createEntity('hero', { position: { x: 1, y: 2, z: 3 } })
+    const entity = manager.createEntity('hero', { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 } })
     const json = manager.saveScene()
 
     manager.clear()

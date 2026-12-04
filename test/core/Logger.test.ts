@@ -12,7 +12,7 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { Logger } from '../../client/src/engine/debug/Logger'
+import { Logger } from '../../client/src/4-runtime/debug/Logger'
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger'
 
 // Logger is a thin delegate now (2026-11-14): every line flows through

@@ -77,10 +77,13 @@ describe('FeatureManager', () => {
   it('reports debug state with system context and subscriber metrics', () => {
     FeatureManager.init({} as any)
     const debugState = FeatureManager.getDebugState()
+    // getDebugState() returns Record<string, unknown>; the metrics bag is
+    // documented in FeatureManager.getDebugState.
+    const metrics = debugState.metrics as { hasSystemContext: boolean; totalFeatures: number }
 
     expect(debugState.status).toBe('active')
-    expect(debugState.metrics.hasSystemContext).toBe(true)
-    expect(debugState.metrics.totalFeatures).toBe(Object.keys(FEATURE_META).length)
+    expect(metrics.hasSystemContext).toBe(true)
+    expect(metrics.totalFeatures).toBe(Object.keys(FEATURE_META).length)
   })
 
   it('does not emit change events for unchanged configure values', () => {

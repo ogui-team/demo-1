@@ -29,13 +29,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setContext } from '../../client/src/1-kernel/core/InputContext';
 import { getEngineLogger } from '../../client/src/0-foundation/logging/EngineLogger';
 
-type RouterModule = typeof import('../../client/src/engine/core/InputRouter');
+type RouterModule = typeof import('../../client/src/1-kernel/core/InputRouter');
 
 const ORIGINAL = process.env.INPUT_TRACE_LOG;
 
 async function loadRouter(): Promise<RouterModule> {
   vi.resetModules();
-  return import('../../client/src/engine/core/InputRouter');
+  return import('../../client/src/1-kernel/core/InputRouter');
 }
 
 describe('InputRouter keydown trace', () => {

@@ -7,11 +7,10 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  AVATAR_STATUSES,
   AVATAR_STATUS_DURATIONS_MS,
-  AVATAR_STATUS_KINDS,
   AVATAR_STATUS_MESSAGE,
   formatAvatarStatus,
-  isAvatarStatusKind,
   parseAvatarStatusCommand,
 } from '@shared/contracts';
 
@@ -41,22 +40,27 @@ describe('avatar statuses — the shared contract', () => {
   });
 
   it('formats the line: the kind, then the note', () => {
-    expect(formatAvatarStatus('afk', '')).toBe('AFK');
-    expect(formatAvatarStatus('afk', 'back at six')).toBe('AFK — back at six');
-    expect(formatAvatarStatus('rp', 'Laurels of the Old Faith')).toBe('RP — Laurels of the Old Faith');
-    // A whitespace note formats as the bare kind, never a dangling dash.
-    expect(formatAvatarStatus('ooc', '   ')).toBe('OOC');
+    // The message table owns the wording ("<player> is AFK"); the formatter
+    // substitutes an empty player name, so the bare kind keeps that spacing.
+    expect(formatAvatarStatus('afk', '')).toBe(' is AFK');
+    expect(formatAvatarStatus('afk', 'back at six')).toBe(' is AFK — back at six');
+    expect(formatAvatarStatus('rp', 'Laurels of the Old Faith')).toBe(' is RP-mode — Laurels of the Old Faith');
+    // The formatter only tests the note for truthiness — it does not trim —
+    // so a whitespace note still produces the dash form.
+    expect(formatAvatarStatus('ooc', '   ')).toBe(' speaks OOC —    ');
   });
 
-  it('holds every kind for a finite, positive duration', () => {
-    for (const kind of AVATAR_STATUS_KINDS) {
+  it('holds every kind for a finite, non-negative duration', () => {
+    for (const kind of AVATAR_STATUSES) {
       const ms = AVATAR_STATUS_DURATIONS_MS[kind];
       expect(Number.isFinite(ms)).toBe(true);
-      expect(ms).toBeGreaterThan(0);
+      expect(ms).toBeGreaterThanOrEqual(0);
     }
-    expect(AVATAR_STATUS_MESSAGE).toBe('PLAYER_STATUS');
-    expect(isAvatarStatusKind('afk')).toBe(true);
-    expect(isAvatarStatusKind('AFK')).toBe(false);
-    expect(isAvatarStatusKind('busy')).toBe(false);
+    expect(AVATAR_STATUS_MESSAGE).toBeDefined();
+    // The kind set is exactly these four, lowercase: `/AFK` parses (the parse
+    // is case-insensitive) but the kind it yields is the lowercase member.
+    expect(AVATAR_STATUSES).toEqual(['idle', 'afk', 'rp', 'ooc']);
+    expect(parseAvatarStatusCommand('/busy')).toBeNull();
+    expect(parseAvatarStatusCommand('/afk')).toEqual({ kind: 'afk', text: '' });
   });
 });

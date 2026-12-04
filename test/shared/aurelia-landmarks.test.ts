@@ -93,7 +93,7 @@ function siteFootprint(site: LandmarkSite): { x: number; z: number; half: number
     case 'stone-circle': return { x: site.x, z: site.z, half: site.params.kerbRadius }
     case 'fortress': return fortressFootprint(site as Extract<LandmarkSite, { kind: 'fortress' }>)
     case 'temple': return templeFootprint(site as Extract<LandmarkSite, { kind: 'temple' }>)
-    default: throw new Error(`unknown landmark kind: ${site.kind}`)
+    default: throw new Error('unknown landmark kind')
   }
 }
 

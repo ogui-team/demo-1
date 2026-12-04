@@ -1,4 +1,21 @@
-import { SystemRegistry } from '../../client/src/engine/kernel/SystemRegistry'
+import { SystemRegistry } from '../../client/src/1-kernel/kernel/SystemRegistry'
+
+/**
+ * `getDiagnostics()` is typed as `Record<string, unknown>` because the registry
+ * merges its own metrics into the bag. The shape below is the documented one
+ * (see `SystemRegistry.getDiagnostics`); assert it once here instead of
+ * re-narrowing at every read.
+ */
+type RegistryDiagnostics = {
+  totalSystems: number
+  systemsByPhase: Record<string, number>
+  registrationOrder: string[]
+  metrics: { registrations: number; replacements: number; removals: number }
+}
+
+function readDiagnostics(registry: SystemRegistry): RegistryDiagnostics {
+  return registry.getDiagnostics() as unknown as RegistryDiagnostics
+}
 
 describe('SystemRegistry', () => {
   let registry: SystemRegistry
@@ -51,7 +68,7 @@ describe('SystemRegistry', () => {
   it('provides diagnostic information with counts and registration order', () => {
     registry.registerSystem('d1', { initialize: vi.fn(), dispose: vi.fn() } as any, 'phase-d')
     registry.registerSystem('d2', { initialize: vi.fn(), dispose: vi.fn() } as any, 'phase-d')
-    const diagnostics = registry.getDiagnostics()
+    const diagnostics = readDiagnostics(registry)
 
     expect(diagnostics.totalSystems).toBe(2)
     expect(diagnostics.systemsByPhase['phase-d']).toBe(2)
@@ -67,7 +84,7 @@ describe('SystemRegistry', () => {
     registry.registerSystem('test-e', { initialize: vi.fn(), dispose: vi.fn() } as any)
 
     expect(warn).toHaveBeenCalled()
-    expect(registry.getDiagnostics().metrics.replacements).toBe(0)
+    expect(readDiagnostics(registry).metrics.replacements).toBe(0)
     expect(registry.getSystem('test-e')).not.toBeNull()
     warn.mockRestore()
   })
@@ -82,7 +99,7 @@ describe('SystemRegistry', () => {
 
     expect(() => registry.registerSystem('bad-system', badSystem, 'phase-b')).toThrow('bad init')
     expect(registry.getSystem('bad-system')).toBeNull()
-    expect(registry.getDiagnostics().metrics.registrations).toBe(1)
+    expect(readDiagnostics(registry).metrics.registrations).toBe(1)
   })
 
   it('removeSystem increments removals metrics and disposes the system', () => {
@@ -92,7 +109,7 @@ describe('SystemRegistry', () => {
     registry.removeSystem('removable')
 
     expect(dispose).toHaveBeenCalledOnce()
-    expect(registry.getDiagnostics().metrics.removals).toBe(1)
+    expect(readDiagnostics(registry).metrics.removals).toBe(1)
     expect(registry.getSystem('removable')).toBeNull()
   })
 

@@ -46,7 +46,7 @@ describe('EngineController', () => {
   })
 
   afterEach(async () => {
-    const { setCameraAuthority } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { setCameraAuthority } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthority('menu')
   })
 
@@ -189,9 +189,9 @@ describe('EngineController', () => {
     const controller = new EngineController()
     const mainMenu = { show: vi.fn(), hide: vi.fn() }
     const gameplayRuntime = { update: vi.fn(), enable: vi.fn(), disable: vi.fn() }
-    const editorController = { update: vi.fn() }
-    const modeManager = { syncFromController: vi.fn() }
-    const { getCameraAuthority, setCameraAuthority } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const editorController = { update: vi.fn(), enable: vi.fn(), disable: vi.fn() }
+    const modeManager = { syncFromController: vi.fn(), isEditorMode: () => true, isPlayMode: () => false }
+    const { getCameraAuthority, setCameraAuthority } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
 
     setCameraAuthority('game')
     controller.registerSystems({ mainMenu, gameplayRuntime, editorController, modeManager })
@@ -211,7 +211,7 @@ describe('EngineController', () => {
 
   it('restores previous camera authority after snapshot overrides', async () => {
     const controller = new EngineController()
-    const { getCameraAuthority, setCameraAuthority } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { getCameraAuthority, setCameraAuthority } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
 
     setCameraAuthority('game')
     controller.setCameraAuthority('snapshot')
