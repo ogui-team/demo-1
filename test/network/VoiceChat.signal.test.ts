@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
   VoiceChatSystem,
   type VoiceChatSignalIn,
@@ -166,7 +166,7 @@ interface VoiceNode {
   stream: FakeStream
   remote: Array<{ peerId: string; stream: unknown }>
   deliverTo: VoiceNode | null
-  getLocalStream: ReturnType<typeof vi.fn>
+  getLocalStream: Mock<() => Promise<MediaStream>>
 }
 
 function makeNode(id: string): VoiceNode {
@@ -250,9 +250,6 @@ vi.mock('express', () => {
     post: vi.fn(),
     static: vi.fn(() => app),
   }
-  const express = vi.fn(() => app)
-  express.json = vi.fn(() => vi.fn())
-  express.static = app.static
   const router = {
     use: vi.fn(),
     get: vi.fn(),
@@ -260,7 +257,11 @@ vi.mock('express', () => {
     delete: vi.fn(),
     put: vi.fn(),
   }
-  express.Router = vi.fn(() => router)
+  const express = Object.assign(vi.fn(() => app), {
+    json: vi.fn(() => vi.fn()),
+    static: app.static,
+    Router: vi.fn(() => router),
+  })
   return { default: express, Router: express.Router }
 })
 

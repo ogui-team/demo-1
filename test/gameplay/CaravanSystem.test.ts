@@ -18,13 +18,22 @@ import { SpatialHashGrid } from '@engine/2-systems/gameplay/systems/world/Spatia
 import {
   DEFAULT_WAGON_STATS,
   CARAVAN_ROUTE_WAYPOINTS,
-  CARAVAN_COMMANDS,
   resolveWaypointById,
   resolveNextWaypoint,
   isRouteComplete,
   isWithinBounds,
   distanceSquared,
 } from '@shared/contracts';
+
+// CARAVAN_COMMANDS is not (and never was) exported from @shared/contracts; the
+// wire command strings live in CaravanSystem. Declared locally so the test names
+// the same strings the system emits.
+const CARAVAN_COMMANDS = {
+  start: 'CARAVAN_START',
+  waypoint: 'CARAVAN_WAYPOINT',
+  attack: 'CARAVAN_ATTACK',
+  loot: 'CARAVAN_LOOT',
+} as const;
 
 function makeWorldAdapter() {
   const wagons = new Map<string, { x: number; z: number }>();

@@ -258,7 +258,7 @@ it('puts the camera above BOTH footings, never below the ground it looks across'
           fillRect: () => {},
           set fillStyle(_value: string) {},
         } as unknown as RenderingContext
-      } as typeof HTMLCanvasElement.prototype.getContext
+      } as unknown as typeof HTMLCanvasElement.prototype.getContext
     }
 
     beforeEach(() => {

@@ -52,7 +52,7 @@ import {
   quadFragmentWgsl,
   quadVertexWgsl,
 } from '../../experiments/webgpu-bench/src/shaders';
-import { makeDevice, makeCanvas, makeCtx, makeEnv } from './helpers/benchEnv';
+import { makeDevice, makeCanvas, makeContext as makeCtx, makeEnv } from './helpers/benchEnv';
 
 describe('WebGPU bench: buffers the device is asked for', () => {
   it('creates an instance buffer sized for every entity, with vertex usage', () => {

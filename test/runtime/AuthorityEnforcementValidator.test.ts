@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   collectAuthorityReadDriftViolations,
   collectProtectedWriteViolations,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-authority-enforcement.mjs'
 
 describe('validate-authority-enforcement', () => {

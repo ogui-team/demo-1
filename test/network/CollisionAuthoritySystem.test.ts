@@ -45,9 +45,9 @@ describe('CollisionAuthoritySystem', () => {
     expect(allBoxes).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'dyn-1' })]))
 
     system.removeDynamicCollider('dyn-1')
-    expect(system.getDiagnostics().metrics.dynamicColliderCount).toBeGreaterThanOrEqual(0)
+    expect((system.getDiagnostics().metrics as { dynamicColliderCount: number }).dynamicColliderCount).toBeGreaterThanOrEqual(0)
     system.clearDynamicColliders()
-    expect(system.getDiagnostics().metrics.dynamicColliderCount).toBe(0)
+    expect((system.getDiagnostics().metrics as { dynamicColliderCount: number }).dynamicColliderCount).toBe(0)
   })
 
   it('permits horizontal movement while standing on a floor box (grounded movement regression)', () => {

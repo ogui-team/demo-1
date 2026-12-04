@@ -379,8 +379,8 @@ describe('FlythroughSweep', () => {
     expect(results[0].shipped).toBe(false);
     expect(results[1].shipped).toBe(true);
     // The config is nested, so it cannot collide with the reporting fields.
-    expect(results[1].config).toEqual(BASE);
-    expect((results[1] as unknown as { label?: unknown }).config).toEqual(BASE);
+    expect((results[1] as unknown as { config?: unknown }).config).toEqual(BASE);
+    expect((results[1] as unknown as { label?: unknown; config?: unknown }).config).toEqual(BASE);
   });
 
   it('summarise refuses to name a knee when nothing was measured', () => {

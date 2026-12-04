@@ -168,8 +168,9 @@ export function makeDevice(options: DoubleOptions = {}) {
 
 export function makeCanvas(overrides: Partial<{ clientWidth: number; clientHeight: number }> = {}) {
   const listeners = new Map<string, number>();
-  const register = (type: string, delta: number): void =>
+  const register = (type: string, delta: number): void => {
     listeners.set(type, (listeners.get(type) ?? 0) + delta);
+  };
   return {
     canvas: {
       width: 300,

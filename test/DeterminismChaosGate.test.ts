@@ -312,7 +312,7 @@ describe('Sprint 5: Determinism Chaos Gate', () => {
     // Z positions should diverge due to gravity difference
     const divergence = Math.abs(clientFinal.position.z - serverFinal.position.z);
     
-    expect(divergence).toBeGreaterThan(0.01, 'Physics constant differences must cause state divergence');
+    expect(divergence, 'Physics constant differences must cause state divergence').toBeGreaterThan(0.01);
   });
 
   it('Handles edge cases: zero input, rapid state changes', () => {
@@ -333,14 +333,14 @@ describe('Sprint 5: Determinism Chaos Gate', () => {
       const cHash = computeStateHash(cState);
       const sHash = computeStateHash(sState);
       
-      expect(cHash).toBe(sHash, `Frame ${i} must match despite edge case input`);
+      expect(cHash, `Frame ${i} must match despite edge case input`).toBe(sHash);
       return { frame: i, hash: cHash };
     });
 
     expect(hashes).toHaveLength(4);
     // All hashes should be different from each other (state is changing)
     const uniqueHashes = new Set(hashes.map(h => h.hash));
-    expect(uniqueHashes.size).toBe(4, 'Each edge case input should produce different state hash');
+    expect(uniqueHashes.size, 'Each edge case input should produce different state hash').toBe(4);
   });
 
   it('Validates memory gates: state size remains predictable', () => {
@@ -374,6 +374,6 @@ describe('Sprint 5: Determinism Chaos Gate', () => {
     console.log(`  State serialization size: avg=${avgSize.toFixed(0)}, min=${minSize}, max=${maxSize}, variance=${varianceRatio.toFixed(3)}`);
     
     // Variance should be minimal (not growing state objects)
-    expect(varianceRatio).toBeLessThan(0.1, 'State size variance must be <10% (no unbounded growth)');
+    expect(varianceRatio, 'State size variance must be <10% (no unbounded growth)').toBeLessThan(0.1);
   });
 });

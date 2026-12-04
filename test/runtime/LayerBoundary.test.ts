@@ -3,7 +3,10 @@ import path from 'node:path'
 import {
   collectClientFileFindings,
   scanLayerBoundaries,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-layer-boundaries.mjs'
+
+type Finding = { rule: string }
 
 /**
  * The gap this file exists for.
@@ -29,7 +32,7 @@ function clientPath(relative: string) {
 }
 
 function rulesFor(relative: string, lines: string[]) {
-  return collectClientFileFindings(clientPath(relative), lines.join('\n')).map((f) => f.rule)
+  return collectClientFileFindings(clientPath(relative), lines.join('\n')).map((f: Finding) => f.rule)
 }
 
 describe('validate-layer-boundaries', () => {
@@ -126,18 +129,18 @@ describe('validate-layer-boundaries', () => {
       // analyser produces a finding for it when fed a violating import — a
       // file-level probe, so this cannot pass on an empty scan.
       const { clientFiles } = scanLayerBoundaries()
-      const unlayered = clientFiles.filter((f) => {
+      const unlayered = clientFiles.filter((f: string) => {
         const rel = path.relative(path.join(process.cwd(), CLIENT), f).split(path.sep)[0]
         return rel === 'assets' || rel === 'games' || rel === 'workers'
       })
 
       expect(unlayered.length).toBeGreaterThan(0)
 
-      const probe = clientFiles.find((f) => f.endsWith(path.join('games', 'minecraft_slice', 'MinecraftSliceRuntime.ts')))
+      const probe = clientFiles.find((f: string) => f.endsWith(path.join('games', 'minecraft_slice', 'MinecraftSliceRuntime.ts')))
       expect(probe, 'expected the known games/ runtime file to exist').toBeTruthy()
 
       const findings = collectClientFileFindings(probe!, "import { x } from 'server/src/core/GameSession';")
-      expect(findings.map((f) => f.rule)).toContain('CLIENT_IMPORTING_SERVER')
+      expect(findings.map((f: Finding) => f.rule)).toContain('CLIENT_IMPORTING_SERVER')
     })
   })
 })

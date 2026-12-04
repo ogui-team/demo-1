@@ -1,5 +1,5 @@
-import { MetadataStore } from '../../client/src/engine/reflection/ReflectionSystem'
-import { EngineClass, EditorProperty, Replicated, SaveGame } from '../../client/src/engine/reflection/Decorators'
+import { MetadataStore } from '../../client/src/0-foundation/reflection/ReflectionSystem'
+import { EngineClass, EditorProperty, Replicated, SaveGame } from '../../client/src/0-foundation/reflection/Decorators'
 import {
   getEditorProperties,
   getEditorPropertiesByCategory,
@@ -8,7 +8,7 @@ import {
   applyReplicatedState,
   getSaveGameState,
   applySaveGameState,
-} from '../../client/src/engine/reflection/SerializationUtils'
+} from '../../client/src/0-foundation/reflection/SerializationUtils'
 
 function registerDecoratedProperty(target: object, propertyKey: string, ...decorators: PropertyDecorator[]): void {
   for (const decorator of decorators) {

@@ -18,6 +18,7 @@ import {
   collectUnterminatedCssComments,
   looksLikeCss,
   scanTemplateLiterals,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-template-literals.mjs'
 
 describe('validate-template-literals', () => {

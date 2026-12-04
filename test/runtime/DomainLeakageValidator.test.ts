@@ -3,6 +3,7 @@ import {
   collectDomainTokenMatches,
   compareToBaseline,
   countTokens,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-domain-leakage.mjs'
 
 describe('validate-domain-leakage', () => {

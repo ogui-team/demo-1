@@ -256,7 +256,8 @@ describe('InputBuffer', () => {
     expect(b.peek().kind).toBe('expired');
     b.consume();
     expect(b.peek().kind).toBe('ready');
-    if (b.peek().kind === 'ready') expect(b.peek().actionId).toBe('second');
+    const next = b.peek();
+    if (next?.kind === 'ready') expect(next.actionId).toBe('second');
   });
 
   it('drops the OLDEST when full, because the oldest is closest to expiring', () => {

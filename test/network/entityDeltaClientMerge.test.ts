@@ -59,7 +59,7 @@ function replicatedInstance(): ReplicatedProbe {
  */
 function broadcastOnce(
   entity: Record<string, unknown>,
-  snapshots: Map<string, Record<string, unknown>>,
+  snapshots: Map<string, Map<string, Record<string, unknown>>>,
   relevanceRadius = 0,
 ): Array<Record<string, unknown>> {
   const sent: Array<{ payload: string }> = [];
@@ -74,7 +74,7 @@ function broadcastOnce(
     snapshotDiagnostics: createInitialSnapshotDiagnostics(),
     relevanceRadius,
     canSendToPlayer: () => true,
-    sendToPlayer: (_player, payload) => { sent.push({ payload }); },
+    sendToPlayer: (_player, payload) => { sent.push({ payload: String(payload) }); },
     lastProcessedInputSeqForPlayer: () => 0,
     lastProcessedInputTickForPlayer: () => 0,
     cloneStatusMovementModifier: (modifier) => modifier,
@@ -154,7 +154,7 @@ describe('entity delta, server encoding through to the client merge', () => {
   });
 
   it('applies a position-only delta without deleting, zeroing or un-rotating the entity', () => {
-    const snapshots = new Map<string, Record<string, unknown>>();
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>();
     const replication = new ReplicationSystem();
     const entity = new Entity('player-1', 'player', {
       position: { x: 1, y: 0, z: 2 },
@@ -198,7 +198,7 @@ describe('entity delta, server encoding through to the client merge', () => {
   });
 
   it('still applies the fields a delta does carry', () => {
-    const snapshots = new Map<string, Record<string, unknown>>();
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>();
     const replication = new ReplicationSystem();
     const entity = new Entity('player-1', 'player', {
       position: { x: 1, y: 0, z: 2 },
@@ -237,7 +237,7 @@ describe('entity delta, server encoding through to the client merge', () => {
     //
     // Sabotaging the server's `position:` proved this: the tests below that move the entity kept
     // passing, and only this one went red.
-    const snapshots = new Map<string, Record<string, unknown>>();
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>();
     const replication = new ReplicationSystem();
     const entity = new Entity('prop-1', 'prop', { position: { x: 5, y: 0, z: 5 }, rotation: { x: 0, y: 1.2, z: 0 } });
     const instance = replicatedInstance();
@@ -273,7 +273,7 @@ describe('entity delta, server encoding through to the client merge', () => {
   it('deletes an entity the server genuinely stopped sending', () => {
     // The control case. Without it, "no entities were destroyed" above would also be satisfied
     // by a `cleanupRemovedEntities` that never deletes anything — which is the opposite failure.
-    const snapshots = new Map<string, Record<string, unknown>>();
+    const snapshots = new Map<string, Map<string, Record<string, unknown>>>();
     const replication = new ReplicationSystem();
     const gone = new Entity('player-1', 'player', { position: { x: 1, y: 0, z: 2 }, rotation: { x: 0, y: 0, z: 0 } });
     const kept = new Entity('player-2', 'player', { position: { x: 3, y: 0, z: 2 }, rotation: { x: 0, y: 0, z: 0 } });
@@ -299,7 +299,7 @@ describe('entity delta, server encoding through to the client merge', () => {
   it('drops a record with no position before it can be read as a deletion', () => {
     // The client filter, isolated. A record without a position must not survive the filter,
     // because surviving it would carry an undefined transform into `setTransform`.
-    const record = { id: 'player-1', health: 80 };
+    const record: { id: string; health: number; position?: unknown } = { id: 'player-1', health: 80 };
     const filtered = [record].filter((entity) => entity.position);
     expect(filtered).toHaveLength(0);
   });

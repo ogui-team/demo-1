@@ -330,7 +330,7 @@ describe('hitstop gate', () => {
     tick()
     sync.sync([dummy], null)
     expect(position.x).toBe(KERNEL_FROZEN.x)
-    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh!.position.x).toBe(KERNEL_FROZEN.x)
 
     hitstopStub.frozen = true
 
@@ -345,7 +345,7 @@ describe('hitstop gate', () => {
     sync.sync([dummy], null)
 
     expect(position.x).toBe(held)
-    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh!.position.x).toBe(KERNEL_FROZEN.x)
   })
 
   it('resumes the advance on the first frame after the freeze expires', () => {
@@ -364,7 +364,7 @@ describe('hitstop gate', () => {
     tick(); sync.sync([dummy], null)
 
     expect(position.x).toBe(KERNEL_FROZEN.x)
-    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh!.position.x).toBe(KERNEL_FROZEN.x)
   })
 
   it('is consulted from the store every frame, not sampled once', () => {

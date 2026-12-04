@@ -29,11 +29,6 @@ class FakeWebSocket {
   }
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var WebSocket: typeof FakeWebSocket
-}
-
 interface WireInput {
   forward: boolean
   backward: boolean

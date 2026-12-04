@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+// @ts-ignore -- the sim runner is plain ESM JavaScript with no declarations.
 import { createSimWorld } from '../../scripts/sim-runner.mjs'
 
 describe('SimRunner', () => {

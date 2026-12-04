@@ -368,7 +368,7 @@ describe('DummyEnemy — the undefined defaults are load-bearing', () => {
     // default of 0 would mean the first mob in the world arrives already budgeted
     // and silently skips its first grant.
     expect(build().__poiseInitFor).toBe(-1)
-    expect(-1 === 0).toBe(false)
+    expect(-1).not.toBe(0)
   })
 
   it('gives path a fresh array per mob', () => {
@@ -377,7 +377,7 @@ describe('DummyEnemy — the undefined defaults are load-bearing', () => {
     const a = build()
     const b = build()
     expect(a.path).not.toBe(b.path)
-    a.path.push(1)
+    ;(a.path as unknown as number[]).push(1)
     expect(b.path).toHaveLength(0)
   })
 

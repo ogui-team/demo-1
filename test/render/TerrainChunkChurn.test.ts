@@ -51,7 +51,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { TerrainChunkPool } from '@engine/2-systems/render/world/terrain/TerrainChunkPool';
-import { TerrainChunkStore, type ChunkMeshHandle } from '@engine/2-systems/render/world/terrain/TerrainChunkStore';
+import { TerrainChunkStore, type ChunkMeshHandle, type ChunkMeshFactory } from '@engine/2-systems/render/world/terrain/TerrainChunkStore';
 import { TerrainChunkScheduler } from '@engine/2-systems/render/world/terrain/TerrainChunkScheduler';
 import {
   DEFAULT_LOD_RINGS,
@@ -110,7 +110,7 @@ function buildHarness(capacity = CAPACITY, maxAttached = capacity): Harness {
     pool,
     // Typed as never: the store's factory signature takes the handle, and the
     // stub does not use it. Without the cast this fails to satisfy the parameter.
-    createMesh: factory.createMesh as unknown as (handle: never, lod: number) => ChunkMeshHandle,
+    createMesh: factory.createMesh as unknown as ChunkMeshFactory,
     maxAttached,
   });
   const policy = new TerrainResidencyPolicy({
@@ -119,7 +119,7 @@ function buildHarness(capacity = CAPACITY, maxAttached = capacity): Harness {
     requestBudget: 0,
   });
 
-  const observer = { x: 0, z: 0 };
+  const observer = { x: 0, y: 0, z: 0 };
   let revision = 0;
 
   const scheduler = new TerrainChunkScheduler({

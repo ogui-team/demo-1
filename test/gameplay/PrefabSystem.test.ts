@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import * as THREE from 'three'
 import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 import { PrefabSystem } from '../../client/src/2-systems/gameplay/systems/spawning/PrefabSystem'
@@ -9,7 +9,7 @@ vi.mock('../../client/src/assets/prefabs', () => ({ BUILTIN_PREFABS: {} }))
 
 describe('PrefabSystem', () => {
   let scene: THREE.Scene
-  let stateManager: { set: ReturnType<typeof vi.fn> }
+  let stateManager: { set: Mock<(path: string, value: unknown) => void> }
   let objectCreator: any
   let entityManager: any
   let prefabSystem: PrefabSystem
@@ -18,7 +18,7 @@ describe('PrefabSystem', () => {
   beforeEach(() => {
     gameBus.clear()
     scene = new THREE.Scene()
-    stateManager = { set: vi.fn() }
+    stateManager = { set: vi.fn((_path: string, _value: unknown): void => {}) }
     targetEntity = {
       id: 'ent1',
       addComponent: vi.fn(),
@@ -41,7 +41,7 @@ describe('PrefabSystem', () => {
     }
     vi.spyOn(AssetRegistry, 'hasAsset').mockReturnValue(true)
     vi.spyOn(AssetRegistry, 'invalidateAsset').mockImplementation(() => undefined)
-    vi.spyOn(AssetRegistry, 'listRegisteredAssets').mockReturnValue([{ key: 'test_asset' }])
+    vi.spyOn(AssetRegistry, 'listRegisteredAssets').mockReturnValue([{ key: 'test_asset', source: 'template' }])
     prefabSystem = new PrefabSystem({
       scene,
       entityManager,
@@ -71,7 +71,7 @@ describe('PrefabSystem', () => {
       assetKey: 'model_fireball',
       color: 0xff8800,
       collider: { shape: 'box', size: { width: 1, height: 1, depth: 1 } },
-      pickup: { pickupKind: 'item', itemId: 'debug_fireball' },
+      pickup: { pickupKind: 'misc', itemId: 'debug_fireball' },
       metadata: {
         editorMetadata: { category: 'Tomes', displayName: 'Fireball Tome', description: 'Shared spawn definition.' },
       },
@@ -101,7 +101,7 @@ describe('PrefabSystem', () => {
       name: 'Fireball',
       entityType: 'Prefab_Fireball',
       collider: { shape: 'box', size: { width: 1, height: 1, depth: 1 } },
-      pickup: { pickupKind: 'item', itemId: 'debug_fireball' },
+      pickup: { pickupKind: 'misc', itemId: 'debug_fireball' },
     })
 
     prefabSystem.create('pickup_fireball', { x: 0, y: 0, z: 0 })
@@ -281,7 +281,7 @@ describe('PrefabSystem', () => {
 
   it('hot reloads builtin prefabs and invalidates registered assets', () => {
     prefabSystem.hotReloadBuiltinPrefabs()
-    expect(AssetRegistry.listRegisteredAssets()).toEqual([{ key: 'test_asset' }])
+    expect(AssetRegistry.listRegisteredAssets()).toEqual([{ key: 'test_asset', source: 'template' }])
     expect(AssetRegistry.invalidateAsset).toHaveBeenCalledWith('test_asset')
   })
 
@@ -302,9 +302,14 @@ describe('PrefabSystem', () => {
     })
 
     const debugState = prefabSystem.getDebugState()
-    expect(debugState.metrics.registeredPrefabs).toBe(1)
-    expect(debugState.metrics.liveInstances).toBe(0)
-    expect(debugState.metrics.hasSystemContext).toBe(false)
+    const metrics = debugState.metrics as {
+      registeredPrefabs: number
+      liveInstances: number
+      hasSystemContext: boolean
+    }
+    expect(metrics.registeredPrefabs).toBe(1)
+    expect(metrics.liveInstances).toBe(0)
+    expect(metrics.hasSystemContext).toBe(false)
   })
 
   it('finds legacy grunt entity replacements when the replacement prefab exists', () => {

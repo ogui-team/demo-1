@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   collectDoctrineFindings,
   maskComments,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-agent-doctrine.mjs'
+
+type Finding = { rule: string; severity: 'error' | 'warn' | string }
 
 /**
  * The doctrine gate is only worth having if it still catches the bugs it was
@@ -19,11 +22,11 @@ function findingsFor(content: string, path = file) {
 }
 
 function rulesFor(content: string, path = file) {
-  return findingsFor(content, path).map((finding) => finding.rule)
+  return findingsFor(content, path).map((finding: Finding) => finding.rule)
 }
 
 function errorsFor(content: string, path = file) {
-  return findingsFor(content, path).filter((finding) => finding.severity === 'error')
+  return findingsFor(content, path).filter((finding: Finding) => finding.severity === 'error')
 }
 
 describe('validate-agent-doctrine', () => {
@@ -150,7 +153,7 @@ describe('validate-agent-doctrine', () => {
 
       expect(errorsFor(source)).toHaveLength(0)
       expect(rulesFor(source)).toContain('cumulative-delta-compound')
-      expect(findingsFor(source).every((finding) => finding.severity === 'warn')).toBe(true)
+      expect(findingsFor(source).every((finding: Finding) => finding.severity === 'warn')).toBe(true)
     })
 
     it('accepts an absolute composition against a drag-start snapshot', () => {

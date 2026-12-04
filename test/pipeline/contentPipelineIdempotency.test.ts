@@ -5,12 +5,11 @@ vi.mock('@engine/1-kernel/core/public-api', async (importOriginal) => {
   return {
     ...actual,
     gameBus: { ...actual.gameBus, emit: vi.fn() },
-    Engine: { ...actual.Engine, time: { now: () => 0 } },
   }
 })
 
-import { TitanContentPipeline } from '../../../client/src/4-runtime/content/TitanContentPipeline'
-import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
+import { TitanContentPipeline } from '../../client/src/4-runtime/content/TitanContentPipeline'
+import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
 
 const prefabDefinition = {
   entityType: 'tree_oak',

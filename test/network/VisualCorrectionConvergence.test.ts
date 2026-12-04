@@ -372,7 +372,7 @@ function expectConvergence(distances: number[]): void {
 
 function perfWarnings(warnSpy: ReturnType<typeof vi.spyOn>): any[][] {
   return warnSpy.mock.calls.filter(
-    ([message]) => message === '[PERF_WARNING] Physics Desync Detected',
+    ([message]: unknown[]) => message === '[PERF_WARNING] Physics Desync Detected',
   )
 }
 

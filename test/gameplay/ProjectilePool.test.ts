@@ -26,7 +26,7 @@ const makeSystem = () => {
   const removedBodies: string[] = [];
   const physicsMock = {
     getBody: vi.fn(() => ({ position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } })),
-    overlapSphere: vi.fn(() => []),
+    overlapSphere: vi.fn((): string[] => []),
     raycastFirst: vi.fn(() => null),
     addBody: vi.fn(),
     removeBody: vi.fn((id: string) => removedBodies.push(id)),

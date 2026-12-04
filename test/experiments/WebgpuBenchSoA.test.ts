@@ -110,7 +110,7 @@ describe('WebGPU bench SoA: an escaped write is detected, not absorbed', () => {
     // Region offsets are constants; a short buffer would make the final guard
     // read land in a different object's memory instead of throwing here.
     expect(() =>
-      createBuffers(new SharedArrayBuffer(TOTAL_BYTES - 4))
+      createBuffers(1, new SharedArrayBuffer(TOTAL_BYTES - 4))
     ).toThrow(/must be exactly/);
   });
 

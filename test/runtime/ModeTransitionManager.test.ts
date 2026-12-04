@@ -27,7 +27,7 @@ vi.mock('../../client/src/engine/diagnostics/FailFastGuards', () => {
   }
 })
 
-vi.mock('../../client/src/engine/foundation/Engine', () => {
+vi.mock('../../client/src/4-runtime/runtime/foundation/Engine', () => {
   const disable = vi.fn()
   const inputDispose = vi.fn()
   const systemDispose = vi.fn()
@@ -139,8 +139,8 @@ describe('ModeTransitionManager', () => {
   })
 
   it('disables input during cleanup without permanently disposing it', async () => {
-    const Engine = await import('../../client/src/engine/foundation/Engine')
-    const inputManager = Engine.getInputManager() as { disable: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }
+    const Engine = await import('../../client/src/4-runtime/runtime/foundation/Engine')
+    const inputManager = Engine.getInputManager() as unknown as { disable: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }
 
     const transitionPromise = manager.transitionMode({
       sourceMode: 'editor',

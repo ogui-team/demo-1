@@ -40,7 +40,7 @@ describe('InventorySystem', () => {
       prefabSystem: prefabSystemMock,
       enableLogging: false,
     })
-    gameBus.emit('LIFECYCLE_PLAY_ACTIVE')
+    gameBus.emit('LIFECYCLE_PLAY_ACTIVE', { playerId: null, entityId: null, timestamp: 0 })
   })
 
   it('defines default items and retrieves definitions', () => {
@@ -82,7 +82,7 @@ describe('InventorySystem', () => {
     inventorySystem.addItem('player1', 'health_small', 1)
     const snapshot = inventorySystem.exportState()
     const newSystem = new InventorySystem({ state: stateManager, enableLogging: false })
-    gameBus.emit('LIFECYCLE_PLAY_ACTIVE')
+    gameBus.emit('LIFECYCLE_PLAY_ACTIVE', { playerId: null, entityId: null, timestamp: 0 })
     newSystem.importState(snapshot)
     expect(newSystem.getInventory('player1').length).toBe(1)
   })

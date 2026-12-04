@@ -140,8 +140,8 @@ describe('TerrainChunkRenderer geometry layout', () => {
     });
     const handle = pool.acquire(packSector({ sx: 3, sy: 0, sz: -2 }), 0);
     if (handle === null) throw new Error('pool refused an acquire');
-    const mesh = renderer.createMesh(handle, 0) as { group?: THREE.Object3D };
-    const group = mesh.group;
+    const mesh = renderer.createMesh(handle, 0);
+    const group = (mesh as { group?: THREE.Object3D }).group;
     if (group === undefined) throw new Error('chunk mesh carried no group');
 
     // Identity origin: the chunk sits at its own sector corner.

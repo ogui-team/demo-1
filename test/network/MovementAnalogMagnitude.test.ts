@@ -57,7 +57,7 @@ function createClientHarness(input: Record<string, unknown>) {
     dt: DT,
     currentTick: 0,
     movementState: new Map([['local', runtime]]),
-    collisionResolver: undefined,
+    collisionResolver: null,
     movementFeelDebugConfigs: new Map(),
     resolvedMovementTuningScratch: {} as ApplyInputParams['resolvedMovementTuningScratch'],
     pendingMovementIntent: new Map(),
@@ -128,6 +128,7 @@ const SERVER_CONFIG = {
   playerCollisionRadius: PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS,
   playerCrouchHalfHeight: PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT,
   playerStandingHalfHeight: PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT,
+  maxCorrectionDistance: PHYSICS_CONSTANTS.PLAYER_MAX_CORRECTION_DISTANCE,
 }
 
 function runServer(player: MovementRuntimePlayer, steps: number): void {

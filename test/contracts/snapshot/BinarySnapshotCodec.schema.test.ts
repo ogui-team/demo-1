@@ -142,9 +142,10 @@ describe('BinarySnapshotCodec schema round-trip', () => {
       expect(gotKeys).toEqual(wantKeys)
       expect(got.id).toBe(entity.id)
       const gotPos = got.position as { x: number; y: number; z: number }
-      expect(Math.abs(gotPos.x - entity.position.x)).toBeLessThan(1e-4)
-      expect(Math.abs(gotPos.y - entity.position.y)).toBeLessThan(1e-4)
-      expect(Math.abs(gotPos.z - entity.position.z)).toBeLessThan(1e-4)
+      const wantPos = entity.position as { x: number; y: number; z: number }
+      expect(Math.abs(gotPos.x - wantPos.x)).toBeLessThan(1e-4)
+      expect(Math.abs(gotPos.y - wantPos.y)).toBeLessThan(1e-4)
+      expect(Math.abs(gotPos.z - wantPos.z)).toBeLessThan(1e-4)
     }
   })
 

@@ -4,6 +4,7 @@ import path from 'node:path'
 import {
   collectZeroAllocationFindings,
   maskComments,
+// @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-zero-allocation.mjs'
 
 const file = 'client/src/2-systems/gameplay/systems/FooSystem.ts'

@@ -46,7 +46,7 @@ describe('RuntimeCapabilityAudit', () => {
   })
 
   it('registers the audit system when DEBUG_ENGINE_AUDIT is enabled', async () => {
-    const { runRuntimeCapabilityAuditHook } = await import('../../client/src/engine/audit/RuntimeCapabilityAudit')
+    const { runRuntimeCapabilityAuditHook } = await import('../../client/src/4-runtime/audit/RuntimeCapabilityAudit')
     runRuntimeCapabilityAuditHook()
     await new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -71,7 +71,7 @@ describe('RuntimeCapabilityAudit', () => {
 
   it('does nothing when DEBUG_ENGINE_AUDIT is not set', async () => {
     process.env.DEBUG_ENGINE_AUDIT = ''
-    const { runRuntimeCapabilityAuditHook } = await import('../../client/src/engine/audit/RuntimeCapabilityAudit')
+    const { runRuntimeCapabilityAuditHook } = await import('../../client/src/4-runtime/audit/RuntimeCapabilityAudit')
     runRuntimeCapabilityAuditHook()
     await new Promise((resolve) => setTimeout(resolve, 0))
 

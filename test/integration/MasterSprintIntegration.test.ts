@@ -86,7 +86,7 @@ globalThis.AudioContext = class {
   }
   destination = { connect: () => {} };
   listener = { setPosition: () => {} };
-} as unknown;
+} as unknown as typeof AudioContext;
 
 describe('Master sprint integration', () => {
   it('sprint 1/7: MQTT transport is wired and falls back to WebSocket', () => {
@@ -161,8 +161,7 @@ describe('Master sprint integration', () => {
   });
 
   it('sprint 7/7: all sprint modules instantiate together', () => {
-    const random = new Pcg32RandomImpl(7);
-    const weapon = generateWeaponSeeded('base_pistol', 1, random);
+    const weapon = generateWeaponSeeded('base_pistol', 1, 7);
     expect(weapon).not.toBeNull();
 
     const audio = new AudioEngine();

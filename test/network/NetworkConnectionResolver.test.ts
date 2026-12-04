@@ -37,7 +37,7 @@ class FakeWebSocket {
     }
   }
   send(data: string): void { this.sent.push(data) }
-  close(): void { this.readyState = FakeWebSocket.CLOSED; this.onclose?.() }
+  close(): void { this.readyState = FakeWebSocket.CLOSED; this.onclose?.({}) }
 }
 
 describe('NetworkConnectionResolver', () => {

@@ -1,4 +1,4 @@
-import * as engineIndex from '../../client/src/engine/index'
+import * as engineIndex from '../../client/src/index'
 
 describe('engine public index', () => {
   it('exposes engine domain symbols through the main engine barrel', () => {
