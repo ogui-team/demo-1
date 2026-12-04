@@ -23,7 +23,7 @@
     "build:client:prod": "npm --prefix packages/shared-contracts run build && npm --prefix client run build",
     "start": "npm --prefix server run start",
     "start:replit": "npm run build && npm --prefix server run start",
-    "type-check": "npm --prefix server run type-check && npm --prefix client run type-check",
+    "type-check": "concurrently -n server,client -c blue,green \"tsc --build server/tsconfig.build.json\" \"tsc --noEmit -p client/tsconfig.json\"",
     "type-check:test": "tsc --noEmit -p test/tsconfig.json",
     "validate:layers": "node scripts/validate-layer-boundaries.mjs",
     "validate:leakage": "node scripts/validate-domain-leakage.mjs",
