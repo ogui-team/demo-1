@@ -125,7 +125,8 @@ describe('StateManager', () => {
     stateManager.setSystemContext({} as any)
 
     expect(stateManager.getCapabilities().usesSystemContext).toBe(true)
-    expect(stateManager.getDebugState().metrics.hasSystemContext).toBe(true)
+    const debug = stateManager.getDebugState() as { metrics: { hasSystemContext: boolean } }
+    expect(debug.metrics.hasSystemContext).toBe(true)
   })
 
   it('gets subtree state with getState and returns a read-only snapshot', () => {

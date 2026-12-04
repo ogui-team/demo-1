@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import Database = require('better-sqlite3');
+import Database from 'better-sqlite3';
 import { resolveServerDataPath } from '../system/DataPaths';
 import { CommerceLedgerStore } from './CommerceLedgerStore';
 

@@ -34,7 +34,6 @@ export default defineConfig({
     hookTimeout: 30000,
     coverage: {
       provider: 'v8',
-      all: true,
       // `shared/**/*.ts` matched exactly ONE file - the legacy
       // `shared/PhysicsConstants.ts` - so the shared-contracts package, which
       // holds the game's contracts and is the most heavily imported source in
@@ -75,10 +74,12 @@ export default defineConfig({
       // they were not comparable. The recovery RAISED them: the restored server
       // is 140 files of covered TypeScript that the old measurement did not
       // have in it at all.
-      statements: 47,
-      branches: 37,
-      functions: 43,
-      lines: 48,
+      thresholds: {
+        statements: 47,
+        branches: 37,
+        functions: 43,
+        lines: 48,
+      },
     },
   },
   resolve: {

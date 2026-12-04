@@ -17,7 +17,7 @@
 //  - Binary blobs (inventory grids) are stored as BLOBs and versioned.
 //  - No DOM, no Web Audio, no Web UI — pure server-side persistence.
 
-import Database = require('better-sqlite3');
+import Database from 'better-sqlite3';
 import * as path from 'node:path';
 import { resolveServerDataPath } from '../system/DataPaths';
 

@@ -1,12 +1,12 @@
 import { Pcg32RandomImpl } from "@shared/contracts";
-import { BufferUsage } from "@engine/0-foundation/gpu/GpuConstants";
+import { BufferUsage, MapMode } from "@engine/0-foundation/gpu/GpuConstants";
 import {
   DEFAULT_ENTITY_COUNT,
   createBuffers,
+  isSharedArrayBufferSupported,
   soaLayout,
 } from './buffers';
 import { createIndirectBuffer } from './indirect';
-import { requireBenchEnvironment, isSharedArrayBufferSupported } from './metrics';
 import { updateEntities } from './update';
 
 /**

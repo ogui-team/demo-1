@@ -202,12 +202,12 @@ describe('dismemberment', () => {
     container.clear();
     updateDismemberments(1 / 60);
 
-    const before = getDismembermentDiagnostics().pooledMeshes;
+    const before = getDismembermentDiagnostics().pooledMeshes as number;
     expect(before).toBeGreaterThan(0);
 
     const second = makeBody();
     dismemberLimb(second.root, second.container, 1, 0);
-    expect(getDismembermentDiagnostics().pooledMeshes).toBeLessThan(before);
+    expect(getDismembermentDiagnostics().pooledMeshes as number).toBeLessThan(before);
   });
 
   it('lands a part on the ground height it was told, with no sampler wired at all', () => {
