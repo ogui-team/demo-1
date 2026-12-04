@@ -142,6 +142,10 @@ export class DoorRuntimeSystem {
   private systemContext: SystemContext | null = null;
   private readonly records = new Map<string, DoorRuntimeRecord>();
   private readonly unsubscribers: Array<() => void> = [];
+  // Preallocated scratch reused every frame by the directional-door branch in
+  // update(); allocating a Vector3 per door per frame is the zero-allocation
+  // gate's exact target.
+  private readonly scratchPlayerLocal = new THREE.Vector3();
 
   constructor(config: {
     entityManager: EntityManagerAdapter;
@@ -214,7 +218,7 @@ export class DoorRuntimeSystem {
           let sign = cfg.openAngle < 0 ? -1 : 1;
           if (player && root) {
             root.updateWorldMatrix(true, false);
-            const local = root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
+            const local = root.worldToLocal(this.scratchPlayerLocal.set(player.x, player.y, player.z));
             // Left hinge (x<0): +angle swings the free edge toward -Z. Push away
             // from the player: player on +Z -> swing to -Z -> +angle.
             sign = local.z >= 0 ? 1 : -1;
@@ -373,12 +377,14 @@ export class DoorRuntimeSystem {
     panel.updateWorldMatrix(true, false);
     const box = new THREE.Box3().setFromObject(panel);
     if (box.isEmpty()) return;
-    box.applyMatrix4(new THREE.Matrix4().copy(root.matrixWorld).invert());
+    // Box3.applyMatrix4 mutates its receiver in place; run it on a clone so the
+    // const `box` binding keeps its value (the half-in-place vector API trap).
+    const localBox = box.clone().applyMatrix4(new THREE.Matrix4().copy(root.matrixWorld).invert());
 
     const t = Number.isFinite(opts.thickness) ? Math.max(0.02, opts.thickness as number) : 0.15;
     const m = Number.isFinite(opts.margin) ? Math.max(0, opts.margin as number) : 0.05;
-    const min = box.min.clone().addScalar(-m);
-    const max = box.max.clone().addScalar(m);
+    const min = localBox.min.clone().addScalar(-m);
+    const max = localBox.max.clone().addScalar(m);
     const w = max.x - min.x;
     const h = max.y - min.y;
     const d = max.z - min.z;
