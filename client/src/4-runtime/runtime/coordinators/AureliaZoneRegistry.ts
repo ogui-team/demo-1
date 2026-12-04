@@ -1,7 +1,7 @@
 /**
  * Runtime state for Aurelia's spawn zones.
  *
- * The zone table in `AureliaSpawnZones` is static content. This class owns the
+ * The zone table in `aurelia-zones` is static content. This class owns the
  * mutable half: which zones the player has discovered, how many enemies each
  * zone currently has alive, and the cooldown bookkeeping that keeps a zone from
  * topping itself back up to its cap every frame.
@@ -21,7 +21,7 @@ import {
   type AureliaZoneEnemy,
   type AureliaZoneId,
   type AureliaZoneState,
-} from '../../content/AureliaSpawnZones';
+} from '@shared/contracts';
 import type { EnemyVariantId } from '@shared/contracts';
 
 /** A resolved spawn decision: which enemy, at what level, and as what. */

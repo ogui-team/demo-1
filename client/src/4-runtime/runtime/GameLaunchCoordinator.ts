@@ -14,7 +14,7 @@ import {
   AURELIA_SPAWN_CLEARANCE,
   getAureliaWalkableSurfaceHeight,
 } from './coordinators/AureliaFrontierTerrain';
-import { AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
+import { AURELIA_STARTING_SPAWN } from '@shared/contracts';
 // Phase 3: lets the multiplayer launch recognise the frontier by MAP rather than
 // by string-matching the map id inline, and keeps that recognition in one place
 // shared with the server.

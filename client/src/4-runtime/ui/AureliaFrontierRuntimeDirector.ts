@@ -61,9 +61,9 @@ import { AURELIA_RESPAWN_ANCHORS, resolveAureliaAnchorPositions, type ResolvedAu
 // CONSUMES the spawn point (to build the start anchor) and does not re-export
 // it. Importing it from there compiles under the TS server and fails in
 // webpack — `get_errors` reported no problem, the bundler would not.
-import { AURELIA_SPAWN_ZONES, AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
+import { AURELIA_SPAWN_ZONES, AURELIA_STARTING_SPAWN } from '@shared/contracts';
 import { AureliaZoneRegistry } from '../runtime/coordinators/AureliaZoneRegistry';
-import type { AureliaZoneId } from '../content/AureliaSpawnZones';
+import type { AureliaZoneId } from '@shared/contracts';
 import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';

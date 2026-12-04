@@ -41,7 +41,7 @@ import { createInteractableComponent } from '@engine/2-systems/gameplay/systems/
 import { createPickupComponent } from '@engine/2-systems/gameplay/systems/components/PickupComponent';
 import { HealthSystem, DamageType } from '@engine/2-systems/gameplay/systems/HealthSystem';
 import { getQualityTier, getQualityTierProfile, QUALITY_TIER_PROFILES } from '@engine/2-systems/render/QualityTier';
-import { AURELIA_SPAWN_ZONES } from '../../content/AureliaSpawnZones';
+import { AURELIA_SPAWN_ZONES } from '@shared/contracts';
 // The built-geometry record `addCollider` fills, and the shape the collision
 // authority fingerprints. Shared so the record cannot drift from the type the
 // handshake compares.
@@ -3173,7 +3173,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // Spawners are no longer scattered uniformly across the whole map. Each
   // spawner belongs to a named zone that carries its own roster, level band,
   // and population cap, and most zones stay locked until the player walks into
-  // them. See AureliaSpawnZones for the authored table.
+  // them. See aurelia-zones for the authored table.
   // `entityManager` is already declared above in this scope (ambient props
   // block) — reusing it here avoids a duplicate `const` declaration.
   // Segments per spawner ring. 48 was the old value and it is plenty: these are
@@ -3241,7 +3241,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
             // So this copy exists for the Inspector to show, and to keep the
             // component self-describing — not because editing it does anything.
             // Changing a district's composition means changing its `roster` in
-            // `AureliaSpawnZones`, not this.
+            // `aurelia-zones`, not this.
             zone: zone.label,
             biome: zone.biome,
             zoneLevel: zone.level,

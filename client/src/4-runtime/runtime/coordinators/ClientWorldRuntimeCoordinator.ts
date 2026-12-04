@@ -133,7 +133,7 @@ import {
   enableRuntimeForestDensityCache,
   enableRuntimeTerrainHeightCache,
 } from './AureliaFrontierTerrain';
-import { AURELIA_STARTING_SPAWN } from '../../content/AureliaSpawnZones';
+import { AURELIA_STARTING_SPAWN } from '@shared/contracts';
 import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/FoliageCards3D';
 // The floating-origin shifter, reached through its static accessor rather than
 // injected: the level group has to follow every rebase, and a reference captured at

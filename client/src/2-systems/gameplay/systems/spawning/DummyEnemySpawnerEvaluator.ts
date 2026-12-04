@@ -95,7 +95,7 @@ export const DORMANT_DISTRICT_HEADROOM_METERS = 1;
  * WHY THIS IS NOT A FLAT 100m
  * --------------------------
  * `REDUCED_DISTANCE_SQUARED` is a hard cut at 100m, and the districts in
- * `AureliaSpawnZones` are 110-160m across. A mob therefore goes dormant while
+ * `aurelia-zones` are 110-160m across. A mob therefore goes dormant while
  * it is still standing in the middle of its own district, if the player is on
  * the far side of that district — and a dormant mob is hidden AND frozen. It
  * keeps counting against the zone's `populationCap` (the cap is recomputed from

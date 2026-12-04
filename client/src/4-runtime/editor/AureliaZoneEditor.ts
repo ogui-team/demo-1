@@ -27,7 +27,7 @@
  */
 
 import * as THREE from 'three';
-import { AURELIA_SPAWN_ZONES, type AureliaSpawnZone, type AureliaZoneId } from '../content/AureliaSpawnZones';
+import { AURELIA_SPAWN_ZONES, type AureliaSpawnZone, type AureliaZoneId } from '@shared/contracts';
 import { EDITOR_OVERLAY_GROUP_NAME } from './EditorOverlayVisibility';
 
 export const ZONE_ENTITY_TYPE = 'AureliaZoneVolume';
