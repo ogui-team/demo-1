@@ -108,6 +108,12 @@ formalizes `AGENTS.md` section 8.
 - Validate per merge: `npm run type-check`, `npm run validate:architecture`,
   `npm run validate:authority`, and the touched tests. The lead owns the merge;
   a worker never merges.
+- **Never delete a worktree directory with `Remove-Item -Recurse`.** A
+  junction inside it can point at the main tree (`node_modules`, `client`,
+  `server`), and PowerShell follows it — the 2026-12-04 cleanup emptied the
+  main `node_modules` and deleted 2,164 tracked files. Use
+  `git worktree remove --force`; if the directory survives, remove only the
+  registration and leave the directory for a human.
 - The 2026-10-18 cleanup is the precedent. Playbook:
   `docs/WORKTREE_MULTI_AGENT_WORKFLOW.md`.
 
