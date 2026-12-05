@@ -361,19 +361,42 @@ export function hideLoadingScreenAfterDelay(delayMs = 220): void {
  * decides the outcome when the browser has told us it will not paint at all.
  */
 export function yieldToFrame(): Promise<void> {
-  // Yield to the event loop WITHOUT waiting for a full 3D render.
+  // TWO frames with a guard, and the guard is what reconciles the two
+  // concerns that used to look opposed:
   //
-  // During loading, the scene behind the overlay can be heavy (thousands of
-  // draw calls, exceeded render budget). The old implementation waited for two
-  // requestAnimationFrame callbacks, which couples loading speed to render
-  // speed: when a single frame takes seconds, every progress step stalls for
-  // seconds, and the bar appears frozen at one stage (observed: ~25 s stuck at
-  // "50% Building Crownspire Citadel"). A macrotask yield lets the DOM loading
-  // bar paint on the next animation frame — which the browser schedules
-  // independently of whether we waited for it — without blocking on the
-  // renderer. This decouples load time from frame time.
+  //   - Loading must not couple to RENDER cost. These callbacks fire at the
+  //     START of a frame, before the heavy scene is drawn, so waiting for them
+  //     costs the browser's frame cadence, not the renderer's frame time. The
+  //     old complaint (a single frame taking seconds stalling the bar at
+  //     "50% Building Crownspire Citadel") was an UNBOUNDED wait; the 250 ms
+  //     guard bounds it, so a slow frame can never park a stage.
+  //   - A macrotask alone does not guarantee a paint. `setTimeout(0)` yields
+  //     the event loop but the browser may run many tasks before it paints,
+  //     so the staged overlay could still finish a whole build without ever
+  //     being shown. The second frame is the one that corresponds to the
+  //     paint the first frame's work committed.
+  //
+  // A hidden tab delivers no frames at all, and the guard resolves anyway.
   return new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
+    let settled = false;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    const settle = (): void => {
+      if (settled) return;
+      settled = true;
+      if (guard !== undefined) clearTimeout(guard);
+      resolve();
+    };
+
+    if (typeof requestAnimationFrame !== 'function') {
+      // Non-browser environments (a worker, the test runner without a DOM).
+      setTimeout(settle, 0);
+      return;
+    }
+
+    guard = setTimeout(settle, 250);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(settle);
+    });
   });
 }
 
