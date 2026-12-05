@@ -27,7 +27,7 @@ function makeCtx(scene: THREE.Group) {
       for (const t of registered) t.dispose();
       registered.length = 0;
     },
-  } as unknown as Parameters<NonNullable<(typeof Q3_GAMES)[number]['create']>['setup']>[0];
+  } as never;
 }
 
 describe('Q3 quadrant manifest', () => {
@@ -74,7 +74,7 @@ describe('Q3 game lifecycle (setup / tick / teardown)', () => {
         expect(scene.children.length).toBeGreaterThan(0);
 
         for (let j = 0; j < 10; j++) {
-          expect(() => game.tick(ctx, 1 / 60)).not.toThrow();
+          expect(() => game.tick(ctx, 1 / 60, {} as never)).not.toThrow();
         }
 
         // Teardown disposes all registered geometries/materials via the ctx.
@@ -90,7 +90,7 @@ describe('Q3 game lifecycle (setup / tick / teardown)', () => {
         const game = entry.create();
         const scene = new THREE.Group();
         const ctx = makeCtx(scene);
-        expect(() => game.tick(ctx, 1 / 60)).not.toThrow();
+        expect(() => game.tick(ctx, 1 / 60, {} as never)).not.toThrow();
       });
     });
     gameNumber++;

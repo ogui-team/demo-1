@@ -32,7 +32,7 @@ function makeContext(scene: THREE.Group, camera: THREE.PerspectiveCamera | null 
   };
 }
 function makeInput(keys: string[], pointerDown = false): MinigameInput {
-  return { keys: new Set(keys), pointerDown, pointerX: 0, pointerY: 0 };
+  return { keys: new Set(keys), pointerDown };
 }
 
 beforeEach(() => {
@@ -100,16 +100,16 @@ describe('CheetahmenGame', () => {
     game.setup(ctx);
     // Force into playing state
     (game as any).stageState = 'playing';
-    const beforeX = game.characters[0].mesh.position.x;
+    const beforeX = game['characters'][0].mesh.position.x;
     game.tick(ctx, 0.1, makeInput(['KeyD', 'd']));
-    expect(game.characters[0].mesh.position.x).toBeGreaterThan(beforeX);
-    const beforeX2 = game.characters[0].mesh.position.x;
+    expect(game['characters'][0].mesh.position.x).toBeGreaterThan(beforeX);
+    const beforeX2 = game['characters'][0].mesh.position.x;
     game.tick(ctx, 0.1, makeInput(['KeyA', 'a']));
-    expect(game.characters[0].mesh.position.x).toBeLessThan(beforeX2);
+    expect(game['characters'][0].mesh.position.x).toBeLessThan(beforeX2);
     // W/S should NOT move on Z axis (2D only)
-    const beforeZ = game.characters[0].mesh.position.z;
+    const beforeZ = game['characters'][0].mesh.position.z;
     game.tick(ctx, 0.1, makeInput(['KeyS', 's']));
-    expect(game.characters[0].mesh.position.z).toBe(beforeZ);
+    expect(game['characters'][0].mesh.position.z).toBe(beforeZ);
   });
 
   it('jump only on Space, not W', () => {
@@ -118,7 +118,7 @@ describe('CheetahmenGame', () => {
     const ctx = makeContext(scene);
     game.setup(ctx);
     (game as any).stageState = 'playing';
-    const char = game.characters[0];
+    const char = game['characters'][0];
     char.grounded = true;
     game.tick(ctx, 0.1, makeInput(['w']));
     expect(char.velY).toBe(0); // W should not jump
@@ -133,7 +133,7 @@ describe('CheetahmenGame', () => {
     const ctx = makeContext(scene);
     game.setup(ctx);
     (game as any).stageState = 'playing';
-    const char = game.characters[0];
+    const char = game['characters'][0];
     expect(char.attackTimer).toBe(0);
     game.tick(ctx, 0.1, makeInput(['j']));
     expect(char.attackTimer).toBeGreaterThan(0);
@@ -145,7 +145,7 @@ describe('CheetahmenGame', () => {
     const ctx = makeContext(scene);
     game.setup(ctx);
     (game as any).stageState = 'playing';
-    const char = game.characters[0];
+    const char = game['characters'][0];
     expect(char.specialTimer).toBe(0);
     game.tick(ctx, 0.1, makeInput(['k']));
     expect(char.specialTimer).toBeGreaterThan(0);
@@ -211,9 +211,9 @@ describe('CheetahmenGame', () => {
     const targetHitbox = makeHitbox(defenderPos, new THREE.Vector3(0, 0.7, 0), new THREE.Vector3(0.8, 1.2, 0.8), 0, 'target');
     expect(hitboxesOverlap(hitbox, targetHitbox)).toBe(true);
     const mutable: { health: number; invulnerableUntil: number } = { health: 100, invulnerableUntil: 0 };
-    expect(applyDamage(mutable, 40, 0)).toBe(true);
+    expect(applyDamage(mutable as never, 40, 0)).toBe(true);
     expect(mutable.health).toBe(60);
-    expect(applyDamage(mutable, 40, 0)).toBe(false);
+    expect(applyDamage(mutable as never, 40, 0)).toBe(false);
   });
 
   it('meleeHitbox and projectileHitbox construct correctly', () => {

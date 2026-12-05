@@ -34,7 +34,7 @@ function flatWorld(seed = 7): VoxelWorld {
   return new VoxelWorld({ seed, radiusInChunks: 1, generate: false });
 }
 
-function fill(world: VoxelWorld, id: number, y: number, xs: number, zs: number): void {
+function fill(world: VoxelWorld, id: number, y: number, xs: number[], zs: number[]): void {
   for (let z = zs[0]; z <= zs[1]; z++) {
     for (let x = xs[0]; x <= xs[1]; x++) {
       world.setBlock(x, y, z, id);

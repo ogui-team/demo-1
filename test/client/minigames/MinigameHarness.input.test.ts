@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { MinigameHarness } from '@engine/games/minigames/MinigameHarness';
 import { MinigameRegistry } from '@engine/games/minigames/MinigameRegistry';
 import { createAction52Registry } from '@engine/games/minigames/ALL_ACTION_52_GAMES';
-import { minigameId, type Minigame, type MinigameContext, type MinigameInput } from '@engine/games/minigames/types';
+import { minigameId, type Minigame, type MinigameContext, type MinigameId, type MinigameInput } from '@engine/games/minigames/types';
 
 const FIRST = minigameId('test_first');
 const SECOND = minigameId('test_second');
@@ -39,6 +39,10 @@ class RecorderGame implements Minigame {
   }
 
   setup(_ctx: MinigameContext): void {}
+
+  getScore(): number {
+    return 0;
+  }
 
   tick(_ctx: MinigameContext, _dt: number, input?: MinigameInput): void {
     this.seen.push(input);

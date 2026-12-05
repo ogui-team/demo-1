@@ -27,7 +27,7 @@ function makeCtx(scene: THREE.Group) {
       registered.length = 0;
     },
     _registered: registered,
-  } as unknown as Parameters<NonNullable<(typeof Q2_GAMES)[number]['create']>['setup']>[0];
+  } as never;
 }
 
 describe('Q2 quadrant manifest', () => {

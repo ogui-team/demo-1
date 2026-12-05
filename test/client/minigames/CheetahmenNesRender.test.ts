@@ -36,7 +36,7 @@ describe('CheetahmenNes atlas', () => {
     const atlas = buildCheetahmenNesAtlas();
     try {
       expect(atlas.frames.size).toBe(NES_FRAME_IDS.length);
-      const data = atlas.texture.image.data as Uint8Array;
+      const data = atlas.texture.image.data as unknown as Uint8Array;
       let opaque = 0;
       let transparent = 0;
       for (let i = 3; i < data.length; i += 4) {
