@@ -282,10 +282,10 @@ describe('MainMenuRenderer updates panel placement', () => {
 
     const panel = panelElement()
     expect(panel).toBeDefined()
-    expect(panel.style.position).not.toBe('fixed')
-    expect(panel.style.left).not.toBe('0px')
-    expect(panel.style.marginLeft).not.toBe('auto')
-    expect(panel.style.marginRight).not.toBe('auto')
+    expect(panel!.style.position).not.toBe('fixed')
+    expect(panel!.style.left).not.toBe('0px')
+    expect(panel!.style.marginLeft).not.toBe('auto')
+    expect(panel!.style.marginRight).not.toBe('auto')
   })
 })
 

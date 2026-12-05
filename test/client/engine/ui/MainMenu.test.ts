@@ -249,7 +249,7 @@ describe('camera ownership follows the screen', () => {
 
       expect(hosted).toHaveLength(1)
       expect(storedAtHostTime).not.toBeNull()
-      expect(JSON.parse(storedAtHostTime as string).name).toBe(hosted[0])
+      expect(JSON.parse(storedAtHostTime as unknown as string).name).toBe(hosted[0])
     })
 
     it('hosts the frontier as a persistent world, with no round limits', () => {

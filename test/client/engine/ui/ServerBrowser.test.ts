@@ -215,7 +215,7 @@ describe('ServerBrowser', () => {
     let releaseFetch: (() => void) | null = null
     fakeClient.fetchServers = vi.fn(() => new Promise((resolve) => {
       releaseFetch = () => resolve([])
-    }))
+    })) as never
 
     const browser = new ServerBrowser(
       { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },

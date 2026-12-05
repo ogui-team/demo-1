@@ -33,8 +33,8 @@ describe('SpriteBatch2D', () => {
 
     expect(mesh).toBeDefined()
     expect(mesh.renderOrder).toBe(20)
-    expect(mesh.geometry.instanceCount).toBe(0)
-    expect(mesh.material.uniforms.uAtlas.value).toBe(texture)
+    expect((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBe(0)
+    expect((mesh.material as THREE.ShaderMaterial).uniforms.uAtlas.value).toBe(texture)
 
     batch.updateSprites([
       {
@@ -51,7 +51,7 @@ describe('SpriteBatch2D', () => {
     ])
 
     expect(mesh.visible).toBe(true)
-    expect(mesh.geometry.instanceCount).toBe(1)
+    expect((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBe(1)
     expect(batch.getMetrics()).toEqual({ drawCalls: 1, batchCount: 1, spriteCount: 1 })
 
     batch.updateSprites([
@@ -60,9 +60,9 @@ describe('SpriteBatch2D', () => {
       { x: 8, y: 8, width: 8, height: 8, uvRect: { x: 0, y: 0, width: 1, height: 1 } },
     ])
 
-    expect(mesh.geometry.instanceCount).toBe(2)
+    expect((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBe(2)
     expect(batch.getMetrics()).toEqual({ drawCalls: 1, batchCount: 1, spriteCount: 2 })
-    expect(mesh.material.uniforms.uAtlas.value).toBe(texture)
+    expect((mesh.material as THREE.ShaderMaterial).uniforms.uAtlas.value).toBe(texture)
 
     expect(() => batch.dispose()).not.toThrow()
   })

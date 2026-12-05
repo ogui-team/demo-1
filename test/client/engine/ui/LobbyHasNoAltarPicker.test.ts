@@ -88,7 +88,7 @@ const renderLobby = (browser: ServerBrowser, client: FakeClient): void => {
     maxPlayers: 16,
     killLimit: 10,
     roundDurationSec: 180,
-  } as LobbyState)
+  } as unknown as LobbyState)
 }
 
 describe('the Aurelia lobby shows a character, not an altar picker', () => {

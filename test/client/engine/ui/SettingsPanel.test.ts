@@ -243,7 +243,7 @@ describe('SettingsPanel — key rebinding', () => {
     // A listener bound the way the game binds them: on window, bubble phase.
     window.addEventListener('keydown', (event) => escaped.push(event.code))
     window.dispatchEvent(keydown({ key: 'f', code: 'KeyF' }))
-    window.removeEventListener('keydown', escaped.push.bind(null) as EventListener)
+    window.removeEventListener('keydown', escaped.push.bind(null) as unknown as EventListener)
     expect(escaped).toEqual([])
   })
 

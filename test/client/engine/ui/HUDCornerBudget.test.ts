@@ -111,7 +111,7 @@ function stubController(): AdminPanelController {
     // numbers the UI reads are exactly the numbers the real lookup returns -
     // and a stub with a plausible-looking health value would be a second
     // source of truth for them.
-    getVariantDef: (variantId) => getDummyEnemyVariant(variantId),
+    getVariantDef: (variantId: string) => getDummyEnemyVariant(variantId),
 
     // The player record the vitals row reads. `godMode` decides whether a
     // badge is drawn next to the health numbers.
@@ -140,7 +140,7 @@ function stubController(): AdminPanelController {
   // "(not available)" - the honest answer for a system that is not there.
   return new Proxy(explicit, {
     get(target, property) {
-      if (property in target) return target[property]
+      if (property in target) return (target as Record<string | symbol, unknown>)[property]
       return () => undefined
     },
   }) as unknown as AdminPanelController
@@ -165,7 +165,7 @@ describe('HUD corner budgets', () => {
     minimap = null
     admin = null
     hud = null
-    gameBus.emit('gameModeEnded', { modeName: 'aurelia_frontier' })
+    gameBus.emit('gameModeEnded', { modeName: 'aurelia_frontier', winnerId: null, reason: '' })
     document.body.innerHTML = ''
   })
 

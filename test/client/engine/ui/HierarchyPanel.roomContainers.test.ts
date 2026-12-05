@@ -139,7 +139,7 @@ describe('HierarchyPanel room containers', () => {
     // frame. Previously each one rebuilt the whole list.
     for (const listener of updateListeners) listener();
     for (const listener of updateListeners) listener();
-    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
 
     observer.disconnect();
     expect(renderCount).toBe(1);

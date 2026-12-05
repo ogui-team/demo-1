@@ -64,7 +64,7 @@ function makePanel(): { panel: InspectorPanel; selectionStore: EditorSelectionSt
   const selectionStore = new EditorSelectionStore();
   const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
   selectionStore.selectEntity('e1', 'Prefab_Prop');
-  gameBus.emit('EDITOR_ENTITY_SELECTED', scriptPayload());
+  gameBus.emit('EDITOR_ENTITY_SELECTED', scriptPayload() as never);
   return { panel, selectionStore };
 }
 
@@ -164,7 +164,7 @@ describe('InspectorPanel scripts section', () => {
       entityId: 'e1', entityType: 'Prefab_Prop',
       transform: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
       components: [{ name: EDITOR_SCRIPT_COMPONENT, data: { type: 'editorScript', scripts: [{ name: 'spin', source: paramSource, enabled: true }] } }],
-    });
+    } as never);
 
     // Scope to the param row (the transform section also renders number inputs).
     const speedLabel = Array.from(panel.getElement().querySelectorAll('span'))

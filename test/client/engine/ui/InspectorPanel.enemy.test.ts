@@ -52,7 +52,7 @@ describe('InspectorPanel enemy editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e9', 'Prefab_Enemy');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', enemyPayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', enemyPayload() as never);
 
     const root = panel.getElement();
     const selects = Array.from(root.querySelectorAll('select'));
@@ -74,7 +74,7 @@ describe('InspectorPanel enemy editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e9', 'Prefab_Enemy');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', enemyPayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', enemyPayload() as never);
 
     const update = vi.fn();
     const off = gameBus.on('EDITOR_UPDATE_COMPONENT', update);

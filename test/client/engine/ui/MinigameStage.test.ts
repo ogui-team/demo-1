@@ -162,7 +162,7 @@ describe('MinigameStage', () => {
       // a sky body, and must never be aimed at the moon", which is exactly why
       // the stage is allowed to own one.
       expect(lights.some((light) => (light as THREE.DirectionalLight).isDirectionalLight === true)).toBe(false)
-      expect(lights.every((light) => (light as THREE.PointLight).isPointLight === true)).toBe(true)
+      expect(lights.every((light) => (light as unknown as { isPointLight: boolean }).isPointLight === true)).toBe(true)
     })
   })
 

@@ -48,7 +48,7 @@ describe('M4 — toolbar per-slot cooldown', () => {
     slots.slots[0].instanceId = 's_pistol'
     slots.slots[1].itemId = 'weapon_sniper_rifle'
     slots.slots[1].instanceId = 's_rifle'
-    vi.spyOn(toolbar as unknown as Record<string, unknown>, '_renderCells').mockImplementation(() => {})
+    vi.spyOn(toolbar as unknown as { _renderCells: () => void }, '_renderCells').mockImplementation(() => {})
   })
 
   afterEach(() => {

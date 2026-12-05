@@ -48,7 +48,7 @@ function harness(overrides: {
       onHierarchyChanged: () => () => {},
     },
     ...overrides,
-  });
+  } as never);
   return { panel, selectionStore, entities };
 }
 

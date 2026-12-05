@@ -250,7 +250,7 @@ describe('PlayerNameplates — the W1.7 status line', () => {
     harness.players[0] = player({ status: '' });
     harness.update();
 
-    const state = plates(harness)[0] as { status: string; paints: number };
+    const state = plates(harness)[0] as unknown as { status: string; paints: number };
     expect(state.status).toBe('');
     expect(state.paints).toBe(3);
   });

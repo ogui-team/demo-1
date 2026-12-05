@@ -16,8 +16,8 @@ import {
 } from '../../../../client/src/4-runtime/ui/CharacterAppearanceStore'
 import type { AvatarAppearance } from '../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
 
-const ROBOT = { modelVariant: 'robot', textureStyle: 'checker' } as AvatarAppearance
-const FEMALE = { modelVariant: 'female', textureStyle: 'flat' } as AvatarAppearance
+const ROBOT = { modelVariant: 'robot', textureStyle: 'checker' } as unknown as AvatarAppearance
+const FEMALE = { modelVariant: 'female', textureStyle: 'flat' } as unknown as AvatarAppearance
 
 describe('CharacterAppearanceStore', () => {
   afterEach(() => {

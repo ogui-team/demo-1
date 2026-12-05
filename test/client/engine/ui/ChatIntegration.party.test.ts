@@ -23,7 +23,7 @@ function createIntegration() {
     inputRouter: {} as never,
     multiplayerClient: { sendGameplayCommand },
     canvas: document.createElement('canvas'),
-    party,
+    party: party as never,
   })
 
   return { integration, sendGameplayCommand, party }

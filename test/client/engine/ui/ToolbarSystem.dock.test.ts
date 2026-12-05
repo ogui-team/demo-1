@@ -154,7 +154,7 @@ describe('ToolbarSystem per-frame path', () => {
 
   it('does nothing without a cooldown provider', () => {
     toolbar.enable()
-    toolbar.setCooldownProvider(null)
+    toolbar.setCooldownProvider(null as never)
     const cell = document.querySelector<HTMLElement>('.ogui-hotbar-cell')!
     const before = cell.getAttribute('style')
 
@@ -211,7 +211,7 @@ describe('ToolbarSystem dock', () => {
 
   afterEach(() => {
     toolbar.destroy()
-    toolbar = null as unknown as InventoryGridManager
+    toolbar = null as unknown as ToolbarSystem
     manager = null as unknown as InventoryGridManager
     document.body.innerHTML = ''
   })

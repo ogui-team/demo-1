@@ -16,7 +16,7 @@
  * waiting on a model (a primitive) subscribes to nothing.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 
 let loaded = false;
@@ -34,7 +34,10 @@ vi.mock('@engine/2-systems/gameplay/systems/assets/GltfModelCache', async (impor
   };
 });
 
-const { GridSpawnLibrary } = await import('@engine/4-runtime/ui/docking/GridSpawnLibrary');
+let GridSpawnLibrary: any;
+beforeAll(async () => {
+  ({ GridSpawnLibrary } = await import('@engine/4-runtime/ui/docking/GridSpawnLibrary'));
+});
 
 function makeLibrary() {
   const onSpawn = vi.fn();

@@ -67,7 +67,7 @@ describe('InspectorPanel numeric transform editor', () => {
       requestTool: vi.fn(),
     });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     const root = panel.getElement();
     expect(root.textContent).toContain('Position (m)');
@@ -85,7 +85,7 @@ describe('InspectorPanel numeric transform editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
     const update = vi.fn();
     const off = gameBus.on('EDITOR_UPDATE_COMPONENT', update);
 
@@ -109,7 +109,7 @@ describe('InspectorPanel numeric transform editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     expect(panel.getElement().textContent).not.toContain('Position (m)');
     panel.destroy();
@@ -119,7 +119,7 @@ describe('InspectorPanel numeric transform editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     // Stands in for ComponentInspector, which is what actually writes a typed
     // value back into the entity. Without it the panel would correctly re-read
@@ -139,8 +139,8 @@ describe('InspectorPanel numeric transform editor', () => {
     // update tick, so this is what the panel receives ~60 times a second while
     // an object is selected. If it rebuilds, the caret and the half-typed value
     // die with the element.
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     const again = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
     expect(again).toBe(first);
@@ -155,11 +155,11 @@ describe('InspectorPanel numeric transform editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
     const before = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
 
     state.entity!.addComponent({ name: 'stats', data: { speed: 4 } });
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     const after = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="number"]')[4]!;
     expect(after).not.toBe(before);
@@ -172,12 +172,12 @@ describe('InspectorPanel numeric transform editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('inspector-1', 'Object');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     // The default world is 500 m across; the slider track was a fixed ±100 m, so
     // anything beyond that pinned the thumb to the end and stayed pinned.
     state.entity!.setPosition({ x: 181, y: -2.5, z: 128 });
-    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!));
+    gameBus.emit('EDITOR_ENTITY_SELECTED', payload(state.entity!) as never);
 
     const sliders = panel.getElement().querySelectorAll<HTMLInputElement>('input[type="range"]');
     expect(Number(sliders[0]!.value)).toBe(181);

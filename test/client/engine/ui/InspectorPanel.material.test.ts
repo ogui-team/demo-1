@@ -91,7 +91,7 @@ describe('InspectorPanel material editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e1', 'prop');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', compositePayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', compositePayload() as never);
 
     const root = panel.getElement();
     expect(root.textContent).toContain('Material');
@@ -107,7 +107,7 @@ describe('InspectorPanel material editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e1', 'prop');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', compositePayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', compositePayload() as never);
 
     const update = vi.fn();
     const off = gameBus.on('EDITOR_UPDATE_COMPONENT', update);
@@ -140,7 +140,7 @@ describe('InspectorPanel material editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e2', 'prop');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', primitivePayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', primitivePayload() as never);
 
     const root = panel.getElement();
     expect(root.textContent).toContain('Material');
@@ -159,7 +159,7 @@ describe('InspectorPanel material editor', () => {
     const selectionStore = new EditorSelectionStore();
     const panel = new InspectorPanel({ selectionStore, toggleFeature: vi.fn(), requestTool: vi.fn() });
     selectionStore.selectEntity('e2', 'prop');
-    gameBus.emit('EDITOR_ENTITY_SELECTED', primitivePayload());
+    gameBus.emit('EDITOR_ENTITY_SELECTED', primitivePayload() as never);
 
     const update = vi.fn();
     const off = gameBus.on('EDITOR_UPDATE_COMPONENT', update);

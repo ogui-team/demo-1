@@ -160,7 +160,7 @@ describe('the worldmap paints terrain < fog < markers, from one origin', () => {
       kind: string,
       ...rest: unknown[]
     ) {
-      if (kind !== '2d') return originalGetContext.call(this, kind as '2d', ...(rest as []))
+      if (kind !== '2d') return originalGetContext.call(this, kind as never, ...(rest as []))
       let recorder = contexts.get(this)
       if (!recorder) {
         recorder = new RecordingContext(this)
