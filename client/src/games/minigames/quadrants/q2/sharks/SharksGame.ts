@@ -69,6 +69,7 @@ export class SharksGame implements Minigame {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.35, 0.25), mat(PALETTE.slateGray));
       fin.position.set(0, 0.25, -0.1);
       const shark = new THREE.Group();
+      shark.name = 'sharks_enemy';
       shark.add(body, fin);
       shark.position.set(this.randomLane(), 0.55, this.randomEntryZ());
       ctx.scene.add(shark);
