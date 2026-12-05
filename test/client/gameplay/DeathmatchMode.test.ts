@@ -50,7 +50,7 @@ describe('DeathmatchMode', () => {
       ],
     });
     mode.onStart(ctx);
-    mode.onTick(ctx, 1);
+    mode.onUpdate(ctx, 1);
     expect(ctx.endMatch).toHaveBeenCalledWith('p1', 'kill_limit');
   });
 
@@ -64,7 +64,7 @@ describe('DeathmatchMode', () => {
     });
     mode.onStart(ctx);
     // Advance past time limit (fixed step 1/60 per tick; need 60 ticks for 1 second)
-    for (let i = 0; i < 61; i++) mode.onTick(ctx, 1 / 60);
+    for (let i = 0; i < 61; i++) mode.onUpdate(ctx, 1 / 60);
     expect(ctx.endMatch).toHaveBeenCalledWith(expect.any(String), 'time_limit');
   });
 
@@ -100,7 +100,7 @@ describe('DeathmatchMode', () => {
     const mode = new DeathmatchMode();
     const ctx = makeContext();
     mode.onStart(ctx);
-    ctx.broadcastEvent.mockClear();
+    vi.mocked(ctx.broadcastEvent).mockClear();
     mode.onPlayerJoin(ctx, 'p3');
     expect(ctx.broadcastEvent).toHaveBeenCalledWith('deathmatch_scoreboard', expect.anything());
   });

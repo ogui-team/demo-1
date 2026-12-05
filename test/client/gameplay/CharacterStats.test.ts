@@ -181,7 +181,7 @@ describe('weaponDamageLine', () => {
     expect(weaponDamageLine(null, 2)).toBeNull();
     expect(weaponDamageLine({ damage: 0 }, 2)).toBeNull();
     expect(weaponDamageLine({ damage: Number.NaN }, 2)).toBeNull();
-    expect(weaponDamageLine({ damage: 10 }, Number.NaN).damage).toBe(10);
-    expect(weaponDamageLine({ damage: 10 }, 0).damage).toBe(10);
+    expect(weaponDamageLine({ damage: 10 }, Number.NaN)?.damage).toBe(10);
+    expect(weaponDamageLine({ damage: 10 }, 0)?.damage).toBe(10);
   });
 });

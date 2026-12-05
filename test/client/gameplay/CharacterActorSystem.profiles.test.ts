@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CharacterActorSystem, type CharacterActorProfile } from '@engine/gameplay/game/CharacterActorSystem'
-import type { Vector3 } from '@engine/1-kernel/core/public-api'
+import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api'
 
 /**
  * Punkt 2's residual gap, closed: the bootstrap wires
@@ -17,16 +17,7 @@ import type { Vector3 } from '@engine/1-kernel/core/public-api'
  * unchanged by the guard.
  */
 
-interface FakeEntity {
-  id: string;
-  isActive: boolean;
-  getPosition(): Vector3;
-  setPosition(position: Vector3): void;
-  getRotation(): Vector3;
-  setRotation(rotation: Vector3): void;
-}
-
-function fakeEntity(id: string, x: number, z: number, yaw = 0): FakeEntity {
+function fakeEntity(id: string, x: number, z: number, yaw = 0): Entity {
   let position = { x, y: 0, z };
   let rotation = { x: 0, y: yaw, z: 0 };
   return {
@@ -36,10 +27,10 @@ function fakeEntity(id: string, x: number, z: number, yaw = 0): FakeEntity {
     setPosition: (next) => { position = { ...next }; },
     getRotation: () => rotation,
     setRotation: (next) => { rotation = { ...next }; },
-  };
+  } as unknown as Entity;
 }
 
-function fakeManager(entities: FakeEntity[]) {
+function fakeManager(entities: Entity[]) {
   return {
     getEntities: vi.fn(() => entities),
     getEntity: vi.fn((id: string) => entities.find((entity) => entity.id === id)),
@@ -48,15 +39,15 @@ function fakeManager(entities: FakeEntity[]) {
 
 function fakePartition(relevantIds: string[] = []) {
   return {
-    getRelevantEntityIds: vi.fn(() => relevantIds),
+    getRelevantEntityIds: vi.fn((_center: Vector3, _radius: number) => relevantIds),
     markUsed: vi.fn(),
   };
 }
 
 function makeSystem(options: {
-  entities: FakeEntity[];
+  entities: Entity[];
   profiles?: CharacterActorProfile[];
-  player?: FakeEntity | null;
+  player?: Entity | null;
   relevantIds?: string[];
 }) {
   const manager = fakeManager(options.entities);

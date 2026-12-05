@@ -204,11 +204,6 @@ describe('DriftBombBombController', () => {
       frames += 1;
     }
     expect(moving).toBe(false);
-    const pos = c.interpolatePosition === undefined
-      ? { x: 100, y: 0, z: 0 }
-      : c.getDriftState().currentWaypointIndex >= c.getWaypoints().length - 1
-        ? c.getWaypoints()[c.getWaypoints().length - 1].position
-        : { x: 0, y: 0, z: 0 };
     // Use getSegmentLength path via state; simpler: assert state settled at last waypoint
     expect(c.getDriftState().currentWaypointIndex).toBe(waypoints.length - 1);
     expect(c.getDriftState().isMoving).toBe(false);
@@ -385,6 +380,7 @@ describe('DriftBombBuyMenu', () => {
     const menu = new DriftBombBuyMenu('p1', 2400, 'e1');
     menu.purchaseItem('revolver');
     const loadout = menu.confirmPurchase();
+    if (!loadout) throw new Error('confirmPurchase returned null');
     expect(loadout.totalSpent).toBe(700);
     // Mutating the copy must not affect the menu state
     loadout.totalSpent = 99999;
