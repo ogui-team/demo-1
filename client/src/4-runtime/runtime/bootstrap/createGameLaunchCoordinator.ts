@@ -134,11 +134,23 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       // passing empty strings — otherwise playOnline() would try to connect
       // to nothing and the player stays on the offline `local_freeplay_player`
       // id instead of a real multiplayer identity.
+      //
+      // `preserveActiveWorld` is not optional here. Both callers
+      // (`startAureliaFrontier` → `finishAureliaFrontierLaunch`, and
+      // `startAureliaHub`) connect AFTER their world has been built and
+      // mounted, and `prepareMultiplayerLobby` hard-resets the runtime on the
+      // way in. That reset ran `clearActiveLevel`, which removed the level
+      // group from the scene (measured: 10,611 children gone) together with
+      // the spawn resolver and terrain sampler, so the player stood in the
+      // skybox with a live HUD. This seam therefore always tells the
+      // coordinator the world is live; the menu paths (`playOnline` /
+      // `joinLobby`) keep the reset they need, because there no world exists.
       await options.multiplayerRuntime.playOnline({
         playerName: playerName ?? options.mpClient.playerId ?? 'player',
         wsUrl: options.multiplayerRuntime.getServerWsUrl(),
         httpUrl: options.multiplayerRuntime.getServerHttpUrl(),
         backendFingerprint: `${options.multiplayerRuntime.getServerHttpUrl()}|${options.multiplayerRuntime.getServerWsUrl()}`,
+        preserveActiveWorld: true,
       });
     },
     openCharacterSelect: async (settings) => {

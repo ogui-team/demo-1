@@ -887,6 +887,45 @@ the settle window, zeroing the warm-up, removing the band clamp, turning the
 throw into a warning, un-wiring the loop and un-reading the tier each fail
 the suite. Long form: `docs/AGENT_DOCTRINE.md` §1, "The frame the loop read".
 
+And one from 2026-12-05, reported by a player in one line — "starting the
+aurelia hub world loads into no world, just the skybox":
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| AURELIA HUB loads the sky: HUD and minimap alive, camera on a sane pose, no terrain | `buildAureliaFrontierAsync` mounted the level correctly — the probe logged `BIG ADD Group:frontier_aurelia_frontier children=10593` | One frame later `finishAureliaFrontierLaunch → connectToPersistentHub → playOnline → prepareMultiplayerLobby('play_online') → hardResetRuntimeState → clearActiveLevel` ran `scene.remove(Group:frontier_aurelia_frontier, 10,611 children)`. The lobby precondition ran *after* the build, on the world the caller had just made. |
+
+Three rules:
+
+- **A reset is a precondition for the caller that has not built anything yet.**
+  `prepareMultiplayerLobby` exists so a host/join started from the MENU begins
+  clean. Both Aurelia launches build first and connect second, so for them the
+  "clean slate" step was a deletion step — and it took the spawn resolver, the
+  terrain sampler and the nav-mesh state with it, which is why the surviving HUD
+  read a world that no longer existed. When you call a reset, ask what it assumes
+  about the state *you* are in, not only what it guarantees about the next one.
+- **The caller that owns the resource states the fact.** `preserveActiveWorld`
+  is an explicit option threaded `connectToPersistentHub → playOnline →
+  prepareMultiplayerLobby`; the coordinator does not sniff engine state to answer
+  "is a world live" — and note this was a *deliberate override* in the first
+  place: `hardResetRuntimeState` already refuses while `in_game`, and
+  `prepareMultiplayerLobby` passes `allowInGame: true` to cross a match boundary.
+  The override is right at the boundary and wrong for a caller that owns a fresh
+  world; only the caller can tell the two apart.
+- **The hub already had this guard, and that is the tell.** `clearActiveLevel()`
+  and `resetGameplayWorld()` both early-return on `persistentHubActive`, so
+  `buildPersistentHub`'s world was protected and the frontier path's was not. A
+  guard that one launch path needed and its twin never heard of is a missing
+  option, not a missing flag in the engine.
+
+Guards: 3 tests in
+`test/client/engine/runtime/coordinators/MultiplayerRuntimeCoordinator.test.ts`
+(the default still resets, `preserveActiveWorld` skips it, `playOnline` threads
+the option through). Mutation-checked: forcing the reset back fails exactly 2.
+Live, through the real menu with real mouse input: the level group mounts with
+10,653 children / 11,571 meshes and the camera inside it, where the same click
+sequence previously ended on the skybox. Long form: `docs/AGENT_DOCTRINE.md` §1,
+"The precondition that ran second".
+
 
 ## 9. Multi-Agent Worktree Workflow
 

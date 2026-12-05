@@ -253,4 +253,77 @@ describe('MultiplayerRuntimeCoordinator', () => {
       expect(mpClient.setReady).not.toHaveBeenCalled()
     })
   })
+
+  /**
+   * `prepareMultiplayerLobby` is the pre-handshake reset. The world it clears
+   * belongs to the MENU, where no level is mounted yet. A launch that connects
+   * after its build owns a live world and must say so — otherwise the reset
+   * detaches the level group and the player spawns into the sky.
+   *
+   * Both cases are pinned: a suite that only proved the skip would pass if the
+   * reset disappeared from every path, including the menu ones that need it.
+   */
+  describe('prepareMultiplayerLobby', () => {
+    const makeLobbyCoordinator = () => {
+      const worldRuntime = {
+        getLocalPlayerBootstrapCoordinator: vi.fn(() => ({
+          isAwaitingAuthoritativeSpawn: vi.fn(() => false),
+          isLocalPlayerDead: vi.fn(() => false),
+        })),
+        hardResetRuntimeState: vi.fn(),
+      }
+      const playerModelSystem = {
+        clearAll: vi.fn(),
+        syncFromPayload: vi.fn(),
+        getLocalAppearance: vi.fn(() => ({ modelVariant: 'default', bodyColor: 0 })),
+      }
+      const mpClient = { connected: true, inGame: false, playerId: null, disconnect: vi.fn(), on: vi.fn(), off: vi.fn() }
+      return { coordinator: makeCoordinator({ worldRuntime, playerModelSystem, mpClient }), worldRuntime, playerModelSystem, mpClient }
+    }
+
+    it('resets the runtime for a host started from the menu', () => {
+      const { coordinator, worldRuntime } = makeLobbyCoordinator()
+
+      coordinator.prepareMultiplayerLobby('host_lobby')
+
+      expect(worldRuntime.hardResetRuntimeState).toHaveBeenCalledWith('multiplayer_lobby:host_lobby', { allowInGame: true })
+    })
+
+    it('leaves a world the caller just built alone when told it is live', () => {
+      const { coordinator, worldRuntime, playerModelSystem, mpClient } = makeLobbyCoordinator()
+
+      coordinator.prepareMultiplayerLobby('play_online', { preserveActiveWorld: true })
+
+      // The reset is the only thing that tears down the level; the session
+      // bookkeeping that a new handshake needs still runs.
+      expect(worldRuntime.hardResetRuntimeState).not.toHaveBeenCalled()
+      expect(playerModelSystem.clearAll).toHaveBeenCalled()
+      expect(mpClient.disconnect).toHaveBeenCalled()
+    })
+
+    it('threads preserveActiveWorld through playOnline', async () => {
+      const mpClient = {
+        connected: false,
+        inGame: false,
+        playerId: null,
+        on: vi.fn(),
+        off: vi.fn(),
+        setPendingJoinAppearance: vi.fn(),
+        setPendingJoinArchetypeId: vi.fn(),
+        setPendingCharacterId: vi.fn(),
+        fetchServers: vi.fn(async () => [] as Array<Record<string, unknown>>),
+        joinRoom: vi.fn(),
+        hostRoom: vi.fn(),
+        setReady: vi.fn(),
+        sendAppearance: vi.fn(),
+      }
+      const { coordinator, worldRuntime } = makeLobbyCoordinator()
+      ;(coordinator as any).mpClient = mpClient
+
+      coordinator.playOnline({ playerName: 'Kestrel', preserveActiveWorld: true })
+      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
+
+      expect(worldRuntime.hardResetRuntimeState).not.toHaveBeenCalled()
+    })
+  })
 })

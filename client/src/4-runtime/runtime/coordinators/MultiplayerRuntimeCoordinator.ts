@@ -567,7 +567,17 @@ export class MultiplayerRuntimeCoordinator {
     return 'menu';
   }
 
-  prepareMultiplayerLobby(reason: string): void {
+  /**
+   * @param options.preserveActiveWorld the caller has ALREADY built and mounted
+   *   the world it is about to spawn into. `hardResetRuntimeState` tears the
+   *   active level group out of the scene (`clearActiveLevel`) — correct for a
+   *   host/join started from the MENU, where no world exists yet, and fatal for
+   *   a launch that connects AFTER its build: the frontier would lose its 11k
+   *   meshes plus its spawn resolver and terrain sampler, and the player would
+   *   spawn into the sky. The caller that owns the world says so; this method
+   *   does not try to infer it from engine state.
+   */
+  prepareMultiplayerLobby(reason: string, options?: { preserveActiveWorld?: boolean }): void {
     this.stopInputSending();
     this.syncGateState = 'locked';
     this.pendingSyncStart = null;
@@ -578,7 +588,9 @@ export class MultiplayerRuntimeCoordinator {
     // session ghosts cannot survive into the next lobby/game handshake.
     this.playerModelSystem.clearAll();
     this.clearPerSessionReplicationState();
-    this.worldRuntime.hardResetRuntimeState(`multiplayer_lobby:${reason}`, { allowInGame: true });
+    if (options?.preserveActiveWorld !== true) {
+      this.worldRuntime.hardResetRuntimeState(`multiplayer_lobby:${reason}`, { allowInGame: true });
+    }
     this.resetSessionTimestamps();
   }
 
@@ -683,6 +695,12 @@ export class MultiplayerRuntimeCoordinator {
     httpUrl?: string;
     backendFingerprint?: string;
     playerName: string;
+    /**
+     * The caller already owns a live world (a launch that built it and is
+     * connecting so the shared room knows its player). See
+     * {@link prepareMultiplayerLobby}.
+     */
+    preserveActiveWorld?: boolean;
   }): Promise<void> {
     return this.runAfterAuthLock('playOnline', async () => {
       const wsUrl = config.wsUrl ?? this.resolveRuntimeWsUrl();
@@ -691,7 +709,9 @@ export class MultiplayerRuntimeCoordinator {
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
       await this.stageOwnedCharacter(httpUrl);
-      this.prepareMultiplayerLobby('play_online');
+      this.prepareMultiplayerLobby('play_online', {
+        preserveActiveWorld: config.preserveActiveWorld === true,
+      });
       this.logLobbyAttempt('join', SHARED_FRONTIER_MAP, SHARED_FRONTIER_NAME, wsUrl);
       this.transitionEngineState('lobby', 'play_online');
 
