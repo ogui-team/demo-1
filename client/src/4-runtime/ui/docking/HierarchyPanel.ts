@@ -236,9 +236,10 @@ export class HierarchyPanel {
     document.body.appendChild(this.contextMenu);
 
     // ── Search filter wiring ──────────────────────────────────────────────
-    let searchValue = '';
+    // The field, not a local: `renderRows` reads `this.searchValue`, so a
+    // shadowing local made the box accept text and filter nothing.
     searchInput.addEventListener('input', () => {
-      searchValue = searchInput.value.trim().toLowerCase();
+      this.searchValue = searchInput.value.trim().toLowerCase();
       this.scheduleRender();
     });
 
