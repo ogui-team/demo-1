@@ -33,7 +33,7 @@ describe('MultiplayerClient session map resolution', () => {
 
   beforeEach(() => {
     FakeWebSocket.instances = []
-    globalThis.WebSocket = FakeWebSocket as any
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
     globalThis.fetch = vi.fn()
     vi.spyOn(EnginePublicApi.gameBus, 'emit').mockImplementation(mockGameBusEmit)
     vi.spyOn(EnginePublicApi, 'logEvent').mockImplementation(mockLogEvent)
@@ -44,8 +44,8 @@ describe('MultiplayerClient session map resolution', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
-    delete globalThis.WebSocket
-    delete globalThis.fetch
+    delete (globalThis as Record<string, unknown>).WebSocket
+    delete (globalThis as Record<string, unknown>).fetch
   })
 
   const lateGameStart = (map: string) => {

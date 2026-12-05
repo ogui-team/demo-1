@@ -88,8 +88,8 @@ describe('MultiplayerClient — packet rate is a sampled per-second rate', () =>
     client.dispose();
     vi.useRealTimers();
     vi.restoreAllMocks();
-    delete globalThis.WebSocket;
-    delete globalThis.fetch;
+    delete (globalThis as Record<string, unknown>).WebSocket;
+    delete (globalThis as Record<string, unknown>).fetch;
   });
 
   it('bounds the sample window while nothing is reading', () => {

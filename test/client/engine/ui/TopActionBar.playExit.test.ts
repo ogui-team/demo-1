@@ -60,14 +60,14 @@ describe('TopActionBar PIE exit controls', () => {
       onNewLevel: vi.fn(),
       onExport: vi.fn(),
       onImport: vi.fn(),
-      onImportFile,
+      onImportFile: onImportFile as never,
       onToggleWallDraftingMode: vi.fn(),
       onGetEditorMode: () => 'OBJECT_SELECT',
       onClearDraft: vi.fn(),
       onCommitDraftRoom: vi.fn(),
-      onToggleEditorPlay,
+      onToggleEditorPlay: onToggleEditorPlay as never,
       getPlayExitPolicy: () => policy,
-      setPlayExitPolicy,
+      setPlayExitPolicy: setPlayExitPolicy as never,
     })
   })
 

@@ -24,7 +24,7 @@ function createIntegration() {
     multiplayerClient: { sendGameplayCommand },
     canvas: document.createElement('canvas'),
     party: party as never,
-  })
+  } as never)
 
   return { integration, sendGameplayCommand, party }
 }

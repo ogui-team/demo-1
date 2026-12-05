@@ -48,7 +48,7 @@ describe('MultiplayerClient', () => {
 
   beforeEach(() => {
     FakeWebSocket.instances = []
-    globalThis.WebSocket = FakeWebSocket as any
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 503,
@@ -63,8 +63,8 @@ describe('MultiplayerClient', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
-    delete globalThis.WebSocket
-    delete globalThis.fetch
+    delete (globalThis as Record<string, unknown>).WebSocket
+    delete (globalThis as Record<string, unknown>).fetch
   })
 
   it('computes server HTTP base URL from a WSS url', () => {

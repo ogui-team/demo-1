@@ -296,7 +296,7 @@ describe('PlayController — browser-reserved combos during play', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = '<canvas></canvas>'
-    globalThis.Engine = { time: { now: vi.fn(() => Date.now()) } }
+    globalThis.Engine = { time: { now: vi.fn(() => Date.now()) } } as never
   })
 
   it('suppresses the browser default for Ctrl+E — crouch held while interacting', () => {

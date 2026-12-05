@@ -31,7 +31,7 @@ describe('getMapCollisionLayout — the Aurelia branch', () => {
       expect(layout.boxes.length).toBe(getAureliaStructureColliders().length);
       expect(layout.bounds).toEqual({ halfWidth: 4900, halfDepth: 4900 });
       // Parity with the server: sight geometry, never a movement veto.
-      expect(layout.blocksMovement).toBe(false);
+      expect((layout as unknown as { blocksMovement: boolean }).blocksMovement).toBe(false);
     }
   });
 

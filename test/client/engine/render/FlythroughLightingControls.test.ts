@@ -134,7 +134,7 @@ function createRecordingHost() {
     setSimulationFrozen: () => {},
     hasViewModel: () => false,
     isHotkeyAllowed: () => true,
-  }
+  } as never
   return { host, scene, camera, sky }
 }
 

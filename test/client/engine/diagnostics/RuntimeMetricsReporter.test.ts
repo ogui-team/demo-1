@@ -40,7 +40,7 @@ describe('RuntimeMetricsReporter', () => {
     vi.spyOn(runtimeFrameCostProfiler, 'consumeBreakdown').mockReturnValue({
       cpuFrameAvgMs: 5,
       cpuFramePeakMs: 8,
-      breakdown: [{ name: 'render', durationMs: 5 }],
+      breakdown: [{ name: 'render', durationMs: 5 }] as never,
     })
   })
 

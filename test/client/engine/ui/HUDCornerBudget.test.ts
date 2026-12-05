@@ -111,7 +111,7 @@ function stubController(): AdminPanelController {
     // numbers the UI reads are exactly the numbers the real lookup returns -
     // and a stub with a plausible-looking health value would be a second
     // source of truth for them.
-    getVariantDef: (variantId: string) => getDummyEnemyVariant(variantId),
+    getVariantDef: (variantId: string) => getDummyEnemyVariant(variantId as never),
 
     // The player record the vitals row reads. `godMode` decides whether a
     // badge is drawn next to the health numbers.

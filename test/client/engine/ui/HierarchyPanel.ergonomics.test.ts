@@ -43,8 +43,8 @@ function harness(overrides: {
       onEntityDestroyed: () => () => {},
     },
     sceneGraph: {
-      getChildren: (id) => id === 'folder' ? ['child'] : [],
-      getParent: (id) => parents.get(id),
+      getChildren: (id: string) => id === 'folder' ? ['child'] : [],
+      getParent: (id: string) => parents.get(id),
       onHierarchyChanged: () => () => {},
     },
     ...overrides,

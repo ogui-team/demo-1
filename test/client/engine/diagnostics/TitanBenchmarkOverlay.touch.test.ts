@@ -75,7 +75,7 @@ describe('TitanBenchmarkOverlay — touch-only harness', () => {
     document.body.innerHTML = ''
     dummySystem = createDummySystem()
     overlay = new TitanBenchmarkOverlay()
-    overlay.setDummyEnemySystem(dummySystem)
+    overlay.setDummyEnemySystem(dummySystem as never)
     overlay.setKernel(createKernel())
   })
 

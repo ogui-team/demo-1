@@ -94,7 +94,7 @@ describe('DebugManager', () => {
     expect(manager.isEnabled()).toBe(true)
     expect(gameBus.emit).toHaveBeenCalledWith('stateMutation', expect.objectContaining({ source: 'debugManager' }))
     expect(setContext).toHaveBeenCalledWith('ui')
-    expect(manager.getDebugState().metrics.toggleKey).toBe('F2')
+    expect((manager.getDebugState().metrics as { toggleKey: string }).toggleKey).toBe('F2')
   })
 
   it('respects play mode when disabling', () => {
