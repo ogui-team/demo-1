@@ -92,7 +92,7 @@ describe('Avatar upper/lower body animation split', () => {
   });
 
   it('applies aim pitch/yaw to the torso without moving the root capsule', () => {
-    const torso = getTorso(system);
+    const torso = getTorso(system)!;
     expect(torso).not.toBeNull();
 
     const rootBefore = getRootPosition(system);
@@ -114,7 +114,7 @@ describe('Avatar upper/lower body animation split', () => {
   });
 
   it('keeps the lower body walk cycle independent of aim', () => {
-    const torso = getTorso(system);
+    const torso = getTorso(system)!;
     expect(torso).not.toBeNull();
 
     system.setLocalAimOffset(0.8, 0.4, 1.0);
@@ -130,7 +130,7 @@ describe('Avatar upper/lower body animation split', () => {
   });
 
   it('blends aim offset by weight', () => {
-    const torso = getTorso(system);
+    const torso = getTorso(system)!;
     expect(torso).not.toBeNull();
 
     system.setLocalAimOffset(1.0, 0.0, 0.0);
@@ -145,7 +145,7 @@ describe('Avatar upper/lower body animation split', () => {
   });
 
   it('zeroing the aim offset returns the torso to neutral', () => {
-    const torso = getTorso(system);
+    const torso = getTorso(system)!;
     expect(torso).not.toBeNull();
 
     system.setLocalAimOffset(0.7, 0.2, 1.0);

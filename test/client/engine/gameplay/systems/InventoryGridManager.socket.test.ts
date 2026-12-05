@@ -115,12 +115,13 @@ describe('InventoryGridManager — socket transport', () => {
     const { manager, fetchMock } = await makeManager();
     manager.socket = socket({ sendMove: vi.fn(() => false) });
     fetchMock.mockClear();
-    fetchMock.mockImplementation(async (input: RequestInfo | URL) => ({
+    fetchMock.mockImplementation((async (input: RequestInfo | URL) => ({
       ok: true,
+      headers: { get: () => 'application/json' as const },
       json: async () => ({
         inventory: { version: 1, cols: 10, rows: 8, items: [mkItem({ gridX: 3, gridY: 4 })], equipment: {} },
       }),
-    }));
+    })) as never);
 
     expect(await manager.moveItem('i_1', 3, 4)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);

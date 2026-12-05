@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error -- .mjs validator entry point has no type declarations
 import { collectDoctrineFindings } from '../../../../../scripts/validate-agent-doctrine.mjs';
+// @ts-expect-error -- .mjs validator entry point has no type declarations
 import { validateZeroAllocation } from '../../../../../scripts/validate-zero-allocation.mjs';
 
 /**
@@ -31,7 +33,7 @@ describe('DoorRuntimeSystem — doctrine gates', () => {
 
   it('does not mutate a const vector/box in place', () => {
     const findings = collectDoctrineFindings(relPath, source).filter(
-      (finding) => finding.rule === 'in-place-vector-mutation',
+      (finding: { rule: string }) => finding.rule === 'in-place-vector-mutation',
     );
     expect(findings).toEqual([]);
   });

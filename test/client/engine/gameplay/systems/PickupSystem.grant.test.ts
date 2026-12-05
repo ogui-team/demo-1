@@ -12,12 +12,13 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach, type Mock } from 'vitest'
 import { PickupSystem } from '@engine/gameplay/systems/interaction/PickupSystem'
 import {
   InventoryPickupService,
   refusalForReason,
   type PickupFeedbackPort,
+  type PickupGrantPort,
   type PickupIntentPort,
 } from '@engine/gameplay/systems/inventory/InventoryPickupService'
 
@@ -37,6 +38,7 @@ interface Harness {
   destroyed: string[]
   grants: Array<{ itemId: string; quantity: number }>
   feedback: { granted: string[]; refused: string[] }
+  setTarget: (entityId: string | null, data: unknown) => void
 }
 
 /** Drives the system through the two adapters it declares, with no DOM. */
@@ -167,7 +169,10 @@ describe('PickupSystem — the world item is the receipt, not the input', () => 
 })
 
 describe('InventoryPickupService', () => {
-  let inventory: { addItemLocal: ReturnType<typeof vi.fn> }
+  type MockGrant = Omit<PickupGrantPort, 'addItemLocal'> & {
+    addItemLocal: Mock<(itemId: string, quantity: number) => number>
+  }
+  let inventory: MockGrant
   let feedback: { granted: string[]; refused: string[] }
   let feedbackPort: PickupFeedbackPort
 
@@ -181,7 +186,7 @@ describe('InventoryPickupService', () => {
     // Mocking it as "amount taken" would make these tests pass against an
     // implementation that had the branch inverted — which is precisely the bug
     // this file was written to catch.
-    inventory = { addItemLocal: vi.fn(() => 0) }
+    inventory = { addItemLocal: vi.fn(() => 0) } as unknown as MockGrant
     feedback = { granted: [], refused: [] }
     feedbackPort = {
       granted: (itemId) => { feedback.granted.push(itemId) },

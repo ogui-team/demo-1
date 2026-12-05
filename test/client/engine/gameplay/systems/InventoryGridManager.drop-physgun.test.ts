@@ -8,7 +8,7 @@ describe('InventoryGridManager: Physgun & Drop Functionality', () => {
   const serverBase = 'http://localhost:3000';
 
   beforeEach(() => {
-    manager = new InventoryGridManager(serverBase);
+    manager = new InventoryGridManager();
   });
 
   describe('Offline Initialization - Physgun Inclusion', () => {

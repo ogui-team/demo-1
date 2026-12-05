@@ -72,7 +72,7 @@ describe('M4 — toolbar hotkey debounce', () => {
     slots.slots[0].itemId = 'weapon_pistol';
     slots.slots[1].itemId = 'weapon_sniper_rifle';
     // No-op the render path so handleKeyDown does not reach the item atlas
-    vi.spyOn(toolbar as unknown as Record<string, unknown>, '_renderCells').mockImplementation(() => {});
+    vi.spyOn(toolbar as unknown as { _renderCells: () => void }, '_renderCells').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -93,15 +93,15 @@ describe('M4 — toolbar hotkey debounce', () => {
 
   it('ignores a second press of the same digit within the debounce window', () => {
     press('1');
-    const first = toolbar.activeIndex;
+    const first = toolbar['activeIndex'];
 
     now += 100; // 100ms < 150ms debounce
     press('1');
-    expect(toolbar.activeIndex).toBe(first); // unchanged — debounced
+    expect(toolbar['activeIndex']).toBe(first); // unchanged — debounced
 
     now += 200; // past the window
     press('2'); // different slot — should register now that the window expired
-    expect(toolbar.activeIndex).not.toBe(first);
+    expect(toolbar['activeIndex']).not.toBe(first);
     expect(toolbar.getActiveSlot().itemId).toBe('weapon_sniper_rifle');
   });
 
@@ -118,10 +118,10 @@ describe('M4 — toolbar hotkey debounce', () => {
     isActionBindingActive.mockImplementation((_e, actionId) => actionId === 'slot_1');
 
     press('1');
-    const first = toolbar.activeIndex;
+    const first = toolbar['activeIndex'];
 
     now += 300; // well past the debounce window
     press('1');
-    expect(toolbar.activeIndex).toBe(first); // unchanged — slot already active
+    expect(toolbar['activeIndex']).toBe(first); // unchanged — slot already active
   });
 });

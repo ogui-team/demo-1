@@ -130,7 +130,7 @@ describe('MumbleSpeech', () => {
     const normalVolume = backend.calls[0].opts.volume
     backend.calls.length = 0
     mumble.playLetter('A', voice, loud)
-    expect(backend.calls[0].opts.volume).toBeGreaterThan(normalVolume)
+    expect(backend.calls[0].opts.volume).toBeGreaterThan(normalVolume!)
     mumble.dispose()
   })
 

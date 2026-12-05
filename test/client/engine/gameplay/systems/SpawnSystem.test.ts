@@ -29,7 +29,7 @@ describe('SpawnSystem', () => {
   it('registers, exports, imports, and clears spawn points', () => {
     const prefabSystem = makePrefabSystem()
     const manager = { getEntities: () => [] }
-    const spawnSystem = new SpawnSystem(manager, prefabSystem)
+    const spawnSystem = new SpawnSystem(manager, prefabSystem as unknown as ConstructorParameters<typeof SpawnSystem>[1])
 
     const id = spawnSystem.registerSpawnPoint({
       id: 'spawn-test',
@@ -65,7 +65,7 @@ describe('SpawnSystem', () => {
     const prefabSystem = makePrefabSystem()
     const nearbyEntity = makeEntity({ x: 10, y: 0, z: 10 })
     const manager = { getEntities: () => [nearbyEntity] }
-    const spawnSystem = new SpawnSystem(manager, prefabSystem)
+    const spawnSystem = new SpawnSystem(manager, prefabSystem as unknown as ConstructorParameters<typeof SpawnSystem>[1])
 
     spawnSystem.registerSpawnPoint({
       id: 'spawn-1',
@@ -87,7 +87,7 @@ describe('SpawnSystem', () => {
     const prefabSystem = makePrefabSystem()
     const registrar = makeRegistrar()
     const manager = { getEntities: () => [] }
-    const spawnSystem = new SpawnSystem(manager, prefabSystem)
+    const spawnSystem = new SpawnSystem(manager, prefabSystem as unknown as ConstructorParameters<typeof SpawnSystem>[1])
 
     spawnSystem.init({
       entityManager: manager,
@@ -112,7 +112,7 @@ describe('SpawnSystem', () => {
   it('spawns player avatars and adds local player components when requested', () => {
     const prefabSystem = makePrefabSystem()
     const manager = { getEntities: () => [] }
-    const spawnSystem = new SpawnSystem(manager, prefabSystem)
+    const spawnSystem = new SpawnSystem(manager, prefabSystem as unknown as ConstructorParameters<typeof SpawnSystem>[1])
     const player = spawnSystem.spawnPlayer('player-2', 'player_v1', {
       localControlled: true,
       position: { x: 0, y: 1, z: 0 },

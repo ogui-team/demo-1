@@ -12,7 +12,7 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => {
     },
   )
   // Plain constructor so `new GLTFLoader()` works inside AssetLoader.
-  function GLTFLoaderMock() {
+  function GLTFLoaderMock(this: { load: typeof load; parse: typeof parse; setPath: ReturnType<typeof vi.fn> }) {
     this.load = load
     this.parse = parse
     this.setPath = vi.fn()

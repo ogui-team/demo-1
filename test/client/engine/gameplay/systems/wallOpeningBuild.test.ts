@@ -18,8 +18,8 @@ describe('buildWallOpening', () => {
     const left = built.segments.find((m) => m.name === 'wall_left')!;
     const right = built.segments.find((m) => m.name === 'wall_right')!;
     expect(top.position.y).toBeCloseTo(2.5);
-    expect(left.position.x + left.geometry.parameters.width / 2).toBeCloseTo(-0.5);
-    expect(right.position.x - right.geometry.parameters.width / 2).toBeCloseTo(0.5);
+    expect(left.position.x + (left.geometry as THREE.BoxGeometry).parameters.width / 2).toBeCloseTo(-0.5);
+    expect(right.position.x - (right.geometry as THREE.BoxGeometry).parameters.width / 2).toBeCloseTo(0.5);
   });
 
   it('adds a bottom segment for a raised opening (window)', () => {

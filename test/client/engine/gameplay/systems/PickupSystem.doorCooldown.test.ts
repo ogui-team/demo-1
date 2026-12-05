@@ -42,7 +42,7 @@ function makeDoorHarness(): DoorHarness {
     system,
     setNow: (t) => { now = t },
     addDoor: (id, cooldownMs) => entities.set(id, {
-      type: 'interactable', interactionType: 'door', pickupable: false, highlightable: true, prompt: 'Open',
+      type: 'interactable', interactionType: 'door', pickupable: false, prompt: 'Open',
       door: { open: false, cooldownMs, promptClosed: 'Open', promptOpen: 'Close' },
     }),
     target: (id) => { proximity = id },

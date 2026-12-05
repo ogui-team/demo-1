@@ -1,12 +1,12 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, type Mock } from 'vitest'
 import { InventorySystem } from '@engine/gameplay/systems/inventory/InventorySystem'
 
 describe('InventorySystem', () => {
   let state: { [key: string]: unknown }
   let stateManager: { set: (key: string, value: unknown) => void; update: (updates: Record<string, unknown>) => void; get: (key: string) => unknown }
-  let healthSystem: { heal: vi.Mock; get: vi.Mock }
-  let weapons: { equip: vi.Mock; addAmmo: vi.Mock; pickupWeapon: vi.Mock }
-  let prefabSystem: { create: vi.Mock; remove: vi.Mock }
+  let healthSystem: { heal: Mock; get: Mock }
+  let weapons: { equip: Mock; addAmmo: Mock; pickupWeapon: Mock }
+  let prefabSystem: { create: Mock; remove: Mock }
 
   beforeEach(() => {
     state = {}

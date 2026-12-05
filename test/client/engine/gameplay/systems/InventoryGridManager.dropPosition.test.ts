@@ -43,7 +43,7 @@ async function makeManager(aim: { position: { x: number; y: number; z: number };
 /** The drop position the manager computes, via the same door the drop path uses. */
 async function drop(manager: InventoryGridManager) {
   const seen: Array<{ itemId: string; position: { x: number; y: number; z: number }; impulse?: { x: number; y: number; z: number } }> = [];
-  manager.localDropSpawner = (itemId, position, impulse) => { seen.push({ itemId, position, impulse }) };
+  manager.localDropSpawner = (itemId, position, impulse) => { seen.push({ itemId, position: position as { x: number; y: number; z: number }, impulse: impulse ?? undefined }) };
   ;(manager as unknown as { inventory: unknown }).inventory = migrateInventory({
     version: 1, cols: 10, rows: 8,
     items: [{ instanceId: 'w_1', itemId: 'weapon_pistol', gridX: 0, gridY: 0, quantity: 1, equipped: false }],

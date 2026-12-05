@@ -20,7 +20,7 @@ describe('PhysicsSystem', () => {
 
     system.clear()
     expect(system.hasBody('player-1')).toBe(false)
-    expect(system.getDiagnostics().metrics.bodyCount).toBe(0)
+    expect((system.getDiagnostics().metrics as { bodyCount: number }).bodyCount).toBe(0)
   })
 
   it('detects and resolves collisions and trigger enter/exit events', () => {
