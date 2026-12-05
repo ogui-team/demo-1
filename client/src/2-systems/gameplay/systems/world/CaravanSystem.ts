@@ -198,6 +198,15 @@ export class CaravanSystem {
         z: convoy.z,
       });
 
+      // The server keeps the authoritative ledger, so a reached waypoint is
+      // reported, not only announced on the local bus. `GameSession` has the
+      // matching `caravan_waypoint` handler; without this send the server's
+      // convoy stayed at the previous waypoint while the client's moved on.
+      this.network.sendCaravanCommand('CARAVAN_WAYPOINT', {
+        convoyId,
+        waypointId: next.id,
+      });
+
       if (isRouteComplete(convoy.currentWaypointIndex)) {
         this.resolveConvoy(convoyId, 'arrived');
       }
