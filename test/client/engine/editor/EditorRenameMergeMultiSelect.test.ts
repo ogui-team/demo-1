@@ -98,8 +98,8 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   describe('Merge / Group selected', () => {
     it('creates a group entity and reparents selected children without throwing', () => {
       const em = new EntityManager();
-      em.createEntity('child_a', 'EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
-      em.createEntity('child_b', 'EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } });
+      em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       // Mocked SceneGraph replicating coordinator's groupSelected contract
       const parents = new Map<string, string>();
@@ -116,7 +116,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       } as unknown as SceneGraph;
 
       // Replicate coordinator's groupSelected logic
-      const group = em.createEntity('EditorObject_Group', { position: { x: 0, y: 0, z: 0 } });
+      const group = em.createEntity('EditorObject_Group', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
       group.addComponent({
         name: 'editorPlacement',
         data: { serialize: true, kind: 'group', label: 'Folder' },
@@ -294,15 +294,15 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   describe('Multi-select delete (EDITOR_DELETE_ENTITY_REQUESTED)', () => {
     it('deletes multiple entities without throwing', () => {
       const em = new EntityManager();
-      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
-      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } });
-      const c = em.createEntity('EditorObject_Cube', { position: { x: 2, y: 0, z: 0 } });
+      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      const c = em.createEntity('EditorObject_Cube', { position: { x: 2, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       const renderer = { syncEntity: vi.fn() };
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -328,13 +328,13 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
 
     it('does not throw when deleting a protected entity', () => {
       const em = new EntityManager();
-      const locked = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
+      const locked = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
       locked.addComponent({ name: 'locked', data: { immovable: true } });
       const renderer = { syncEntity: vi.fn() };
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -360,7 +360,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -383,14 +383,14 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   describe('Multi-select duplicate (EDITOR_DUPLICATE_ENTITY_REQUESTED)', () => {
     it('duplicates multiple entities without throwing', () => {
       const em = new EntityManager();
-      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
-      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } });
+      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       const renderer = { syncEntity: vi.fn() };
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities(), createEntityFromData: (data) => em.createEntityFromData(data) } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities(), createEntityFromData: (data: any) => em.createEntityFromData(data) } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -398,7 +398,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       let threw = false;
       try {
         gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', {
-          entityId: [a.id, b.id],
+          entityId: [a.id, b.id] as unknown as string,
           timestamp: Date.now(),
         });
       } catch (e) {
@@ -417,13 +417,13 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
 
     it('duplicates a single entity via array wrapper without throwing', () => {
       const em = new EntityManager();
-      const ent = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
+      const ent = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       const renderer = { syncEntity: vi.fn() };
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities(), createEntityFromData: (data) => em.createEntityFromData(data) } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities(), createEntityFromData: (data: any) => em.createEntityFromData(data) } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -431,7 +431,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       let threw = false;
       try {
         gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', {
-          entityId: [ent.id],
+          entityId: [ent.id] as unknown as string,
           timestamp: Date.now(),
         });
       } catch (e) {
@@ -576,7 +576,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -595,7 +595,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -616,7 +616,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
         camera: new THREE.PerspectiveCamera(),
       });
 
-      const result = system2.placeProceduralPrimitive('box', { position: { x: 0, y: 0, z: 0 } });
+      const result = system2['placeProceduralPrimitive']('box', { position: { x: 0, y: 0, z: 0 } });
       expect(result).toBeNull();
       system2.destroy();
     });
@@ -676,7 +676,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
 
       let threw = false;
       try {
-        system.attachEntity(entity);
+        system.attachEntity(entity as unknown as Entity);
         // After attach, update() should run sync (dirty=true from setSelectedEntityIds)
         system.update(0.016);
         system.update(0.016); // Second call: dirty should be false now, skip sync
@@ -692,7 +692,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   describe('Locked component (transform lock) behavior', () => {
     it('adds/removes locked component without throwing', () => {
       const em = new EntityManager();
-      const ent = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
+      const ent = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       // Add lock
       ent.addComponent({ name: 'locked', data: { immovable: true } });
@@ -715,9 +715,9 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       );
 
       const em = new EntityManager();
-      const lockedEnt = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
+      const lockedEnt = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
       lockedEnt.addComponent({ name: 'locked', data: { immovable: true } });
-      const unlockedEnt = em.createEntity('EditorObject_Cube', { position: { x: 1, y: 0, z: 0 } });
+      const unlockedEnt = em.createEntity('EditorObject_Cube', { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       system['entityManager'] = { getEntity: (id: string) => em.getEntity(id) } as any;
 
@@ -733,15 +733,15 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
   describe('PrefabPlacementSystem EDITOR_DELETE_ENTITY_REQUESTED with array', () => {
     it('handles array of entity IDs for multi-delete without throwing', () => {
       const em = new EntityManager();
-      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 } });
-      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 } });
-      const c = em.createEntity('EditorObject_Cube', { position: { x: 2, y: 0, z: 0 } });
+      const a = em.createEntity('EditorObject_Cube', { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      const b = em.createEntity('EditorObject_Sphere', { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
+      const c = em.createEntity('EditorObject_Cube', { position: { x: 2, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } });
 
       const renderer = { syncEntity: vi.fn() };
       const system = new PrefabPlacementSystem({
         selectionSystem: { getSelectedEntity: () => null, getSelectedIds: () => [], setSelectedIds: vi.fn() },
         toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
-        entityManager: { getEntity: (id) => em.getEntity(id), destroyEntity: (id) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
+        entityManager: { getEntity: (id: string) => em.getEntity(id), destroyEntity: (id: string) => em.destroyEntity(id), getEntities: () => em.getEntities() } as any,
         entityRenderer: renderer as any,
         camera: new THREE.PerspectiveCamera(),
       });
@@ -749,7 +749,7 @@ describe('Editor controls: rename, merge/group, multi-select', () => {
       let threw = false;
       try {
         gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', {
-          entityId: [a.id, b.id, c.id],
+          entityId: [a.id, b.id, c.id] as unknown as string,
           timestamp: Date.now(),
         });
       } catch (e) {

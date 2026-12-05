@@ -50,7 +50,7 @@ function makeSystem(): PrefabPlacementSystem {
     entityManager: {} as never,
     entityRenderer: {} as never,
     camera,
-    scene: null,
+    scene: undefined,
     enableLogging: false,
   });
   system.setRuntimeServices({

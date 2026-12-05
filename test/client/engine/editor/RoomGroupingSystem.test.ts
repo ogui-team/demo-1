@@ -1,18 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RoomGroupingSystem } from '@engine/4-runtime/editor/tools/RoomGroupingSystem';
 import type { SceneGraph } from '@engine/1-kernel/core/public-api';
+import { Entity } from '@engine/1-kernel/core/public-api';
 
 function makeMockEntityManager() {
   let counter = 0;
+  const entities = new Map<string, Entity>();
   return {
     createEntity: vi.fn((type: string, _config?: any) => {
       counter++;
-      return {
-        id: `${type.toLowerCase()}_${counter}_${Date.now()}`,
-        type,
-        addComponent: vi.fn(),
-      };
+      const entity = new Entity(`${type.toLowerCase()}_${counter}_${Date.now()}`, type);
+      entities.set(entity.id, entity);
+      return entity;
     }),
+    getEntity: vi.fn((id: string) => entities.get(id) ?? null),
   };
 }
 
@@ -83,10 +84,10 @@ describe('RoomGroupingSystem', () => {
     const sceneGraph = makeMockSceneGraph();
     const system = new RoomGroupingSystem(sceneGraph);
 
-    const roomId = system.createRoom(entityManager, 'horde', ['w1'], undefined);
+    const roomId = system.createRoom(entityManager, 'cave', ['w1'], undefined);
     const metadata = system.getRoomMetadata(roomId);
     expect(metadata!.floorId).toBeNull();
-    expect(metadata!.label).toBe('Horde Room 1');
+    expect(metadata!.label).toBe('Cave Room 1');
   });
 
   it('createRoom assigns unique labels per biome and counter', () => {
@@ -94,13 +95,13 @@ describe('RoomGroupingSystem', () => {
     const sceneGraph = makeMockSceneGraph();
     const system = new RoomGroupingSystem(sceneGraph);
 
-    const r1 = system.createRoom(entityManager, 'desert', [], null);
-    const r2 = system.createRoom(entityManager, 'desert', [], null);
-    const r3 = system.createRoom(entityManager, 'tundra', [], null);
+    const r1 = system.createRoom(entityManager, 'ruins', [], undefined);
+    const r2 = system.createRoom(entityManager, 'ruins', [], undefined);
+    const r3 = system.createRoom(entityManager, 'temple', [], undefined);
 
-    expect(system.getRoomMetadata(r1)!.label).toBe('Desert Room 1');
-    expect(system.getRoomMetadata(r2)!.label).toBe('Desert Room 2');
-    expect(system.getRoomMetadata(r3)!.label).toBe('Tundra Room 1');
+    expect(system.getRoomMetadata(r1)!.label).toBe('Ruins Room 1');
+    expect(system.getRoomMetadata(r2)!.label).toBe('Ruins Room 2');
+    expect(system.getRoomMetadata(r3)!.label).toBe('Temple Room 1');
   });
 
   it('addDecorationToRoom tracks decoration in metadata and hierarchy', () => {
@@ -108,7 +109,7 @@ describe('RoomGroupingSystem', () => {
     const sceneGraph = makeMockSceneGraph();
     const system = new RoomGroupingSystem(sceneGraph);
 
-    const roomId = system.createRoom(entityManager, 'forest', [], null);
+    const roomId = system.createRoom(entityManager, 'forest', [], undefined);
     system.addDecorationToRoom(roomId, 'deco_1');
 
     const metadata = system.getRoomMetadata(roomId);
@@ -121,10 +122,10 @@ describe('RoomGroupingSystem', () => {
     const sceneGraph = makeMockSceneGraph();
     const system = new RoomGroupingSystem(sceneGraph);
 
-    const roomId = system.createRoom(entityManager, 'tundra', ['w1'], null);
+    const roomId = system.createRoom(entityManager, 'temple', ['w1'], undefined);
     const exported = system.exportRooms();
     expect(exported[roomId]).toBeDefined();
-    expect(exported[roomId].biome).toBe('tundra');
+    expect(exported[roomId].biome).toBe('temple');
     expect(exported[roomId].wallsGroupId).toBeDefined();
     // Exported metadata should not contain internal group IDs leaking (only relevant fields)
     expect(typeof exported[roomId].createdAt).toBe('number');
@@ -137,7 +138,7 @@ describe('RoomGroupingSystem', () => {
 
     const metadata = {
       roomId: 'room_abc',
-      biome: 'tundra' as const,
+      biome: 'temple' as const,
       wallIds: ['w1'],
       floorId: null,
       decorationIds: [],
@@ -160,8 +161,8 @@ describe('RoomGroupingSystem', () => {
     const sceneGraph = makeMockSceneGraph();
     const system = new RoomGroupingSystem(sceneGraph);
 
-    system.createRoom(entityManager, 'forest', [], null);
-    system.createRoom(entityManager, 'horde', [], null);
+    system.createRoom(entityManager, 'forest', [], undefined);
+    system.createRoom(entityManager, 'cave', [], undefined);
     expect(system.getAllRooms()).toHaveLength(2);
 
     system.clearAllRooms();

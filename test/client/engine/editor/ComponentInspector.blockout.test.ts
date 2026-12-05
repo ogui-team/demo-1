@@ -17,7 +17,7 @@ function createInspector(entity: Entity, physics: { addBody: ReturnType<typeof v
   })
   inspector.init({
     systems: { physicsSystem: physics },
-    resolveSystem: (name) => name === 'physicsSystem' ? physics : null,
+    resolveSystem: (name: string) => name === 'physicsSystem' ? physics : null,
   } as any)
   return inspector
 }

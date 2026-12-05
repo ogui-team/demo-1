@@ -46,7 +46,6 @@ describe('TriggerVolumeTool compatibility export', () => {
       entityRenderer,
       defaultHeight: 3,
       minDimension: 0.5,
-      gridSnap: 0.5,
     })
 
     const createdPayloads: any[] = []

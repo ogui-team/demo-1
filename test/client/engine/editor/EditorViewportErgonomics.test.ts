@@ -42,7 +42,8 @@ describe('Editor viewport ergonomics', () => {
     controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }));
 
     expect(controller.handleWheel(new WheelEvent('wheel', { deltaY: -100, cancelable: true }))).toBe(true);
-    expect(controller.getDiagnostics().metrics.moveSpeed).toBeGreaterThan(8);
+    const metrics = controller.getDiagnostics().metrics as { moveSpeed: number };
+    expect(metrics.moveSpeed).toBeGreaterThan(8);
     expect(document.querySelector<HTMLElement>('[data-editor-speed-osd="true"]')?.textContent).toMatch(/m\/s/);
 
     controller.handlePointerUp(new MouseEvent('mouseup', { button: 2 }));
