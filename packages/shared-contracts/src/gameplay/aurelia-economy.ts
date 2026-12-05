@@ -315,6 +315,30 @@ export const AURELIA_VENDORS: readonly AureliaVendorDefinition[] = [
       { id: 'skill-conditioning', itemId: 'skill:frontier-conditioning', price: 120, stock: 1, kind: 'skill', description: '+40 maximum health.' },
     ],
   },
+  {
+    // Castle Gate quartermaster — the caravan's starting point and the King's
+    // seat. The four/five vendors above left the Castle Gate (0, 0) with nobody
+    // to trade with, even though the King gates every caravan departure there.
+    //
+    // Placed 10 m east of the gate centre: outside the gate's own 6 m radius AND
+    // outside the King's 9 m interaction ring (`npc_castle_king` at (0, 12), 15.6 m
+    // away), so walking up to trade does not also auto-open the King's
+    // conversation — the same "an NPC the player spawns next to must be outside
+    // every auto-trigger ring" rule the Sunwell NPCs encode.
+    id: 'castle-vendor',
+    name: 'Castle Gate Quartermaster',
+    x: 10,
+    z: 0,
+    faction: 'crown',
+    inventory: [
+      { id: 'castle-health', itemId: 'health_small', price: 25, stock: 12, kind: 'item', description: 'Restores 25 HP.' },
+      { id: 'castle-stim', itemId: 'stim_pack', price: 15, stock: 12, kind: 'item', description: 'Restores 10 HP.' },
+      { id: 'castle-ammo', itemId: 'ammo_9mm', price: 30, stock: 20, kind: 'item', description: '15-round box of 9 mm ammo.' },
+      { id: 'castle-shells', itemId: 'shotgun_shells', price: 35, stock: 20, kind: 'item', description: '8 shotgun shells.' },
+      { id: 'castle-elixir', itemId: 'frontier_elixir', price: 180, stock: 8, kind: 'item', description: 'Refinement elixir. The smith needs one per +roll.' },
+      { id: 'skill-conditioning', itemId: 'skill:frontier-conditioning', price: 120, stock: 1, kind: 'skill', description: '+40 maximum health.' },
+    ],
+  },
 ];
 
 /** Gold granted per enemy kill, by variant. */
