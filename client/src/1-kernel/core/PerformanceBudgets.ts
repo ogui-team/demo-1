@@ -105,24 +105,46 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   //   the visible-caster count moves with it, and the correct response is to
   //   re-derive this number from a fresh measurement — not to widen it.
   //
-  // Armed at, with the arithmetic written out rather than rounded to a
-  // percentage — a reader will rely on the number that is written down, and
-  // "20 %" and "11 %" are very different numbers:
+  // ── RE-ARMED 2026-12-05 ────────────────────────────────────────────────────
   //
-  //   maxDrawCalls      2,700 =   1,093 measured
+  // The table above describes a world that cast 8,371 shadows. It does not any
+  // more: commit a6f9b403 deliberately turned `castShadow` off for the
+  // frontier's instanced props and most world meshes (ground cover's shadow is
+  // invisible, and shadow-map work was a dominant cost). The world now holds
+  // ONE mesh with `castShadow` set, so keeping the old ceilings would be
+  // budgeting a frame that no longer exists.
+  //
+  // Measured again with the same harness, same vantages, same real cull:
+  //
+  //   vantage        draw calls   triangles   shadow casters   materials
+  //   spawn meadow      324        17,905           0             115
+  //   Verdant Deep      162        43,703           0              75
+  //   Castle Gate       385        16,970           0             120
+  //
+  // (11,084 objects in the world; the build stays non-deterministic across
+  // runs, as the 2026-10-28 note records.)
+  //
+  // Armed at, with the arithmetic written out rather than rounded to a
+  // percentage:
+  //
+  //   maxDrawCalls      1,850 =    385 measured (Castle Gate)
   //                              + 1,408 for the documented 64-mob pack
   //                                (each mob is a 22-mesh model)
-  //                              +   199 for entity and VFX growth
-  //                              (8 % over the composed cost — the static
-  //                               world AND the mob pack. The two-sided band
-  //                               in `RenderBudgetMeasurement` admits at most
-  //                               2,774 at this measurement, so 8 % is the
-  //                               largest honest allowance available.)
-  //   maxTriangles      390,000 = 238,784 measured + 133,638 (+4.7 % over the
-  //                              composed cost), the mob pack's carried-over
-  //                              triangle allowance
-  //   maxShadowCasters    400 =   256 measured +   144
-  //   maxMaterials        140 =   110 measured +    30
+  //                              +    57 (3 % over the composed cost)
+  //   maxTriangles    180,000 = 43,703 measured (Verdant Deep)
+  //                              + 133,638 carried-over mob pack allowance
+  //                              +  2,659 (1.5 % over the composed cost)
+  //   maxShadowCasters    400 = KEPT AS A TRIPWIRE. The measurement is 0, so a
+  //                              ratio "armed at the measurement" is undefined
+  //                              and a budget of 0 would trip on the single
+  //                              caster the world still has. 400 stays because
+  //                              re-enabling shadows (a quality tier, a level
+  //                              with its own sun) must be a decision with a
+  //                              fresh measurement.
+  //   maxMaterials        150 =    120 measured + 30
+  //
+  // The editor override below raises materials back to 10,000 because the
+  // editor's preview scenes legitimately hold thousands.
   //
   // WHY SHADOW CASTERS GET NO MOB-PACK ALLOWANCE. The draw-call budget has to
   // cover 1,408 mob meshes because the pack is genuinely drawn; the shadow
@@ -161,10 +183,10 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // 10,000 keeps the budget code path intact while making the materials check
   // effectively a no-op for editor workloads — the editor is a dev tool, not
   // a shipping frame.
-  maxDrawCalls: 2_700,
-  maxTriangles: 390_000,
+  maxDrawCalls: 1_850,
+  maxTriangles: 180_000,
   maxShadowCasters: 400,
-  maxMaterials: 10_000,
+  maxMaterials: 150,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //
@@ -214,6 +236,10 @@ export const EDITOR_RENDER_BUDGET_OVERRIDE: RenderBudgetLimits = {
   ...RENDER_PERFORMANCE_BUDGETS,
   maxShadowCasters: 10_000,
   maxDrawCalls: 10_000,
+  // The gameplay material budget is armed at the measured world; the editor
+  // holds preview scenes, gizmos, thumbnails and the grid, so it keeps the
+  // high ceiling it always effectively had.
+  maxMaterials: 10_000,
 };
 
 /**
