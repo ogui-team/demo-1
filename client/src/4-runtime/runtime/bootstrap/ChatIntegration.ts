@@ -18,10 +18,29 @@ import { createChatSystem, type ChatSystem } from '@engine/2-systems/gameplay/sy
 import { ChatWindow } from '@engine/4-runtime/ui/ChatWindow';
 import type { InputRouter } from '@engine/1-kernel/core/InputRouter';
 
+/**
+ * The subset of `PartyClient` (3-network) the chat layer needs. Kept structural
+ * so the real client satisfies it without a layer violation, and so a test can
+ * pass a plain stub. Party commands are intercepted on the CLIENT because they
+ * need a live party client the chat layer would not otherwise know about.
+ */
+export interface PartyCommandPort {
+  invite(targetPlayerId: string): void;
+  leave(): void;
+  kick(targetPlayerId: string): void;
+}
+
 interface ChatIntegrationPorts {
   inputRouter: InputRouter;
   multiplayerClient: { sendGameplayCommand: (command: string, data: Record<string, unknown>) => void };
   canvas: HTMLCanvasElement;
+  /**
+   * Optional party client. When present, `/invite`, `/party leave` and
+   * `/party kick` are consumed here and never sent to the server as chat.
+   * Optional because the composition root does not yet construct a
+   * `PartyClient`; without one the commands fall through to ordinary chat.
+   */
+  party?: PartyCommandPort;
 }
 
 export class ChatIntegration {
@@ -30,16 +49,20 @@ export class ChatIntegration {
   private readonly inputRouter: InputRouter;
   private readonly multiplayerClient: { sendGameplayCommand: (command: string, data: Record<string, unknown>) => void };
   private readonly canvas: HTMLCanvasElement;
+  private readonly party: PartyCommandPort | undefined;
+  private systemMessageSeq = 0;
   private disposers: Array<() => void> = [];
 
   constructor(ports: ChatIntegrationPorts) {
     this.inputRouter = ports.inputRouter;
     this.multiplayerClient = ports.multiplayerClient;
     this.canvas = ports.canvas;
+    this.party = ports.party;
 
     this.chat = createChatSystem(
       {
         sendChat: (channel, text) => {
+          if (this.routePartyCommand(text)) return;
           this.multiplayerClient.sendGameplayCommand('CHAT_SEND', { channel, text });
         },
       },
@@ -123,6 +146,59 @@ export class ChatIntegration {
   /** Get the chat system for diagnostics / external access. */
   getChatSystem(): ChatSystem {
     return this.chat;
+  }
+
+  /**
+   * Intercept a party command. Returns true when the text was consumed as a
+   * command — routed to the party client, or answered with a usage notice — and
+   * therefore must NOT be sent to the server as ordinary chat. Returns false
+   * when the text is not a party command (or no party client is wired), so the
+   * caller sends it as chat.
+   */
+  private routePartyCommand(text: string): boolean {
+    const party = this.party;
+    if (!party) return false;
+
+    const trimmed = text.trim();
+
+    if (trimmed === '/invite' || trimmed.startsWith('/invite ')) {
+      const target = trimmed.slice('/invite'.length).trim();
+      if (target.length === 0) {
+        this.showChatUsage('Usage: /invite <player>');
+        return true;
+      }
+      party.invite(target);
+      return true;
+    }
+
+    if (trimmed === '/party leave') {
+      party.leave();
+      return true;
+    }
+
+    if (trimmed === '/party kick' || trimmed.startsWith('/party kick ')) {
+      const target = trimmed.slice('/party kick'.length).trim();
+      if (target.length === 0) {
+        this.showChatUsage('Usage: /party kick <player>');
+        return true;
+      }
+      party.kick(target);
+      return true;
+    }
+
+    return false;
+  }
+
+  /** Show a local system notice (command usage) in the chat window. */
+  private showChatUsage(text: string): void {
+    this.systemMessageSeq += 1;
+    this.window.appendMessage({
+      id: `system_${this.systemMessageSeq}`,
+      sender: 'System',
+      channel: 'system',
+      text,
+      timestamp: Date.now(),
+    });
   }
 
   /** Dispose everything. */
