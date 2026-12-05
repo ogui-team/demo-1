@@ -62,9 +62,15 @@ const DEFAULTS = {
   /** Max share of stages allowed to end 'skipped' before the run exits 1
    * (false-green guard for permanently throttled CI hosts). */
   skippedStagesMax: 0.3,
-  /** Run headless (software raster — control probe will typically report
-   * environmental throttling; used to test the downgrade path). */
+  /** Run headless. WITHOUT `--gpu` this is software raster (SwiftShader), and
+   * the control probe will report the rasterizer's ceiling rather than the
+   * engine's: the 2026-12-05 run drew 1280×800 three.js frames on the CPU at
+   * 4.4 fps while the same page on the GPU ran at 10.7 fps against a 60 fps
+   * control. Use `--headless --gpu` for a number that means something. */
   headless: false,
+  /** Headless WITH the real GPU (`--use-angle=d3d11`). Chromium's new headless
+   * exposes the host GPU; the only thing stopping it was `--disable-gpu`. */
+  gpu: false,
   /** Emulate a slow host: multiplies frame budget expectations, not used to
    * force skips — skips derive from the measured control probe only. */
   throttle: 1,
@@ -85,6 +91,7 @@ function parseArgs(argv) {
     else if (arg === '--game-fps-min' && next) { options.gameFpsMin = Number(next); i++; }
     else if (arg === '--cpu-frame-avg-ms-max' && next) { options.cpuFrameAvgMsMax = Number(next); i++; }
     else if (arg === '--headless') { options.headless = true; }
+    else if (arg === '--gpu') { options.gpu = true; }
     else if (arg === '--throttle' && next) { options.throttle = Math.max(1, Number(next) || 1); i++; }
     else if (arg === '--skipped-stages-max' && next) { options.skippedStagesMax = Number(next); i++; }
   }
@@ -417,15 +424,31 @@ function evaluateGameStages(gameStateProbe, gameFpsSample, metricsProbe, classif
 async function run() {
   const options = parseArgs(process.argv);
 
-  console.log(`[fps-scorecard] Launching Chromium (${options.headless ? 'headless, software raster' : 'headed, real GPU'})…`);
+  const raster = options.headless
+    ? (options.gpu ? 'headless, real GPU (ANGLE/D3D11)' : 'headless, software raster (SwiftShader)')
+    : 'headed, real GPU';
+  console.log(`[fps-scorecard] Launching Chromium (${raster})…`);
   const browser = await chromium.launch({
     headless: options.headless,
     args: options.headless
-      ? [...BACKGROUNDING_ARGS, '--disable-gpu', '--enable-unsafe-swiftshader']
+      ? (options.gpu
+          ? [...BACKGROUNDING_ARGS, '--use-angle=d3d11', '--ignore-gpu-blocklist']
+          : [...BACKGROUNDING_ARGS, '--disable-gpu', '--enable-unsafe-swiftshader'])
       : BACKGROUNDING_ARGS,
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
+  // WHICH rasterizer drew these frames. A scorecard that reports an FPS number
+  // without saying what rendered it invites a SwiftShader figure to be read as
+  // the engine's frame rate; on 2026-12-05 it was exactly that (4.4 fps control,
+  // 10.7 fps "game" — both software).
+  const webglRenderer = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (!gl) return 'no webgl context';
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  }).catch(() => 'probe failed');
   const menuLogs = { errors: [], consoleLog: [], pageErrors: [], rejections: [] };
   collectLogs(page, menuLogs);
 
@@ -522,6 +545,8 @@ async function run() {
       menuUrl: options.menuUrl,
       gameUrl: options.gameUrl,
       timestamp: new Date().toISOString(),
+      rasterizer: raster,
+      webglRenderer,
       note: 'Frame-rate & responsiveness verification: menu + freeplay gameplay FPS, loop liveness, determinism-clock liveness, frame-time stability, CPU frame cost, long-frame ratio. Raw evidence per stage.',
     },
     score: {
