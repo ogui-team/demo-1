@@ -1863,6 +1863,9 @@ export class ClientWorldRuntimeCoordinator {
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
       cameraMode: cameraMode,
+      // Same source the third-person system is constructed from -- one setting,
+      // one boom, whichever path places the camera.
+      cameraBoomDistance: loadSettingsState().cameraBoomDistance,
     });
   }
 

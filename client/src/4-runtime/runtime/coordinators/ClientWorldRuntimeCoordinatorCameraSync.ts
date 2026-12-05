@@ -12,6 +12,14 @@ export interface CameraSyncContext {
   localStandCameraOffset: number;
   localCrouchCameraOffset: number;
   cameraMode: 'firstperson' | 'thirdperson' | 'hybrid';
+  /**
+   * The player's configured third-person boom length, in metres.
+   *
+   * Optional because callers that never enter third person do not have one.
+   * When absent the historical constant applies; when present it is THE boom,
+   * so the settings value and the drawn camera cannot disagree.
+   */
+  cameraBoomDistance?: number;
 }
 
 /** Boom distance behind the player for the third-person camera. */
@@ -263,7 +271,11 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
   const viewEuler = new THREE.Euler(viewRotation.x, viewRotation.y, viewRotation.z, 'YXZ');
   const forward = new THREE.Vector3(0, 0, -1).applyEuler(viewEuler);
   const horizontalLength = Math.hypot(forward.x, forward.z);
-  const boomScale = horizontalLength > 1e-4 ? THIRD_PERSON_BOOM_DISTANCE / horizontalLength : 0;
+  // The settings value when the caller has one. A second hardcoded boom here
+  // meant the player could change the boom in the menu and watch the camera
+  // ignore it -- the constant was the only thing this branch ever read.
+  const boomDistance = context.cameraBoomDistance ?? THIRD_PERSON_BOOM_DISTANCE;
+  const boomScale = horizontalLength > 1e-4 ? boomDistance / horizontalLength : 0;
 
   const cameraPosition = {
     x: playerPosition.x - forward.x * boomScale,
