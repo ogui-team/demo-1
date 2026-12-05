@@ -19,10 +19,11 @@ import {
   emptyPhysicalArmor,
   physicalTotal,
   resolvePhysicalDamage,
+  scalePhysicalSplit,
   type PhysicalArmorProfile,
   type PhysicalDamageSplit,
 } from '@engine/1-kernel/gameplay/PhysicalDamage';
-import type { HitLocation } from '@engine/1-kernel/combat/HitLocationEffects';
+import { resolveHitLocationEffect, type HitLocation } from '@engine/1-kernel/combat/HitLocationEffects';
 
 interface HealthStateStoreAdapter {
   set(path: string, value: unknown): void;
@@ -426,12 +427,21 @@ export class HealthSystem {
     if (comp.invulnerabilityTimer > 0) return 0;
 
     const type: DamageType = opts.type ?? 'generic';
-    const rawAmount = opts.physical ? physicalTotal(opts.physical) : Math.max(0, opts.amount);
+
+    // Zone is a DAMAGE fact, not feedback: the head row multiplies and the limb
+    // row reduces. The SAME multiplier applies to the scalar amount and to every
+    // class of a physical split, and this method is its only owner — a caller
+    // that pre-scales would have it applied twice.
+    const zoneMultiplier = opts.hitLocation
+      ? resolveHitLocationEffect(opts.hitLocation).damageMultiplier
+      : 1;
+    const baseAmount = opts.physical ? physicalTotal(opts.physical) : Math.max(0, opts.amount);
+    const rawAmount = baseAmount * zoneMultiplier;
 
     // Armour. The split path is per-class (flat then percent); the scalar path is
     // the legacy fraction. They are deliberately exclusive, not stacked.
     const armorReduced = opts.physical
-      ? resolvePhysicalDamage(opts.physical, comp.physicalArmor).final
+      ? resolvePhysicalDamage(scalePhysicalSplit(opts.physical, zoneMultiplier), comp.physicalArmor).final
       : rawAmount * (1 - comp.armor);
 
     // Shield absorbs before HP

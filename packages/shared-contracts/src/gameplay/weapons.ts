@@ -143,7 +143,7 @@ export interface PhysicalDamageSplit {
   slash: number;
 }
 
-export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
+const BASE_WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
   pistol: {
     name: 'Pistol',
     type: 'hitscan',
@@ -1305,6 +1305,95 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
   },
 };
+
+/**
+ * AP-1: the physical damage CLASS of every physical weapon.
+ *
+ * ONE table, not a `physical` literal copied onto each preset. The split is
+ * DERIVED from this table and the preset's own `damage`, so the two cannot
+ * drift: a preset whose class is listed here always carries a split whose
+ * total equals `damage` (one non-zero class), which is the server/client
+ * parity invariant `damage === physicalTotal(physical)`.
+ *
+ * A weapon that is NOT listed here stays on the legacy scalar path. That is
+ * deliberate for elemental delivery (fire / poison / explosion): a fireball
+ * has no blunt/pierce/slash class, and pretending it does would let a plate
+ * that stops a stab stop a spell.
+ */
+export const WEAPON_PHYSICAL_CLASS: Readonly<Record<string, keyof PhysicalDamageSplit>> = {
+  // ── Sidearms & long guns (pierce) ────────────────────────────────────────
+  pistol: 'pierce',
+  shotgun: 'pierce',
+  smg: 'pierce',
+  rifle: 'pierce',
+  burstRifle: 'pierce',
+  revolver: 'pierce',
+  machinePistol: 'pierce',
+  repeater: 'pierce',
+  marksmanRifle: 'pierce',
+  scatterGun: 'pierce',
+  autoShotgun: 'pierce',
+  nailgun: 'pierce',
+  duelingPistol: 'pierce',
+
+  // ── Bows & crossbows (pierce) ────────────────────────────────────────────
+  jungleCrossbow: 'pierce',
+  quetzalBow: 'pierce',
+  wayfarer_reis: 'pierce',
+  longbow: 'pierce',
+  recurveBow: 'pierce',
+
+  // ── Piercing melee (pierce) ──────────────────────────────────────────────
+  dagger: 'pierce',
+  karambit: 'pierce',
+  knife: 'pierce',
+  merchant_dagger: 'pierce',
+
+  // ── Blades (slash) ───────────────────────────────────────────────────────
+  macuahuitl: 'slash',
+  shortsword: 'slash',
+  longsword: 'slash',
+  shortswordDawn: 'slash',
+  bastardSword: 'slash',
+  runicAxe: 'slash',
+  glaive: 'slash',
+  warScythe: 'slash',
+  halberdEclipse: 'slash',
+  cenoteScythe: 'slash',
+  sunDiscGlaive: 'slash',
+  crownsword: 'slash',
+
+  // ── Blunt (blunt) ────────────────────────────────────────────────────────
+  club: 'blunt',
+  stoneHammer: 'blunt',
+  warHammer: 'blunt',
+  boneCudgel: 'blunt',
+  soulLanternMace: 'blunt',
+  titan_breaker: 'blunt',
+};
+
+/**
+ * Derive the physical packet for one preset.
+ *
+ * The class is looked up by key; an unlisted key returns the definition
+ * untouched so the scalar path is preserved. The single non-zero class is set
+ * to the preset's `damage`, which is what makes the split total equal the
+ * scalar number the server sends.
+ */
+function withPhysicalSplit(key: string, definition: WeaponDefinition): WeaponDefinition {
+  const damageClass = WEAPON_PHYSICAL_CLASS[key];
+  if (!damageClass) return definition;
+  const physical: PhysicalDamageSplit = { blunt: 0, pierce: 0, slash: 0 };
+  physical[damageClass] = definition.damage;
+  return { ...definition, physical };
+}
+
+const DERIVED_WEAPON_PRESETS: Record<string, WeaponDefinition> = {};
+for (const [key, definition] of Object.entries(BASE_WEAPON_PRESETS)) {
+  DERIVED_WEAPON_PRESETS[key] = withPhysicalSplit(key, definition);
+}
+
+export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = DERIVED_WEAPON_PRESETS;
 
 const DEFAULT_WEAPON_ID = 'pistol';
 

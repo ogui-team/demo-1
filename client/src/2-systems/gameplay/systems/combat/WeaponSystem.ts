@@ -60,6 +60,7 @@ import type {
   HitLocationResolver,
 } from './WeaponSystemTypes';
 import { resolveHitLocationEffect } from '@engine/1-kernel/combat/HitLocationEffects';
+import { physicalTotal } from '@engine/1-kernel/gameplay/PhysicalDamage';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 function toPlayerId(player: PlayerRef): string {
@@ -2060,11 +2061,16 @@ export class WeaponSystem {
       const hitLocation = this.hitLocationResolver
         ? this.hitLocationResolver(resolved.entityId, resolved.point)
         : 'torso';
+      // `HealthSystem` owns the zone multiplier: it is a damage fact, applied
+      // once, to the scalar amount and to every class of a physical split. Pass
+      // the UNSCALED base and the zone — pre-multiplying here would apply a head
+      // bonus twice.
       const zone = resolveHitLocationEffect(hitLocation);
-      const amount = stats.damage * zone.damageMultiplier;
+      const baseAmount = definition.physical ? physicalTotal(definition.physical) : stats.damage;
+      const zonedAmount = baseAmount * zone.damageMultiplier;
 
       this.health.applyDamage(resolved.entityId, {
-        amount,
+        amount: baseAmount,
         type: definition.damageType ?? 'bullet',
         sourceId: playerId,
         physical: definition.physical,
@@ -2075,7 +2081,7 @@ export class WeaponSystem {
         weaponId,
         targetId: resolved.entityId,
         point: resolved.point,
-        damage: amount,
+        damage: zonedAmount,
       }));
       // The hitscan path emitted NO `ENTITY_HIT` at all until now, which is not an
       // oversight in the sense of "nobody noticed" — it is an omission that only
@@ -2098,7 +2104,7 @@ export class WeaponSystem {
       gameBus.emit('ENTITY_HIT', {
         targetId: resolved.entityId,
         sourceId: playerId,
-        amount,
+        amount: zonedAmount,
         position: { ...resolved.point },
         // Marked so a listener can tell "a bullet arrived here" from "a rocket
         // detonated near here". The projectile path sends the projectile's own
