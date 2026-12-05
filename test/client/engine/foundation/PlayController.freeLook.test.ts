@@ -33,7 +33,7 @@ describe('PlayController free-look (Alt)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = '<canvas></canvas>'
-    globalThis.Engine = { time: { now: vi.fn(() => Date.now()) }, getSystemRegistry: vi.fn(() => ({ getSystem: vi.fn(() => null) })) }
+    globalThis.Engine = { time: { now: vi.fn(() => Date.now()) }, getSystemRegistry: vi.fn(() => ({ getSystem: vi.fn(() => null) })) } as never
   })
 
   it('Alt keydown sets free-look active; Alt keyup sets inactive', () => {
@@ -71,8 +71,8 @@ describe('PlayController free-look (Alt)', () => {
     move.movementX = 100
     move.movementY = 50
     c.handlePointerMove(move)
-    const beforeY = c.camera.rotation.y
+    const beforeY = (c as unknown as { camera: THREE.Camera }).camera.rotation.y
     c.update(0.016)
-    expect(c.camera.rotation.y).not.toBe(beforeY)
+    expect((c as unknown as { camera: THREE.Camera }).camera.rotation.y).not.toBe(beforeY)
   })
 })

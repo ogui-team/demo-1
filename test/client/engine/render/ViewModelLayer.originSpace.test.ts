@@ -127,7 +127,7 @@ function weaponRootAtCameraOffset(camera: THREE.Camera): THREE.Group {
 
 function emptyLayer(): void {
   for (const child of [...viewModelScene.children]) {
-    if (!child.isLight) viewModelScene.remove(child);
+      if (!(child as unknown as { isLight?: boolean }).isLight) viewModelScene.remove(child);
   }
 }
 

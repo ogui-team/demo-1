@@ -67,8 +67,8 @@ afterEach(() => {
   // reads exactly like a wiring bug and is not one.
   while (liveSystems.length > 0) {
     const system = liveSystems.pop()
-    system.stop()
-    system.dispose()
+    system!.stop()
+    system!.dispose()
   }
 })
 

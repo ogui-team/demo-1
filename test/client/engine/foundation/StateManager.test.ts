@@ -75,7 +75,12 @@ describe('StateManager', () => {
 
 describe('Engine initial state', () => {
   it('creates a valid engine initial state record', () => {
-    const state = createInitialEngineState({ fogDensity: 0.1, fogColor: 0x112233, ambientLightIntensity: 0.2, directionalLightIntensity: 0.6 })
+    const state = createInitialEngineState({ fogDensity: 0.1, fogColor: 0x112233, ambientLightIntensity: 0.2, directionalLightIntensity: 0.6 }) as unknown as {
+      mode: string
+      fog: { density: number; color: number }
+      lighting: { ambientIntensity: number; directionalIntensity: number }
+      lobby: { localPlayer: { appearance: unknown } }
+    }
     expect(state.mode).toBe('editor')
     expect(state.fog.density).toBe(0.1)
     expect(state.fog.color).toBe(0x112233)

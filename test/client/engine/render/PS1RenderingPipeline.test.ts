@@ -131,7 +131,7 @@ describe('PS1RenderingPipeline', () => {
     pipeline.render()
     expect(renderer.render).toHaveBeenCalled()
 
-    renderer.render.mockClear()
+    vi.mocked(renderer.render).mockClear()
     pipeline.setEnabled(true)
     pipeline.render()
     expect(renderer.render).toHaveBeenCalled()

@@ -84,7 +84,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     // A module singleton, so it has to be emptied between cases or a leftover root from
     // an earlier test is still in the pass.
     for (const child of [...viewModelScene.children]) {
-      if (!child.isLight) viewModelScene.remove(child);
+      if (!(child as unknown as { isLight?: boolean }).isLight) viewModelScene.remove(child);
     }
     vi.clearAllMocks();
     setContext('game');

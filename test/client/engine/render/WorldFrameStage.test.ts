@@ -96,7 +96,7 @@ function pass(layer: TwoDRenderPass['layer']): TwoDRenderPass {
 
 function emptyLayer(): void {
   for (const child of [...viewModelScene.children]) {
-    if (!child.isLight) viewModelScene.remove(child);
+      if (!(child as unknown as { isLight?: boolean }).isLight) viewModelScene.remove(child);
   }
 }
 

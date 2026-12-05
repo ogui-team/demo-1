@@ -87,7 +87,7 @@ describe('PlayController', () => {
       time: {
         now: vi.fn(() => Date.now()),
       },
-    }
+    } as never
   })
 
   it('enables and disables input with proper state transitions', () => {
@@ -243,8 +243,8 @@ describe('PlayController', () => {
     ;(moveEvent as any).movementY = 50
 
     controller.handlePointerMove(moveEvent)
-    const beforeX = controller.camera.rotation.x
-    const beforeY = controller.camera.rotation.y
+    const beforeX = (controller as unknown as { camera: THREE.Camera }).camera.rotation.x
+    const beforeY = (controller as unknown as { camera: THREE.Camera }).camera.rotation.y
 
     controller.update(0.016)
 
@@ -252,8 +252,8 @@ describe('PlayController', () => {
     // of them passes against a controller that yaws but never pitches — a view
     // that turns but will not look up or down. Mutation-checked: removing
     // either assignment fails this case.
-    expect(controller.camera.rotation.y).not.toBe(beforeY)
-    expect(controller.camera.rotation.x).not.toBe(beforeX)
+    expect((controller as unknown as { camera: THREE.Camera }).camera.rotation.y).not.toBe(beforeY)
+    expect((controller as unknown as { camera: THREE.Camera }).camera.rotation.x).not.toBe(beforeX)
   })
 
   it('provides diagnostics about its current state', () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FOG_DEFAULTS } from '../../../../client/src/0-foundation/foundation/fogAtmosphereDefaults'
 
 const engineImportPath = '../../../../client/src/4-runtime/runtime/foundation/Engine'
@@ -29,7 +29,9 @@ const engineImportPath = '../../../../client/src/4-runtime/runtime/foundation/En
 // make these tests order-dependent, which is why they were dynamic in the first
 // place. The prediction that this is a pure win — all 6 still pass, and test 1
 // falls to ~60 ms — is what makes it verifiable rather than hopeful.
-await import(engineImportPath)
+beforeAll(async () => {
+  await import(engineImportPath)
+})
 
 describe('Engine foundation helpers', () => {
   let consoleError: ReturnType<typeof vi.spyOn>

@@ -48,7 +48,7 @@ describe('WeatherSystem', () => {
       () => 40, // Berg
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBe('snow')
@@ -66,7 +66,7 @@ describe('WeatherSystem', () => {
       () => 5, // Tiefl‚nd
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     for (let i = 0; i < 10; i++) sys.update(1 / 60)
     expect(sys.getState().region).toBe('rain')
@@ -84,7 +84,7 @@ describe('WeatherSystem', () => {
       () => 50, // Berg, w¸rde auto = schnee
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setMode('rain')
     for (let i = 0; i < 10; i++) sys.update(1 / 60)
@@ -103,7 +103,7 @@ describe('WeatherSystem', () => {
       () => 10,
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setMode('rain')
     for (let i = 0; i < 10; i++) sys.update(1 / 60)
@@ -122,7 +122,7 @@ describe('WeatherSystem', () => {
       () => 50, // Berg
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setMode('off')
     for (let i = 0; i < 10; i++) sys.update(1 / 60)
@@ -145,6 +145,7 @@ describe('WeatherSystem', () => {
     const unsub = sys.attach((cb) => {
       stopped.push(1)
       cb(1 / 60)
+      return () => {}
     })
     sys.setMode('rain')
     unsub()
@@ -161,7 +162,7 @@ describe('WeatherSystem', () => {
       () => 50, // Berg w¸rde auto = schnee
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setWeatherPreset('storm_front')
     expect(sys.getState().mode).toBe('rain')
@@ -179,7 +180,7 @@ describe('WeatherSystem', () => {
       () => 10,
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setIntensity(0.5)
     const state = sys.getState()
@@ -198,7 +199,7 @@ describe('WeatherSystem', () => {
       () => 50,
       { snowThreshold: 30 },
     )
-    sys.attach(() => {})
+    sys.attach(() => () => {})
     sys.setIntensity(1)
     sys.setMode('auto')
     for (let i = 0; i < 10; i++) sys.update(1 / 60)

@@ -272,10 +272,10 @@ describe('ground foliage density is raised AND inside the render budgets (ENV-00
     );
 
     // Warm up (JIT, matrix cache), then measure.
-    for (let warm = 0; warm < 20; warm += 1) culling.update(frustum, 1 / 60);
+    for (let warm = 0; warm < 20; warm += 1) culling.update(frustum);
     const iterations = 120;
     const started = performance.now();
-    for (let frame = 0; frame < iterations; frame += 1) culling.update(frustum, 1 / 60);
+    for (let frame = 0; frame < iterations; frame += 1) culling.update(frustum);
     const elapsedPerFrame = (performance.now() - started) / iterations;
 
     // The budget, stated as a hard gate: the cull pass for the whole frontier

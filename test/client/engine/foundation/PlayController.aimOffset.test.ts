@@ -46,7 +46,7 @@ function makeController(fakePms: FakePlayerModelSystem): PlayController {
   globalThis.Engine = {
     time: { now: vi.fn(() => Date.now()) },
     getSystemRegistry: vi.fn(() => ({ getSystem: vi.fn(() => fakePms) })),
-  }
+  } as never
   return c
 }
 

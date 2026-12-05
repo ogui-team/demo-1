@@ -84,7 +84,7 @@ describe('CorridorOrchestrator', () => {
     const result = orchestrateCorridorManifest({
       manifest,
       contextDeps: {
-        eventBus: {},
+        eventBus: {} as never,
         entityManager: null,
         networkManager: null,
         networkSyncSystem: null,
@@ -93,7 +93,7 @@ describe('CorridorOrchestrator', () => {
         resourceManager: null,
         resolveSystem: mockedGetSystem,
       },
-      systemContext: {},
+      systemContext: {} as never,
       strictDependencies: false,
     })
 
@@ -126,7 +126,7 @@ describe('CorridorOrchestrator', () => {
     const result = orchestrateCorridorManifest({
       manifest,
       contextDeps: {
-        eventBus: {},
+        eventBus: {} as never,
         entityManager: null,
         networkManager: null,
         networkSyncSystem: null,
@@ -135,7 +135,7 @@ describe('CorridorOrchestrator', () => {
         resourceManager: null,
         resolveSystem: mockedGetSystem,
       },
-      systemContext: {},
+      systemContext: {} as never,
       strictDependencies: true,
     })
 
