@@ -12,7 +12,7 @@
 // a canvas), and a scan for the word would get that wrong in both
 // directions.
 
-import { runDOD_HealthBufferTest } from '../../../../client/src/engine/tests/DOD_HealthBufferTest'
+import { runDOD_HealthBufferTest } from '../../../../client/src/4-runtime/tests/DOD_HealthBufferTest'
 
 describe('DOD Health Buffer Test helper', () => {
   it('executes without a transactional system', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPS1Material, createBox, createSphere, createPlane, vec3, vec2, clamp, lerp, normalizeAngle, toRadians, toDegrees } from '../../../../client/src/engine/foundation/Utils'
+import { createPS1Material, createBox, createSphere, createPlane, vec3, vec2, clamp, lerp, normalizeAngle, toRadians, toDegrees } from '../../../../client/src/0-foundation/foundation/Utils'
 
 describe('Foundation Utils', () => {
   it('creates PS1-style materials with defaults and overrides', () => {

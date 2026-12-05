@@ -28,11 +28,11 @@ vi.mock('@engine/core/public-api', async (importOriginal) => {
   }
 })
 
-vi.mock('../../../../client/src/engine/diagnostics/debug/SystemValidator', () => ({
+vi.mock('../../../../client/src/4-runtime/diagnostics/debug/SystemValidator', () => ({
   validateEngineRuntime: vi.fn((deps: any) => ({ status: 'ok', checked: Object.keys(deps) })),
 }))
 
-vi.mock('../../../../client/src/engine/audit/RuntimeCapabilityAudit', () => ({
+vi.mock('../../../../client/src/4-runtime/audit/RuntimeCapabilityAudit', () => ({
   runRuntimeCapabilityAuditHook: vi.fn(),
 }))
 
@@ -43,7 +43,7 @@ describe('CorridorOrchestrator', () => {
   })
 
   it('creates an audit aligned manifest and applies overrides', async () => {
-    const { createAuditAlignedManifest } = await import('../../../../client/src/engine/foundation/CorridorOrchestrator')
+    const { createAuditAlignedManifest } = await import('../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator')
 
     const entries = createAuditAlignedManifest({
       engine: {},
@@ -63,7 +63,7 @@ describe('CorridorOrchestrator', () => {
   })
 
   it('orchestrates a manifest and records missing dependencies without strict mode', async () => {
-    const { orchestrateCorridorManifest } = await import('../../../../client/src/engine/foundation/CorridorOrchestrator')
+    const { orchestrateCorridorManifest } = await import('../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator')
     const publicApi = await import('@engine/core/public-api')
     const mockedGetSystem = vi.mocked(publicApi.getSystem)
     const mockedListSystems = vi.mocked(publicApi.listSystems)
@@ -105,7 +105,7 @@ describe('CorridorOrchestrator', () => {
   })
 
   it('fails strict dependency validation and skips init for missing dependencies', async () => {
-    const { orchestrateCorridorManifest } = await import('../../../../client/src/engine/foundation/CorridorOrchestrator')
+    const { orchestrateCorridorManifest } = await import('../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator')
     const publicApi = await import('@engine/core/public-api')
     const mockedGetSystem = vi.mocked(publicApi.getSystem)
     const mockedListSystems = vi.mocked(publicApi.listSystems)
@@ -145,8 +145,8 @@ describe('CorridorOrchestrator', () => {
   })
 
   it('runs engine audit placeholder and runtime hook correctly', async () => {
-    const { runEngineAuditPlaceholder } = await import('../../../../client/src/engine/foundation/CorridorOrchestrator')
-    const mockedRunRuntimeCapabilityAuditHook = vi.mocked((await import('../../../../client/src/engine/audit/RuntimeCapabilityAudit')).runRuntimeCapabilityAuditHook)
+    const { runEngineAuditPlaceholder } = await import('../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator')
+    const mockedRunRuntimeCapabilityAuditHook = vi.mocked((await import('../../../../client/src/4-runtime/audit/RuntimeCapabilityAudit')).runRuntimeCapabilityAuditHook)
     const consoleInfo = vi.spyOn(console, 'info').mockImplementation(() => undefined)
 
     runEngineAuditPlaceholder({ enableRuntimeHook: true })

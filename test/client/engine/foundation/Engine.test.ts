@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FOG_DEFAULTS } from '../../../../client/src/0-foundation/foundation/fogAtmosphereDefaults'
 
-const engineImportPath = '../../../../client/src/engine/foundation/Engine'
+const engineImportPath = '../../../../client/src/4-runtime/runtime/foundation/Engine'
 
 // WHY THIS TOP-LEVEL AWAIT EXISTS, AND WHY IT IS NOT THE SAME AS HOISTING
 // ------------------------------------------------------------------------
