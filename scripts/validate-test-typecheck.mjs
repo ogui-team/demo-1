@@ -52,6 +52,7 @@ function loadBaseline() {
 
 function countErrors() {
   let output = ''
+  let ok = false
   try {
     output = execFileSync(process.execPath, [TSC, '--noEmit', '-p', PROJECT], {
       cwd: repoRoot,
@@ -59,22 +60,24 @@ function countErrors() {
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 128 * 1024 * 1024,
     })
+    ok = true
   } catch (error) {
     // tsc exits non-zero when there are errors, and that is the normal case
     // here. Its diagnostics come on stdout.
     output = `${error.stdout || ''}\n${error.stderr || ''}`
+    ok = error.status === 0
   }
   const lines = output.split('\n')
   const errors = lines.filter((l) => /error TS\d+:/.test(l))
-  return { count: errors.length, errors, raw: output }
+  return { count: errors.length, errors, raw: output, ok }
 }
 
 function main() {
   const update = process.argv.includes('--update')
   const baseline = loadBaseline()
-  const { count, errors, raw } = countErrors()
+  const { count, errors, raw, ok } = countErrors()
 
-  if (raw.trim() === '') {
+  if (raw.trim() === '' && !ok) {
     console.error('[test-typecheck] the type-check produced NO output. That is a crash, not a pass:')
     console.error('  tsc --noEmit -p test/tsconfig.json said nothing at all.')
     process.exit(1)

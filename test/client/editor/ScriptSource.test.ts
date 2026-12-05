@@ -105,7 +105,7 @@ describe('hasAnyHook', () => {
   it('is true only when at least one hook is a function', () => {
     expect(hasAnyHook({ onUpdate() {} })).toBe(true);
     expect(hasAnyHook({ state: {} })).toBe(false);
-    expect(hasAnyHook({ onUpdate: 1 })).toBe(false);
+    expect(hasAnyHook({ onUpdate: 1 } as never)).toBe(false);
   });
 });
 

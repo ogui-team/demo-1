@@ -394,7 +394,7 @@ describe('EditorMenu static preview re-arm on model land', () => {
     const preview = staticPreview();
     m['previewRenderers'].set(entry.id, preview);
 
-    m['refreshPreviewWhenModelLands'](entry);
+    m['refreshPreviewWhenModelLands'](entry as never);
 
     // Waiting: the load is on its way and the static preview is not re-armed yet.
     expect(cacheMock.loadCalls).toContain('waiting_key_test_preview_waiting');
@@ -425,7 +425,7 @@ describe('EditorMenu static preview re-arm on model land', () => {
         renderData: { meshType: 'box', color: 0xffffff, geometry: { width: 1, height: 1, depth: 1 } },
       }),
     };
-    m['refreshPreviewWhenModelLands'](entry);
+    m['refreshPreviewWhenModelLands'](entry as never);
     expect((m['pendingPreviewRefreshes'] as Set<string>).size).toBe(0);
     expect(cacheMock.loadCalls).toHaveLength(0);
     m.destroy();

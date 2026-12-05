@@ -38,6 +38,8 @@ describe('RuntimeMetricsReporter', () => {
     })
     document.hasFocus = () => true
     vi.spyOn(runtimeFrameCostProfiler, 'consumeBreakdown').mockReturnValue({
+      frameWallAvgMs: 5,
+      frameWallPeakMs: 8,
       cpuFrameAvgMs: 5,
       cpuFramePeakMs: 8,
       breakdown: [{ name: 'render', durationMs: 5 }] as never,

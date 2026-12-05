@@ -102,7 +102,7 @@ describe('EnemyHealthBars', () => {
     bars.update()
     expect(bars.getDebugState().rendered).toBe(2)
 
-    bars.setAdditionalMobSource(null)
+    bars.setAdditionalMobSource(null as never)
     bars.update()
     expect(bars.getDebugState().rendered).toBe(1)
   })

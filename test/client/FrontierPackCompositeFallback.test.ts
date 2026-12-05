@@ -28,7 +28,7 @@
  */
 
 import * as THREE from 'three';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PACK_ARCHETYPES, PackStateBits } from '@shared/contracts';
 import { BUILTIN_PREFABS } from '../../client/src/assets/prefabs';
 
@@ -55,7 +55,10 @@ vi.mock('@engine/gameplay/systems/assets/PrefabVisualSource', () => ({
   },
 }));
 
-const { FrontierPackPresenter } = await import('@engine/gameplay/systems/frontier/FrontierPackPresenter');
+let FrontierPackPresenter: any;
+beforeAll(async () => {
+  ({ FrontierPackPresenter } = await import('@engine/gameplay/systems/frontier/FrontierPackPresenter'));
+});
 
 function snapshot(tick: number, timestamp: number, mobs: Array<{ i: number; a?: string; g?: number }>) {
   return {

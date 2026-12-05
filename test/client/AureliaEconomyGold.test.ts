@@ -264,7 +264,7 @@ describe('sellItem guards', () => {
     // depending on a vendor row that does not exist.
     for (const id of ['gold_coin', 'gold_elite']) {
       expect(isGoldItemId(id)).toBe(true);
-      expect(economy.sellItem(id, 1).success).toBe(false);
+      expect(economy.sellItem(id, 1 as never).success).toBe(false);
     }
     // And the balance is untouched by a refused sale — the exploit above is that a
     // refused sale still pays, and a 499-coin player who "sold" gold for gold

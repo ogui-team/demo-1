@@ -162,7 +162,7 @@ describe('Play/Edit cycle keeps render root, entity container, and camera layers
     expect((meshB as THREE.Object3D).visible).toBe(true);
 
     // Camera culling layers match: default layer 0 on both.
-    const camera = new THREE.Camera();
+    const camera = new THREE.PerspectiveCamera();
     expect(camera.layers.test((meshB as THREE.Object3D).layers)).toBe(true);
   });
 

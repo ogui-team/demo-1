@@ -102,7 +102,7 @@ describe('ResourceScope', () => {
     const target = new EventTarget();
     const listener = vi.fn();
     const scope = new ResourceScope();
-    scope.onDOM(target as unknown as EventTarget, 'ping', listener as EventListener);
+    ;(scope.onDOM as (t: EventTarget, type: string, l: EventListener) => void)(target, 'ping', listener);
     target.dispatchEvent(new Event('ping'));
     expect(listener).toHaveBeenCalledTimes(1);
     scope.dispose();

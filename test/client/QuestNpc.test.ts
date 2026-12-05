@@ -32,7 +32,7 @@ function killQuest(id: string, npc: string): QuestDefinition {
     chains: false,
     tier: 0,
     objectives: [{ kind: 'kill', enemyFamily: null, required: 1 }],
-    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
+    rewards: { gold: 0, xp: 0, items: [], weaponPlusTierSteps: 0 },
   };
 }
 

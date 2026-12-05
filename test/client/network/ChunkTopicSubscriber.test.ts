@@ -29,6 +29,8 @@ function makeRecorder(): RecorderTransport {
     subscribed: [],
     unsubscribed: [],
     log: [],
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
   };
   transport.subscribe = (topic: string) => {
     transport.subscribed.push(topic);

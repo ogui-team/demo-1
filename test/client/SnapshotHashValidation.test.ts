@@ -25,11 +25,6 @@ class FakeWebSocket {
   }
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var WebSocket: typeof FakeWebSocket
-}
-
 const PLAYER_POSITION = { x: 1, y: 2, z: 3 }
 
 function makeClient() {
@@ -141,7 +136,7 @@ describe('the client checks the server determinism hash', () => {
     // The frame carries no position for that player, so the merge keeps the
     // client's stale one — the state the client would go on believing.
     const message = snapshotMessage({ positionHash: hashOf(PLAYER_POSITION) })
-    message.entities[0] = { id: 'player-1', type: 'player', rotation: { x: 0, y: 0, z: 0 } }
+    message.entities[0] = { id: 'player-1', type: 'player', rotation: { x: 0, y: 0, z: 0 } } as never
     ;(client as any)._handleMessage(JSON.stringify(message))
 
     expect(mismatch).toHaveBeenCalledTimes(1)

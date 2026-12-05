@@ -97,12 +97,12 @@ const mockDocument = {
   head: mockElement(),
   createElement(tag: string): any {
     const el = mockElement();
-    el.tagName = tag.toUpperCase();
+    (el as unknown as { tagName: string }).tagName = tag.toUpperCase();
     return el;
   },
   createElementNS(_ns: string, tag: string): any {
     const el = mockElement();
-    el.tagName = tag.toUpperCase();
+    (el as unknown as { tagName: string }).tagName = tag.toUpperCase();
     return el;
   },
   getElementById(_id: string): any { return null; },

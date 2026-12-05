@@ -45,7 +45,7 @@
  * decision is the one thing being overridden.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { PACK_ARCHETYPES, PackStateBits } from '@shared/contracts';
 import { BUILTIN_PREFABS } from '../../client/src/assets/prefabs';
@@ -69,7 +69,10 @@ vi.mock('@engine/gameplay/systems/assets/PrefabVisualSource', () => ({
   },
 }));
 
-const { FrontierPackPresenter } = await import('@engine/gameplay/systems/frontier/FrontierPackPresenter');
+let FrontierPackPresenter: any;
+beforeAll(async () => {
+  ({ FrontierPackPresenter } = await import('@engine/gameplay/systems/frontier/FrontierPackPresenter'));
+});
 
 const INTERVAL = 50;
 
@@ -216,11 +219,11 @@ describe('frontier mobs animate', () => {
     // a slot recycled INTO a mob with animated parts would keep the outgoing
     // mob's part list, animating nothing on the new one.
     const { presenter, camera } = makePresenter();
-    presenter.pushSnapshot(snapshot(1, INTERVAL, [{ i: 0, a: 'pack_elite', g: 1 }]));
+    presenter.pushSnapshot(snapshot(1, INTERVAL, [{ i: 0, a: 'pack_elite', g: 1 }] as never));
     presenter.present(camera, INTERVAL + 1);
     expect(presenter.visuals.get(0)!.motionParts.length).toBeGreaterThan(0);
 
-    presenter.pushSnapshot(snapshot(2, INTERVAL, [{ i: 0, a: 'pack_common_low', g: 2 }]));
+    presenter.pushSnapshot(snapshot(2, INTERVAL, [{ i: 0, a: 'pack_common_low', g: 2 }] as never));
     presenter.present(camera, INTERVAL * 2 + 1);
 
     const visual = presenter.visuals.get(0)!;

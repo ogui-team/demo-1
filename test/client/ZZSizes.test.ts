@@ -7,7 +7,7 @@ describe('P', () => {
   it('sizes', () => {
     registerBuiltinModelAssets();
     for (const k of ['model_enemy_shadow_jaguar','model_enemy_obsidian_golem','model_enemy_tiki_witchdoctor','model_enemy_sobek_executioner']) {
-      const o = createInstance(k);
+      const o = createInstance(k)!;
       const b = new THREE.Box3().setFromObject(o);
       const s = b.getSize(new THREE.Vector3());
       const wide: string[] = [];

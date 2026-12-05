@@ -133,7 +133,7 @@ describe('MECH-001 — the mount is reachable without a key event', () => {
     const keydowns = windowAdd.mock.calls.slice(before).filter(([type]) => type === 'keydown');
     expect(keydowns).toHaveLength(1);
 
-    keydowns[0]?.[1]?.(new KeyboardEvent('keydown', { key: 'z' }) as never);
+    (keydowns[0]?.[1] as ((event: Event) => void) | undefined)?.(new KeyboardEvent('keydown', { key: 'z' }) as never);
     expect(real.mp.sendMountSummon).toHaveBeenCalledTimes(1);
   });
 

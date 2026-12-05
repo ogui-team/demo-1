@@ -133,7 +133,7 @@ describe('frontier mob bodies are the prefab models', () => {
       | { assetKey?: string; compositeMesh?: readonly unknown[] };
     expect(prefab.assetKey, 'pack_common_low no longer names a model').toBeTruthy();
 
-    const reference = createInstance(prefab.assetKey!);
+    const reference = createInstance(prefab.assetKey!)!;
     const referenceColours = partsOf(reference)
       .map((part) => (part.material as THREE.MeshLambertMaterial).color.getHexString())
       .sort();
@@ -165,7 +165,7 @@ describe('frontier mob bodies are the prefab models', () => {
     const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!;
     const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
       | { assetKey?: string };
-    const reference = createInstance(prefab.assetKey!);
+    const reference = createInstance(prefab.assetKey!)!;
     const authored = new THREE.Box3().setFromObject(reference).getSize(new THREE.Vector3());
     const drawn = new THREE.Box3().setFromObject(presenter.visuals.get(MOB_SLOT)!.mesh).getSize(new THREE.Vector3());
 
@@ -256,7 +256,7 @@ describe('frontier mob bodies are the prefab models', () => {
     // The face is identified by the same rule as the fix: the authored +Z extreme
     // of the upper body. The witchdoctor's eyes and teeth sit at z = +0.22.
     const { presenter, camera } = makePresenter();
-    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 0 }]));
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 0 }] as never));
     presenter.present(camera, INTERVAL + 1);
 
     const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!;
@@ -265,13 +265,13 @@ describe('frontier mob bodies are the prefab models', () => {
 
     // The registry's own instance of the same key: the same builder, so the same
     // part order. The part index of the face is therefore stable across both.
-    const reference = createInstance(prefab.assetKey!);
+    const reference = createInstance(prefab.assetKey!)!;
     const refBounds = new THREE.Box3().setFromObject(reference);
     const refSize = refBounds.getSize(new THREE.Vector3());
     const headBand = refBounds.min.y + refSize.y * 0.5;
 
     const refParts: THREE.Mesh[] = [];
-    reference.traverse((c) => { if ((c as THREE.Mesh).isMesh) refParts.push(c as THREE.Mesh); });
+    reference!.traverse((c) => { if ((c as THREE.Mesh).isMesh) refParts.push(c as THREE.Mesh); });
     let faceIndex = -1;
     let faceZ = -Infinity;
     refParts.forEach((part, index) => {
@@ -286,7 +286,7 @@ describe('frontier mob bodies are the prefab models', () => {
 
     // A player at +Z. `resolveFacing` yields yaw = pi, which aims the root's
     // local -Z at them.
-    presenter.pushSnapshot(snapshot(2, 2 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 20 }]));
+    presenter.pushSnapshot(snapshot(2, 2 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 20 }] as never));
     presenter.present(camera, 2 * INTERVAL + 1);
 
     const body = presenter.visuals.get(MOB_SLOT)!.mesh;
@@ -328,7 +328,7 @@ describe('frontier mob bodies are the prefab models', () => {
       scale = target.visualScale ?? 0;
       key = String(target.visualEntityId);
     });
-    height = presenter.getPackMobHeight({ visualEntityId: key, position: [0, 0, 0] });
+    height = presenter.getPackMobHeight({ visualEntityId: key, position: [0, 0, 0] } as never);
 
     expect(height).toBeCloseTo(drawnHeight, 5);
     expect(scale).toBeCloseTo(drawnHeight, 5);

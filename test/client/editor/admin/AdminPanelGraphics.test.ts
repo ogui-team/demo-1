@@ -26,8 +26,8 @@ import {
   type AdminPanelDependencies,
   type AdminTabId,
   type GraphicsState,
-  type RenderLook,
 } from '@engine/2-systems/editor/admin/AdminPanelController';
+import type { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
 
 /** Minimal controller deps: every graphics dep is a spy we can assert on. */
 function makeControllerDeps(

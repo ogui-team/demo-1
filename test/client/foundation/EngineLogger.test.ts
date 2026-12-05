@@ -223,8 +223,8 @@ describe('EngineLogger — seam compatibility', () => {
     };
     seam.debug('via seam');
     seam.error('via seam', new Error('x'));
-    seam.group('init');
-    seam.groupEnd();
+    seam.group?.('init');
+    seam.groupEnd?.();
     expect(sink.debug).toHaveBeenCalledTimes(1);
     expect(sink.error).toHaveBeenCalledTimes(1);
     expect(sink.groupCollapsed).toHaveBeenCalledTimes(1);

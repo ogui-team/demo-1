@@ -84,8 +84,8 @@ describe('TeardownRegistry across a simulated P-cycle', () => {
     const registry = new TeardownRegistry()
 
     // Editor phase: register listeners / nodes / textures.
-    const editorDispose = registry.register(vi.fn())
-    const playDispose = registry.register(vi.fn())
+    const editorDispose = registry.register(vi.fn() as never)
+    const playDispose = registry.register(vi.fn() as never)
     expect(registry.size).toBe(2)
 
     // Teardown the editor session.
@@ -93,8 +93,8 @@ describe('TeardownRegistry across a simulated P-cycle', () => {
     expect(registry.size).toBe(1)
 
     // Play phase: register runtime resources.
-    registry.register(vi.fn())
-    registry.register(vi.fn())
+    registry.register(vi.fn() as never)
+    registry.register(vi.fn() as never)
     expect(registry.size).toBe(3)
 
     // Full P-cycle teardown.

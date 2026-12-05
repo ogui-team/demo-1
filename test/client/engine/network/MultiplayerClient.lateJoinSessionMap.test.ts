@@ -24,16 +24,12 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = []
 }
 
-declare global {
-  var WebSocket: typeof FakeWebSocket
-}
-
 describe('MultiplayerClient session map resolution', () => {
   let client: any
 
   beforeEach(() => {
     FakeWebSocket.instances = []
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
+    ;(globalThis as Record<string, unknown>).WebSocket = FakeWebSocket
     globalThis.fetch = vi.fn()
     vi.spyOn(EnginePublicApi.gameBus, 'emit').mockImplementation(mockGameBusEmit)
     vi.spyOn(EnginePublicApi, 'logEvent').mockImplementation(mockLogEvent)

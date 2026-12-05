@@ -54,7 +54,7 @@ function makePrefabDefinition(overrides: Partial<PrefabDefinition> = {}): Prefab
     entityType: 'Prefab_Enemy',
     assetKey: 'model_enemy_test',
     tags: ['enemy', 'test'],
-    metadata: { runtimeMetadata: { hp: 100, speed: 5, aiType: 'test_mob' } },
+    metadata: { runtimeMetadata: { hp: 100, speed: 5, aiType: 'test_mob' } } as never,
     ...overrides,
   };
 }
@@ -294,7 +294,7 @@ describe('AnimationSuiteBridge.importAnimationSuitePayload', () => {
     const payload = {
       engineVersion: '0.3.2',
       assignments: { enemy_test_mob: { idle: 'anim_idle' } },
-    } as AnimationSuiteImportPayload;
+    } as unknown as AnimationSuiteImportPayload;
 
     const result = importAnimationSuitePayload(payload, host, '0.3.2');
     expect(result.accepted).toBe(false);

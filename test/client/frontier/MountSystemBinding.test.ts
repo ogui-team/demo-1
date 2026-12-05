@@ -130,7 +130,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
   function bind(system: MountSystem, ports: unknown): EventListener {
     const before = windowAdd.mock.calls.length;
     system.bindPorts({ ...(ports as Record<string, unknown>) } as never);
-    const added = windowAdd.mock.calls.slice(before).filter(([type]) => type === 'keydown');
+    const added = windowAdd.mock.calls.slice(before).filter(([type]: unknown[]) => type === 'keydown');
     expect(added, 'bindPorts registered no keydown listener — Z does nothing').toHaveLength(1);
     return added[0]?.[1] as EventListener;
   }
@@ -213,7 +213,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
     system.dispose();
 
     expect(real.unsubscribes[0]).toHaveBeenCalledTimes(1);
-    expect(windowRemove.mock.calls.some(([, handler]) => handler === keyHandler)).toBe(true);
+    expect(windowRemove.mock.calls.some(([, handler]: unknown[]) => handler === keyHandler)).toBe(true);
     expect(real.removals).toEqual(
       expect.arrayContaining([
         { event: 'mount_state', handler: stateHandler },
@@ -237,7 +237,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
 
     // Exactly one more listener was added, and the first one was removed first.
     expect(windowAdd.mock.calls.length - beforeSecond).toBe(1);
-    expect(windowRemove.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1);
+    expect(windowRemove.mock.calls.filter(([type]: unknown[]) => type === 'keydown')).toHaveLength(1);
     expect(second.onUpdateCallbacks).toHaveLength(1);
     expect(typeof secondHandler).toBe('function');
   });
@@ -250,7 +250,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
 
     system.setSystemContext({} as never);
 
-    expect(windowAdd.mock.calls.filter(([type]) => type === 'keydown').length).toBe(before + 1);
+    expect(windowAdd.mock.calls.filter(([type]: unknown[]) => type === 'keydown').length).toBe(before + 1);
     expect(system.getCapabilities().usesSystemContext).toBe(true);
 
     system.dispose();
@@ -274,7 +274,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
   it('clears the mounted flag when the server reports a dismissal', () => {
     const system = new MountSystem(inertConfig());
     const real = realPorts();
-    real.mp.playerId = 'player-1';
+    ;(real.mp as unknown as { playerId: string }).playerId = 'player-1';
     const pressZ = bind(system, real.ports);
 
     const onState = real.mp.on.mock.calls.find(([event]) => event === 'mount_state')?.[1];
@@ -318,7 +318,7 @@ describe('MountSystem binds its ports without waiting for a context', () => {
     // riding, so the next press summons a second mount.
     const system = new MountSystem(inertConfig());
     const real = realPorts();
-    real.mp.playerId = 'player-1';
+    ;(real.mp as unknown as { playerId: string }).playerId = 'player-1';
     const pressZ = bind(system, real.ports);
 
     const onState = real.mp.on.mock.calls.find(([event]) => event === 'mount_state')?.[1];

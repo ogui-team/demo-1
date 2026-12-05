@@ -128,7 +128,7 @@ describe('FrontierPackPresenter', () => {
     const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!
     const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
       | { assetKey?: string }
-    const authored = new THREE.Box3().setFromObject(createInstance(prefab.assetKey!))
+    const authored = new THREE.Box3().setFromObject(createInstance(prefab.assetKey!)!)
       .getSize(new THREE.Vector3())
     expect(bounds.max.y - bounds.min.y).toBeCloseTo(authored.y, 5)
   })
