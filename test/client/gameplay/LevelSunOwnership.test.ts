@@ -46,6 +46,29 @@ function makeContext() {
   };
 }
 
+/**
+ * This suite runs under the default `node` environment (no DOM), but
+ * `buildForestArena` inlines a return-portal label that calls
+ * `document.createElement('canvas')` and a 2D context. A local stub keeps the
+ * product path untouched — the label is inert here because nothing rasterises
+ * it — and lets the real level builder run headless.
+ */
+function makeCanvasStub(): any {
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    clearRect: () => {},
+    fillRect: () => {},
+    strokeRect: () => {},
+    fillText: () => {},
+  };
+  return { width: 0, height: 0, getContext: () => ctx };
+}
+
 interface ShadowCaster {
   light: THREE.DirectionalLight;
   extent: number;
@@ -70,6 +93,7 @@ function shadowCastersIn(group: THREE.Group): ShadowCaster[] {
 
 describe('levels own their shadows', () => {
   beforeEach(() => {
+    vi.stubGlobal('document', { createElement: () => makeCanvasStub() });
     mountEngineGlobalProxy();
     initScene();
     initLights();
@@ -77,6 +101,7 @@ describe('levels own their shadows', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     clearScene();
   });
 
