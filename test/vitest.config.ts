@@ -30,8 +30,18 @@ export default defineConfig({
     // `globalThis.gc` is absent, so without this flag the one test that proves the
     // frame path is allocation-free is the one test that never runs.
     execArgv: ['--expose-gc'],
-    testTimeout: 30000,
-    hookTimeout: 30000,
+    // 60 s, not the default 30 s. Every observed timeout in full-suite runs was
+    // a FIRST dynamic import of the engine graph, in a file that passed alone:
+    // the budget was measuring pool contention, not the test. A genuine hang
+    // still fails, one minute later.
+    testTimeout: 60000,
+    hookTimeout: 60000,
+    // Cap the fork pool below the 8 logical CPUs (this is a 4-core box). At the
+    // default (CPUs - 1 = 7) the heavy files starve each other: imports blew the
+    // 30 s budget and forked workers hit vitest's hardcoded 60 s start timeout,
+    // while each file passed in isolation. Six keeps most of the throughput and
+    // leaves headroom; lower it further if worker-start errors persist.
+    maxWorkers: 6,
     coverage: {
       provider: 'v8',
       // `shared/**/*.ts` matched exactly ONE file - the legacy
