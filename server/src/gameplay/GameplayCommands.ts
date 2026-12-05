@@ -4,7 +4,7 @@ import { type Vec3 } from '../sessionContracts';
 import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type StatusTrackedPlayer } from './StatusRuntime';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { scaleDamageByZone, type HitLocation } from '../rules/hitLocation';
-import { type PhysicalDamageSplit, type TradeOfferedItem } from '@shared/contracts';
+import { type CaravanCommand, type PhysicalDamageSplit, type TradeOfferedItem } from '@shared/contracts';
 import { activateWeaponState, ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 import { serverSkillProgression } from './ServerSkillProgression';
 import type { SkillId } from '@shared/contracts';
@@ -153,14 +153,12 @@ export type GameplayCommand =
   | 'social_state'
   // W8: social mechanics
   | 'social_mechanic_activate'
-  // W3: caravan (Silkroad convoy). Command names are shared with the client
-  // through `CARAVAN_COMMANDS` in @shared/contracts — a drift here is a silent
-  // no-op, so do not edit the literals without the shared table.
-  | 'caravan_start'
-  | 'caravan_waypoint'
-  | 'caravan_attack'
-  | 'caravan_loot'
-  | 'caravan_arrived';
+  // W3: caravan (Silkroad convoy). The names come from `CARAVAN_COMMANDS` in
+  // @shared/contracts, and the CLIENT sends from the same table. They used to
+  // be two literals — the client sent `CARAVAN_START` and this union is
+  // lowercase — so every caravan command hit `default: break`, silently. A
+  // drift here is now a type error rather than a dead packet.
+  | CaravanCommand;
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;

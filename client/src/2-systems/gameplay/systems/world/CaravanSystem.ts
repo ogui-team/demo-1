@@ -18,6 +18,7 @@ import type {
 } from '@shared/contracts';
 import {
   CARAVAN_ATTACK_RANGE,
+  CARAVAN_COMMANDS,
   DEFAULT_WAGON_STATS,
   CARAVAN_ROUTE_WAYPOINTS,
   isRouteComplete,
@@ -154,7 +155,7 @@ export class CaravanSystem {
       z: convoy.z,
     });
 
-    this.network.sendCaravanCommand('CARAVAN_START', {
+    this.network.sendCaravanCommand(CARAVAN_COMMANDS.start, {
       convoyId,
       ownerId: convoy.ownerId,
       waypointId: CARAVAN_ROUTE_WAYPOINTS[convoy.currentWaypointIndex].id,
@@ -202,7 +203,7 @@ export class CaravanSystem {
       // reported, not only announced on the local bus. `GameSession` has the
       // matching `caravan_waypoint` handler; without this send the server's
       // convoy stayed at the previous waypoint while the client's moved on.
-      this.network.sendCaravanCommand('CARAVAN_WAYPOINT', {
+      this.network.sendCaravanCommand(CARAVAN_COMMANDS.waypoint, {
         convoyId,
         waypointId: next.id,
       });
@@ -264,7 +265,7 @@ export class CaravanSystem {
         x: convoy.x,
         z: convoy.z,
       });
-      this.network.sendCaravanCommand('CARAVAN_ATTACK', {
+      this.network.sendCaravanCommand(CARAVAN_COMMANDS.attack, {
         convoyId,
         attackerId,
         damage,
@@ -297,7 +298,7 @@ export class CaravanSystem {
       z: convoy.z,
     });
 
-    this.network.sendCaravanCommand('CARAVAN_LOOT', {
+    this.network.sendCaravanCommand(CARAVAN_COMMANDS.loot, {
       convoyId,
       looterId,
     });
@@ -326,7 +327,7 @@ export class CaravanSystem {
         x: convoy.x,
         z: convoy.z,
       });
-      this.network.sendCaravanCommand('CARAVAN_ARRIVED', {
+      this.network.sendCaravanCommand(CARAVAN_COMMANDS.arrived, {
         convoyId,
         ownerId: convoy.ownerId,
       });

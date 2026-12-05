@@ -1,17 +1,9 @@
 import { executeGameplayCommand, mapLegacyGameplayAction, readTradeItems } from '../../server/src/gameplay/GameplayCommands'
-
-// The caravan command literals live in the `GameplayCommand` union in
-// `server/src/gameplay/GameplayCommands.ts`. The shared `CARAVAN_COMMANDS`
-// table the production comment refers to is not exported from
-// `@shared/contracts`, so the literals are pinned here to keep this suite
-// exercising the real switch cases.
-const CARAVAN_COMMANDS = {
-  start: 'caravan_start',
-  waypoint: 'caravan_waypoint',
-  attack: 'caravan_attack',
-  loot: 'caravan_loot',
-  arrived: 'caravan_arrived',
-} as const
+// The caravan wire literals come from the shared table, so this suite and the
+// client suite assert the SAME strings the server switches on. Two local copies
+// (one uppercase, one lowercase) is how the channel was dead while both suites
+// were green.
+import { CARAVAN_COMMANDS } from '@shared/contracts'
 
 type TestGameplayOptions = Parameters<typeof executeGameplayCommand>[0]
 
@@ -566,7 +558,7 @@ describe('GameplayCommands â€” mount summon wire shape', () => {
 })
 
 
-describe('GameplayCommands — world map intents', () => {
+describe('GameplayCommands ï¿½ world map intents', () => {
   const makeOpts = () => {
     const o: any = {
       actor: { id: 'player-1', dead: false },
@@ -629,7 +621,7 @@ it('maps legacy actions', () => {
  * `CARAVAN_COMMANDS`; these cases fail if a case is ever removed from the switch
  * or the shared literal drifts away from it.
  */
-describe('GameplayCommands — caravan (W3)', () => {
+describe('GameplayCommands ï¿½ caravan (W3)', () => {
   const makeCaravanOpts = () => ({
     actor: { id: 'player-1', dead: false, rotation: { x: 0, y: 0, z: 0 }, equipment: ['weapon_pistol'], mana: 50, attackSpeed: 1, damageMultiplier: 1 } as any,
     command: 'caravan_start' as const,
@@ -672,6 +664,40 @@ describe('GameplayCommands — caravan (W3)', () => {
     o.data = { convoyId: 'convoy_1', waypointId: 'crossroads' }
     executeGameplayCommand(o as never)
     expect(o.caravanWaypoint).toHaveBeenCalledWith('player-1', 'convoy_1', 'crossroads')
+  })
+
+  it('dispatches every member of the shared command table', () => {
+    // Exhaustiveness, not a spot check. `executeGameplayCommand` ends in
+    // `default: break`, so an unrecognised command is indistinguishable from a
+    // handled one: adding a member to CARAVAN_COMMANDS without a switch case
+    // would ship a command nobody answers, silently. The key-set comparison
+    // fails first on a new member; the loop then proves each one reaches its
+    // handler.
+    const handlers = {
+      start: 'caravanStart',
+      waypoint: 'caravanWaypoint',
+      attack: 'caravanAttack',
+      loot: 'caravanLoot',
+      arrived: 'caravanArrived',
+    } as const
+    const payloads = {
+      start: { convoyId: 'convoy_1', waypointId: 'castle_gate' },
+      waypoint: { convoyId: 'convoy_1', waypointId: 'crossroads' },
+      attack: { convoyId: 'convoy_1', damage: 12 },
+      loot: { convoyId: 'convoy_1' },
+      arrived: { convoyId: 'convoy_1' },
+    } as const
+
+    expect(Object.keys(handlers).sort()).toEqual(Object.keys(CARAVAN_COMMANDS).sort())
+
+    for (const key of Object.keys(handlers) as Array<keyof typeof handlers>) {
+      const o = makeCaravanOpts()
+      o.command = CARAVAN_COMMANDS[key] as never
+      o.data = payloads[key]
+      executeGameplayCommand(o as never)
+      const handler = (o as unknown as Record<string, ReturnType<typeof vi.fn>>)[handlers[key]]
+      expect(handler.mock.calls.length, `${key} is a silent no-op`).toBeGreaterThan(0)
+    }
   })
 
   it('dispatches caravan_attack with an integer damage', () => {

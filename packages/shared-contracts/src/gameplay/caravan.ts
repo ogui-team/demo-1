@@ -63,6 +63,33 @@ export interface CaravanLootRequest {
   looterId: string;
 }
 
+/**
+ * The five wire commands of the caravan channel — ONE table, read by the
+ * client that sends and the server that switches on it.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * There were two literals. The client sent `CARAVAN_START` (uppercase) while
+ * `GameplayCommand` in `GameplayCommands.ts` is lowercase snake_case, and
+ * `executeGameplayCommand` casts the wire string and falls to `default: break`
+ * for anything unrecognised. So every caravan command — start, waypoint,
+ * attack, loot, arrived — was a SILENT no-op: nothing threw, nothing logged,
+ * the wagon simply never existed on the server.
+ *
+ * The casing is part of the type now. `CaravanCommand` is derived from this
+ * table and the server's union includes the derived type, so renaming a member
+ * is a compile error on both sides instead of a dead packet.
+ */
+export const CARAVAN_COMMANDS = {
+  start: 'caravan_start',
+  waypoint: 'caravan_waypoint',
+  attack: 'caravan_attack',
+  loot: 'caravan_loot',
+  arrived: 'caravan_arrived',
+} as const;
+
+export type CaravanCommand = (typeof CARAVAN_COMMANDS)[keyof typeof CARAVAN_COMMANDS];
+
 /** Caravan route: Castle → Aurelia Frontier (~800-1000m). Authored once, read by both sides. */
 export const CARAVAN_ROUTE_WAYPOINTS: readonly CaravanWaypoint[] = [
   { id: 'castle_gate', name: 'Castle Gate', x: 0, z: 0, radius: 6, settlement: true },
