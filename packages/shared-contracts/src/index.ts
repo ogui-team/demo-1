@@ -1,6 +1,9 @@
 export * from './geometry/index';
 export * from './network/index';
 export * from './gameplay/index';
+// The frontier vendor/skill/gold economy. Pure data + a deterministic service,
+// engine-free, so it lives in the shared package beside the gold vocabulary.
+export * from './gameplay/aurelia-economy';
 export * from './sdk/index';
 // Phase 3: the Aurelia zone table. Authored content, not behaviour — it moved
 // here from `client/src/4-runtime/content/AureliaSpawnZones.ts` so the server
@@ -8,6 +11,11 @@ export * from './sdk/index';
 // client file survives as a re-export shell, so its eight import sites are
 // unchanged.
 export * from './world/aurelia-zones';
+// The mutable half of the zone table (discovery, alive counts, cooldowns).
+// Pure and engine-free, so it lives beside the static content it operates on.
+export * from './world/aurelia-zone-registry';
+// The engine-free map projection + terrain bake shared by both HUD maps.
+export * from './world/aurelia-map-projection';
 export * from './world/chunk-topics';
 // Phase 4: the Aurelia terrain ELEVATION function. The zone table above is
 // authored content the server needed to READ; this is authored content the server
