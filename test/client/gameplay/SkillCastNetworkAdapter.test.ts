@@ -22,7 +22,7 @@ function makeDef(overrides: Partial<SkillDefinition> = {}): SkillDefinition {
     tags: ['fire'],
     base: { castTimeMs: 1500, manaCost: 25, cooldownMs: 1200, damage: 60, range: 40 },
     delivery: { type: 'projectile', projectileSpeed: 22, projectileRadius: 0.6, projectileCount: 1 },
-    progression: { maxLevel: 140, evolutionGraphId: 'fireball' },
+    maxLevel: 140,
     ...overrides,
   }
 }

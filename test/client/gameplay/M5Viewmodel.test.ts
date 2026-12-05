@@ -36,7 +36,7 @@ function makeViewModelSystem(): {
 function countMeshes(group: THREE.Group): number {
   let n = 0;
   group.traverse((node) => {
-    if (node.isMesh) n += 1;
+    if (node instanceof THREE.Mesh) n += 1;
   });
   return n;
 }
@@ -52,7 +52,7 @@ describe('M5 viewmodel — every M1 tome has a procedural model', () => {
     // The frost ring group was added as a child; it should carry meshes.
     let frostMeshes = 0;
     root.traverse((node) => {
-      if (node.isMesh && (node.material as THREE.MeshBasicMaterial).color.getHex() === 0x8ee6ff) {
+      if (node instanceof THREE.Mesh && (node.material as THREE.MeshBasicMaterial).color.getHex() === 0x8ee6ff) {
         frostMeshes += 1;
       }
     });
@@ -63,7 +63,7 @@ describe('M5 viewmodel — every M1 tome has a procedural model', () => {
     const { root } = makeViewModelSystem();
     let poisonMeshes = 0;
     root.traverse((node) => {
-      if (node.isMesh && (node.material as THREE.MeshPhongMaterial).color.getHex() === 0x4a8f4a) {
+      if (node instanceof THREE.Mesh && (node.material as THREE.MeshPhongMaterial).color.getHex() === 0x4a8f4a) {
         poisonMeshes += 1;
       }
     });
@@ -75,8 +75,8 @@ describe('M5 viewmodel — every M1 tome has a procedural model', () => {
     // Every child group of the viewmodel root that is a tome viewmodel must
     // contain at least one mesh (a real model, not an empty group).
     root.traverse((node) => {
-      if (node.isGroup && node !== root && node.children.length > 0) {
-        const hasMesh = node.children.some((c) => c.isMesh);
+      if (node instanceof THREE.Group && node !== root && node.children.length > 0) {
+        const hasMesh = node.children.some((c) => c instanceof THREE.Mesh);
         expect(hasMesh, `group ${node.name ?? '(unnamed)'} must contain a real model`).toBe(true);
       }
     });

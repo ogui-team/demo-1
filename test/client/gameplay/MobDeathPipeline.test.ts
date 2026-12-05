@@ -130,13 +130,13 @@ describe('MOB-001 — the on-death pipeline', () => {
     // first half from going wrong in the other direction: a mob that vanished
     // on the same frame it died has no death animation either. 1.0 s in, the
     // record is still there.
-    for (let tick = 0; tick < 20; tick += 1) system.update(0.05, { x: 40, y: 0, z: 0 });
+    for (let tick = 0; tick < 20; tick += 1) system.update(0.05);
     expect(system.getDummyCounts().dead).toBe(1);
 
     // 3. AND THEN IT IS GONE. Past the total, the record leaves the table, the
     // visual entity is destroyed and the kernel record with it — "killed mobs
     // stay as corpses" is this release never running.
-    for (let tick = 0; tick < 20; tick += 1) system.update(0.05, { x: 40, y: 0, z: 0 });
+    for (let tick = 0; tick < 20; tick += 1) system.update(0.05);
     expect(system.getDummyCounts()).toEqual({ alive: 0, dead: 0 });
     expect(destroyEntity).toHaveBeenCalledWith(visualEntityId);
   });
@@ -155,7 +155,7 @@ describe('MOB-001 — the on-death pipeline', () => {
       newHealth: 0,
     } as never);
 
-    for (let tick = 0; tick < 60; tick += 1) system.update(0.05, { x: 40, y: 0, z: 0 });
+    for (let tick = 0; tick < 60; tick += 1) system.update(0.05);
     expect(destroyEntity).toHaveBeenCalledTimes(1);
   });
 });

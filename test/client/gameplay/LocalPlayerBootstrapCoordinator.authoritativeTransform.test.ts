@@ -71,7 +71,7 @@ const makeCoordinator = () => {
     }),
     getLocalPlayerEntity: () => null,
     getLocalTransform: () => ({ position: { ...CLIENT_GUESS }, rotation: { x: 0, y: 0, z: 0 } }),
-    logDiagnostic: (message) => { logDiagnostic.push(message) },
+    logDiagnostic: (message: string) => { logDiagnostic.push(message) },
     emitActualized: () => {},
     authorityCoordinator: { forceAuthoritativeState: () => {} },
     resetPlayController: () => {},

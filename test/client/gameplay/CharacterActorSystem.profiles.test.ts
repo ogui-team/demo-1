@@ -24,9 +24,9 @@ function fakeEntity(id: string, x: number, z: number, yaw = 0): Entity {
     id,
     isActive: true,
     getPosition: () => position,
-    setPosition: (next) => { position = { ...next }; },
+    setPosition: (next: Vector3) => { position = { ...next }; },
     getRotation: () => rotation,
-    setRotation: (next) => { rotation = { ...next }; },
+    setRotation: (next: Vector3) => { rotation = { ...next }; },
   } as unknown as Entity;
 }
 

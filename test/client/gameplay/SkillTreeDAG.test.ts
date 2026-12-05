@@ -21,6 +21,8 @@ import {
   resolveEvolutionGraph,
   type EvolutionGraph,
   type EvolutionNode,
+  type EvolutionNodeId,
+  type SkillId,
 } from '@shared/contracts';
 
 describe('Diablo II tier assignment', () => {
@@ -54,7 +56,7 @@ describe('Diablo II tier assignment', () => {
 
 describe('Evolution node tier placement', () => {
   it('fireball root nodes (level 20) land in tier 4', () => {
-    const graph = resolveEvolutionGraph('fireball')!;
+    const graph = resolveEvolutionGraph('fireball' as SkillId)!;
     const rootNodes = graph.nodes.filter((n) => n.prerequisites.length === 0);
     expect(rootNodes.length).toBeGreaterThan(0);
     for (const node of rootNodes) {
@@ -63,13 +65,13 @@ describe('Evolution node tier placement', () => {
   });
 
   it('fireball tier-2 nodes (level 50+) land in tier 6', () => {
-    const graph = resolveEvolutionGraph('fireball')!;
+    const graph = resolveEvolutionGraph('fireball' as SkillId)!;
     const fb_multicast = graph.nodes.find((n) => n.id === 'fb_multicast')!;
     expect(tierForNode(fb_multicast as any)).toBe(5); // level 50 → tier 6
   });
 
   it('frost-nova root nodes (level 20) land in tier 4', () => {
-    const graph = resolveEvolutionGraph('frost-nova')!;
+    const graph = resolveEvolutionGraph('frost-nova' as SkillId)!;
     const rootNodes = graph.nodes.filter((n) => n.prerequisites.length === 0);
     // fn_widen(20) and fn_chain(20) are roots; fn_persistent(50) has a prereq.
     expect(rootNodes.length).toBe(2);
@@ -118,7 +120,7 @@ describe('Evolution graphs are valid DAGs', () => {
       const hasCycle = (id: string): boolean => {
         visited.add(id);
         inStack.add(id);
-        const node = nodeById.get(id)!;
+        const node = nodeById.get(id as EvolutionNodeId)!;
         for (const prereq of node.prerequisites) {
           if (!visited.has(prereq)) {
             if (hasCycle(prereq)) return true;
@@ -165,7 +167,7 @@ describe('Evolution graphs are valid DAGs', () => {
       }
       for (const [groupId, nodes] of groups) {
         const tiers = new Set(nodes.map((n) => tierForNode(n as any)));
-        expect(tiers.size).toBe(1, `${skillId}: exclusive group ${groupId} nodes span multiple tiers`);
+        expect(tiers.size, `${skillId}: exclusive group ${groupId} nodes span multiple tiers`).toBe(1);
       }
     }
   });
@@ -176,7 +178,7 @@ describe('Progression unlockNode enforcement', () => {
     // This is tested indirectly through the DAG validity above —
     // unlockNode checks prerequisites in SkillProgression.
     // Here we just verify the graphs have proper prerequisite chains.
-    const graph = resolveEvolutionGraph('fireball')!;
+    const graph = resolveEvolutionGraph('fireball' as SkillId)!;
     const fb_multicast = graph.nodes.find((n) => n.id === 'fb_multicast')!;
     expect(fb_multicast.prerequisites).toContain('fb_rapid' as any);
   });

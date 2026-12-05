@@ -20,8 +20,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import { castSkill } from '../../../client/src/2-systems/gameplay/systems/progression/SkillCastNetworkAdapter';
-import { resolveEvolutionGraph, resolveSkillDefinition, TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
+import {
+  resolveEvolutionGraph,
+  resolveSkillDefinition,
+  TOME_TAG_TO_SKILL_ID,
+  type SkillId,
+} from '@shared/contracts';
 import { getProgression } from '../../../client/src/2-systems/gameplay/systems/progression/skillDebug';
+
+const FROST_NOVA = 'frost-nova' as SkillId;
+const FIREBALL = 'fireball' as SkillId;
+const POISON_SEED = 'poison-seed' as SkillId;
 
 /** ── grantSkillXp: casting a tome skill awards XP (level by use) ── */
 
@@ -31,14 +40,14 @@ describe('M4 grantSkillXp — cast awards XP', () => {
     let activated = false;
 
     // Skill progress must exist (created by the first cast/grant path in real play).
-    getProgression().addExperience('frost-nova', 0);
+    getProgression().addExperience(FROST_NOVA, 0);
 
     const outcome = castSkill(
       {
         casterId: 'caster',
-        getSkillDefinition: () => resolveSkillDefinition('frost-nova'),
-        getSkillProgress: () => getProgression().get('frost-nova'),
-        getEvolutionGraph: () => resolveEvolutionGraph('frost-nova'),
+        getSkillDefinition: () => resolveSkillDefinition(FROST_NOVA),
+        getSkillProgress: () => getProgression().get(FROST_NOVA),
+        getEvolutionGraph: () => resolveEvolutionGraph(FROST_NOVA),
         activateResolvedSkill: () => {
           activated = true;
           return true;
@@ -46,7 +55,7 @@ describe('M4 grantSkillXp — cast awards XP', () => {
         sendIntent: undefined,
         grantSkillXp: (skillId, xp) => { granted.push({ skillId, xp }); },
       },
-      { skillId: 'frost-nova' },
+      { skillId: FROST_NOVA },
       { x: 0, y: 0, z: 0 },
       { x: 0, y: 0, z: -1 },
     );
@@ -63,14 +72,14 @@ describe('M4 grantSkillXp — cast awards XP', () => {
     const outcome = castSkill(
       {
         casterId: 'caster',
-        getSkillDefinition: () => resolveSkillDefinition('frost-nova'),
+        getSkillDefinition: () => resolveSkillDefinition(FROST_NOVA),
         getSkillProgress: () => undefined,
-        getEvolutionGraph: () => resolveEvolutionGraph('frost-nova'),
+        getEvolutionGraph: () => resolveEvolutionGraph(FROST_NOVA),
         activateResolvedSkill: () => true,
         sendIntent: undefined,
         grantSkillXp: (skillId, xp) => { granted.push({ skillId, xp }); },
       },
-      { skillId: 'frost-nova' },
+      { skillId: FROST_NOVA },
       { x: 0, y: 0, z: 0 },
       { x: 0, y: 0, z: -1 },
     );
@@ -100,7 +109,7 @@ describe('M4 tome skill id mappings', () => {
 
 describe('M4 evolution graphs', () => {
   it('frost-nova has a graph with tier-1 choice nodes', () => {
-    const graph = resolveEvolutionGraph('frost-nova');
+    const graph = resolveEvolutionGraph(FROST_NOVA);
     expect(graph, 'frost-nova graph must exist').toBeDefined();
     expect(graph!.skillId).toBe('frost-nova');
     expect(graph!.nodes.length).toBeGreaterThan(0);
@@ -109,13 +118,13 @@ describe('M4 evolution graphs', () => {
   });
 
   it('fireball has a graph', () => {
-    const graph = resolveEvolutionGraph('fireball');
+    const graph = resolveEvolutionGraph(FIREBALL);
     expect(graph, 'fireball graph must exist').toBeDefined();
     expect(graph!.skillId).toBe('fireball');
   });
 
   it('poison-seed has a graph', () => {
-    const graph = resolveEvolutionGraph('poison-seed');
+    const graph = resolveEvolutionGraph(POISON_SEED);
     expect(graph, 'poison-seed graph must exist').toBeDefined();
     expect(graph!.skillId).toBe('poison-seed');
   });
@@ -126,11 +135,11 @@ describe('M4 evolution graphs', () => {
 describe('M4 progression — level by use', () => {
   it('awarding XP raises the skill level and grants points', () => {
     const prog = getProgression();
-    const before = prog.get('frost-nova');
+    const before = prog.get(FROST_NOVA);
     const startLevel = before?.level ?? 1;
 
-    const result = prog.addExperience('frost-nova', 150);
-    const after = prog.get('frost-nova');
+    const result = prog.addExperience(FROST_NOVA, 150);
+    const after = prog.get(FROST_NOVA);
 
     expect(after!.level).toBeGreaterThan(startLevel);
     expect(after!.experience).toBe(150);
@@ -140,10 +149,10 @@ describe('M4 progression — level by use', () => {
 
   it('casting repeatedly levels a tome skill', () => {
     const prog = getProgression();
-    prog.addExperience('fireball', 90);
-    const mid = prog.get('fireball')!.level;
-    prog.addExperience('fireball', 20);
-    const after = prog.get('fireball')!.level;
+    prog.addExperience(FIREBALL, 90);
+    const mid = prog.get(FIREBALL)!.level;
+    prog.addExperience(FIREBALL, 20);
+    const after = prog.get(FIREBALL)!.level;
     expect(after).toBeGreaterThanOrEqual(mid);
   });
 });

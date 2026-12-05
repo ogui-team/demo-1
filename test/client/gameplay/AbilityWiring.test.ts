@@ -53,8 +53,8 @@ vi.mock('@engine/core/public-api', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../client/src/engine/foundation/Engine')>();
+vi.mock('../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../client/src/4-runtime/runtime/foundation/Engine')>();
   return {
     ...actual,
     getToolbarSystem: vi.fn(() => ({
@@ -99,7 +99,7 @@ function mountDouble(variant: string | null) {
   return variant ? { isMounted: () => true, getVariant: () => variant } : null;
 }
 
-import { RuntimeAuxiliaryAssembly } from '../../../../client/src/engine/runtime/RuntimeAuxiliaryAssembly';
+import { RuntimeAuxiliaryAssembly } from '../../../client/src/4-runtime/runtime/RuntimeAuxiliaryAssembly';
 
 function makeConfig(mountVariant: string | null = null): Record<string, unknown> {
   return {

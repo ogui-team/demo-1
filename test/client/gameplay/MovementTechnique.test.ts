@@ -23,7 +23,7 @@ describe('MovementTechniqueSystem', () => {
 
   it('registers techniques and allows jumping', () => {
     registerMovementTechniques('e1', [
-      { id: 'double-jump', maxJumps: 2 },
+      { id: 'double-jump', name: 'Double Jump', maxJumps: 2 },
     ])
     expect(canJump('e1')).toBe(true)
     expect(consumeJump('e1')).toBe(true)
@@ -33,7 +33,7 @@ describe('MovementTechniqueSystem', () => {
   })
 
   it('reset jumps when grounded', () => {
-    registerMovementTechniques('e2', [{ id: 'double-jump', maxJumps: 2 }])
+    registerMovementTechniques('e2', [{ id: 'double-jump', name: 'Double Jump', maxJumps: 2 }])
     consumeJump('e2')
     consumeJump('e2')
     expect(canJump('e2')).toBe(false)
@@ -42,7 +42,7 @@ describe('MovementTechniqueSystem', () => {
   })
 
   it('air push available after jumping, consumed once', () => {
-    registerMovementTechniques('e3', [{ id: 'double-jump', maxJumps: 2 }])
+    registerMovementTechniques('e3', [{ id: 'double-jump', name: 'Double Jump', maxJumps: 2 }])
     setGrounded('e3', 1000)
     consumeJump('e3') // now in air, 1 jump left
     expect(canAirPush('e3')).toBe(true)
@@ -51,7 +51,7 @@ describe('MovementTechniqueSystem', () => {
   })
 
   it('air reset restores jumps', () => {
-    registerMovementTechniques('e4', [{ id: 'double-jump', maxJumps: 2 }])
+    registerMovementTechniques('e4', [{ id: 'double-jump', name: 'Double Jump', maxJumps: 2 }])
     setGrounded('e4', 1000)
     consumeJump('e4')
     consumeJump('e4')
@@ -69,7 +69,7 @@ describe('MovementTechniqueSystem', () => {
   })
 
   it('getMovementState returns current state', () => {
-    registerMovementTechniques('e6', [{ id: 'double-jump', maxJumps: 3 }])
+    registerMovementTechniques('e6', [{ id: 'double-jump', name: 'Double Jump', maxJumps: 3 }])
     setGrounded('e6', 100)
     const state = getMovementState('e6')
     expect(state).not.toBeNull()

@@ -12,7 +12,7 @@ describe('StatusTagSystem — closed vocabulary', () => {
   it('rejects unknown tags at the boundary', () => {
     const eid = 'entity_1';
     // @ts-expect-error — 'toast' is not a StatusTag; the boundary must reject it.
-    statusTagSystem.addTag(eid, 'toast' as StatusTag);
+    statusTagSystem.addTag(eid, 'toast');
     expect(statusTagSystem.hasTag(eid, StatusTag.BURNING)).toBe(false);
     expect(statusTagSystem.getTags(eid)).toEqual([]);
     expect(statusTagSystem.getTagCount(StatusTag.BURNING)).toBe(0);

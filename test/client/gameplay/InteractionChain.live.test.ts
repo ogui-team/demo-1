@@ -278,6 +278,7 @@ describe('the outline and the E press must agree on reachability', () => {
     })
     const entity = {
       id: 'e_chest',
+      type: 'interactable',
       hasComponent: (n: string) => n === 'interactable',
       getComponent: (n: string) => (n === 'interactable' ? { data: interactable } : undefined),
       getPosition: () => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z }),

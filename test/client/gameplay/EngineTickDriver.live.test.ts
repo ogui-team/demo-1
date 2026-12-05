@@ -148,7 +148,7 @@ describe('the tick driver — the controller ticks what it was given', () => {
     // `EntityRenderer`'s bridge hangs off that. With the manager unregistered
     // the entity moved and the body stayed at its spawn pose.
     const entityManager = new EntityManager({ enableLogging: false, maxEntities: 10 })
-    const entity = entityManager.createEntity('LocalPlayer', { position: { x: 1, y: 2, z: 3 } })
+    const entity = entityManager.createEntity('LocalPlayer', { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 } })
     const seen: string[] = []
     entityManager.onEntityUpdated((updated) => seen.push(updated.id))
 

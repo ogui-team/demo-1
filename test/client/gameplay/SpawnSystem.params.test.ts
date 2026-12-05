@@ -36,7 +36,7 @@ const makeManager = () => ({ getEntities: () => [] as { getPosition: () => Vecto
 describe('SpawnSystem params', () => {
   it('listSpawnPoints returns the params registered on each point', () => {
     const prefabSystem = makePrefabSystem()
-    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem)
+    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem as never)
 
     spawnSystem.registerSpawnPoint({
       id: 'spawn-variant-a',
@@ -54,7 +54,7 @@ describe('SpawnSystem params', () => {
 
   it('does not alias the registered params object', () => {
     const prefabSystem = makePrefabSystem()
-    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem)
+    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem as never)
 
     const source = { variant: 'elite' }
     spawnSystem.registerSpawnPoint({
@@ -72,7 +72,7 @@ describe('SpawnSystem params', () => {
 
   it('spawnPrefab forwards params to entity component data', () => {
     const prefabSystem = makePrefabSystem()
-    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem)
+    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem as never)
 
     const entity = spawnSystem.spawnPrefab('hero', {
       position: { x: 5, y: 1, z: 5 },
@@ -88,17 +88,17 @@ describe('SpawnSystem params', () => {
 
   it('spawnPrefab adds no spawnParams component when params are absent', () => {
     const prefabSystem = makePrefabSystem()
-    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem)
+    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem as never)
 
     const entity = spawnSystem.spawnPrefab('hero', { position: { x: 5, y: 1, z: 5 } })
 
-    const calls = entity.addComponent.mock.calls as Array<[{ name: string; data: unknown }]>
+    const calls = (entity.addComponent as ReturnType<typeof vi.fn>).mock.calls as Array<[{ name: string; data: unknown }]>
     expect(calls.some(([component]) => component.name === 'spawnParams')).toBe(false)
   })
 
   it('importState round-trips params', () => {
     const prefabSystem = makePrefabSystem()
-    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem)
+    const spawnSystem = new SpawnSystem(makeManager(), prefabSystem as never)
 
     spawnSystem.registerSpawnPoint({
       id: 'spawn-rt',

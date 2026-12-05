@@ -9,7 +9,9 @@ import {
   resolveCombatWeaponKey,
   getWeaponDefinition,
 } from '@shared/contracts';
-import { resolveSkillDefinition } from '@shared/contracts';
+import { resolveSkillDefinition, type SkillId } from '@shared/contracts';
+
+const sid = (id: string): SkillId => id as SkillId;
 
 describe('M7 new items (Titan, Crownspire, Wayfarer)', () => {
   it('charm_crownspire_signet exists with unique rarity', () => {
@@ -56,14 +58,14 @@ describe('M7 new items (Titan, Crownspire, Wayfarer)', () => {
 
 describe('M7 new skills (Titan boss skills)', () => {
   it('titan-smash resolves with area delivery', () => {
-    const def = resolveSkillDefinition('titan-smash');
+    const def = resolveSkillDefinition(sid('titan-smash'));
     expect(def).toBeDefined();
     expect(def!.delivery.type).toBe('area');
     expect(def!.base.damage).toBeGreaterThan(100);
   });
 
   it('colossus-stomp resolves with area delivery and duration', () => {
-    const def = resolveSkillDefinition('colossus-stomp');
+    const def = resolveSkillDefinition(sid('colossus-stomp'));
     expect(def).toBeDefined();
     expect(def!.delivery.type).toBe('area');
     expect(def!.delivery.areaRadius).toBeGreaterThan(8);
@@ -72,7 +74,7 @@ describe('M7 new skills (Titan boss skills)', () => {
 
   it('new skills do not require a tome tag', () => {
     for (const id of ['titan-smash', 'colossus-stomp'] as const) {
-      const def = resolveSkillDefinition(id);
+      const def = resolveSkillDefinition(sid(id));
       expect(def!.requiredTomeTag).toBeUndefined();
     }
   });
@@ -127,7 +129,7 @@ describe('M7 new weapons (Crownspire, Wayfarer, Titan, Warden, Merchant)', () =>
 
 describe('M7 new archetype skills (vanguard/ranger/arcanist)', () => {
   it('shield-bash resolves with area delivery (vanguard control)', () => {
-    const def = resolveSkillDefinition('shield-bash');
+    const def = resolveSkillDefinition(sid('shield-bash'));
     expect(def).toBeDefined();
     expect(def!.delivery.type).toBe('area');
     expect(def!.tags).toContain('vanguard');
@@ -135,7 +137,7 @@ describe('M7 new archetype skills (vanguard/ranger/arcanist)', () => {
   });
 
   it('volley-shot resolves with multiple projectiles (ranger)', () => {
-    const def = resolveSkillDefinition('volley-shot');
+    const def = resolveSkillDefinition(sid('volley-shot'));
     expect(def).toBeDefined();
     expect(def!.delivery.type).toBe('projectile');
     expect(def!.delivery.projectileCount).toBeGreaterThan(1);
@@ -143,7 +145,7 @@ describe('M7 new archetype skills (vanguard/ranger/arcanist)', () => {
   });
 
   it('arcane-barrage resolves with area fire damage (arcanist)', () => {
-    const def = resolveSkillDefinition('arcane-barrage');
+    const def = resolveSkillDefinition(sid('arcane-barrage'));
     expect(def).toBeDefined();
     expect(def!.delivery.type).toBe('area');
     expect(def!.tags).toContain('arcanist');
@@ -153,7 +155,7 @@ describe('M7 new archetype skills (vanguard/ranger/arcanist)', () => {
 
   it('all new archetype skills do not require a tome tag', () => {
     for (const id of ['shield-bash', 'volley-shot', 'arcane-barrage'] as const) {
-      const def = resolveSkillDefinition(id);
+      const def = resolveSkillDefinition(sid(id));
       expect(def!.requiredTomeTag).toBeUndefined();
     }
   });

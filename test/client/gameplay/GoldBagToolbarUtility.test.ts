@@ -47,7 +47,7 @@ function makePorts(over: {
     getPlayerPosition: () => ({ x: 0, y: 0, z: 0 }),
     grantGold: (amount) => { const given = Math.min(gold, amount); gold -= given; return given; },
     addItem: () => 0,
-    applyAffixes: () => {},
+    applyAffixes: () => true,
     notify: () => {},
   });
   return { system, transforms, destroyed, goldOf: () => gold };
@@ -198,7 +198,7 @@ describe('FEAT-001 — the coin sprite is a billboard', () => {
     let sawNaNRotation = false;
     const ports = makePorts({
       updateTransform: (_id, _position, extra) => {
-        if (extra && Number.isNaN(extra.rotation.y)) sawNaNRotation = true;
+        if (extra?.rotation && Number.isNaN(extra.rotation.y)) sawNaNRotation = true;
       },
       // Straight above: dx = dz = 0.
       eye: () => ({ x: 0, y: 5, z: 0 }),

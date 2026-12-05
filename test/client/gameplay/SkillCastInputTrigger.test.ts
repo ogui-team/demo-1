@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { SkillCastInputTrigger } from '@engine/2-systems/gameplay/systems/progression'
-import type { ResolvedSkill, SkillId } from '@shared/contracts/gameplay/skillBuild'
+import type { EvolutionNodeId, ResolvedSkill, SkillId } from '@shared/contracts/gameplay/skillBuild'
 import { resolveBuild } from '@engine/2-systems/gameplay/systems/progression'
 
 function makeResolved(skillId: SkillId, damage: number): ResolvedSkill {
@@ -36,6 +36,8 @@ describe('SkillCastInputTrigger', () => {
     let activatedSkill: ResolvedSkill | null = null
     let activatedCasterId: string | null = null
     let sentIntent: { skillId: SkillId } | null = null
+    const readActivatedSkill = (): ResolvedSkill | null => activatedSkill
+    const readSentIntent = (): { skillId: SkillId } | null => sentIntent
 
     const trigger = new SkillCastInputTrigger({
       getCasterId: () => 'player_1',
@@ -76,9 +78,9 @@ describe('SkillCastInputTrigger', () => {
 
     expect(result).toBe(true)
     expect(activatedCasterId).toBe('player_1')
-    expect(activatedSkill?.skillId).toBe('fireball')
-    expect(activatedSkill?.damage).toBe(60)
-    expect(sentIntent?.skillId).toBe('fireball')
+    expect(readActivatedSkill()?.skillId).toBe('fireball')
+    expect(readActivatedSkill()?.damage).toBe(60)
+    expect(readSentIntent()?.skillId).toBe('fireball')
   })
 
   it('does nothing when no tome in active slot', () => {
@@ -165,6 +167,7 @@ describe('SkillCastInputTrigger', () => {
 
   it('applies multicast modifier to increase projectile count', () => {
     let activatedSkill: ResolvedSkill | null = null
+    const readActivatedSkill = (): ResolvedSkill | null => activatedSkill
     const trigger = new SkillCastInputTrigger({
       getCasterId: () => 'player_1',
       getSkillProgress: () => ({
@@ -173,7 +176,7 @@ describe('SkillCastInputTrigger', () => {
         experience: 2500,
         mastery: 50,
         allocatedPoints: 1,
-        unlockedEvolutionIds: ['fb_multicast'],
+        unlockedEvolutionIds: ['fb_multicast' as EvolutionNodeId],
         selectedModifierIds: ['multicast'],
       }),
       getSkillDefinition: () => ({
@@ -185,10 +188,11 @@ describe('SkillCastInputTrigger', () => {
         maxLevel: 140,
       }),
       getEvolutionGraph: () => ({
+        skillId: 'fireball' as SkillId,
         nodes: [
           {
-            id: 'fb_multicast',
-            skillId: 'fireball',
+            id: 'fb_multicast' as EvolutionNodeId,
+            skillId: 'fireball' as SkillId,
             requiredSkillLevel: 50,
             requiredMastery: 25,
             prerequisites: [],
@@ -214,6 +218,6 @@ describe('SkillCastInputTrigger', () => {
     vi.runAllTimers()
 
     expect(result).toBe(true)
-    expect(activatedSkill?.projectileCount).toBeGreaterThan(1)
+    expect(readActivatedSkill()?.projectileCount).toBeGreaterThan(1)
   })
 })

@@ -54,7 +54,7 @@ interface Harness {
     getEntities: ReturnType<typeof vi.fn> & (() => any[]);
   };
   entityRenderer: {
-    getMeshForEntity: ReturnType<typeof vi.fn>;
+    getMeshForEntity: ReturnType<typeof vi.fn> & ((id: string) => THREE.Object3D | null);
   };
   stateManager: {
     set: ReturnType<typeof vi.fn>;
@@ -221,10 +221,16 @@ describe('PhysGunSystem — construction + basic state', () => {
     h.pg.activate();
     h.pg.update(0.016);
     const dbg = h.pg.getDebugState();
-    expect(dbg.metrics.hasCamera).toBe(true);
-    expect(dbg.metrics.hasInteractionManager).toBe(true);
-    expect(dbg.metrics.hasWorldObjectAuthority).toBe(true);
-    expect(dbg.metrics.grabTargets).toBe(1); // only the crate is grabbable (drop is server drop)
+    const metrics = dbg.metrics as {
+      hasCamera: boolean;
+      hasInteractionManager: boolean;
+      hasWorldObjectAuthority: boolean;
+      grabTargets: number;
+    };
+    expect(metrics.hasCamera).toBe(true);
+    expect(metrics.hasInteractionManager).toBe(true);
+    expect(metrics.hasWorldObjectAuthority).toBe(true);
+    expect(metrics.grabTargets).toBe(1); // only the crate is grabbable (drop is server drop)
   });
 
   it('getHoldDistance returns the default (5 m)', () => {
@@ -732,13 +738,13 @@ describe('PhysGunSystem — lifecycle + destroy', () => {
     h.pg.activate();
     expect(h.pg.isActive()).toBe(true);
 
-    gameBus.emit('ENGINE_RESET');
+    gameBus.emit('ENGINE_RESET' as never, {} as never);
     expect(h.pg.isActive()).toBe(false);
 
     h.pg.activate();
     expect(h.pg.isActive()).toBe(true);
 
-    gameBus.emit('ROUND_TRANSITION');
+    gameBus.emit('ROUND_TRANSITION' as never, {} as never);
     expect(h.pg.isActive()).toBe(false);
   });
 });

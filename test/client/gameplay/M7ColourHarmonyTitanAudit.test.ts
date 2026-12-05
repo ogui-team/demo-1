@@ -27,7 +27,7 @@ describe('M7 mob pack colour harmony', () => {
     for (let i = 0; i < ids.length; i += 1) {
       for (let j = i + 1; j < ids.length; j += 1) {
         const dist = colorDistance(DUMMY_ENEMY_VARIANTS[ids[i]].renderColor, DUMMY_ENEMY_VARIANTS[ids[j]].renderColor);
-        expect(dist).toBeGreaterThan(15, `${ids[i]} and ${ids[j]} are too similar in colour`);
+        expect(dist, `${ids[i]} and ${ids[j]} are too similar in colour`).toBeGreaterThan(15);
       }
     }
   });

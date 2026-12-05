@@ -169,6 +169,6 @@ describe('level sun shadow ownership', () => {
     expect(light).toBeInstanceOf(THREE.DirectionalLight);
     expect(light).not.toBeInstanceOf(THREE.PointLight);
     // The cube-face multiplier, stated as the thing that must never happen here.
-    expect((light as THREE.PointLight).isPointLight).not.toBe(true);
+    expect((light as unknown as { isPointLight?: boolean }).isPointLight).not.toBe(true);
   });
 });

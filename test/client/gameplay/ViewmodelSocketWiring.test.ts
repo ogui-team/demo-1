@@ -138,7 +138,7 @@ describe('WeaponPresentationSystem ↔ ViewmodelSocketSystem wiring', () => {
     let updateWorldMatrixCalls = 0;
     rig.traverse((node) => {
       const orig = node.updateWorldMatrix.bind(node);
-      node.updateWorldMatrix = (...args: any[]) => {
+      node.updateWorldMatrix = (...args: [boolean, boolean]) => {
         updateWorldMatrixCalls += 1;
         return orig(...args);
       };

@@ -50,7 +50,7 @@ function makeSystem(overrides: {
 } = {}): {
   system: ViewmodelSocketSystem;
   rig: THREE.Group | null;
-  meshPort: { getHeldMesh: ReturnType<NonNullable<typeof overrides.getHeldMesh>>['getHeldMesh']; onMeshAttached: ReturnType<typeof vi.fn>; onMeshDetached: ReturnType<typeof vi.fn> };
+  meshPort: { getHeldMesh: NonNullable<ReturnType<NonNullable<typeof overrides.getHeldMesh>>>['getHeldMesh']; onMeshAttached: ReturnType<typeof vi.fn>; onMeshDetached: ReturnType<typeof vi.fn> };
 } {
   const rig = makeRig(overrides.getRigGroup !== undefined);
   const rigPort = overrides.getRigGroup
@@ -101,7 +101,7 @@ describe('ViewmodelSocketSystem — attachment', () => {
     expect(result).toBe(true);
 
     // Mesh is re-parented under the socket node (child of rig).
-    const socketNode = rig.children.find((c) => c.name === 'socket_hand_r');
+    const socketNode = rig!.children.find((c) => c.name === 'socket_hand_r');
     expect(socketNode).toBeDefined();
     expect(socketNode!.children).toContain(mesh);
     expect(mesh.parent).toBe(socketNode);
@@ -142,7 +142,7 @@ describe('ViewmodelSocketSystem — attachment', () => {
     });
 
     system.attach('socket_back', 'weapon_longsword');
-    const socketNode = rig.children.find((c) => c.name === 'socket_back');
+    const socketNode = rig!.children.find((c) => c.name === 'socket_back');
     expect(socketNode).toBeDefined();
     expect(socketNode).not.toBeInstanceOf(THREE.Bone);
     expect(socketNode).toBeInstanceOf(THREE.Group);
