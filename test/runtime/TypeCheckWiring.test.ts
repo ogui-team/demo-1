@@ -47,6 +47,11 @@ describe('type-check script wiring', () => {
     expect(typeCheck).toContain('client/tsconfig.json')
   })
 
+  it('client type-check is incremental (warm runs skip unchanged files)', () => {
+    expect(typeCheck).toMatch(/--incremental\b/)
+    expect(typeCheck).toContain('client/.tsbuildinfo')
+  })
+
   it('the two independent checks run in parallel', () => {
     expect(typeCheck).toContain('concurrently')
   })

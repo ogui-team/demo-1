@@ -14,6 +14,7 @@ client/src/**/*.d.ts
 !client/src/**/*.config.js
 !client/src/**/webpack.config.js
 client/.typescript_cache
+client/.tsbuildinfo
 
 /coverage/*
 .webpack_cache/*
