@@ -136,7 +136,7 @@ export interface GameLaunchCoordinatorConfig {
   // explaining why it is read at the END of a launch rather than the start.
   disconnectMultiplayerSession: () => void;
   transitionState: (state: 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game', reason: string) => void;
-  hardResetRuntimeState: (reason: string, options?: { allowInGame?: boolean }) => void;
+  hardResetRuntimeState: (reason: string, options?: { allowInGame?: boolean; preserveWorld?: boolean }) => void;
   resetGameplayWorld: () => void;
   clearPlayerModels: () => void;
   clearWorldObjects: () => void;

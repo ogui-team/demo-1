@@ -69,17 +69,36 @@ export interface EditorTransitionRuntimeResetContext {
 
 export type RuntimeCleanupContext = RuntimeResetContext | EditorTransitionRuntimeResetContext;
 
-export function hardResetRuntimeStateHelper(context: RuntimeResetContext, reason: string): void {
+/**
+ * @param options.preserveWorld the caller has ALREADY built and mounted the
+ *   world it is about to spawn into. The world-teardown steps below
+ *   (`clearActiveLevel`, generated-map cleanup, spawn-point clear) would tear
+ *   that world out of the scene — correct for a host/join started from the
+ *   MENU, where no world exists yet, and fatal for a launch that connects
+ *   AFTER its build. Everything that is NOT the world (player, entities,
+ *   input, network, inventory) is still reset: a launch that preserves the
+ *   world still needs a clean player to spawn into it. The caller that owns
+ *   the world says so; this function does not infer it from engine state.
+ */
+export function hardResetRuntimeStateHelper(
+  context: RuntimeResetContext,
+  reason: string,
+  options?: { preserveWorld?: boolean },
+): void {
+  const preserveWorld = options?.preserveWorld === true;
   context.stopInputSending();
   context.localPlayerBootstrapCoordinator.reset();
   context.playerModelSystem.setLocalPlayerId('');
   context.playerModelSystem.bindLocalPlayerEntity(null);
   context.globalWorldLightManager.clearFallbackLights();
   context.setPendingPlayLightingFallbackRequired(false);
-  context.clearActiveLevel();
+  if (!preserveWorld) {
+    context.clearActiveLevel();
+    context.cleanupGeneratedMapArtifacts(`hard_reset:${reason}`);
+    context.spawnSystem.clearSpawnPoints();
+  }
   context.vfxMaker.clear();
   context.worldObjectAuthorityService.clear();
-  context.cleanupGeneratedMapArtifacts(`hard_reset:${reason}`);
   context.playerModelSystem.clearAll();
   context.characterActorSystem.clearRuntimeState();
   context.abilitySystem.clearRuntimeState();
@@ -100,7 +119,6 @@ export function hardResetRuntimeStateHelper(context: RuntimeResetContext, reason
   context.prefabSystem.rebuildFromEntityManager();
   context.networkSyncSystem.resetRuntimeState();
   context.collisionAuthoritySystem.clearDynamicColliders();
-  context.spawnSystem.clearSpawnPoints();
   context.setCorridor2DTestSceneBootstrapped(false);
   context.gameBus.emit('RUNTIME_RESET', {});
 }

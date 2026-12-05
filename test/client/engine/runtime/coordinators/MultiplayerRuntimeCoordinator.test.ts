@@ -286,17 +286,18 @@ describe('MultiplayerRuntimeCoordinator', () => {
 
       coordinator.prepareMultiplayerLobby('host_lobby')
 
-      expect(worldRuntime.hardResetRuntimeState).toHaveBeenCalledWith('multiplayer_lobby:host_lobby', { allowInGame: true })
+      expect(worldRuntime.hardResetRuntimeState).toHaveBeenCalledWith('multiplayer_lobby:host_lobby', { allowInGame: true, preserveWorld: false })
     })
 
-    it('leaves a world the caller just built alone when told it is live', () => {
+    it('preserves the world but still resets the player when told it is live', () => {
       const { coordinator, worldRuntime, playerModelSystem, mpClient } = makeLobbyCoordinator()
 
       coordinator.prepareMultiplayerLobby('play_online', { preserveActiveWorld: true })
 
-      // The reset is the only thing that tears down the level; the session
-      // bookkeeping that a new handshake needs still runs.
-      expect(worldRuntime.hardResetRuntimeState).not.toHaveBeenCalled()
+      // The reset still runs — a launch that owns a fresh world needs a clean
+      // player to spawn into it — but the world-teardown steps are gated off
+      // via `preserveWorld`, so the level the caller just mounted survives.
+      expect(worldRuntime.hardResetRuntimeState).toHaveBeenCalledWith('multiplayer_lobby:play_online', { allowInGame: true, preserveWorld: true })
       expect(playerModelSystem.clearAll).toHaveBeenCalled()
       expect(mpClient.disconnect).toHaveBeenCalled()
     })
@@ -323,7 +324,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
       coordinator.playOnline({ playerName: 'Kestrel', preserveActiveWorld: true })
       await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
 
-      expect(worldRuntime.hardResetRuntimeState).not.toHaveBeenCalled()
+      expect(worldRuntime.hardResetRuntimeState).toHaveBeenCalledWith('multiplayer_lobby:play_online', { allowInGame: true, preserveWorld: true })
     })
   })
 })

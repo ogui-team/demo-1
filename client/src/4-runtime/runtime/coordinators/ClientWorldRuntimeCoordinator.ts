@@ -1498,7 +1498,7 @@ export class ClientWorldRuntimeCoordinator {
     this.corridor2DTestSceneBootstrapped = false;
   }
 
-  hardResetRuntimeState(reason: string, options?: { allowInGame?: boolean }): void {
+  hardResetRuntimeState(reason: string, options?: { allowInGame?: boolean; preserveWorld?: boolean }): void {
     // The persistent hub stays mounted: never reset its level. Other resets
     // (player state, inventory, etc.) still run through the helper below.
     if (this.persistentHubActive) return;
@@ -1541,7 +1541,7 @@ export class ClientWorldRuntimeCoordinator {
       spawnSystem: this.spawnSystem,
       setCorridor2DTestSceneBootstrapped: (value) => { this.corridor2DTestSceneBootstrapped = value; },
       gameBus,
-    }, reason);
+    }, reason, { preserveWorld: options?.preserveWorld === true });
   }
 
   onWorldBufferApplied(): void {

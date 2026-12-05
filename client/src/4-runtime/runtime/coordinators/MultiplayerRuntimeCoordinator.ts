@@ -588,9 +588,16 @@ export class MultiplayerRuntimeCoordinator {
     // session ghosts cannot survive into the next lobby/game handshake.
     this.playerModelSystem.clearAll();
     this.clearPerSessionReplicationState();
-    if (options?.preserveActiveWorld !== true) {
-      this.worldRuntime.hardResetRuntimeState(`multiplayer_lobby:${reason}`, { allowInGame: true });
-    }
+    // `preserveActiveWorld`: keep the world the caller already mounted, but
+    // STILL reset the player, entities, input and network state — a launch
+    // that owns a fresh world needs a clean player to spawn into it. Skipping
+    // the whole reset (the first attempt at this fix) preserved the world and
+    // left the player bound to stale input/entity state, so the player had no
+    // control. The world-teardown steps are the only ones gated.
+    this.worldRuntime.hardResetRuntimeState(`multiplayer_lobby:${reason}`, {
+      allowInGame: true,
+      preserveWorld: options?.preserveActiveWorld === true,
+    });
     this.resetSessionTimestamps();
   }
 
