@@ -11,7 +11,7 @@ import {
   AURELIA_ANCHORS,
   AURELIA_RESPAWN_ANCHORS,
 } from '../../client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain';
-import { AURELIA_STARTING_SPAWN } from '../../client/src/4-runtime/content/AureliaSpawnZones';
+import { AURELIA_STARTING_SPAWN } from '@shared/contracts';
 import { isInsideFrontierSafeZone } from '../../client/src/2-systems/gameplay/systems/frontier/FrontierContracts';
 
 /**
