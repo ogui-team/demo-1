@@ -31,7 +31,9 @@ const engineImportPath = '../../../../client/src/4-runtime/runtime/foundation/En
 // falls to ~60 ms — is what makes it verifiable rather than hopeful.
 beforeAll(async () => {
   await import(engineImportPath)
-})
+  // The import is the whole engine; under the full parallel suite it took over
+  // the default 30 s hook budget. The budget is about load, not correctness.
+}, 120_000)
 
 describe('Engine foundation helpers', () => {
   let consoleError: ReturnType<typeof vi.spyOn>

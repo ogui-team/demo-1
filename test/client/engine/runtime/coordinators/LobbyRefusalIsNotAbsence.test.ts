@@ -186,6 +186,17 @@ describe('AUTH_EXPIRED is a recoverable signal, and something has to act on it',
     // Installed BEFORE any client is constructed or connects, because `_connectWhenJwtReady`
     // reads the bare `WebSocket` global inside a microtask that outlives `afterEach`'s cleanup.
     ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket
+    // The connect path probes `POST /auth/mqtt-credential` before falling back to the
+    // WebSocket. Left real, that is a round trip to whatever listens on the URL's port:
+    // with a dev server up it answered slowly enough under load that 50 settle turns
+    // elapsed before the socket existed, and the assertion failed on scheduling rather
+    // than on the behaviour it names. 503 is the endpoint's documented "no MQTT" answer,
+    // so the fallback runs immediately and nothing here depends on a live server.
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      headers: { get: () => '' },
+    })))
     window.localStorage.clear()
   })
 

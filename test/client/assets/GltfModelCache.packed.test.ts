@@ -103,5 +103,8 @@ describe('GltfModelCache packed extraction', () => {
     expect(instance).not.toBeNull()
     const clips = getAuthoredAnimationClips(instance!)
     expect(clips.length).toBeGreaterThan(0)
-  })
+    // Same real packed-glTF extraction as the cases above, so it needs the
+    // same budget: the default 30 s blew under full-suite load (the file ran
+    // 150 s in the 2026-12-05 run).
+  }, 120000)
 })

@@ -50,6 +50,31 @@ function tokenExpiringIn(seconds: number): string {
   return `${encode({ alg: 'HS256', typ: 'JWT' })}.${payload}.sig`;
 }
 
+/**
+ * A WebSocket that never opens.
+ *
+ * This file drives the refresh decision, not the socket. With the real global,
+ * the connect the refresh triggers can reach a live dev server on :8080 and
+ * the server re-mints a guest token over the one under assertion: the last
+ * case passed alone and failed in the full suite, decided purely by timing.
+ * An inert socket makes the environment unable to answer.
+ */
+class InertWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState = InertWebSocket.CONNECTING;
+  binaryType: BinaryType = 'blob';
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  constructor(readonly url: string) {}
+  send(): void {}
+  close(): void { this.readyState = InertWebSocket.CLOSED; }
+}
+
 describe('MultiplayerClient — an expired token is discarded, not obeyed', () => {
   // Read from the client's own constant would be better, but it is module-private;
   // duplicating it here is only safe because the tests below would FAIL if it drifted,
@@ -69,6 +94,7 @@ describe('MultiplayerClient — an expired token is discarded, not obeyed', () =
     (client as unknown as { _serverUrl: string })._serverUrl = 'ws://localhost:8080';
     fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('WebSocket', InertWebSocket);
   })
 
   afterEach(() => {

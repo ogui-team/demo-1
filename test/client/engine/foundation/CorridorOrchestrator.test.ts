@@ -60,7 +60,9 @@ describe('CorridorOrchestrator', () => {
     expect(engineEntry?.order).toBe(5)
     expect(entityEntry?.enabled).toBe(false)
     expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'engine' })]))
-  })
+    // The first dynamic import of the 4-runtime orchestrator pulls in a large
+    // module graph; under the full parallel suite it exceeded the default 30 s.
+  }, 120_000)
 
   it('orchestrates a manifest and records missing dependencies without strict mode', async () => {
     const { orchestrateCorridorManifest } = await import('../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator')
