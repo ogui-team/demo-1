@@ -65,6 +65,25 @@ current `PROP_CHUNK_SIZE = 256`. The test was written when chunks were 512
 now pins BOTH numbers (skip present AND chunk size 256) instead of demanding
 registration. If someone re-registers, the chunk size owes a new measurement.
 
+## Second wave (same session): the pre-existing failures the full gate exposed
+
+`npm test` was red on 8 files / 15 tests outside `test/client`. Verified against
+the pre-wave commit (`0d2dabdc`) in a throwaway worktree: they failed there too,
+so they predated this work. All are now fixed.
+
+| Suite | Root cause | Fix |
+|---|---|---|
+| `ChatStatus` (4), `ChatEmotePose` (4) | A later merge replaced the local-range `PLAYER_STATUS` / `AVATAR_EMOTE` sends with a `broadcastAll` of lowercase `avatar_status` / `avatar_emote` — contradicting both docblocks and `INTEGRATION_PROGRAM_2026-11-18` W1.3/W1.7 (documented DONE, local-range, sender included). | `ChatSystem.sendToLocalRange` restores local-range delivery with the documented wire types, sender included; unknown sender position falls back to `broadcastAll` like `broadcastLocal`. |
+| `ChatStatus` (format) + `AvatarStatus` | `formatAvatarStatus` produced ` speaks OOC` / ` is AFK` (the `<player>` placeholder was replaced with an empty string); the documented format is `AFK — note`. | Short kind tags in `AVATAR_STATUS_MESSAGE`; formatter returns `LABEL` or `LABEL — note`. |
+| `HitZoneSlow` | The limb-slow template moved to `HitLocationEffects`; the test read a stale effects catalogue and found `undefined`. | Reads `resolveHitLocationEffect('limb').status`; still asserts 4000 ms lockstep. |
+| `VoiceChat.signal` (suite load) | Its `InventoryManager` mock missed the new `setInventoryPersistence` export. | Mock updated. |
+| `EditorWorkflowAudit` | The hierarchy search wrote a shadowing local `searchValue` while `renderRows` read `this.searchValue` — a control that filtered nothing. | Listener writes the field. |
+| `CaravanSystem` | Reaching a waypoint emitted a bus event but never sent `CARAVAN_WAYPOINT`, although the server has a handler for it. | Send added beside the event. |
+| `AureliaStructureColliders` (3) | The suite still demanded the Verdant Hollow fort in the shared collider table. `buildSettlements` (which calls `buildVerdantHollow`) has NO call site, so the client does not build it; re-adding `pushFort` made `FrontierBuilderGeometryGuard` fail by exactly 22 boxes. | Reverted; the suite now asserts the fort's ABSENCE and records the reason. The palisade-orientation guard was retargeted at town walls. |
+| `MultiplayerRuntimeCoordinator` (3), `DeployScript` (1), `ImportAllClientEngineSmokeCoverage` (1) | Load-sensitive budgets, each passing in isolation. | `vi.waitFor` timeout 10 s; deploy shell budget 180 s (its health wait is already 3 s); smoke-import budget 300 s. |
+
+`npm test` after all of it: **exit 0, 1067 files, 8932 tests.**
+
 ## Still open (not this wave)
 
 - The editor-vanish live repro from `SESSION_HANDOFF_2026-11-30_editor-vanish.md`
