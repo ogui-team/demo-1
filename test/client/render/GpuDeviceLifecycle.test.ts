@@ -49,10 +49,10 @@ const fakeGpuDevice = (): GPUDevice => {
     createRenderPipeline: () => ({} as unknown as GPURenderPipeline),
     queue: { writeBuffer: () => undefined } as unknown as GPUQueue,
     destroy: () => undefined,
-    lost: Promise.resolve() as Promise<GPUDeviceLostInfo>,
-    features: new Set() as unknown as GPUFeatureSet,
-    limits: {} as unknown as GPULimits,
-    pushErrorScope: () => Promise.resolve() as unknown as GPUErrorScope,
+    lost: Promise.resolve({} as GPUDeviceLostInfo),
+    features: new Set() as unknown as GPUDevice['features'],
+    limits: {} as unknown as GPUDevice['limits'],
+    pushErrorScope: () => Promise.resolve() as unknown as GPUDevice['pushErrorScope'],
     popErrorScope: () => Promise.resolve() as unknown as GPUError,
     [Symbol.for('nodejs.util.inspect.custom')]: () => 'GPUDevice(fake)',
   } as unknown as GPUDevice
@@ -125,12 +125,12 @@ describe('StagingRingBuffer create/dispose + map/unmap pairing', () => {
     // advanced to next ring
     expect(ring.getCurrentBuffer()).not.toBe(undefined)
 
-    const mappedFlags = (ring as { mappedFlags: boolean[] }).mappedFlags
+    const mappedFlags = (ring as unknown as { mappedFlags: boolean[] }).mappedFlags
     expect(mappedFlags.every((f) => f === false)).toBe(true)
 
     // destroy with no mapped rings is safe; every ring destroyed once
     const destroyCalls: number[] = []
-    for (const r of ring.rings) {
+    for (const r of (ring as unknown as { rings: GPUBuffer[] }).rings) {
       const b = r as { destroy?: () => void }
       const original = b.destroy
       b.destroy = () => {

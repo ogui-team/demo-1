@@ -24,7 +24,7 @@
  * happens, because `loadGltfModel` is never called).
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 
 // The loaded body stands in for a `.glb` instance; identity is what is asserted.
@@ -47,7 +47,15 @@ vi.mock('@engine/2-systems/gameplay/systems/assets/GltfModelCache', async (impor
   };
 });
 
-const { EntityRenderer } = await import('@engine/render/EntityRenderer');
+// `vi.mock` is hoisted above the module body, so the renderer is imported
+// dynamically once the mock is registered. A top-level `await` is not available
+// under this tsconfig's `module` setting, so the import happens in `beforeAll` —
+// which still runs before any test body constructs a renderer.
+type EntityRendererCtor = typeof import('@engine/render/EntityRenderer').EntityRenderer;
+let EntityRenderer: EntityRendererCtor;
+beforeAll(async () => {
+  ({ EntityRenderer } = await import('@engine/render/EntityRenderer'));
+});
 type RenderComponentData = import('@engine/render/EntityRendererTypes').RenderComponentData;
 
 beforeEach(() => {
@@ -83,7 +91,7 @@ function makeRenderer() {
     // `onPendingAssetReady` re-fetches the entity by id before rebuilding.
     getEntity: (id: string) => (id === 'e1' ? currentEntity : undefined),
   };
-  const renderer = new EntityRenderer(entityManager as any, scene, false);
+  const renderer = new EntityRenderer(entityManager as any, scene, undefined, false);
   const meshOf = (id: string) => (renderer as any).meshMap.get(id) as THREE.Object3D | undefined;
   return { renderer, scene, meshOf };
 }

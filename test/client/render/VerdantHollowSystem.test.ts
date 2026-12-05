@@ -10,7 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import type { CameraAuthority } from '../../../client/src/2-systems/camera/CameraStateManager';
+import type { CameraAuthority } from '../../../client/src/1-kernel/core/CameraState';
 import type {
   FlythroughEnvironmentSnapshot,
   FlythroughFrameStats,
@@ -18,8 +18,8 @@ import type {
   FlythroughHost,
   FlythroughRenderOrigin,
   GpuTimingSnapshot,
-  PipelineConfigSnapshot,
 } from '../../../client/src/2-systems/render/cinematic/FlythroughCameraSystemTypes';
+import type { PipelinePreset } from '../../../client/src/2-systems/render/cinematic/PipelinePresets';
 import type { FlythroughEnvironment } from '../../../client/src/2-systems/render/cinematic/FlythroughShots';
 import { VerdantHollowSystem } from '../../../client/src/2-systems/render/cinematic/verdant/VerdantHollowSystem';
 
@@ -42,9 +42,9 @@ const ENV_SNAPSHOT: FlythroughEnvironmentSnapshot = {
   ambientIntensity: 1,
   fogColor: 0x000000,
   fogDensity: 0.01,
-  waterColor: 0x000000,
-  skyTop: 0x000000,
-  skyBottom: 0x000000,
+  sunCastShadow: true,
+  sceneBackground: null,
+  cameraAuthority: 'menu',
 };
 
 const STATS: FlythroughFrameStats = { fps: 60, frameMs: 5, updateMs: 2, renderMs: 3 };
@@ -108,7 +108,7 @@ function createFakeHost(camera: THREE.PerspectiveCamera, scene: THREE.Scene): {
     getFrameStats: () => STATS,
     getGpuCounters: () => ({ drawCalls: 12, triangles: 1000 }) as FlythroughGpuCounters,
     getGpuTiming: () => gpuTiming(6),
-    getPipelineConfig: () => null as PipelineConfigSnapshot | null,
+    getPipelineConfig: () => null as PipelinePreset | null,
     applyPipelineConfig: () => false,
     setPipelineEnabled: () => true,
     setPipelineLook: () => true,
@@ -180,7 +180,7 @@ describe('VerdantHollowSystem', () => {
   let scene: THREE.Scene;
   let fake: ReturnType<typeof createFakeHost>;
   let system: VerdantHollowSystem;
-  let exitHandler: ReturnType<typeof vi.fn>;
+  let exitHandler: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
     camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 500);
@@ -190,7 +190,9 @@ describe('VerdantHollowSystem', () => {
     system = new VerdantHollowSystem(fake.host);
     system.applyLoad(LIGHT_LOAD);
     exitHandler = vi.fn();
-    system.setExitHandler(exitHandler);
+    system.setExitHandler(() => {
+      exitHandler();
+    });
   });
 
   afterEach(() => {

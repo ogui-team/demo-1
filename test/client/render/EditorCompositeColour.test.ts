@@ -42,10 +42,16 @@ function makeRenderer(root: THREE.Group): EntityRenderer {
       getEntities: () => [],
     } as any,
     scene,
+    undefined,
     false,
   );
   renderer.rebindSceneMeshes(scene);
   return renderer;
+}
+
+/** Composite parts are `MeshStandardMaterial`; `Mesh.material` is a union. */
+function partMaterial(mesh: THREE.Mesh): THREE.MeshStandardMaterial {
+  return mesh.material as THREE.MeshStandardMaterial;
 }
 
 describe('composite per-part colour editing', () => {
@@ -66,10 +72,10 @@ describe('composite per-part colour editing', () => {
 
     const meshes = compositeMeshes(root);
     expect(meshes.length).toBe(2);
-    expect(meshes[0].material.color.getHex()).toBe(0xff0000);
+    expect(partMaterial(meshes[0]).color.getHex()).toBe(0xff0000);
     // The sibling is a DIFFERENT material object whose colour is unchanged.
     expect(meshes[1].material).not.toBe(meshes[0].material);
-    expect(meshes[1].material.color.getHex()).toBe(0x892b2e);
+    expect(partMaterial(meshes[1]).color.getHex()).toBe(0x892b2e);
     // Build-order match: the first mesh is the first part.
     expect(meshes[0].userData.compositePartName).toBe('body');
     expect(meshes[1].userData.compositePartName).toBe('head');
@@ -89,7 +95,7 @@ describe('composite per-part colour editing', () => {
     });
 
     expect(compositeMeshes(root)[0].material).toBe(materialA);
-    expect(compositeMeshes(root)[0].material.color.getHex()).toBe(0x6c2e2c);
+    expect(partMaterial(compositeMeshes(root)[0]).color.getHex()).toBe(0x6c2e2c);
   });
 
   it('re-applies roughness and metalness per part', () => {
@@ -104,7 +110,7 @@ describe('composite per-part colour editing', () => {
       ],
     });
 
-    expect(compositeMeshes(root)[0].material.roughness).toBeCloseTo(0.3, 5);
-    expect(compositeMeshes(root)[0].material.metalness).toBeCloseTo(0.9, 5);
+    expect(partMaterial(compositeMeshes(root)[0]).roughness).toBeCloseTo(0.3, 5);
+    expect(partMaterial(compositeMeshes(root)[0]).metalness).toBeCloseTo(0.9, 5);
   });
 });

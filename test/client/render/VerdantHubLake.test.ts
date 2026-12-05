@@ -29,9 +29,9 @@ describe('VerdantHubLake', () => {
     const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 500);
     camera.position.set(3000, 40, -1500);
     const fishMesh = fish as THREE.InstancedMesh;
-    const before = Array.from(fishMesh.instanceMatrix.array.slice(0, 16));
-    lake.update(1.5, 0.016, camera);
-    expect(Array.from(fishMesh.instanceMatrix.array.slice(0, 16))).not.toEqual(before);
+    const before = Array.from(fishMesh.instanceMatrix.array).slice(0, 16);
+    lake.update(1.5, 0.016, camera, 0, 0, 0);
+    expect(Array.from(fishMesh.instanceMatrix.array).slice(0, 16)).not.toEqual(before);
 
     lake.dispose();
     expect(lake.group.parent).toBeNull();

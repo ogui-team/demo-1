@@ -78,6 +78,7 @@ describe('surface texture atlas', () => {
   it('resolves a surface to an atlas entry with UV windows', () => {
     const resolved = resolveSurfaceTexture('wood', 'pine', 256);
     expect(resolved.kind).toBe('atlas');
+    if (resolved.kind !== 'atlas') throw new Error('expected atlas');
     const entry = resolved.entry;
     expect(entry.family).toBe('wood');
     expect(entry.variant).toBe('pine');
@@ -92,6 +93,7 @@ describe('surface texture atlas', () => {
   it('returns the same entry for the same family+variant+size', () => {
     const a = resolveSurfaceTexture('stone', 'cobble', 256);
     const b = resolveSurfaceTexture('stone', 'cobble', 256);
+    if (a.kind !== 'atlas' || b.kind !== 'atlas') throw new Error('expected atlas');
     expect(a.entry).toBe(b.entry);
     expect(atlasCellCount()).toBe(1);
   });
@@ -99,6 +101,7 @@ describe('surface texture atlas', () => {
   it('creates separate entries for different sizes', () => {
     const a = resolveSurfaceTexture('stone', 'cobble', 128);
     const b = resolveSurfaceTexture('stone', 'cobble', 256);
+    if (a.kind !== 'atlas' || b.kind !== 'atlas') throw new Error('expected atlas');
     expect(a.entry).not.toBe(b.entry);
     expect(atlasCellCount()).toBe(2);
   });

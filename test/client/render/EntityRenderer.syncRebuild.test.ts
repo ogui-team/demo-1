@@ -68,6 +68,7 @@ function makeRenderer() {
   const renderer = new EntityRenderer(
     { onEntityCreated: () => () => {}, onEntityDestroyed: () => () => {}, onEntityUpdated: () => () => {}, getEntities: () => [] } as any,
     scene,
+    undefined,
     false,
   );
   const meshOf = (id: string) => (renderer as any).meshMap.get(id) as THREE.Object3D | undefined;

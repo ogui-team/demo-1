@@ -29,6 +29,7 @@ function makeRenderer(): EntityRenderer {
       getEntities: () => [],
     } as any,
     scene,
+    undefined,
     false,
   );
   return renderer;

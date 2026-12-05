@@ -51,7 +51,7 @@ const INTERPOLATED_POSITIONS = new Float32Array([90, 80, 70, 40, 50, 60]);
 
 function makeRenderer() {
   const scene = new THREE.Scene();
-  const renderer = new EntityRenderer(makeEntityManager(), scene, false);
+  const renderer = new EntityRenderer(makeEntityManager(), scene, undefined, false);
 
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
   mesh.userData.isFallbackMesh = true;

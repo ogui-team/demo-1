@@ -69,6 +69,7 @@ function makeRenderer(root: THREE.Group): EntityRenderer {
       getEntities: () => [],
     } as any,
     scene,
+    undefined,
     false,
   );
   // The real binding path: top-level nodes named `entity_<id>` become the
@@ -123,8 +124,8 @@ describe('authored .glb bodies keep their own palette', () => {
 
     // Colours are applied per-mesh through the scene graph; check the actual
     // mesh materials (a shared-material clone may replace the original reference).
-    expect((root.children[0] as THREE.Mesh).material.color.getHex()).toBe(0xff0000);
-    expect((root.children[1] as THREE.Mesh).material.color.getHex()).toBe(0xff0000);
+    expect(((root.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()).toBe(0xff0000);
+    expect(((root.children[1] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()).toBe(0xff0000);
     // And the two are still DIFFERENT material objects — each part gets its own
     // clone, so repainting one part never touches the other.
     expect((root.children[0] as THREE.Mesh).material).not.toBe((root.children[1] as THREE.Mesh).material);

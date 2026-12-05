@@ -21,18 +21,18 @@ describe('VerdantHubGroundCover', () => {
     camera.position.set(120, 5, -60); // Sunwell
     cover.update(camera, 0);
     expect((grass as THREE.InstancedMesh).count).toBe(16_000);
-    const before = Array.from((grass as THREE.InstancedMesh).instanceMatrix.array.slice(0, 32));
+    const before = Array.from((grass as THREE.InstancedMesh).instanceMatrix.array).slice(0, 32);
 
     // Moving inside the same 110 m cell must NOT slide the grass: the patch is
     // world-cell anchored, which is what makes it identical across clients.
     camera.position.set(125, 5, -60);
     cover.update(camera, 1);
-    expect(Array.from((grass as THREE.InstancedMesh).instanceMatrix.array.slice(0, 32))).toEqual(before);
+    expect(Array.from((grass as THREE.InstancedMesh).instanceMatrix.array).slice(0, 32)).toEqual(before);
 
     // A new cell generates a new deterministic patch.
     camera.position.set(240, 5, -60);
     cover.update(camera, 2);
-    expect(Array.from((grass as THREE.InstancedMesh).instanceMatrix.array.slice(0, 32))).not.toEqual(before);
+    expect(Array.from((grass as THREE.InstancedMesh).instanceMatrix.array).slice(0, 32)).not.toEqual(before);
 
     cover.dispose();
     expect(cover.group.parent).toBeNull();

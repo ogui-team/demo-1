@@ -79,14 +79,14 @@ describe('VerdantHollowWorld', () => {
 
     const trunkA = a.group.getObjectByName('verdant-trunks') as THREE.InstancedMesh;
     const trunkB = b.group.getObjectByName('verdant-trunks') as THREE.InstancedMesh;
-    expect(Array.from(trunkA.instanceMatrix.array.slice(0, 32))).toEqual(
-      Array.from(trunkB.instanceMatrix.array.slice(0, 32)),
+    expect(Array.from(trunkA.instanceMatrix.array).slice(0, 32)).toEqual(
+      Array.from(trunkB.instanceMatrix.array).slice(0, 32),
     );
 
     const leafA = a.group.getObjectByName('verdant-leaves') as THREE.InstancedMesh;
     const leafB = b.group.getObjectByName('verdant-leaves') as THREE.InstancedMesh;
-    expect(Array.from(leafA.instanceMatrix.array.slice(0, 32))).toEqual(
-      Array.from(leafB.instanceMatrix.array.slice(0, 32)),
+    expect(Array.from(leafA.instanceMatrix.array).slice(0, 32)).toEqual(
+      Array.from(leafB.instanceMatrix.array).slice(0, 32),
     );
 
     a.dispose();
@@ -150,11 +150,11 @@ describe('VerdantHollowWorld', () => {
     const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 100);
     camera.position.set(4, 3, -6);
     const mesh = world.group.getObjectByName('verdant-falling-leaves') as THREE.InstancedMesh;
-    const before = Array.from(mesh.instanceMatrix.array.slice(0, 32));
+    const before = Array.from(mesh.instanceMatrix.array).slice(0, 32);
 
     world.update(2.5, 0.5, camera);
 
-    expect(Array.from(mesh.instanceMatrix.array.slice(0, 32))).not.toEqual(before);
+    expect(Array.from(mesh.instanceMatrix.array).slice(0, 32)).not.toEqual(before);
     const fireflies = world.group.getObjectByName('verdant-fireflies') as THREE.Points;
     expect(fireflies.position.x).toBe(camera.position.x);
     expect(fireflies.position.z).toBe(camera.position.z);
