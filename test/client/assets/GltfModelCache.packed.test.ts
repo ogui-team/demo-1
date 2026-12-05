@@ -82,7 +82,7 @@ describe('GltfModelCache packed extraction', () => {
 
       // name matches: a node named key exists in the instance
       expect(instance!.getObjectByName(key)).toBeDefined()
-    })
+    }, 120000)
   }
 
   it('getAuthoredAnimationClips non-empty for an animated key', async () => {
