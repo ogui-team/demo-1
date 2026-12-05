@@ -1063,6 +1063,12 @@ let geometry!: THREE.BufferGeometry;
         isWhitebox?: boolean;
         paintable?: boolean;
       } | undefined;
+      // The ECS component is the fact; `userData.editorPlacement` is how the
+      // cull pass reads it. Nothing used to copy one to the other, so the
+      // exemption in `CullingSystem._updateFrustumCulling` was dead code and
+      // editor-placed bodies were culled like any other.
+      const hasEditorPlacement = entity.hasComponent('editorPlacement');
+      mesh.userData.editorPlacement = hasEditorPlacement;
       mesh.userData.isWhitebox = entity.type === 'Whitebox' || placementData?.isWhitebox === true;
       mesh.userData.paintable = entity.type === 'Whitebox' || placementData?.paintable === true;
       mesh.userData.whitebox = mesh.userData.isWhitebox === true;
@@ -1079,6 +1085,7 @@ let geometry!: THREE.BufferGeometry;
       const isWhiteboxMesh = mesh.userData.isWhitebox === true;
       const isPaintableMesh = mesh.userData.paintable === true;
       const isWhiteboxLegacy = mesh.userData.whitebox === true;
+      const isEditorPlaced = mesh.userData.editorPlacement === true;
       mesh.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.castShadow = true;
@@ -1089,6 +1096,7 @@ let geometry!: THREE.BufferGeometry;
         child.userData.isWhitebox = isWhiteboxMesh;
         child.userData.paintable = isPaintableMesh;
         child.userData.whitebox = isWhiteboxLegacy;
+        child.userData.editorPlacement = isEditorPlaced;
         if (entity.type !== 'LocalPlayer' && entity.type !== 'RemotePlayer') {
           if (nonInteractiveEntities.has(entity.type ?? '')) {
             setRaycastLayers(child, ['world', 'noninteractive']);
@@ -2622,6 +2630,11 @@ let geometry!: THREE.BufferGeometry;
     const editorProperties = entity.getComponent('editorProperties')?.data as { visible?: boolean } | undefined;
     mesh.visible = editorProperties?.visible !== false && mesh.userData.forceHidden !== true;
     mesh.userData.editorHidden = editorProperties?.visible === false;
+    // An entity can gain the component AFTER its body was created (the editor
+    // stamps it on spawn), so the flag is re-read on every sync, not only at
+    // creation. Otherwise the exemption would apply only to things that were
+    // already placed when the mesh was first built.
+    mesh.userData.editorPlacement = entity.hasComponent('editorPlacement');
 
     const proxyData = entity.getComponent('proxy2d')?.data as Proxy2DComponentData | undefined;
     if (proxyData?.enabled) {

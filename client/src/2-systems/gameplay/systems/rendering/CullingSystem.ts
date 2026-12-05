@@ -110,6 +110,18 @@ interface CullEntry {
   object:      THREE.Object3D;
   boundingSphere: THREE.Sphere;
   /**
+   * The registered sphere's centre expressed in the OBJECT'S OWN space.
+   *
+   * The sphere is computed once, from the children (`computeCullSphere`), and a
+   * composite body's parts can sit far from its origin. Re-deriving the centre
+   * from `matrixWorld` every pass therefore throws away the only part of the
+   * computation that knew where the body actually is, and leaves the radius
+   * describing a sphere around the wrong point. Storing the centre in local
+   * space keeps it correct through moves and rotations: it is re-applied to the
+   * live `matrixWorld` each pass instead of being overwritten by its position.
+   */
+  localCenter: THREE.Vector3;
+  /**
    * Which coordinate space this object's bounding volume is expressed in.
    *
    * NOT A DETAIL. The scene graph currently holds two spaces at once: the floating
@@ -321,8 +333,11 @@ export class CullingSystem {
     const meshLike = object as THREE.Mesh;
     const geo = meshLike.geometry;
     const sphere = this.computeCullSphere(object, geo);
+    // World centre → object space. `matrixWorld` was just refreshed above, so
+    // this inverse is the transform the object is actually drawn with.
+    const localCenter = sphere.center.clone().applyMatrix4(object.matrixWorld.clone().invert());
 
-    this.cullEntries.set(key, { object, boundingSphere: sphere, space });
+    this.cullEntries.set(key, { object, boundingSphere: sphere, localCenter, space });
     gameBus.emit('stateMutation', {
       source: 'cullingSystem',
       path: `culling.entries.${key}`,
@@ -601,7 +616,14 @@ export class CullingSystem {
       if (hasCustomCenter) {
         sphereCenter.set(centerX as number, centerY as number, centerZ as number);
       } else {
-        sphereCenter.setFromMatrixPosition(object.matrixWorld);
+        // The registered centre, carried through the object's live transform.
+        // This used to be `setFromMatrixPosition(object.matrixWorld)` -- the
+        // object's ORIGIN -- while the radius stayed children-derived, so a
+        // composite body whose parts are offset from its pivot was tested
+        // against a sphere that did not contain it. Anything that re-registered
+        // the entry (a selection refresh) recomputed the sphere and the body
+        // reappeared, which is why the vanish read as click-dependent.
+        sphereCenter.copy(entry.localCenter).applyMatrix4(object.matrixWorld);
       }
       if (customRadius !== undefined && Number.isFinite(customRadius) && customRadius > 0) {
         entry.boundingSphere.radius = customRadius;
