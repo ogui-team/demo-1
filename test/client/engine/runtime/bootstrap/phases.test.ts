@@ -17,8 +17,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Partial: the closed eight-getter literal this replaces did not cover
 // `phase6CoordinatorWiring.ts:2`, which imports `markBootstrapComplete` from the
 // public-api barrel.
-vi.mock('../../../../../client/src/engine/foundation/Engine', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../client/src/engine/foundation/Engine')>()),
+vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../client/src/4-runtime/runtime/foundation/Engine')>()),
   getStateManagerInstance: vi.fn(),
   getEngineController: vi.fn(),
   getSystemContext: vi.fn(),
@@ -34,16 +34,23 @@ import {
   bootstrapPhase1_CoreRuntime,
   bootstrapPhase2_RenderingRuntime,
 } from '../../../../../client/src/4-runtime/runtime/bootstrap/phases'
+import type * as THREE from 'three'
+import type { StateManager } from '../../../../../client/src/4-runtime/runtime/foundation/state/StateManager'
+import type { EngineController, SystemContext } from '@engine/1-kernel/core/public-api'
+import type { NetworkSyncSystem } from '@engine/3-network/network/NetworkSyncSystem'
+import type { CullingSystem } from '@engine/2-systems/gameplay/systems/rendering/CullingSystem'
 
 describe('bootstrap phases', () => {
-  const fakeScene = { id: 'scene' }
-  const fakeCamera = { id: 'camera' }
-  const fakeRenderer = { id: 'renderer' }
-  const fakeCulling = { id: 'culling' }
-  const fakeStateManager = { name: 'stateManager' }
-  const fakeEngineController = { name: 'engineController' }
-  const fakeSystemContext = { name: 'systemContext' }
-  const fakeNetworkSyncSystem = { name: 'networkSyncSystem' }
+  // Each stub is the narrow shape the phase reads, crossed at the boundary
+  // through `unknown` so the production signatures stay authoritative.
+  const fakeScene = { id: 'scene' } as unknown as THREE.Scene
+  const fakeCamera = { id: 'camera' } as unknown as THREE.PerspectiveCamera
+  const fakeRenderer = { id: 'renderer' } as unknown as THREE.WebGLRenderer
+  const fakeCulling = { id: 'culling' } as unknown as CullingSystem
+  const fakeStateManager = { name: 'stateManager' } as unknown as StateManager
+  const fakeEngineController = { name: 'engineController' } as unknown as EngineController
+  const fakeSystemContext = { name: 'systemContext' } as unknown as SystemContext
+  const fakeNetworkSyncSystem = { name: 'networkSyncSystem' } as unknown as NetworkSyncSystem
 
   beforeEach(() => {
     vi.mocked(Engine.getStateManagerInstance).mockReturnValue(fakeStateManager)

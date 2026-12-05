@@ -56,7 +56,7 @@ import {
   getAureliaSpawnResolver,
   setActiveSpawnResolver,
 } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
-import { AURELIA_STARTING_SPAWN } from '@engine/4-runtime/content/AureliaSpawnZones';
+import { AURELIA_STARTING_SPAWN } from '@shared/contracts';
 import {
   AURELIA_SPAWN_CLEARANCE,
   getAureliaWalkableSurfaceHeight,

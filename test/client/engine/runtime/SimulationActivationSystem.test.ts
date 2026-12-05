@@ -69,7 +69,7 @@ describe('SimulationActivationSystem', () => {
       getFocusPosition: () => ({ x: 0, y: 0, z: 0 }),
       activationRadius: 1,
       updateInterval: 0.1,
-    })
+    } as unknown as ConstructorParameters<typeof SimulationActivationSystem>[0])
 
     system.update(0.2)
 
@@ -99,7 +99,7 @@ describe('SimulationActivationSystem', () => {
       getFocusPosition: () => ({ x: 0, y: 0, z: 0 }),
       activationRadius: 1,
       updateInterval: 0.1,
-    })
+    } as unknown as ConstructorParameters<typeof SimulationActivationSystem>[0])
 
     system.update(0.2)
 
@@ -124,7 +124,7 @@ describe('SimulationActivationSystem', () => {
       getFocusPosition: () => ({ x: 0, y: 0, z: 0 }),
       activationRadius: 0.5,
       updateInterval: 0.1,
-    })
+    } as unknown as ConstructorParameters<typeof SimulationActivationSystem>[0])
 
     system.setEnabled(false)
     system.update(1)

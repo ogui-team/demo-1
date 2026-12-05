@@ -41,7 +41,7 @@ import {
  * scope — see `systemRegistration.test.ts`), so a rule defined there would
  * be a rule nothing could pin.
  */
-function keyEvent(init: { key: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): KeyboardEvent {
+function keyEvent(init: { key: string; code?: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): KeyboardEvent {
   return new KeyboardEvent('keydown', init)
 }
 

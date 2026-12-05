@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import type { ScriptedLevelSystem } from '@engine/2-systems/gameplay/game/ScriptedLevelSystem';
 import { buildMatchLevelHelper } from '@engine/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers';
+import type { BuildMatchLevelContext } from '@engine/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers';
 
 const mocks = vi.hoisted(() => ({
   listMaps: vi.fn(),
@@ -28,7 +29,10 @@ function makeGroup(name: string): THREE.Group {
   return group;
 }
 
-function makeContext(overrides: Partial<import('@engine/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers').BuildMatchLevelContext> = {}): import('@engine/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers').BuildMatchLevelContext {
+function makeContext(overrides: Partial<BuildMatchLevelContext> = {}): BuildMatchLevelContext {
+  // The stubs are `vi.fn()`s, not the concrete builder signatures; the narrow
+  // context crosses the boundary through `unknown` rather than the test
+  // re-declaring every builder type.
   return {
     scriptedLevelSystem: { getLevel: vi.fn(() => undefined) } as unknown as ScriptedLevelSystem,
     setActiveMapCollisionLayout: mocks.setActiveMapCollisionLayout,
@@ -37,7 +41,7 @@ function makeContext(overrides: Partial<import('@engine/4-runtime/runtime/coordi
     buildFlatTestMap: mocks.buildFlatTestMap,
     buildRTSTestMap: mocks.buildRTSTestMap,
     ...overrides,
-  };
+  } as unknown as BuildMatchLevelContext;
 }
 
 describe('buildMatchLevelHelper — loadMap pipeline and fall-through', () => {
@@ -131,8 +135,8 @@ describe('buildMatchLevelHelper — loadMap pipeline and fall-through', () => {
     });
     const result = buildMatchLevelHelper(ctx, 'session-1', 'scripted_map');
 
-    expect(ctx.scriptedLevelSystem.getLevel).toHaveBeenCalledWith('scripted_map');
-    expect(ctx.scriptedLevelSystem.buildLevel).toHaveBeenCalledWith('scripted_map');
+    expect(ctx.scriptedLevelSystem!.getLevel).toHaveBeenCalledWith('scripted_map');
+    expect(ctx.scriptedLevelSystem!.buildLevel).toHaveBeenCalledWith('scripted_map');
     expect(mocks.setActiveMapCollisionLayout).toHaveBeenCalledWith('scripted:scripted_map', 'session-1');
     expect(result).toBe(scripted);
   });

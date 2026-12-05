@@ -25,8 +25,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // five cases. Spreading `actual` keeps the overrides explicit and leaves
 // everything unlisted real, which is what stops three.js from constructing a
 // real WebGLRenderer mid-test.
-vi.mock('../../../../../client/src/engine/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../../client/src/engine/foundation/Engine')>()
+vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../client/src/4-runtime/runtime/foundation/Engine')>()
   return {
     ...actual,
     initCore: vi.fn(),

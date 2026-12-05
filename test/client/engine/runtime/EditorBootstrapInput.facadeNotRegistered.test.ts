@@ -83,7 +83,7 @@ describe('bootstrapGameplayInputStack with a facade that has not registered', ()
     document.body.appendChild(canvas);
     const teardown: Array<() => void> = [];
 
-    let stack;
+    let stack: ReturnType<typeof import('@engine/4-runtime/runtime/bootstrap/bootstrapInputStack').bootstrapGameplayInputStack> | undefined;
     expect(() => {
       stack = bootstrapGameplayInputStack({ canvas, teardown: { register: (cb) => teardown.push(cb) } });
     }).not.toThrow();

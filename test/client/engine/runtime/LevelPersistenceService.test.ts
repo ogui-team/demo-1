@@ -15,6 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LevelPersistenceService } from '@engine/4-runtime/runtime/LevelPersistenceService';
 import type { SavedWorldState } from '@engine/1-kernel/core/SaveLoadManager';
+import type { Entity } from '@engine/1-kernel/core/public-api';
 
 const world: SavedWorldState = {
   version: '2.0',
@@ -40,7 +41,8 @@ const world: SavedWorldState = {
   ],
   settings: {
     fog: { density: 0, color: 0, enabled: false },
-    lighting: { ambientIntensity: 0, directionalIntensity: 0 },
+    lighting: { ambientIntensity: 0, directionalIntensity: 0, sunAzimuth: 0, sunElevation: 0, sunColor: 0 },
+    world: { gravity: 0, showColliders: false },
     camera: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, fov: 75 },
     atmosphericEffects: { fogPulsing: false, lightingFlicker: false, postProcessing: false, cameraEffects: false },
     mode: 'editor',
@@ -109,7 +111,7 @@ describe('LevelPersistenceService', () => {
     const ensureEnvironmentEntities = vi.fn();
     const service = new LevelPersistenceService({
       saveLoadManager: { serializeWorld: vi.fn(() => world) } as any,
-      entityManager: { getEntities: () => [...entities], destroyEntity },
+      entityManager: { getEntities: () => [...entities] as unknown as Entity[], destroyEntity },
       ensureEnvironmentEntities,
     });
 

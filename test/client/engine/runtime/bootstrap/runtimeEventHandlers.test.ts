@@ -104,7 +104,7 @@ describe('bootstrapRuntimeEventHandlers', () => {
   })
 
   it('processes itemPicked and forwards GAS pickup events', () => {
-    gameBus.emit('itemPicked', { itemId: 'ammo_9mm', quantity: 2 })
+    gameBus.emit('itemPicked', { entityId: 'entity-1', itemId: 'ammo_9mm', quantity: 2 })
 
     expect(gasBridge.onPickup).toHaveBeenCalledWith('player-1', 'ammo_9mm', 2)
     expect(worldRuntime.syncHealthChannelsFromGAS).toHaveBeenCalledWith('player-1')
@@ -116,7 +116,7 @@ describe('bootstrapRuntimeEventHandlers', () => {
       equippedWeapon: 'item-1',
       equippedArmor: null,
       items: [
-        { instanceId: 'item-1', itemId: 'weapon_pistol' },
+        { instanceId: 'item-1', itemId: 'weapon_pistol', gridX: 0, gridY: 0, quantity: 1, equipped: true },
       ],
     })
 
@@ -142,15 +142,15 @@ describe('bootstrapRuntimeEventHandlers', () => {
   })
 
   it('records authoritative snapshot events to replay system', () => {
-    const snapshotHandler = (mpClient.on as any).mock.calls.find(([event]) => event === 'authoritative_snapshot')[1]
+    const snapshotHandler = (mpClient.on as any).mock.calls.find(([event]: unknown[]) => event === 'authoritative_snapshot')[1]
     snapshotHandler({ entities: [{ id: 'player-1' }] })
 
     expect(replaySystem.recordEvent).toHaveBeenCalledWith('authoritative_snapshot', expect.objectContaining({ entityCount: 1 }))
   })
 
   it('refreshes debug UI on round start and score update', () => {
-    const roundStartHandler = (gameModeManager.on as any).mock.calls.find(([event]) => event === 'round_start')[1]
-    const scoreUpdateHandler = (gameModeManager.on as any).mock.calls.find(([event]) => event === 'score_update')[1]
+    const roundStartHandler = (gameModeManager.on as any).mock.calls.find(([event]: unknown[]) => event === 'round_start')[1]
+    const scoreUpdateHandler = (gameModeManager.on as any).mock.calls.find(([event]: unknown[]) => event === 'score_update')[1]
 
     roundStartHandler()
     scoreUpdateHandler()

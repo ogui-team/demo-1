@@ -14,6 +14,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { GameConsole } from '@engine/4-runtime/editor/Console'
+import type { ArmPoseDebugRow } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem'
 
 /**
  * `giveall` is the command this console exists for in practice: stock the whole
@@ -138,7 +139,7 @@ function makeGas() {
 }
 
 /** A `getArmPoseDebug()` census shaped like the one `DummyEnemySystem` returns. */
-function makeCensus(rows: Array<Partial<CensusRow>>) {
+function makeCensus(rows: Array<Partial<ArmPoseDebugRow>>) {
   return {
     override: null,
     packAiBound: true,
@@ -167,8 +168,6 @@ function makeCensus(rows: Array<Partial<CensusRow>>) {
     })),
   };
 }
-
-type CensusRow = ReturnType<typeof makeCensus>['rows'][number];
 
 describe('posedebug', () => {
   let gameConsole: GameConsole

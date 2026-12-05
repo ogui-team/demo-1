@@ -33,6 +33,9 @@ describe('SpatialRuntimeDebugHud', () => {
       loadedChunks: 0,
       activePathJobs: 0,
       streamingQueueSize: 0,
+      eventQueueSize: 0,
+      asyncJobs: 0,
+      activeEncounters: 0,
       simulationTickMs: 2.5,
       renderTickMs: 1.2,
     }

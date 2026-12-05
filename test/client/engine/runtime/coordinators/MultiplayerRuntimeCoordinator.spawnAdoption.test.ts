@@ -47,8 +47,8 @@
 
 import { describe, expect, it, vi, afterEach } from 'vitest'
 
-vi.mock('../../../../../client/src/0-foundation/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../../client/src/0-foundation/foundation/Engine')>()
+vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../client/src/4-runtime/runtime/foundation/Engine')>()
   return {
     ...actual,
     setRuntimePlayerId: vi.fn(),

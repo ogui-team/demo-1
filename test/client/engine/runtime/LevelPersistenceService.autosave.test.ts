@@ -29,7 +29,8 @@ const world: SavedWorldState = {
   ],
   settings: {
     fog: { density: 0, color: 0, enabled: false },
-    lighting: { ambientIntensity: 0, directionalIntensity: 0 },
+    lighting: { ambientIntensity: 0, directionalIntensity: 0, sunAzimuth: 0, sunElevation: 0, sunColor: 0 },
+    world: { gravity: 0, showColliders: false },
     camera: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, fov: 75 },
     atmosphericEffects: { fogPulsing: false, lightingFlicker: false, postProcessing: false, cameraEffects: false },
     mode: 'editor',

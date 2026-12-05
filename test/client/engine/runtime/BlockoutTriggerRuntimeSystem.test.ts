@@ -89,7 +89,7 @@ describe('BlockoutTriggerRuntimeSystem', () => {
 
     const customEvents: unknown[] = []
     const emit = gameBus.emit as unknown as (name: string, payload: unknown) => void
-    const originalEmit = gameBus.emit
+    const originalEmit = gameBus.emit as unknown as (name: string, payload: unknown) => void
     ;(gameBus as any).emit = (name: string, payload: unknown) => {
       if (name === 'level.secret') customEvents.push(payload)
       return originalEmit.call(gameBus, name, payload)

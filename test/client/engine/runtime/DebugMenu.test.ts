@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 
-let debugMenu: typeof import('../../../../client/src/engine/runtime/DebugMenu')
+let debugMenu: typeof import('../../../../client/src/4-runtime/runtime/DebugMenu')
 
 beforeEach(async () => {
   vi.resetModules()
@@ -27,7 +27,7 @@ beforeEach(async () => {
   delete (window as any).__InventorySystem
   delete (globalThis as any).__dummyEnemySystem
 
-  debugMenu = await import('../../../../client/src/engine/runtime/DebugMenu')
+  debugMenu = await import('../../../../client/src/4-runtime/runtime/DebugMenu')
   debugMenu.initDebugMenu()
 })
 

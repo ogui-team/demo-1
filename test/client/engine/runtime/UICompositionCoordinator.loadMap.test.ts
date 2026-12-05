@@ -16,6 +16,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Group } from 'three';
 import { UICompositionCoordinator } from '../../../../client/src/4-runtime/ui/UICompositionCoordinator';
 import * as Engine from '../../../../client/src/4-runtime/runtime/foundation/Engine';
+import type { InputRouter } from '@engine/1-kernel/core/public-api';
 
 function buildCoordinator(overrides: Record<string, unknown> = {}): UICompositionCoordinator {
   const config = {
@@ -48,7 +49,7 @@ describe('UICompositionCoordinator — loadMap disposal and loading context', ()
     loadingContextCalls = [];
     vi.spyOn(Engine, 'getInputRouter').mockImplementation(() => ({
       setLoadingContext: (loading: boolean) => { loadingContextCalls.push({ loading }); },
-    }));
+    } as unknown as InputRouter));
   });
 
   afterEach(() => {

@@ -85,13 +85,13 @@ vi.mock('../../../../client/src/engine/diagnostics/BaselineCapture', () => ({
   exposeBaselineCapture: vi.fn(),
 }));
 
-type IntegrationModule = typeof import('../../../../client/src/engine/runtime/bootstrap/KernelMovementIntegration');
+type IntegrationModule = typeof import('../../../../client/src/4-runtime/runtime/bootstrap/KernelMovementIntegration');
 
 const ORIGINAL_DOD = process.env.DOD_STATUS_LOG;
 
 async function loadIntegration(): Promise<IntegrationModule> {
   vi.resetModules();
-  return import('../../../../client/src/engine/runtime/bootstrap/KernelMovementIntegration');
+  return import('../../../../client/src/4-runtime/runtime/bootstrap/KernelMovementIntegration');
 }
 
 /** One second of play, at the tick cadence the engine actually runs. */
@@ -102,7 +102,7 @@ function playOneSecond(integration: InstanceType<IntegrationModule['KernelMoveme
 }
 
 function dodStatusLines(log: ReturnType<typeof vi.spyOn>): number {
-  return log.mock.calls.filter((call) => String(call[0]).includes('[DOD_STATUS]')).length;
+  return log.mock.calls.filter((call: unknown[]) => String(call[0]).includes('[DOD_STATUS]')).length;
 }
 
 describe('KernelMovementIntegration — the per-second status line is gated', () => {

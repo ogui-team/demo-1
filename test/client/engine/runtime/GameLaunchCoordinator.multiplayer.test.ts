@@ -469,7 +469,9 @@ describe('startMultiplayerMatch — the character gate', () => {
     // must still reach the world. An optional callback that blocks the launch
     // when absent would turn a missing feature into a dead end.
     const withoutGate = makeConfig()
-    delete withoutGate.config.openCharacterSelect
+    // The harness types the gate as a concrete function; the production config
+    // declares it optional. Delete through the optional shape the launch reads.
+    delete (withoutGate.config as { openCharacterSelect?: unknown }).openCharacterSelect
     const coordinator = makeCoordinator(withoutGate.config)
     coordinator.startMultiplayerMatch(FRONTIER as never)
     await settle()

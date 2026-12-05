@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import * as THREE from 'three';
 import { StaticLevelHierarchyMarkers } from '@engine/4-runtime/runtime/StaticLevelHierarchyMarkers';
 
@@ -61,7 +61,7 @@ function createLevelGroup(categories: Array<{ name: string; category: string }>)
 }
 
 describe('StaticLevelHierarchyMarkers hierarchy nesting', () => {
-  let reparentEntity: ReturnType<typeof vi.fn>;
+  let reparentEntity: Mock<(entityId: string, parentId: string) => void>;
 
   beforeEach(() => {
     vi.clearAllMocks();

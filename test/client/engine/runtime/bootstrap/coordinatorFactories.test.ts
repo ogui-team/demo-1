@@ -26,7 +26,7 @@ describe('coordinatorFactories', () => {
       renderingDiagnostics: {},
       isDebugEnabled: () => true,
       isDebugOverlayVisible: () => false,
-    })
+    } as unknown as Parameters<typeof createRuntimeDiagnosticsCoordinator>[0])
 
     expect(diagnostics).toBeInstanceOf(RuntimeDiagnosticsCoordinator)
     expect((diagnostics as any).config.defaultBaseUrl).toBe('http://test.local')
@@ -45,7 +45,7 @@ describe('coordinatorFactories', () => {
       worldRuntime: {},
       editorMenu: null,
       gizmoSystem: null,
-    })
+    } as unknown as Parameters<typeof createEditorAuthorityCoordinator>[0])
 
     expect(editorCoordinator).toBeInstanceOf(EditorAuthorityCoordinator)
     expect((editorCoordinator as any).config).toBeDefined()

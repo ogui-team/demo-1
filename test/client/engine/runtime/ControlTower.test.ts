@@ -28,8 +28,11 @@ describe('ControlTower', () => {
 
     const state = tower.getDebugState()
     expect(state.status).toBe('ok')
-    expect(state.metrics.players).toBe(0)
-    expect(state.metrics.systems).toBe('active')
+    // `getDebugState()` is `Record<string, unknown>`; narrow the one field the
+    // assertion reads rather than widening the production return type.
+    const metrics = state.metrics as { players: number; systems: string }
+    expect(metrics.players).toBe(0)
+    expect(metrics.systems).toBe('active')
   })
 
   it('installs event listeners and updates snapshot state after init', () => {

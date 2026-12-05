@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hydrateStateManager, setRuntimePlayerIdInState } from '../../../../../client/src/4-runtime/runtime/bootstrap/hydrateStateManager'
+import type { StateManager } from '../../../../../client/src/4-runtime/runtime/foundation/state/StateManager'
+
+/**
+ * The stubs below carry only the three members these two functions read. The
+ * production type is a full class, so the narrow stub crosses the boundary
+ * through `unknown` rather than the test re-implementing the class.
+ */
+const asStateManager = (stub: unknown): StateManager => stub as StateManager
 
 describe('hydrateStateManager', () => {
   it('hydrates default state keys in the state manager', () => {
@@ -11,7 +19,7 @@ describe('hydrateStateManager', () => {
       getRaw: vi.fn(() => null),
     }
 
-    hydrateStateManager(stateManager)
+    hydrateStateManager(asStateManager(stateManager))
 
     expect(stateManager.set).toHaveBeenCalledWith('players.local.health', 100)
     expect(stateManager.set).toHaveBeenCalledWith('ui.inventory.open', false)
@@ -39,16 +47,16 @@ describe('hydrateStateManager', () => {
       }),
     }
 
-    setRuntimePlayerIdInState(stateManager, 'player1')
+    setRuntimePlayerIdInState(asStateManager(stateManager), 'player1')
     expect(stateManager.set).toHaveBeenCalledWith('multiplayer.playerId', 'player1')
     expect(stateManager.set).toHaveBeenCalledWith('players.local.id', 'player1')
 
     stateManager.values.set('multiplayer.playerId', 'player1')
     stateManager.set.mockClear()
-    setRuntimePlayerIdInState(stateManager, 'player1')
+    setRuntimePlayerIdInState(asStateManager(stateManager), 'player1')
     expect(stateManager.set).not.toHaveBeenCalled()
 
-    setRuntimePlayerIdInState(stateManager, null)
+    setRuntimePlayerIdInState(asStateManager(stateManager), null)
     expect(stateManager.set).toHaveBeenCalledWith('multiplayer.playerId', null)
     expect(stateManager.set).toHaveBeenCalledWith('players.local.id', null)
   })

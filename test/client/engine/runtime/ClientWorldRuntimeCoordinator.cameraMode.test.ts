@@ -18,6 +18,21 @@ import { getWeaponPresentationSystem } from '@engine/4-runtime/runtime/foundatio
 
 type Vec3 = { x: number; y: number; z: number };
 
+/**
+ * The two private members this suite has to reach. `resolveLocalCameraMode` and
+ * `unifiedCameraSystem` are private on the coordinator, so the test names the
+ * narrow shape it actually touches and crosses the boundary through `unknown`
+ * rather than widening the production type.
+ */
+type CameraModeInternals = {
+  resolveLocalCameraMode: () => 'firstperson' | 'thirdperson' | 'hybrid';
+  unifiedCameraSystem: { update: ReturnType<typeof vi.fn> };
+};
+
+function internals(coordinator: ClientWorldRuntimeCoordinator): CameraModeInternals {
+  return coordinator as unknown as CameraModeInternals;
+}
+
 function makeCoordinator(): ClientWorldRuntimeCoordinator {
   const coordinator = Object.assign(Object.create(ClientWorldRuntimeCoordinator.prototype), {
     engineController: { is: (state: string) => state === 'in_game' },
@@ -48,7 +63,7 @@ function makeCoordinator(): ClientWorldRuntimeCoordinator {
 }
 
 function readCameraMode(coordinator: ClientWorldRuntimeCoordinator): 'firstperson' | 'thirdperson' | 'hybrid' {
-  return (coordinator as { resolveLocalCameraMode: () => 'firstperson' | 'thirdperson' | 'hybrid' }).resolveLocalCameraMode();
+  return internals(coordinator).resolveLocalCameraMode();
 }
 
 afterEach(() => {
@@ -107,7 +122,7 @@ describe('ClientWorldRuntimeCoordinator.syncCameraToLocalPlayerEntity — camera
     window.localStorage.setItem('nexus-settings-v1', JSON.stringify({ cameraMode: 'thirdperson' }));
     invalidateSettingsCache();
     const coordinator = makeCoordinator();
-    const update = vi.spyOn(coordinator.unifiedCameraSystem, 'update');
+    const update = vi.spyOn(internals(coordinator).unifiedCameraSystem, 'update');
 
     coordinator.syncCameraToLocalPlayerEntity();
 
@@ -118,7 +133,7 @@ describe('ClientWorldRuntimeCoordinator.syncCameraToLocalPlayerEntity — camera
     window.localStorage.setItem('nexus-settings-v1', JSON.stringify({ cameraMode: 'hybrid' }));
     invalidateSettingsCache();
     const coordinator = makeCoordinator();
-    const update = vi.spyOn(coordinator.unifiedCameraSystem, 'update');
+    const update = vi.spyOn(internals(coordinator).unifiedCameraSystem, 'update');
 
     coordinator.syncCameraToLocalPlayerEntity();
 
@@ -129,7 +144,7 @@ describe('ClientWorldRuntimeCoordinator.syncCameraToLocalPlayerEntity — camera
     window.localStorage.setItem('nexus-settings-v1', JSON.stringify({ cameraMode: 'firstperson' }));
     invalidateSettingsCache();
     const coordinator = makeCoordinator();
-    const update = vi.spyOn(coordinator.unifiedCameraSystem, 'update');
+    const update = vi.spyOn(internals(coordinator).unifiedCameraSystem, 'update');
 
     coordinator.syncCameraToLocalPlayerEntity();
 

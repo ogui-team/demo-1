@@ -26,7 +26,9 @@ import {
 describe('runtime assembly factories', () => {
   it('creates a multiplayer runtime coordinator with the provided options', () => {
     const options = { serverUrl: 'wss://example.com', playerId: 'test-player' }
-    const coordinator = createMultiplayerRuntimeCoordinator(options)
+    const coordinator = createMultiplayerRuntimeCoordinator(
+      options as unknown as Parameters<typeof createMultiplayerRuntimeCoordinator>[0],
+    )
 
     expect(coordinator).toBeDefined()
     expect((coordinator as any).options).toBe(options)
@@ -34,7 +36,9 @@ describe('runtime assembly factories', () => {
 
   it('creates a runtime auxiliary assembly and preserves the passed configuration', () => {
     const config = { debugMode: true, name: 'aux' }
-    const assembly = createRuntimeAuxiliaryAssembly(config)
+    const assembly = createRuntimeAuxiliaryAssembly(
+      config as unknown as Parameters<typeof createRuntimeAuxiliaryAssembly>[0],
+    )
 
     expect(assembly).toBeDefined()
     expect((assembly as any).options).toBe(config)

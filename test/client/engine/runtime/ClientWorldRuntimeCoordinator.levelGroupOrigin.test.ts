@@ -180,8 +180,10 @@ describe('static level group follows the floating origin', () => {
     coordinator.update(0.016);
     expect(group.position.x).toBe(-10);
 
-    // Simulates exactly what `setActiveLevelGroup` does on mount.
-    coordinator.levelGroupOriginRevision = -1;
+    // Simulates exactly what `setActiveLevelGroup` does on mount. The revision
+    // cache is private; the test names the one field it writes and crosses the
+    // boundary through `unknown` rather than widening the production type.
+    (coordinator as unknown as { levelGroupOriginRevision: number }).levelGroupOriginRevision = -1;
     coordinator.update(0.016);
 
     expect(group.position.x).toBe(-10);

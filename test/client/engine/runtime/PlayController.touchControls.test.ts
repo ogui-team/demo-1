@@ -222,7 +222,9 @@ describe('PlayController touch controls (?touch=1)', () => {
     const seen: string[] = []
     const onDown = (event: MouseEvent) => seen.push(`mousedown:${event.button}`)
     window.addEventListener('mousedown', onDown)
-    controller.triggerVirtualShoot()
+    // `triggerVirtualShoot` is private; name the one method the case drives and
+    // cross the boundary through `unknown` instead of widening the production type.
+    ;(controller as unknown as { triggerVirtualShoot: () => void }).triggerVirtualShoot()
     window.removeEventListener('mousedown', onDown)
 
     expect(seen).toEqual(['mousedown:0'])

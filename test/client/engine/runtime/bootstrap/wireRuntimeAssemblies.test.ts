@@ -42,7 +42,7 @@ describe('wireRuntimeAssemblies', () => {
       worldObjectAuthorityService,
       mpClient,
       kernelMovementIntegration,
-    })
+    } as unknown as Parameters<typeof wireRuntimeAssemblies>[0])
 
     expect(multiplayerRuntime.setSessionLifecycleCoordinator).toHaveBeenCalledWith(sessionLifecycleCoordinator)
     expect(multiplayerRuntime.setGameLaunchCoordinator).toHaveBeenCalledWith(gameLaunchCoordinator)

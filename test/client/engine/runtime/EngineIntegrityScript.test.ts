@@ -12,11 +12,20 @@ import {
 } from '../../../../client/src/4-runtime/runtime/EngineIntegrityScript'
 
 describe('EngineIntegrityValidator', () => {
-  let engineApi: Awaited<ReturnType<typeof vi.importMock>>
+  /**
+   * The two exports this suite drives, as mocks. `vi.importMock` returns
+   * `unknown`, and the module's real `listSystems` is a plain function with no
+   * `.mockReturnValue`, so the narrow mock shape is named here.
+   */
+  type EngineApiMock = {
+    listSystems: ReturnType<typeof vi.fn>
+    gameBus: { emit: ReturnType<typeof vi.fn> }
+  }
+  let engineApi: EngineApiMock
 
   beforeEach(async () => {
     vi.clearAllMocks()
-    engineApi = await vi.importMock('@engine/core/public-api')
+    engineApi = (await vi.importMock('@engine/core/public-api')) as unknown as EngineApiMock
   })
 
   it('passes when systems implement update and valid status', () => {

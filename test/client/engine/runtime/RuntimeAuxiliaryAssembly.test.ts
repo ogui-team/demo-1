@@ -34,29 +34,15 @@ vi.mock('@engine/core/public-api', async (importOriginal) => {
   }
 })
 
-vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../client/src/engine/foundation/Engine')>()
-  return {
-    ...actual,
-    getToolbarSystem: vi.fn(() => ({
-      getActiveSlot: vi.fn(() => ({ index: 1, itemId: 'weapon_rifle' })),
-    })),
-    getInputRouter: vi.fn(() => ({ setCombatSystem: vi.fn() })),
-    getEngineCamera: vi.fn(() => ({
-      position: { x: 0, y: 0, z: 0 },
-      getWorldDirection: vi.fn(() => ({ x: 1, y: 0, z: 0, normalize: vi.fn(() => ({ x: 1, y: 0, z: 0 })) })),
-    })),
-    getEntityManager: vi.fn(() => ({ getEntities: vi.fn(() => []) })),
-    getGasEffectSystem: vi.fn(() => ({ getActiveEffects: vi.fn(() => []) })),
-  }
-})
-
-// The assembly imports `@engine/4-runtime/runtime/foundation/Engine`, which is
-// a DIFFERENT resolved file from the `client/src/engine/...` mock above. It
-// reaches the toolbar, input router, camera and entity manager through this
+// The assembly imports `@engine/4-runtime/runtime/foundation/Engine`. It
+// reaches the toolbar, input router, camera and entity manager through that
 // module, so the stub has to carry them. The death flow deliberately reads the
 // state manager it was CONSTRUCTED with, not this global, so it needs no mock
 // here.
+//
+// A second `vi.mock` for the pre-re-layering path `client/src/engine/foundation/Engine`
+// used to sit here. That file does not exist, so the mock resolved to nothing
+// and never intercepted anything: a dead owner of the same mapping. Deleted.
 vi.mock('../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../client/src/4-runtime/runtime/foundation/Engine')>()
   return {

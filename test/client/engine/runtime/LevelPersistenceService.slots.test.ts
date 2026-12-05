@@ -27,7 +27,7 @@ import type { SaveLoadManager, SavedWorldState } from '@engine/1-kernel/core/Sav
  * cache maintenance around save/delete.
  */
 describe('LevelPersistenceService slot enumeration', () => {
-  const world: SavedWorldState = { version: '2.0', entities: [{ id: 'a' } as never], settings: {} as never };
+  const world: SavedWorldState = { version: '2.0', timestamp: 0, entities: [{ id: 'a' } as never], settings: {} as never };
 
   function makeService(): LevelPersistenceService {
     const saveLoadManager = {

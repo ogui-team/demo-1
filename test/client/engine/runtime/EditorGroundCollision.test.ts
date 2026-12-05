@@ -63,7 +63,9 @@ describe('the authored world publishes its own collision floor', () => {
     // it used to be must be legal, and so must a lap of the flat centre.
     expect(collision.isPositionValid(standingAt(0, 20), RADIUS, { height: HEIGHT })).toBe(true);
     expect(collision.isPositionValid(standingAt(60, -60), RADIUS, { height: HEIGHT })).toBe(true);
-    expect(collision.hasStaticLayout).toBe(false);
+    // `hasStaticLayout` is private; name the one field the assertion reads and
+    // cross the boundary through `unknown` instead of widening the production type.
+    expect((collision as unknown as { hasStaticLayout: boolean }).hasStaticLayout).toBe(false);
   });
 
   it('holds the player at the rim rather than letting them walk off the world', () => {

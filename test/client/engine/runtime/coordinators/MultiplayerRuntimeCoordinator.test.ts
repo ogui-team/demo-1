@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
 
-vi.mock('../../../../../client/src/0-foundation/foundation/Engine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../../client/src/0-foundation/foundation/Engine')>()
+vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../client/src/4-runtime/runtime/foundation/Engine')>()
   return {
     ...actual,
     setRuntimePlayerId: vi.fn(),
@@ -42,7 +42,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
 
   it('transitions engine states using the engine controller', () => {
     const engineController = {
-      is: vi.fn((state: string) => state === 'boot'),
+      is: vi.fn((state: string): boolean => state === 'boot'),
       transition: vi.fn((next: string) => next === 'menu' || next === 'lobby'),
       state: 'boot',
     }
@@ -70,7 +70,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
 
   it('tracks gameplay session activity from controller state', () => {
     const gameHUD = { getPlayerMode: vi.fn(() => 'play') }
-    const engineController = { is: vi.fn((state: string) => state === 'in_game'), transition: vi.fn(() => true), state: 'in_game' }
+    const engineController = { is: vi.fn((state: string): boolean => state === 'in_game'), transition: vi.fn(() => true), state: 'in_game' }
     const mpClient = { connected: false, inGame: false, playerId: null }
     const coordinator = makeCoordinator({ gameHUD, engineController, mpClient })
 

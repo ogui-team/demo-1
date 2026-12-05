@@ -12,6 +12,7 @@ vi.mock('@engine/core/public-api', () => ({
 }))
 
 import { gameBus } from '@engine/core/public-api'
+import type { TransactionalKernelMode } from '@engine/core/public-api'
 import { GameplayCommandBridge } from '../../../../../client/src/4-runtime/runtime/bootstrap/GameplayCommandBridge'
 
 const emit = (gameBus as any).emit as ReturnType<typeof vi.fn>
@@ -41,7 +42,9 @@ describe('GameplayCommandBridge', () => {
         getReadBuffer: vi.fn(() => [0, 0, 0, 4, 5, 6]),
       },
     }
-    bridge = new GameplayCommandBridge(kernel, {})
+    // The bridge only reads `transactional` on the command path this suite does
+    // not drive; the narrow stub crosses the boundary through `unknown`.
+    bridge = new GameplayCommandBridge(kernel, {} as unknown as TransactionalKernelMode)
   })
 
   it('queues a damage command and emits an ENTITY_TOOK_DAMAGE event', () => {
