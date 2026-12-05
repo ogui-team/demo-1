@@ -81,6 +81,10 @@ export class PartyPanel {
       return;
     }
 
+    // A party state supersedes any pending invite: the invite that created this
+    // party (or one answered elsewhere) must not linger over the roster.
+    this.hideInvite();
+
     const caption = document.createElement('div');
     caption.textContent = `${party.members.length}/${party.maxSize}`;
     caption.style.cssText = `color: ${OGUI.textDim}; font-size: 10px; margin-bottom: 4px;`;
