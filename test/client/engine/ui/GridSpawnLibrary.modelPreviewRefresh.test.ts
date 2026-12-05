@@ -25,11 +25,21 @@ const loadGltfModel = vi.fn(() => new Promise<void>((resolve) => { loadResolve =
 
 vi.mock('@engine/2-systems/gameplay/systems/assets/GltfModelCache', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const loadedBody = () => new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
   return {
     ...actual,
     loadGltfModel,
+    // `pendingPreviewAssetKey` and `buildRenderDataPreview` read `resolveModel`
+    // (and `getPreviewModel`), not `hasLoadedGltfModel` — commit 7da8f355 moved
+    // the preview path onto the non-evicting cache. Mocking the old function
+    // left the wait state stuck on after the load landed, so the re-render took
+    // the WAIT branch again and never cached a frame.
+    resolveModel: (key: string) =>
+      loaded ? { state: 'loaded', object: loadedBody() } : (actual.resolveModel as (k: string) => unknown)(key),
+    getPreviewModel: (key: string) =>
+      loaded ? loadedBody() : (actual.getPreviewModel as (k: string) => unknown)(key),
     hasLoadedGltfModel: () => loaded,
-    createBestAvailableInstance: () => (loaded ? new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)) : null),
+    createBestAvailableInstance: () => (loaded ? loadedBody() : null),
     isAuthoredModelBody: () => loaded,
   };
 });

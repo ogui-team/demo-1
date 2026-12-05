@@ -39,20 +39,27 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 // A LOADED body has to be simulated, because this suite runs in node where no
-// `.glb` ever finishes loading: without the mock `hasLoadedGltfModel` is false
-// for every key, so "a model that has arrived stops being pending" could not be
-// asserted at all. `createBestAvailableInstance` and the rest stay real, so the
-// `buildRenderDataPreview` cases below still exercise the shipped code path.
-// Found by mutation on 2026-11-04: making `pendingPreviewAssetKey` return the
-// key regardless of load state left all 24 cases green, while this file's own
-// docblock claimed the loaded-model case was covered.
+// `.glb` ever finishes loading: without the mock `resolveModel` reports every
+// key as still loading, so "a model that has arrived stops being pending"
+// could not be asserted at all. `buildRenderDataPreview` and the rest stay
+// real, so the `buildRenderDataPreview` cases below still exercise the shipped
+// code path.
+//
+// The mock targets `resolveModel`, which is what `pendingPreviewAssetKey`
+// actually reads. An earlier version mocked `hasLoadedGltfModel`; commit
+// 7da8f355 replaced that read with `resolveModel(...).state`, so the old mock
+// silently stopped simulating anything and this file's own docblock was false
+// about the loaded-model case being covered.
 vi.mock('@engine/2-systems/gameplay/systems/assets/GltfModelCache', async (importOriginal) => {
   const actual = await importOriginal<
     typeof import('@engine/2-systems/gameplay/systems/assets/GltfModelCache')
   >();
   return {
     ...actual,
-    hasLoadedGltfModel: (key: string) => key === 'a_loaded_key',
+    resolveModel: (key: string) =>
+      key === 'a_loaded_key'
+        ? { state: 'loaded', object: new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)) }
+        : actual.resolveModel(key),
   };
 });
 import {
