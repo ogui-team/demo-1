@@ -2326,7 +2326,24 @@ sendItemPickupIntent(dropId: string): boolean {
       // A pre-open 401 often carries NO reason (the browser hides the HTTP body).
       // If a token was presented and the socket never opened, the credential is
       // the suspect: drop it and retry once as a guest.
-      if (!didOpen && closeCode !== 1000 && closeCode !== 1001 && this._readStoredJwt()) {
+      //
+      // BUT ONLY WHEN IT HAS ACTUALLY RUN OUT. A pre-open close with a code that
+      // is not 1000/1001 is also what a NETWORK failure looks like (ECONNREFUSED,
+      // a server restart, a dropped handshake) — and a fresh token is not the
+      // suspect there. Discarding it would undo a refresh that just succeeded:
+      // the player would come back as a guest after a transient outage, which is
+      // the exact lockout `_refreshJwt` exists to end. The local `exp` check is
+      // free and is the one thing that tells a dead credential from a live one;
+      // a non-expired token that keeps failing the handshake falls through to the
+      // normal reconnect budget instead of being thrown away on the first try.
+      const presented = this._readStoredJwt();
+      if (
+        !didOpen
+        && closeCode !== 1000
+        && closeCode !== 1001
+        && presented
+        && this._isStoredJwtExpired(presented)
+      ) {
         this._clearStoredJwt();
         this._reconnectAttempts = 0;
         this._reconnectSuspended = false;
