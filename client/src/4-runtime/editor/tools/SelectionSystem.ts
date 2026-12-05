@@ -85,6 +85,10 @@ export class SelectionSystem {
   private readonly outlineHelpers: Map<string, THREE.BoxHelper> = new Map();  private readonly objectBounds = new THREE.Box3();
   private readonly geometryBounds = new THREE.Box3();
   private readonly transformedBounds = new THREE.Box3();
+  /** World → the selected entity's own space, so the outline box is ORIENTED. */
+  private readonly meshToLocal = new THREE.Matrix4();
+  /** Per-part matrix into that space; scratch, reused by every part. */
+  private readonly partToLocal = new THREE.Matrix4();
   // Gizmo/TransformSystem event integrations
   private gizmoTransformChangeDisposer: (() => void) | null = null;
 
@@ -598,48 +602,78 @@ export class SelectionSystem {
   }
 
 /**
- * Rewrite a box helper's line geometry to enclose `box`.
+ * Rewrite a box helper's line geometry to enclose `box`, optionally ORIENTED.
  *
  * WHY NOT `BoxHelper.update()`
  * ---------------------------
- * `THREE.BoxHelper` keeps its working box on a property the bundled build does
- * not expose (`helper.box` reads `undefined` at runtime), and its `update()`
- * silently does nothing when that field is missing. The visible symptom is
- * catastrophic and looks like a different bug entirely: the selection rectangle
- * freezes at the object's position at SELECTION time and then never moves again,
- * so dragging an object with the gizmo leaves the box behind at the origin. It
- * does not throw, does not warn, and `update()` reports success.
+ * `BoxHelper.update()` computes `Box3.setFromObject(object)` — a WORLD
+ * axis-aligned box. For a body that is rotated that box is both too large and
+ * pointing the wrong way: the outline stays axis-aligned while the body inside
+ * it turns, which is the "hitbox wireframe angled wrong" report. The eight
+ * vertices are therefore written here directly, in the exact order three's
+ * `BoxHelper` index buffer expects, so an oriented box is the same eight
+ * corners passed through the object's matrix.
  *
- * That is why this writes the eight corner vertices directly. It is ~20 lines of
- * unremarkable code that depends only on public, stable three.js API
- * (`BufferGeometry.setFromPoints`) and therefore cannot rot the way an
- * undocumented field did.
+ * The previous version of this method only wrote four corner pairs (the fast
+ * path compared against a 12-float buffer while `BoxHelper` allocates 24), so
+ * it always fell back to `setFromPoints` with a corner order that did not match
+ * the index buffer. Writing all eight in the documented order removes both
+ * halves of that.
  *
- * `box` is in WORLD space and the helper is parented to `outlineGroup`, which is
- * an untransformed child of the scene — so the points are used as-is. If that
- * group ever gains a transform, this must apply the inverse.
+ * `box` is in the space `transform` maps to world. With no transform it is a
+ * world-space AABB, as before. `outlineGroup` is an untransformed child of the
+ * scene, so world-space corners can be used as-is.
  */
-private writeBoxHelperGeometry(helper: THREE.BoxHelper, box: THREE.Box3): void {
+private writeBoxHelperGeometry(
+  helper: THREE.BoxHelper,
+  box: THREE.Box3,
+  transform?: THREE.Matrix4,
+): void {
   const { min, max } = box;
-  const positions = new Float32Array([
-    min.x, min.y, min.z,
-    max.x, min.y, min.z,
-    max.x, min.y, max.z,
-    min.x, max.y, max.z,
-  ]);
-  const attribute = helper.geometry.getAttribute('position');
-  // `BoxHelper`'s geometry is a fixed 8-vertex LineSegments; reuse the buffer
-  // rather than reallocating every frame for every selected object.
-  if (attribute && attribute.array.length === positions.length) {
-    (attribute.array as Float32Array).set(positions);
+  // BoxHelper's layout, from three's own update(): back face (z = max) first.
+  //   0: max,max,max  1: min,max,max  2: min,min,max  3: max,min,max
+  //   4: max,max,min  5: min,max,min  6: min,min,min  7: max,min,min
+  const corners: ReadonlyArray<readonly [number, number, number]> = [
+    [max.x, max.y, max.z],
+    [min.x, max.y, max.z],
+    [min.x, min.y, max.z],
+    [max.x, min.y, max.z],
+    [max.x, max.y, min.z],
+    [min.x, max.y, min.z],
+    [min.x, min.y, min.z],
+    [max.x, min.y, min.z],
+  ];
+
+  const attribute = helper.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  // The transform is applied as plain matrix arithmetic, not
+  // `Vector3.applyMatrix4`: `applyMatrix4` mutates its receiver in place, and the
+  // doctrine gate flags that shape because a `const` vector silently rewritten
+  // through an operator has corrupted a rotation axis here before.
+  const e = transform?.elements;
+  const project = (x: number, y: number, z: number): [number, number, number] => {
+    if (!e) return [x, y, z];
+    return [
+      e[0] * x + e[4] * y + e[8] * z + e[12],
+      e[1] * x + e[5] * y + e[9] * z + e[13],
+      e[2] * x + e[6] * y + e[10] * z + e[14],
+    ];
+  };
+
+  if (attribute && attribute.array.length === corners.length * 3) {
+    // Reuse the buffer: this runs per selected object per refresh, and the
+    // helper's geometry is a fixed eight vertices.
+    const array = attribute.array as Float32Array;
+    for (let i = 0; i < corners.length; i += 1) {
+      const [x, y, z] = project(...corners[i]);
+      array[i * 3] = x;
+      array[i * 3 + 1] = y;
+      array[i * 3 + 2] = z;
+    }
     attribute.needsUpdate = true;
   } else {
-    helper.geometry.setFromPoints([
-      new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z),
-      new THREE.Vector3(max.x, min.y, min.z), new THREE.Vector3(min.x, max.y, max.z),
-      new THREE.Vector3(max.x, min.y, min.z), new THREE.Vector3(min.x, min.y, min.z),
-      new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z),
-    ]);
+    helper.geometry.setFromPoints(
+      corners.map(([x, y, z]) => new THREE.Vector3(...project(x, y, z))),
+    );
   }
   helper.geometry.computeBoundingBox();
   helper.geometry.computeBoundingSphere();
@@ -656,7 +690,12 @@ private updateOutlineForEntity(entityId: string): void {
   }
 
   entityMesh.updateWorldMatrix(true, true);
-  this.updateObjectBounds(entityMesh, this.objectBounds);
+  // The bounds are gathered in the ENTITY's own space and re-oriented on the
+  // way out, so a rotated body gets a box that turns with it. Gathering them in
+  // world space and drawing that AABB is what made a rotated body's outline
+  // "angled wrong": the box was correct for the wrong frame.
+  this.meshToLocal.copy(entityMesh.matrixWorld).invert();
+  this.updateObjectBounds(entityMesh, this.objectBounds, this.meshToLocal);
 
   const helper = existing ?? new THREE.BoxHelper(entityMesh, 0xffd44d);
   helper.userData.isGizmo = true;
@@ -664,8 +703,9 @@ private updateOutlineForEntity(entityId: string): void {
   helper.raycast = () => {};
 
   // Drive the geometry ourselves — see writeBoxHelperGeometry for why
-  // `helper.update()` cannot be trusted here.
-  this.writeBoxHelperGeometry(helper as THREE.BoxHelper, this.objectBounds);
+  // `helper.update()` cannot be trusted here. The box is in entity-local space,
+  // so the entity's world matrix is what re-orients it for drawing.
+  this.writeBoxHelperGeometry(helper as THREE.BoxHelper, this.objectBounds, entityMesh.matrixWorld);
 
     if (!existing) {
       this.outlineHelpers.set(entityId, helper);
@@ -680,7 +720,7 @@ private updateOutlineForEntity(entityId: string): void {
     this.updateSelectionOutlines();
   }
 
-  private updateObjectBounds(object: THREE.Object3D, target: THREE.Box3): void {
+  private updateObjectBounds(object: THREE.Object3D, target: THREE.Box3, toLocal?: THREE.Matrix4): void {
     target.makeEmpty();
     const visit = (current: THREE.Object3D): void => {
       if (current.userData?.isEditorHelper || current.userData?.isGizmo) return;
@@ -693,7 +733,13 @@ private updateOutlineForEntity(entityId: string): void {
       if (current.visible && mesh.isMesh && mesh.geometry) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         if (mesh.geometry.boundingBox) {
-          this.transformedBounds.copy(mesh.geometry.boundingBox).applyMatrix4(current.matrixWorld);
+          // `toLocal` folds a part's world matrix into the SELECTED entity's
+          // space. Without it the union is a world AABB and a rotated body's
+          // outline cannot follow the body.
+          const matrix = toLocal
+            ? this.partToLocal.multiplyMatrices(toLocal, current.matrixWorld)
+            : current.matrixWorld;
+          this.transformedBounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
           target.union(this.transformedBounds);
         }
       }

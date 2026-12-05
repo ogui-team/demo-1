@@ -123,8 +123,57 @@ describe('SelectionSystem', () => {
     system.destroy()
   })
 
-  it('selects multiple entities in a subtree when scene graph is set', () => {
+  it('draws an ORIENTED outline for a rotated body, not its world AABB', () => {
+    // A 45°-rotated root with one child offset along its LOCAL x. The world AABB
+    // of this body is a fat diamond-ish box; the outline must instead be the
+    // child's own box turned with the body. The assertion maps every outline
+    // corner back into the body's space: an AABB outline arrives there as a
+    // rotated rectangle whose local bounds are ~1.5 wide, the oriented box as
+    // exactly the child's 2 x 1 x 1.
     const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)
+    const entity = { id: 'entity-1', type: 'Object' }
+    const entityManager = {
+      onEntityCreated: vi.fn(() => () => undefined),
+      onEntityDestroyed: vi.fn(() => () => undefined),
+      onEntityUpdated: vi.fn(() => () => undefined),
+      getEntities: vi.fn(() => [entity]),
+    }
+
+    const root = new THREE.Group()
+    root.name = 'entity_entity-1'
+    root.position.set(5, 0, 0)
+    root.rotation.y = Math.PI / 4
+    const child = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 1))
+    child.position.set(3, 0, 0)
+    root.add(child)
+    scene.add(root)
+
+    const system = new SelectionSystem(scene, entityManager as any, { getMode: () => 'editor' }, camera)
+    system.enable()
+    system.selectEntity('entity-1')
+
+    const helper = (system as any).outlineHelpers.get('entity-1') as THREE.BoxHelper
+    expect(helper, 'selection produced no outline').toBeDefined()
+    const position = helper.geometry.getAttribute('position')
+    const worldToLocal = root.matrixWorld.clone().invert()
+    const local = new THREE.Box3()
+    const corner = new THREE.Vector3()
+    for (let i = 0; i < position.count; i += 1) {
+      corner.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(worldToLocal)
+      local.expandByPoint(corner)
+    }
+
+    expect(local.min.x).toBeCloseTo(2, 5)
+    expect(local.max.x).toBeCloseTo(4, 5)
+    expect(local.min.y).toBeCloseTo(-0.5, 5)
+    expect(local.max.y).toBeCloseTo(0.5, 5)
+    expect(local.min.z).toBeCloseTo(-0.5, 5)
+    expect(local.max.z).toBeCloseTo(0.5, 5)
+    system.destroy()
+  })
+
+  it('selects multiple entities in a subtree when scene graph is set', () => {    const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)
     const selectableEntity = { id: 'entity-1', type: 'Object' }
     const entityManager = {
