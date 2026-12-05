@@ -19,7 +19,7 @@ export const AVATAR_STATUS_DURATIONS_MS: Record<AvatarStatusKind, number> = {
   idle: 0, afk: 18_000, rp: 0, ooc: 0,
 };
 export const AVATAR_STATUS_MESSAGE: Record<AvatarStatusKind, string> = {
-  idle: '<player> is idle', afk: '<player> is AFK', rp: '<player> is RP-mode', ooc: '<player> speaks OOC',
+  idle: 'IDLE', afk: 'AFK', rp: 'RP', ooc: 'OOC',
 };
 
 export const AVATAR_EMOTE_COMMANDS: Record<string, AvatarEmoteId> = Object.fromEntries(
@@ -51,5 +51,10 @@ export function parseAvatarStatusCommand(text: string): ParsedAvatarStatus | nul
 }
 
 export function formatAvatarStatus(kind: AvatarStatusKind, text: string): string {
-  return text ? AVATAR_STATUS_MESSAGE[kind].replace('<player>', '') + ' — ' + text : AVATAR_STATUS_MESSAGE[kind].replace('<player>', '');
+  // `AFK — back at six`, the format the W1.7 note documents. The label is the
+  // short kind tag, not a sentence: this string is a status LINE beside a name,
+  // and the old full-sentence templates produced ` speaks OOC` (a leading space
+  // where `<player>` was) rather than anything renderable.
+  const label = AVATAR_STATUS_MESSAGE[kind];
+  return text ? `${label} — ${text}` : label;
 }

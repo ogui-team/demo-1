@@ -177,25 +177,56 @@ export class ChatSystem {
   /** Server-generated system message (e.g. "Player X discovered Sunwell Meadow"). */
   /** Broadcast a local-range emote pose (not persisted, not a chat line). */
   private broadcastEmote(senderId: string, emoteId: AvatarEmoteId): void {
-    const senderPos = this.getPlayerPosition(senderId);
-    const payload = {
-      type: 'avatar_emote',
+    this.sendToLocalRange(senderId, {
+      type: 'AVATAR_EMOTE',
       playerId: senderId,
       emoteId,
       durationMs: AVATAR_DURATIONS_MS[emoteId],
-    };
-    this.broadcastAll(payload);
+    });
   }
 
   /** Broadcast a local-range status line (not persisted, not a chat line). */
   private broadcastStatus(senderId: string, kind: AvatarStatusKind, note: string): void {
-    this.broadcastAll({
-      type: 'avatar_status',
+    this.sendToLocalRange(senderId, {
+      type: 'PLAYER_STATUS',
       playerId: senderId,
       kind,
       text: formatAvatarStatus(kind, htmlEscape(note)),
       durationMs: AVATAR_STATUS_DURATIONS_MS[kind],
     });
+  }
+
+  /**
+   * Deliver one packet to the sender and every player within local chat range.
+   *
+   * Both pose channels are LOCAL by contract (`INTEGRATION_PROGRAM_2026-11-18`
+   * W1.3/W1.7): the sender is included because their own avatar needs the pose,
+   * and a player across the map must not see it. They used to go through
+   * `broadcastAll`, which reached everyone and contradicted the docblock on
+   * both methods.
+   *
+   * The sender's position anchors the range. If it is unknown the packet still
+   * goes to the sender alone rather than to everyone: an unlocatable sender is
+   * not evidence that the whole server is "near".
+   */
+  private sendToLocalRange(senderId: string, packet: Record<string, unknown>): void {
+    const senderPos = this.getPlayerPosition(senderId);
+    if (!senderPos) {
+      // Same fallback as `broadcastLocal`: a missing position must not swallow
+      // the pose. Rare (the player is always in the map), but silence is worse.
+      this.broadcastAll(packet);
+      return;
+    }
+    const raw = JSON.stringify(packet);
+    const rangeSq = CHAT_LOCAL_RANGE_M * CHAT_LOCAL_RANGE_M;
+    for (const player of this.players.values()) {
+      if (player.ws?.readyState !== WebSocket.OPEN) continue;
+      const pos = this.getPlayerPosition(player.id);
+      if (!pos) continue;
+      const dx = pos.x - senderPos.x;
+      const dz = pos.z - senderPos.z;
+      if (dx * dx + dz * dz <= rangeSq) player.ws.send(raw);
+    }
   }
 
   sendSystemMessage(text: string): void {

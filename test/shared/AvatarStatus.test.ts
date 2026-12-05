@@ -40,14 +40,14 @@ describe('avatar statuses — the shared contract', () => {
   });
 
   it('formats the line: the kind, then the note', () => {
-    // The message table owns the wording ("<player> is AFK"); the formatter
-    // substitutes an empty player name, so the bare kind keeps that spacing.
-    expect(formatAvatarStatus('afk', '')).toBe(' is AFK');
-    expect(formatAvatarStatus('afk', 'back at six')).toBe(' is AFK — back at six');
-    expect(formatAvatarStatus('rp', 'Laurels of the Old Faith')).toBe(' is RP-mode — Laurels of the Old Faith');
+    // `AFK — back at six`: the short kind tag, then the note. The label is the
+    // status tag a nameplate shows beside a name, not a sentence.
+    expect(formatAvatarStatus('afk', '')).toBe('AFK');
+    expect(formatAvatarStatus('afk', 'back at six')).toBe('AFK — back at six');
+    expect(formatAvatarStatus('rp', 'Laurels of the Old Faith')).toBe('RP — Laurels of the Old Faith');
     // The formatter only tests the note for truthiness — it does not trim —
     // so a whitespace note still produces the dash form.
-    expect(formatAvatarStatus('ooc', '   ')).toBe(' speaks OOC —    ');
+    expect(formatAvatarStatus('ooc', '   ')).toBe('OOC —    ');
   });
 
   it('holds every kind for a finite, non-negative duration', () => {
