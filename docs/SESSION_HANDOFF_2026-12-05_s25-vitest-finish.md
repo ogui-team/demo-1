@@ -84,6 +84,27 @@ so they predated this work. All are now fixed.
 
 `npm test` after all of it: **exit 0, 1067 files, 8932 tests.**
 
+## FPS scorecard (engine-100x backlog item 5)
+
+Run on 2026-12-05 against a fresh webpack dev server started from this tree (a
+second instance on :4123, because :3000 was owned by another process; killed
+afterwards). **Headless only**: `engine-100x-fps-baseline.md` records that
+headed real-GPU Chromium froze this host once, so that was not repeated.
+
+Command: `node scripts/fps-scorecard.mjs --headless --menu-url
+http://localhost:4123/ --game-url "http://localhost:4123/?autostart=freeplay"
+--output .kilo/tmp/fps-scorecard.json`
+
+Result: **9 passed / 3 failed / 4 skipped**, exit 1. Control RAF 4.42 fps
+(below the 20 fps floor, so all absolute-FPS stages are classified
+environmental), Game FPS 10.67, frame time avg 12.30 ms / peak 15.19 ms.
+
+The same three menu-phase stages fail as in the 2026-12-04 baseline (f1, f3,
+f15: game-loop stats and the diagnostics hub snapshot only exist once gameplay
+boots), and the FPS numbers are the same-or-slightly-better software-raster
+figures (baseline: Game FPS 10.0, avg 14.20 ms / peak 24.67 ms). **No
+regression.** A real-GPU number still cannot be produced on this host.
+
 ## Still open (not this wave)
 
 - The editor-vanish live repro from `SESSION_HANDOFF_2026-11-30_editor-vanish.md`
