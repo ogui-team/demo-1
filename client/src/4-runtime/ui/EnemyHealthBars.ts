@@ -542,7 +542,16 @@ export class EnemyHealthBars {
       // WIDTH for their left edges to line up. Shifting by the padding rather
       // than by the full width would leave the bar hanging off to the right of
       // its own backdrop.
-      slot.fill.position.x -= (width * BAR_PADDING) * 0.5;
+      //
+      // Along the CAMERA's right axis, not world X: both sprites are billboards,
+      // so their local +X maps to screen right. A world-X offset is only a
+      // left-edge alignment while the camera happens to face down Z; viewed
+      // side-on it slides the fill off its backdrop by the full half-width. The
+      // level chip below already offsets this way for the same reason.
+      const fillHalfWidth = (width * BAR_PADDING) * 0.5;
+      slot.fill.position.x -= this.cameraRight.x * fillHalfWidth;
+      slot.fill.position.y -= this.cameraRight.y * fillHalfWidth;
+      slot.fill.position.z -= this.cameraRight.z * fillHalfWidth;
       // Fill is full height and full padded width so the green bar flushes the
       // black backdrop on all four sides: half-height, centred, or unpadded
       // would leave black showing above/below/beside the green and read as
