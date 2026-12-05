@@ -84,26 +84,74 @@ so they predated this work. All are now fixed.
 
 `npm test` after all of it: **exit 0, 1067 files, 8932 tests.**
 
-## FPS scorecard (engine-100x backlog item 5)
+### Found while verifying the caravan fix (2026-12-05, after the green gate)
+
+The `CARAVAN_WAYPOINT` send added above was itself a silent no-op, and so were
+the four commands already in the file. The client sent `CARAVAN_START` (and
+`CARAVAN_WAYPOINT`, `CARAVAN_ATTACK`, `CARAVAN_LOOT`, `CARAVAN_ARRIVED`), while
+the server's `GameplayCommand` union is lowercase snake_case and
+`executeGameplayCommand` ends in `default: break`. The client cast never matched
+a case, so **the entire caravan channel did nothing** — nothing threw, nothing
+logged. The server-side comment claimed the names were shared "through
+`CARAVAN_COMMANDS` in @shared/contracts"; no such table existed, and both test
+suites declared their OWN local copy — one uppercase, one lowercase — which is
+why both were green.
+
+Fix: `CARAVAN_COMMANDS` + `CaravanCommand` now live in
+`packages/shared-contracts/src/gameplay/caravan.ts`; the server union includes
+the derived type, the client sends from it, and both suites import it. A new
+server case iterates the table and asserts every member reaches its handler, so
+a new command cannot be added without a switch case. Mutation-checked: putting
+`'CARAVAN_START'` back fails `test/gameplay/CaravanSystem.test.ts`.
+
+## FPS scorecard — corrected: the first number was the rasterizer, not the engine
 
 Run on 2026-12-05 against a fresh webpack dev server started from this tree (a
 second instance on :4123, because :3000 was owned by another process; killed
-afterwards). **Headless only**: `engine-100x-fps-baseline.md` records that
-headed real-GPU Chromium froze this host once, so that was not repeated.
+afterwards).
 
-Command: `node scripts/fps-scorecard.mjs --headless --menu-url
-http://localhost:4123/ --game-url "http://localhost:4123/?autostart=freeplay"
---output .kilo/tmp/fps-scorecard.json`
+**The first run measured SwiftShader.** `scripts/fps-scorecard.mjs` passed
+`--disable-gpu --enable-unsafe-swiftshader` in headless, so Chromium drew every
+1280×800 three.js frame on the CPU. The bare-RAF control measured **4.42 fps**
+and the "game" 10.67 — a game rate ABOVE its own control, which is the tell that
+the sample is about the rasterizer. The harness said so itself:
+`[gate] All performance stages skipped on a measurable host`.
 
-Result: **9 passed / 3 failed / 4 skipped**, exit 1. Control RAF 4.42 fps
-(below the 20 fps floor, so all absolute-FPS stages are classified
-environmental), Game FPS 10.67, frame time avg 12.30 ms / peak 15.19 ms.
+Playwright 1.63 uses Chromium's new headless, which exposes the host GPU; the
+only thing preventing a real measurement was the flag. A probe confirmed it
+(`webglRenderer`: `ANGLE (NVIDIA GeForce GTX 1060 3GB … D3D11)` vs
+`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device …))`).
 
-The same three menu-phase stages fail as in the 2026-12-04 baseline (f1, f3,
-f15: game-loop stats and the diagnostics hub snapshot only exist once gameplay
-boots), and the FPS numbers are the same-or-slightly-better software-raster
-figures (baseline: Game FPS 10.0, avg 14.20 ms / peak 24.67 ms). **No
-regression.** A real-GPU number still cannot be produced on this host.
+The scorecard now takes `--gpu` and records `meta.rasterizer` +
+`meta.webglRenderer`, so a report can never again present a software figure as
+an engine figure.
+
+### The real number (`--headless --gpu`)
+
+`node scripts/fps-scorecard.mjs --headless --gpu --menu-url http://localhost:4123/
+--game-url "http://localhost:4123/?autostart=freeplay" --output .kilo/tmp/fps-scorecard-gpu.json`
+
+- Control RAF **60.25 fps** (no longer the ceiling), wall clock 126 s
+- **Game FPS 16.83** (reported 16.6), frame time avg **61.52 ms** / peak 90.66 ms
+- `gameLoop`: `lastUpdateMs 2.28`, `lastRenderMs 55.1`, `droppedFrameCount 1808`
+- 10 passed / 6 failed / 0 skipped, exit 1
+
+So the engine is **render-bound at ~55 ms/frame on a GTX 1060 at 1280×800 in a
+dev build**, and the simulation costs 2.3 ms. That is the real baseline: the
+earlier 10.67 was a CPU rasterizer drawing the scene, and the 2026-12-04 figure
+(10.0 fps) has the same caveat.
+
+The 6 failures are now honest ones: f8 (16.83 < 30), f12 (long-frame ratio) and
+the four menu-phase stages (f1/f2/f3/f15) that read game-loop stats and the
+diagnostics hub on the MENU page, where they do not exist yet. The menu stages
+were previously hidden behind the control-floor skip.
+
+**Next perf step, now that the number is real:** the scorecard cannot say WHAT
+it drew — `Engine` exposes no renderer handle, so draw calls / triangles /
+shadow submissions are invisible to the harness. The cheapest useful addition is
+a probe that reads `renderer.info.render` after a game frame (the budget test
+already measures those numbers offline). Until then, `RenderBudgetMeasurement`
+is the only place the scene's draw-call count is visible.
 
 ## Still open (not this wave)
 
