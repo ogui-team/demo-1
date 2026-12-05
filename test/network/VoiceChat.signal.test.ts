@@ -318,6 +318,9 @@ vi.mock('../../server/src/system/InventoryManager', () => ({
     giveItem: vi.fn(() => ({ ok: false, reason: 'unreachable in this test' })),
     giveInstance: vi.fn(() => ({ ok: false, reason: 'unreachable in this test' })),
   },
+  // The module gained this export after the mock was written; a mock that
+  // misses an export the imported graph reads fails at load, not at use.
+  setInventoryPersistence: vi.fn(),
 }))
 
 vi.mock('../../server/src/snapshot/SnapshotContract', () => ({ SNAPSHOT_SCHEMA_VERSION: 1 }))

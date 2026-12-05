@@ -113,7 +113,6 @@ describe('Aurelia structure colliders', () => {
       'crownspire_inner_hall',
       'crownspire_keep_roof',
       'crownspire_inner_hall_roof',
-      'verdant_platform',
       ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_tower`),
       ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_crown`),
       ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_roof`),
@@ -650,24 +649,26 @@ describe('layout drift against the client', () => {
     }
   });
 
-  it('builds the Verdant Hollow platform, palisade and longhouses', () => {
-    expect(BOXES.some((entry) => entry.id === 'verdant_platform')).toBe(true);
-    expect(BOXES.some((entry) => entry.id === 'verdant_longhouse')).toBe(true);
-    expect(BOXES.some((entry) => entry.id === 'verdant_palisade')).toBe(true);
+  it('does NOT list the Verdant Hollow fort, which the client no longer builds', () => {
+    // The fort used to be here and these assertions used to demand it. Then the
+    // client builder dropped it (`buildVerdantHollow` still exists in
+    // AureliaFrontierWorldBuilder.settlements.ts, but `buildSettlements` has no
+    // call site), and the server table has to match the CLIENT's declared set
+    // box-for-box or the handshake refuses with ERR_COLLIDER_SCHEMA_MISMATCH.
+    // `FrontierBuilderGeometryGuard` is the suite that proves the two sets agree;
+    // this one records which way the agreement points.
+    expect(BOXES.some((entry) => entry.id.startsWith('verdant_'))).toBe(false);
   });
 
-  it('orients each palisade segment along its own axis', () => {
-    // A segment at localX = 0 runs along X; one at localZ = 0 runs along Z.
-    // Swapping them leaves the fort open on all four sides — four short posts
-    // instead of four walls — and nothing about the box list would look wrong.
-    const alongX = BOXES.filter(
-      (entry) => entry.id === 'verdant_palisade' && entry.halfExtents.x > entry.halfExtents.z,
-    );
-    const alongZ = BOXES.filter(
-      (entry) => entry.id === 'verdant_palisade' && entry.halfExtents.z > entry.halfExtents.x,
-    );
-    expect(alongX.length).toBeGreaterThan(0);
-    expect(alongZ.length).toBeGreaterThan(0);
+  it('orients each town wall segment along its own axis', () => {
+    // A segment on the north/south side runs along X; one on the east/west side
+    // runs along Z. Swapping them leaves the town enclosed by four posts instead
+    // of four walls, and nothing about the box list would look wrong.
+    for (const site of AURELIA_TOWN_SITES) {
+      const walls = BOXES.filter((entry) => entry.id.startsWith(`${site.id}_wall`));
+      expect(walls.some((entry) => entry.halfExtents.x > entry.halfExtents.z), `${site.id}: no X-aligned wall`).toBe(true);
+      expect(walls.some((entry) => entry.halfExtents.z > entry.halfExtents.x), `${site.id}: no Z-aligned wall`).toBe(true);
+    }
   });
 
   it('serves the SAME layout for every spelling of the map id', () => {

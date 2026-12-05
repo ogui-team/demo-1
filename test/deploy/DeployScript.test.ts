@@ -152,7 +152,10 @@ describeShell('deploy/deploy.sh', () => {
       workspace,
       localArgs(workspace),
       { FAKE_HEALTH_CODE: '7' },
-      60_000,
+      // The SHELL budget, not the health wait: `localArgs` already sets
+      // `--health-timeout 3`. 60 s was the whole race and the loaded suite lost
+      // it ("HARNESS_TIMEOUT: the shell did not finish within 60000ms").
+      180_000,
     )
     expect(result.status).not.toBe(0)
     expect(result.output).not.toContain(SUCCESS_MARKER)

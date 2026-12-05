@@ -188,7 +188,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
       const coordinator = makePlayOnlineCoordinator(mpClient)
 
       coordinator.playOnline({ playerName: 'Kestrel' })
-      await vi.waitFor(() => expect(mpClient.joinRoom).toHaveBeenCalled())
+      await vi.waitFor(() => expect(mpClient.joinRoom).toHaveBeenCalled(), { timeout: 10_000 })
 
       // The frontier room, late-join allowed â€” the shared world is usually
       // already running, and that is the point of it being shared.
@@ -204,7 +204,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
       const coordinator = makePlayOnlineCoordinator(mpClient)
 
       coordinator.playOnline({ playerName: 'Kestrel' })
-      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled())
+      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
 
       const payload = mpClient.hostRoom.mock.calls[0]?.[2] as Record<string, unknown>
       expect(payload.name).toBe('Aurelia Frontier')
@@ -221,7 +221,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
       coordinator.wire()
 
       coordinator.playOnline({ playerName: 'Kestrel' })
-      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled())
+      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
 
       const connectedHandler = (mpClient.on as ReturnType<typeof vi.fn>).mock.calls.find((call) => call[0] === 'connected')?.[1]
       expect(connectedHandler).toBeTypeOf('function')
@@ -239,7 +239,7 @@ describe('MultiplayerRuntimeCoordinator', () => {
       coordinator.wire()
 
       coordinator.playOnline({ playerName: 'Kestrel' })
-      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled())
+      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
 
       // The attempt fails before JOIN_ACK â€” the latch must clear, or the next
       // join (an ordinary one through the server browser) is readied up

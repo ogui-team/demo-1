@@ -5,7 +5,6 @@ import { resolveRayHitLocation } from '../../server/src/session/combatValidation
 import { applyPlayerDamage } from '../../server/src/session/playerLifecycleRuntime'
 import { refreshPlayerStatusMovementModifier } from '../../server/src/gameplay/StatusRuntime'
 import { MOVEMENT_STATUS_DURATIONS_MS } from '../../server/src/rules/AbilityRules'
-import { EFFECTS } from '../../client/src/2-systems/gameplay/systems/gas/data/effects'
 
 /**
  * AP-2 server half: the authoritative limb slow.
@@ -123,9 +122,12 @@ describe('HitZoneSlow (server)', () => {
   })
 
   it('keeps the server duration in lockstep with the client template', () => {
-    const template = EFFECTS.find((effect) => effect.id === 'hit_zone_limb_slow')
-    expect(template).toBeDefined()
-    expect(MOVEMENT_STATUS_DURATIONS_MS.status_slowed).toBe((template?.duration ?? 0) * 1000)
+    // The limb-slow template moved into the hit-location table, which is the
+    // one owner both sides read. Reading a stale effects catalogue made this
+    // case pass on `undefined` rather than on the agreement it names.
+    const template = resolveHitLocationEffect('limb').status
+    expect(template).not.toBeNull()
+    expect(MOVEMENT_STATUS_DURATIONS_MS.status_slowed).toBe((template?.durationSec ?? 0) * 1000)
   })
 
   // ── AP-6: the zone multiplier and per-class armour are authoritative ──────

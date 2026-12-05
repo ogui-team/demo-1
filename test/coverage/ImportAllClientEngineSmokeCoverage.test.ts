@@ -79,7 +79,10 @@ describe('client engine smoke coverage', () => {
     }
 
     expect(successCount).toBeGreaterThan(120)
-  }, 120_000)
+    // 300 s: the docblock above explains why 30 s was wrong; 120 s then proved
+    // to be wrong the same way (the full 2026-12-05 run finished at 120.2 s).
+    // The budget is about the machine's load, so it needs real headroom.
+  }, 300_000)
 
   it('imports and exercises key engine runtime modules', async () => {
     const { ModeTransitionManager, modeTransitionManager } = await import('../../client/src/4-runtime/runtime/ModeTransitionManager')

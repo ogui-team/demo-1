@@ -1224,6 +1224,13 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
   // dropped from the client builder; keeping the server's fort boxes here would
   // mismatch the client's collider fingerprint and refuse every multiplayer join
   // with ERR_COLLIDER_SCHEMA_MISMATCH.
+  //
+  // RE-CHECKED 2026-12-05 before re-adding it: `buildSettlements` in
+  // AureliaFrontierWorldBuilder.settlements.ts (which calls buildVerdantHollow)
+  // has NO call site, and FrontierBuilderGeometryGuard compares the real built
+  // client set against this table box-for-box. With pushFort enabled the table
+  // had 22 boxes the client never declares, so the handshake would refuse.
+  // Keep them out until the client builds the fort again.
   pushOutposts(out);
   pushPortals(out);
   // Landmarks last: their boxes come pre-built from the same table the
