@@ -3,33 +3,37 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /**
- * The instanced batches ARE registered for culling.
+ * The instanced batches are NOT registered for culling, and that is a trade
+ * with a measurement on both sides.
  *
- * THE BUG
- * -------
- * `registerStaticLevelGeometryForCulling` used to skip every
- * `THREE.InstancedMesh`, with a comment claiming "three.js's own frustum test
- * plus the per-object cullMaxDistance already handles them". Nothing read
- * `cullMaxDistance` for an unregistered object: the batches carry the 660 m
- * budget baked by `AureliaInstancedProps.build()`, but the only consumer of
- * that budget is `CullingSystem.update()`, which iterates REGISTERED entries.
- * Unregistered batches therefore got three.js's per-frame frustum test against
- * the camera's 5000 m far plane and nothing else — every chunk in view was
- * submitted regardless of the budget.
+ * THE HISTORY, BECAUSE THIS ASSERTION HAS FLIPPED TWICE
+ * ----------------------------------------------------
+ * On 2026-11-18 the batches WERE registered, and this file asserted the skip
+ * could not come back. That measurement was taken with 512 m chunks (3,524
+ * batches, cull pass ≈ 1 ms per 0.1 s pass): the baked 660 m `cullMaxDistance`
+ * on each batch was otherwise unread, so every batch inside three.js's 5,000 m
+ * far plane was submitted, and re-registering cut 3,292 "visible" batches down
+ * to the distance budget.
  *
- * Measured 2026-11-18 on the real build (solo frontier, Sunwell spawn): 3,292
- * of 3,524 batches "visible", 1,762 draws/frame. After re-registering: the
- * distance test culls every batch past 660 m + chunk radius.
+ * The chunk size then moved back to 256 m (see `PROP_CHUNK_SIZE` in
+ * `AureliaInstancedProps.ts`, measured against the shadow pass), which roughly
+ * triples the batch count. Re-measured on 2026-12-05 through the real
+ * `CullingSystem` in `RenderBudgetMeasurement.test.ts`, with every batch
+ * registered: 11,016 cull entries cost 5.45 / 4.80 / 2.83 ms per pass at the
+ * three player vantages, against `PerformanceBudgets.cullPassWarnMs` of 2.5.
+ * The skip is what buys that budget back, and three.js's own frustum test
+ * (batches carry `frustumCulled = true`) still rejects what the camera cannot
+ * see. What is lost is the DISTANCE test for props.
  *
- * The skip was introduced when chunks were 256 m (10,240 batches → the cull
- * pass would have run 3-4 ms, over the 2.5 ms budget). At 512 m the same world
- * is 3,524 batches and custom-center entries skip the matrix compose, landing
- * ≈ 1 ms per 0.1 s pass. The chunk size and the registration are one trade.
+ * So the two numbers are one trade, exactly as the previous version of this
+ * file said: if the skip is removed, the chunk size has to be revisited in the
+ * same change, and vice versa. This test pins both ends so neither can move
+ * alone.
  *
  * A source scan rather than a behavioral test (the coordinator's constructor
  * needs the full runtime): call sites and absence-of-skip are facts a regex
- * can check, per the repo's AureliaInstancedProps.cullBudget.test.ts
- * convention. The region assertions make the scan fail loudly if the method
+ * can check, per the repo's `AureliaInstancedProps.cullBudget.test.ts`
+ * convention. The region assertion makes the scan fail loudly if the method
  * moves or is renamed — a scan whose region silently matched nothing would
  * pass on any input whatsoever.
  */
@@ -39,9 +43,13 @@ const COORDINATOR = resolve(
   ROOT,
   'client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts',
 )
+const INSTANCED_PROPS = resolve(
+  ROOT,
+  'client/src/4-runtime/runtime/coordinators/AureliaInstancedProps.ts',
+)
 
 describe('registerStaticLevelGeometryForCulling', () => {
-  it('registers InstancedMesh batches instead of skipping them', () => {
+  it('keeps the InstancedMesh skip and the chunk size it was measured at', () => {
     const source = readFileSync(COORDINATOR, 'utf8')
 
     // The method body: from its signature to the next method at the same
@@ -54,20 +62,33 @@ describe('registerStaticLevelGeometryForCulling', () => {
       'registerStaticLevelGeometryForCulling moved or was renamed — this guard is no longer testing anything',
     ).not.toBeNull()
 
-    // The skip itself: `instanceof THREE.InstancedMesh` followed by an early
-    // return inside the traverse. Its absence is the fix; if someone re-adds
-    // the skip for entry-count reasons, the chunk size has to be revisited in
-    // the same change (the two numbers are one trade).
+    // The skip: `instanceof THREE.InstancedMesh` followed by an early return
+    // inside the traverse. Removing it is a decision that owes the chunk size
+    // a fresh measurement (see the file docblock) — this assertion is the
+    // question, not the answer.
     expect(
       region![1],
-      'registerStaticLevelGeometryForCulling skips InstancedMesh again — the baked cullMaxDistance is unread for them and every batch in the 5000 m frustum is drawn',
-    ).not.toMatch(/instanceof THREE\.InstancedMesh\s*\)\s*return/)
+      'the InstancedMesh skip is gone — re-registering every batch at 256 m chunks measured 5.45 ms against a 2.5 ms cull budget; revisit PROP_CHUNK_SIZE in the same change',
+    ).toMatch(/instanceof THREE\.InstancedMesh\s*\)\s*return/)
 
-    // And the registration itself survives: InstancedMesh extends Mesh, so the
-    // Mesh branch adopts the batches once the skip is gone.
+    // And the rest of the registration survives: the skip is specific to the
+    // batches that carry their own baked cull data, not a disable.
     expect(
       region![1],
-      'the Mesh registration branch is gone — nothing adopts the batches and the distance budget is dead again',
+      'the Mesh registration branch is gone — ordinary level meshes stop being culled',
     ).toMatch(/registerForCulling\(object, registrationId, 'render'\)/)
+
+    // The other half of the trade. If chunks shrink or grow, the entry count
+    // and therefore the cull-pass cost move, and the skip decision has to be
+    // re-measured rather than inherited.
+    const props = readFileSync(INSTANCED_PROPS, 'utf8')
+    expect(props, 'PROP_CHUNK_SIZE moved without revisiting the culling trade')
+      .toMatch(/const PROP_CHUNK_SIZE = 256;/)
+
+    // The skip's premise: the batches really do carry their own cull data, so
+    // skipping them is "unregistered distance budget", not "no distance data".
+    expect(props).toMatch(/mesh\.userData\.cullCenter = /)
+    expect(props).toMatch(/mesh\.userData\.cullRadius = /)
+    expect(props).toMatch(/mesh\.userData\.cullMaxDistance = /)
   })
 })
