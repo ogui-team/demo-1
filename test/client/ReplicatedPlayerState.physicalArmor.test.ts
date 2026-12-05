@@ -33,7 +33,12 @@ describe('physical armour replication', () => {
   })
 
   it('stores a sanitized profile on the replicated state', () => {
-    const state = new ReplicatedPlayerState()
+    const state = new ReplicatedPlayerState() as unknown as {
+      physicalArmor: {
+        flat: { blunt: number; pierce: number; slash: number }
+        percent: { blunt: number; pierce: number; slash: number }
+      } | null
+    }
     state.physicalArmor = {
       flat: { blunt: 3, pierce: 0, slash: 0 },
       percent: { blunt: 0.4, pierce: 0, slash: 0 },

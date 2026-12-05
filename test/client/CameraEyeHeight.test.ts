@@ -124,7 +124,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
     expect(spawn.y).toBeCloseTo(surface + PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT, 6)
 
-    syncCameraToLocalPlayerEntity(buildContext({ position: spawn }))
+    syncCameraToLocalPlayerEntity(buildContext({ position: spawn }) as never)
 
     expect(lastCameraY()).toBeCloseTo(surface + PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT, 6)
   })
@@ -135,7 +135,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
         recorder.applied.length = 0
         const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
 
-        syncCameraToLocalPlayerEntity(buildContext({ position: spawn }))
+        syncCameraToLocalPlayerEntity(buildContext({ position: spawn }) as never)
 
         expect(
           lastCameraY(),
@@ -153,7 +153,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
       for (const spawn of getDefaultSpawnPointsForMap(mapId)) {
         recorder.applied.length = 0
 
-        syncCameraToLocalPlayerEntity(buildContext({ position: spawn }))
+        syncCameraToLocalPlayerEntity(buildContext({ position: spawn }) as never)
 
         expect(
           lastCameraY(),
@@ -167,7 +167,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')[0]
     const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
 
-    syncCameraToLocalPlayerEntity(buildContext({ position: spawn, isCrouching: true }))
+    syncCameraToLocalPlayerEntity(buildContext({ position: spawn, isCrouching: true }) as never)
 
     // 1.10 is `LOCAL_CROUCH_CAMERA_OFFSET` — the crouched eye above the feet.
     // The server clamps `position.y` to the STANDING centre, so the feet stay on
@@ -180,7 +180,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
 
     syncCameraToLocalPlayerEntity(
-      buildContext({ position: spawn, cameraMode: 'thirdperson' }),
+      buildContext({ position: spawn, cameraMode: 'thirdperson' }) as never,
     )
 
     // THIRD_PERSON_BOOM_HEIGHT is documented as "boom height above the player's
@@ -193,13 +193,13 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')[0]
 
     syncCameraToLocalPlayerEntity(
-      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 2 }),
+      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 2 }) as never,
     )
     const near = recorder.applied.at(-1)!
 
     recorder.applied.length = 0
     syncCameraToLocalPlayerEntity(
-      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 6 }),
+      buildContext({ position: spawn, cameraMode: 'thirdperson', cameraBoomDistance: 6 }) as never,
     )
     const far = recorder.applied.at(-1)!
 
@@ -216,7 +216,7 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
     vi.mocked(Engine.getEngineMode).mockReturnValueOnce('editor')
 
     syncCameraToLocalPlayerEntity(
-      buildContext({ position: getDefaultSpawnPointsForMap('aurelia_frontier')[0] }),
+      buildContext({ position: getDefaultSpawnPointsForMap('aurelia_frontier')[0] }) as never,
     )
 
     expect(recorder.applied).toHaveLength(0)

@@ -123,7 +123,7 @@ function killQuest(id: string, tier: number, required: number, chains = true): Q
     chains,
     tier,
     objectives: [{ kind: 'kill', enemyFamily: null, required }],
-    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
+    rewards: { gold: 0, xp: 0, items: [], weaponPlusTierSteps: 0 },
   };
 }
 
@@ -137,7 +137,7 @@ function gatherQuest(id: string, resourceId: string, required: number): QuestDef
     chains: false,
     tier: 0,
     objectives: [{ kind: 'gather', resourceId, required }],
-    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
+    rewards: { gold: 0, xp: 0, items: [], weaponPlusTierSteps: 0 },
   };
 }
 
@@ -450,7 +450,7 @@ describe('QuestSystem payout', () => {
     system.registerAll([
       {
         ...killQuest('q', 0, 1),
-        rewards: { gold: 200, items: [{ itemId: 'stim_pack', count: 2 }], weaponPlusTierSteps: 3 },
+        rewards: { gold: 200, xp: 0, items: [{ itemId: 'stim_pack', count: 2 }], weaponPlusTierSteps: 3 },
       },
     ]);
     system.accept(PLAYER, 'q');
@@ -472,7 +472,7 @@ describe('QuestSystem payout', () => {
     system.registerAll([
       {
         ...killQuest('q', 0, 1),
-        rewards: { gold: 200, items: [{ itemId: 'stim_pack', count: 1 }], weaponPlusTierSteps: 0 },
+        rewards: { gold: 200, xp: 0, items: [{ itemId: 'stim_pack', count: 1 }], weaponPlusTierSteps: 0 },
       },
     ]);
     system.accept(PLAYER, 'q');
@@ -493,7 +493,7 @@ describe('QuestSystem payout', () => {
     system.registerAll([
       {
         ...killQuest('q', 0, 1),
-        rewards: { gold: 200, items: [{ itemId: 'stim_pack', count: 1 }], weaponPlusTierSteps: 0 },
+        rewards: { gold: 200, xp: 0, items: [{ itemId: 'stim_pack', count: 1 }], weaponPlusTierSteps: 0 },
       },
     ]);
     system.accept(PLAYER, 'q');
@@ -541,7 +541,7 @@ describe('QuestSystem daily rollover', () => {
       chains: false,
       tier: 0,
       objectives: [{ kind: 'visit', npcId: 'npc', required: 1 }],
-      rewards: { gold: 0, items: [], weaponPlusTierSteps: 1 },
+      rewards: { gold: 0, xp: 0, items: [], weaponPlusTierSteps: 1 },
     };
   }
 
