@@ -126,10 +126,10 @@ describe('All builtin prefabs register into the editor spawn library', () => {
     const ids = Object.keys(BUILTIN_PREFABS);
     for (const id of ids) {
       const prefab = prefabSystem.getPrefab(id);
-      if (!prefab.entityType || typeof prefab.entityType !== 'string') {
+      if (!prefab!.entityType || typeof prefab!.entityType !== 'string') {
         failures.push(`${id}: missing entityType`);
       }
-      if (!Array.isArray(prefab.tags)) {
+      if (!Array.isArray(prefab!.tags)) {
         failures.push(`${id}: tags is not an array`);
       }
     }
