@@ -903,14 +903,21 @@ Three rules:
   terrain sampler and the nav-mesh state with it, which is why the surviving HUD
   read a world that no longer existed. When you call a reset, ask what it assumes
   about the state *you* are in, not only what it guarantees about the next one.
-- **The caller that owns the resource states the fact.** `preserveActiveWorld`
-  is an explicit option threaded `connectToPersistentHub → playOnline →
-  prepareMultiplayerLobby`; the coordinator does not sniff engine state to answer
-  "is a world live" — and note this was a *deliberate override* in the first
-  place: `hardResetRuntimeState` already refuses while `in_game`, and
+- **The caller that owns the resource states the fact — and names WHICH part.**
+  `preserveActiveWorld` is an explicit option threaded `connectToPersistentHub →
+  playOnline → prepareMultiplayerLobby`; the coordinator does not sniff engine
+  state to answer "is a world live" — and note this was a *deliberate override*
+  in the first place: `hardResetRuntimeState` already refuses while `in_game`, and
   `prepareMultiplayerLobby` passes `allowInGame: true` to cross a match boundary.
   The override is right at the boundary and wrong for a caller that owns a fresh
-  world; only the caller can tell the two apart.
+  world; only the caller can tell the two apart. **The first fix skipped the whole
+  reset and was itself the next bug:** it preserved the level group but also
+  skipped the player/entity/input/network reset, so the player spawned bound to
+  stale state with no control ("flying above the castle with no control"). The
+  option therefore gates ONLY the world-teardown steps (`clearActiveLevel`,
+  generated-map cleanup, spawn-point clear) via `preserveWorld`; everything that
+  is not the world still resets. A resource-preservation flag must name the
+  resource, not "the reset".
 - **The hub already had this guard, and that is the tell.** `clearActiveLevel()`
   and `resetGameplayWorld()` both early-return on `persistentHubActive`, so
   `buildPersistentHub`'s world was protected and the frontier path's was not. A
@@ -919,8 +926,9 @@ Three rules:
 
 Guards: 3 tests in
 `test/client/engine/runtime/coordinators/MultiplayerRuntimeCoordinator.test.ts`
-(the default still resets, `preserveActiveWorld` skips it, `playOnline` threads
-the option through). Mutation-checked: forcing the reset back fails exactly 2.
+(the default resets with `preserveWorld: false`, `preserveActiveWorld` runs the
+reset with `preserveWorld: true`, `playOnline` threads the option through).
+Mutation-checked: forcing the reset back to a full skip fails the preserve case.
 Live, through the real menu with real mouse input: the level group mounts with
 10,653 children / 11,571 meshes and the camera inside it, where the same click
 sequence previously ended on the skybox. Long form: `docs/AGENT_DOCTRINE.md` §1,
