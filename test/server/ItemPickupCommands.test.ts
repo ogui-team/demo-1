@@ -114,8 +114,9 @@ describe('resolveItemPickup refusals', () => {
 
     expect(second.accepted).toBe(false)
     // Never 'on_cooldown' for an already-looted corpse: telling a player to
-    // wait for an item that is already gone is worse than useless.
-    if (!second.accepted) expect(second.reason).toBe('drop_not_found')
+    // wait for an item that is already gone is worse than useless. Reported as
+    // its own `already_taken` reason now that credit failures split out too.
+    if (!second.accepted) expect(second.reason).toBe('already_taken')
     expect(store.getDrop('drop_1')?.consumedBy).toBe('player_1')
   })
 

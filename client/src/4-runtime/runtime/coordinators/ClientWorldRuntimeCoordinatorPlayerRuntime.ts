@@ -60,8 +60,6 @@ export function ensurePlayerRuntimeState(
 
   const currentPhase = (typeof window !== 'undefined' && (window as any).lifecycleOrchestrator?.getPhase?.()) ?? null;
   if (currentPhase === 'PLAY_ACTIVE') {
-    const logEntry = `[ClientWorldRuntimeCoordinator] Skipped duplicate ensurePlayerRuntimeState call for already-active player ${playerId}`;
-    console.info(logEntry, { timestamp: Engine.time.now(), phase: currentPhase });
     return;
   }
 

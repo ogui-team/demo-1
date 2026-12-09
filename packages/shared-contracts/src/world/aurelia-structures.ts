@@ -214,29 +214,6 @@ export const AURELIA_FORT_SITE: AureliaFortSite = {
   platformHeight: 8,
 };
 
-const FORT_PLATFORM_SIZE = 48;
-const FORT_PLATFORM_THICKNESS = 1.6;
-const FORT_STILTS: ReadonlyArray<readonly [number, number]> = [
-  [-20, -20], [20, -20], [-20, 20], [20, 20], [0, 0], [0, -20], [0, 20], [-20, 0], [20, 0],
-];
-const FORT_STILT_SIZE = 3.2;
-const FORT_LONGHOUSES: ReadonlyArray<readonly [number, number]> = [
-  [-14, -14], [14, -14], [-14, 14], [14, 14],
-];
-const FORT_LONGHOUSE_SIZE = 12;
-const FORT_LONGHOUSE_DEPTH = 10;
-const FORT_LONGHOUSE_HEIGHT = 7;
-const FORT_THATCH_SIZE = 14.4;
-const FORT_THATCH_DEPTH = 12.4;
-const FORT_THATCH_HEIGHT = 3.4;
-/** `[localX, localZ]` â€” the palisade ring; width runs along X, depth along Z. */
-const FORT_PALISADE: ReadonlyArray<readonly [number, number]> = [
-  [-23, 0], [23, 0], [0, -23], [0, 23],
-];
-const FORT_PALISADE_SPAN = 46;
-const FORT_PALISADE_THICKNESS = 2.2;
-const FORT_PALISADE_HEIGHT = 6;
-const FORT_BUILD_LIFT = 0.8;
 
 // â”€â”€ Outposts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -510,64 +487,6 @@ function pushCitadel(out: AureliaStructureBox[]): void {
   }
 }
 
-function pushFort(out: AureliaStructureBox[]): void {
-  const site = AURELIA_FORT_SITE;
-  const fortBase = groundAt(site.x, site.z);
-
-  const fort = (
-    name: string,
-    lx: number,
-    lz: number,
-    width: number,
-    height: number,
-    depth: number,
-    lift = 0,
-  ): void => {
-    const worldX = site.x + lx;
-    const worldZ = site.z + lz;
-    out.push(box(
-      `verdant_${name}`,
-      worldX,
-      groundAt(worldX, worldZ) + lift + height * 0.5,
-      worldZ,
-      width,
-      height,
-      depth,
-    ));
-  };
-
-  fort('platform', 0, 0, FORT_PLATFORM_SIZE, FORT_PLATFORM_THICKNESS, FORT_PLATFORM_SIZE, site.platformHeight);
-
-  for (const [lx, lz] of FORT_STILTS) {
-    // The stilts are the only boxes in the whole layout whose HEIGHT is derived
-    // from the terrain: each reaches from the forest floor up to the platform, so
-    // a stilt on a slope is taller than one on flat ground.
-    const worldX = site.x + lx;
-    const worldZ = site.z + lz;
-    const height = Math.max(2, site.platformHeight - (groundAt(worldX, worldZ) - fortBase));
-    fort('stilts', lx, lz, FORT_STILT_SIZE, height, FORT_STILT_SIZE, 0);
-  }
-
-  for (const [lx, lz] of FORT_LONGHOUSES) {
-    fort('longhouse', lx, lz, FORT_LONGHOUSE_SIZE, FORT_LONGHOUSE_HEIGHT, FORT_LONGHOUSE_DEPTH, site.platformHeight + FORT_BUILD_LIFT);
-    fort('thatch', lx, lz, FORT_THATCH_SIZE, FORT_THATCH_HEIGHT, FORT_THATCH_DEPTH, site.platformHeight + FORT_BUILD_LIFT + FORT_LONGHOUSE_HEIGHT);
-  }
-
-  for (const [lx, lz] of FORT_PALISADE) {
-    // Width follows the ring's orientation: a segment at lx = 0 runs along X, a
-    // segment at lz = 0 runs along Z. Swapping them turns the fort's walls into
-    // four short posts and leaves the palisade open on all four sides.
-    fort(
-      'palisade',
-      lx,
-      lz,
-      lx === 0 ? FORT_PALISADE_SPAN : FORT_PALISADE_THICKNESS,
-      FORT_PALISADE_HEIGHT,
-      lz === 0 ? FORT_PALISADE_SPAN : FORT_PALISADE_THICKNESS,
-      site.platformHeight + FORT_BUILD_LIFT,
-    );
-  }
-}
 
 function pushOutposts(out: AureliaStructureBox[]): void {
   for (const site of AURELIA_OUTPOST_SITES) {
@@ -1220,17 +1139,18 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
 
   for (const site of AURELIA_TOWN_SITES) pushTown(site, out);
   pushCitadel(out);
-  // pushFort(out); removed — the verdant hollow fort visuals and colliders were
-  // dropped from the client builder; keeping the server's fort boxes here would
-  // mismatch the client's collider fingerprint and refuse every multiplayer join
-  // with ERR_COLLIDER_SCHEMA_MISMATCH.
+  // The Verdant Hollow fort is not rebuilt in this collider set: `pushFort`
+  // and its geometry tables were removed because the client no longer builds
+  // the fort, and adding 22 `verdant_*` boxes here would mismatch the client's
+  // collider fingerprint and refuse every multiplayer join with
+  // ERR_COLLIDER_SCHEMA_MISMATCH.
   //
   // RE-CHECKED 2026-12-05 before re-adding it: `buildSettlements` in
   // AureliaFrontierWorldBuilder.settlements.ts (which calls buildVerdantHollow)
   // has NO call site, and FrontierBuilderGeometryGuard compares the real built
-  // client set against this table box-for-box. With pushFort enabled the table
-  // had 22 boxes the client never declares, so the handshake would refuse.
-  // Keep them out until the client builds the fort again.
+  // client set against this table box-for-box. Re-adding the fort would add 22
+  // boxes the client never declares, so the handshake would refuse. Keep them
+  // out until the client builds the fort again; the builder lives in git history.
   pushOutposts(out);
   pushPortals(out);
   // Landmarks last: their boxes come pre-built from the same table the
@@ -1310,3 +1230,4 @@ export function computeGeometryChecksum(boxes: readonly AureliaStructureBox[]): 
 export function getAureliaStructureColliderChecksum(): string {
   return computeGeometryChecksum(getAureliaStructureColliders());
 }
+

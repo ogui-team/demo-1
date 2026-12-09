@@ -26,9 +26,10 @@ import { isAureliaFrontierMap } from '@shared/contracts';
 import { AURELIA_FRONTIER_MODE_ID } from '@engine/2-systems/gameplay/modes/AureliaFrontierMode';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import {
-  startVerdantHubAtmosphere,
+  applyHubStaticCullDistance,
   stopVerdantHubAtmosphere,
 } from './verdant/VerdantHubAtmosphere';
+import { setVerdantPerformanceMode } from '@engine/2-systems/render/world/VerdantWorldStyle';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
@@ -394,6 +395,16 @@ export class GameLaunchCoordinator {
   private pendingLaunch: Promise<void> | null = null;
   private pendingEditorSpawnPosition: Vector3Like | null = null;
   private pendingEditorSpawnRotation: Vector3Like | null = null;
+  /**
+   * Set by the playOnline frontier launch (`finishAureliaFrontierLaunch`) right
+   * before it connects, because that path builds the world FIRST and connects
+   * SECOND (`preserveActiveWorld`). When the server then sends GAME_START, the
+   * generic `runMultiplayerMatchLaunch` would build the SAME world a second
+   * time — a ~30–60 s duplicate load the player watches after already arriving.
+   * Consumed (and reset) at the top of `runMultiplayerMatchLaunch`, which then
+   * does only the non-destructive multiplayer setup and skips the rebuild.
+   */
+  private multiplayerWorldOwned = false;
 
   constructor(config: GameLaunchCoordinatorConfig) {
     this.config = config;
@@ -938,7 +949,6 @@ export class GameLaunchCoordinator {
   }
 
   async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
-    showLoadingScreen();
     try {
       // the world is normally resumed from the editor with P, and P means "start
       // playing where I am looking", so the editor camera is the player's
@@ -972,7 +982,10 @@ export class GameLaunchCoordinator {
         // The resume path has no staged build to report from, so without a
         // synthetic tick the bar would sit at 0% for the whole restore. Drive
         // it with a promise so the overlay still paints while the buffer is
-        // replayed; the real progress bar is the cold build's.
+        // replayed; the real progress bar is the cold build's. The cold path
+        // raises its own bar after the character gate, so only the resume path
+        // needs one here.
+        showLoadingScreen();
         setLoadingProgress({ label: 'Restoring the frontier', progress: 0.5 });
         const resumeResult = await this.config.applyActiveWorldBuffer();
         if (resumeResult.success) {
@@ -1049,11 +1062,18 @@ export class GameLaunchCoordinator {
     // server is unreachable, fall back to offline freeplay so the player can
     // still play locally.
     if (this.config.connectToPersistentHub) {
+      // This launch owns the world it just built: the frontier is already
+      // mounted and the player is about to be placed into it. Tell
+      // `runMultiplayerMatchLaunch` (via GAME_START) not to build it again.
+      this.multiplayerWorldOwned = true;
       try {
         await this.config.connectToPersistentHub({
           playerName: playerId,
         });
       } catch (error) {
+        // Offline fallback: no GAME_START will arrive, so the flag must not
+        // leak into a later server-browser match and wrongly skip its build.
+        this.multiplayerWorldOwned = false;
         console.warn('[GameLaunch] Frontier server connection failed, falling back to offline freeplay', error);
       }
     }
@@ -1075,7 +1095,10 @@ export class GameLaunchCoordinator {
     // starting point. Every other path falls through to the authored Sunwell
     // Meadow start below.
     if (this.pendingEditorSpawnPosition) {
-      const validated = this.validateSpawnAgainstGround(this.pendingEditorSpawnPosition);
+      const validated = this.nudgeSpawnToWalkableGround(
+        this.validateSpawnAgainstGround(this.pendingEditorSpawnPosition),
+        'freeplay',
+      );
       this.config.showNotification('the frontier: explore the Old Road, settlements, and Crownspire Citadel.', 8);
       console.log('[GameLaunch] the frontier: using editor camera position (ground-validated):', validated);
       this.syncOrPossessLocalPlayer(validated);
@@ -1306,7 +1329,12 @@ export class GameLaunchCoordinator {
     if (levelGroup) {
       this.config.registerStaticLevelGeometryForCulling(levelGroup);
     }
-    startVerdantHubAtmosphere(levelGroup);
+    // Performance-only (no forest-demo look): half-res + raised render budget so
+    // the forest terrain fits without the budget check throwing every frame,
+    // plus the 500 m static cull that keeps the 10 km map's buildings out of the
+    // draw list past the fog.
+    setVerdantPerformanceMode(true);
+    if (levelGroup) applyHubStaticCullDistance(levelGroup);
     this.config.syncFreeplayWorldObjects(selectedMapId);
 
     // Snapshot the generated frontier into the active world buffer so a later
@@ -1334,12 +1362,11 @@ export class GameLaunchCoordinator {
    * running while players join and leave.
    */
   async startAureliaHub(launchOptions?: GameModeLaunchOptions): Promise<void> {
-    showLoadingScreen();
     try {
-      // This is an interactive step, not part of the world build. Hide the
-      // loading overlay while the character sheet is open, and do not enter
-      // the persistent hub if the player backs out.
-      hideLoadingScreen();
+      // The character sheet is an interactive full-screen overlay, so there is
+      // no loading bar behind it. The build raises its own bar below — showing
+      // one here only to hide it again a line later is the double loading
+      // screen a returning player (auto-confirmed character) sees.
       const character = await this.config.openCharacterSelect?.({ confirmExistingCharacter: true }) ?? null;
       if (character === null && this.config.openCharacterSelect) {
         console.log('[GameLaunch] Hub character select cancelled');
@@ -1573,11 +1600,8 @@ export class GameLaunchCoordinator {
         this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
         this.config.setActiveLevelGroup(customLevel);
         this.config.registerStaticLevelGeometryForCulling(customLevel);
-        // Freeplay on the Aurelia frontier is the path the spawn report uses.
-        // The atmosphere is what puts the grass, fog, fireflies and underwater
-        // lake pass on the world; without this call the frontier is the old
-        // barren terrain.
-        startVerdantHubAtmosphere(customLevel);
+        setVerdantPerformanceMode(true);
+        applyHubStaticCullDistance(customLevel);
         this.registerModeSpawnPoints(launchOptions.mapId, 'test');
         this.config.syncFreeplayWorldObjects(launchOptions.mapId);
         // Snapshot the generated map into the active world buffer so that a
@@ -1636,10 +1660,8 @@ export class GameLaunchCoordinator {
           console.warn('[GameLaunch] Active world buffer failed to apply; using flat freeplay fallback', worldApplyResult);
           const levelGroup = this.config.buildFlatTestMap('freeplay_test');
       this.config.setActiveLevelGroup(levelGroup);
-      // The hub is the Verdant Hollow's home: apply the demo's full-resolution
-      // ps2 look, the lake's underwater air, and the forest's light/fireflies.
-      // Reversible, and stopped before the menu or the editor comes back.
-      startVerdantHubAtmosphere(levelGroup);
+          setVerdantPerformanceMode(true);
+          if (levelGroup) applyHubStaticCullDistance(levelGroup);
           this.config.registerArenaSpawnPoints('test');
           this.config.syncFreeplayWorldObjects('freeplay_test');
         }
@@ -1888,6 +1910,7 @@ export class GameLaunchCoordinator {
     console.log('[GameLaunch] Closing active session and returning to main menu');
     Engine.setEngineTimeScale(1);
     stopVerdantHubAtmosphere();
+    setVerdantPerformanceMode(false);
     if (this.config.isMultiplayerConnected()) {
       this.config.disconnectMultiplayerSession();
     }
@@ -1901,6 +1924,7 @@ export class GameLaunchCoordinator {
     console.log('[GameLaunch] Closing active session for editor transition');
     Engine.setEngineTimeScale(1);
     stopVerdantHubAtmosphere();
+    setVerdantPerformanceMode(false);
     this.onExitPlayMode();
     if (this.config.isMultiplayerConnected()) {
       this.config.disconnectMultiplayerSession();
@@ -2053,6 +2077,38 @@ export class GameLaunchCoordinator {
     // identical from the outside. These lines are the only thing that tells
     // them apart without a debugger.
     const isFrontierLaunch = isAureliaFrontierMap(data.map);
+
+    // THE LAUNCH ALREADY OWNS THIS WORLD — DO NOT BUILD IT TWICE.
+    //
+    // The playOnline frontier path (`finishAureliaFrontierLaunch`) builds the
+    // world and connects with `preserveActiveWorld`; the server answers with
+    // GAME_START for the map it is already running. Re-running the full launch
+    // here would tear down and rebuild the world the player is standing in —
+    // the second ~30–60 s load the player watches after already arriving. Do
+    // the non-destructive multiplayer setup the normal path does up front, then
+    // hand control back to the launch that owns the world (it spawns, binds
+    // and enables input).
+    if (this.multiplayerWorldOwned) {
+      this.multiplayerWorldOwned = false;
+      if (isFrontierLaunch) {
+        console.log('[GameLaunch] Multiplayer world already built by the launching path — skipping duplicate build');
+        this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(data.map), data.sessionId);
+        this.config.enableMultiplayerFeature();
+        this.config.setPendingMatchResetMode('full');
+        this.config.setRuntimeMetricsSession('multiplayer', this.getRuntimeMetricsIdentifier(data.sessionId));
+        if (!data.late) {
+          if (!this.config.isInGame()) {
+            this.config.transitionState('starting', 'multiplayer_game_start');
+            this.config.transitionState('in_game', 'multiplayer_game_start');
+          }
+        } else if (!this.config.isInGame()) {
+          this.config.transitionState('starting', 'multiplayer_game_start_late');
+          this.config.transitionState('in_game', 'multiplayer_game_start_late');
+        }
+        return;
+      }
+    }
+
     let character: { archetypeId: string } | null = null;
     if (isFrontierLaunch) {
       console.log('[GameLaunch] Frontier MP launch trace', {
@@ -2143,14 +2199,8 @@ export class GameLaunchCoordinator {
     const isFrontier = isAureliaFrontierMap(data.map);
     let levelGroup: THREE.Group | null = null;
     if (isFrontier) {
-      // The overlay, not a silent wait. A staged frontier build runs for tens
-      // of seconds; without this the player is dropped into an empty scene and
-      // given no indication that anything is coming. `showLoadingScreen` is
-      // deliberately NOT called before the frontier character gate anywhere
-      // else in this file, because the gate is an interactive overlay the bar
-      // would cover — but a multiplayer launch has no gate at all, so here the
-      // bar is the only feedback there is.
-      showLoadingScreen();
+      // The frontier launcher already showed its own overlay when it built the
+      // world. Don't show a second one here — the world is already mounted.
       setLoadingProgress({ label: 'Preparing the frontier', progress: 0 });
       try {
         levelGroup = await this.config.buildAureliaFrontierAsync?.(

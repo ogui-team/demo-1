@@ -14,23 +14,27 @@
  * runtime system.
  */
 
-import { DAILY_WEAPON_STEP_PRICE_GOLD } from './frontier-quests';
-// Imported as VALUES as well as re-exported, because this module CALLS
+import { GOLD_ITEM_ID, isGoldItemId } from './frontier-gold';
+
+// Imported as VALUES, not re-exported, because this module CALLS
 // `isGoldItemId` (the vendor's "cannot sell gold" guard) and names
 // `GOLD_ITEM_ID` in both gold entry points below. A bare `export ... from`
-// re-exports without putting a name in scope — the same trap the terrain
+// re-export without putting a name in scope — the same trap the terrain
 // module's re-exports are already split around, and the compiler finds it
 // immediately.
-import { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId } from './frontier-gold';
-
-// `DAILY_WEAPON_STEP_PRICE_GOLD` is authored in `frontier-quests.ts` (imported
-// above) and reaches existing importers through the client compatibility shim;
-// it is not re-exported here, so the package barrel has a single owner for it.
-
-// `GOLD_ITEM_ID`, `GOLD_ITEM_IDS` and `isGoldItemId` are defined in
-// `frontier-gold.ts` (imported above) and reach existing importers through the
-// client compatibility shim; they are not re-exported here, so the package
-// barrel has a single owner for them.
+//
+// `DAILY_WEAPON_STEP_PRICE_GOLD` is authored in `frontier-quests.ts` and reaches
+// existing importers through the client compatibility shim; it is not imported
+// or re-exported here, so the package barrel has a single owner for it.
+//
+// `GOLD_ITEM_ID` and `isGoldItemId` are defined in `frontier-gold.ts` (imported
+// above) and reach existing importers through the client compatibility shim;
+// they are not re-exported here, so the package barrel has a single owner for them.
+//
+// `GOLD_ITEM_IDS` (the five-payout membership list) is deliberately not read in
+// this module: the vendor/pickup paths price single gold entries, so importing
+// only the ids they actually name keeps `noUnusedLocals` clean without dropping
+// the names from their owning barrel.
 
 /**
  * Retained for the vendor and pickup paths that still price a stackable item.

@@ -956,6 +956,13 @@ const LEGACY_HANDLED_ACTIONS: ReadonlySet<string> = new Set([
   'WORLD_OBJECT_UPDATE',
   'RESPAWN_REQUEST',
   'PLAYER_MODE_CHANGE',
+  // Phase-4 loot intents: handled by dedicated GameSession branches after this
+  // mapper (see `_handleItemPickupIntent` / `_handleInventoryDrop`), so a
+  // warning here only makes working pickup/drop look broken.
+  'item_pickup_intent',
+  'ITEM_PICKUP_INTENT',
+  'inventory_drop',
+  'INVENTORY_DROP',
 ]);
 
 export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand, 'debug_set_status_movement'> | null {

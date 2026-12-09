@@ -47,6 +47,8 @@ export interface PickupRequest {
 
 export type PickupRejectReason =
   | 'drop_not_found'
+  | 'already_taken'
+  | 'credit_failed'
   | 'out_of_range'
   | 'on_cooldown'
   | 'actor_dead'
@@ -183,7 +185,7 @@ export function resolveItemPickup(options: ResolvePickupOptions): PickupResult {
     // Already taken. Distinct from `on_cooldown`: this one will never become
     // available again, and telling a player to "wait" for a corpse that is
     // already looted is worse than useless.
-    return { accepted: false, reason: 'drop_not_found' };
+    return { accepted: false, reason: 'already_taken' };
   }
 
   if (request.now < drop.availableAt) {
@@ -198,8 +200,11 @@ export function resolveItemPickup(options: ResolvePickupOptions): PickupResult {
   }
 
   if (!options.creditItem(actor.id, drop.itemId, drop.quantity)) {
-    // The drop stays. A failed credit must not consume the item.
-    return { accepted: false, reason: 'drop_not_found' };
+    // The drop stays. A failed credit must not consume the item. Reported as
+    // `credit_failed`, not `drop_not_found`: the drop exists, the bag does not
+    // have room (or the writer refused) — conflating the two made a full bag
+    // read as "someone took it".
+    return { accepted: false, reason: 'credit_failed' };
   }
 
   drop.consumedBy = actor.id;

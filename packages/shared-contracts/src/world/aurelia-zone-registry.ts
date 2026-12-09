@@ -36,7 +36,7 @@ export interface AureliaZoneSpawnRoll {
    * decision — a shaman's body and its behaviour are one roster entry, not two
    * independent rolls that could disagree.
    */
-  packRole?: number;
+  packRole?: number | undefined;
 }
 
 export class AureliaZoneRegistry {

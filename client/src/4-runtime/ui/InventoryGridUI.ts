@@ -189,8 +189,12 @@ function resolveAbilitySystem(): {
   if (typeof getAbilitySourceItem !== 'function') return null;
   if (typeof getCooldownFraction !== 'function') return null;
   return {
-    getAbilitySourceItem: getAbilitySourceItem as (c: string, a: string) => string | null,
-    getCooldownFraction: getCooldownFraction as (c: string, a: string) => number,
+    // Bound to the candidate: both methods read instance fields via `this`,
+    // and an extracted-but-unbound method runs with this shim as `this`,
+    // dereferencing `undefined` fields (the open-inventory crash in
+    // `_renderSatchelGrants`).
+    getAbilitySourceItem: (getAbilitySourceItem as (c: string, a: string) => string | null).bind(candidate),
+    getCooldownFraction: (getCooldownFraction as (c: string, a: string) => number).bind(candidate),
   };
 }
 

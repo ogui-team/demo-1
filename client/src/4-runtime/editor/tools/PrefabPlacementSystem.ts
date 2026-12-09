@@ -1135,6 +1135,11 @@ public selectPlacedEntity(entity: Entity): void {
         }
       });
       const intersects = this.raycaster.intersectObjects(objects, true).filter((intersection) => {
+        // Ground queries only ever hit meshes. Recursive intersection also
+        // returns sprite children (health bars), whose raycast needs a camera
+        // set and which have no face — filtering them here keeps both the
+        // sprite errors and non-mesh hits out of the result.
+        if (!(intersection.object as THREE.Mesh).isMesh) return false;
         const entityId = this.getEntityIdFromObject(intersection.object);
         return ignoreEntityId ? entityId !== ignoreEntityId : true;
       });

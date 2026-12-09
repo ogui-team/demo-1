@@ -590,7 +590,10 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         runtime.positionError = { x: 0, y: 0, z: 0 };
         runtime.positionErrorDecayRemaining = 0;
         runtime.lastReconciliationTime = Engine.time.now();
-        console.log('[INPUT_REPLAY] Correction Applied', {
+        // Only surface large corrections. Routine sub-metre replays are the
+        // normal cost of prediction; logging each one drowns the console during
+        // a correction storm. The correction itself still applies either way.
+        if (correctionDistance >= 1) console.log('[INPUT_REPLAY] Correction Applied', {
           playerId: localBinding.playerId,
           correctionDistance,
           settledDistance,

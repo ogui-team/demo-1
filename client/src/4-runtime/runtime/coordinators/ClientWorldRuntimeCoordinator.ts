@@ -528,6 +528,15 @@ export class ClientWorldRuntimeCoordinator {
       },
     });
 
+    // Install the player spawn resolver BEFORE the local player is spawned.
+    // The answer (AURELIA_STARTING_SPAWN plus the analytic surface height) is
+    // pure data about (x, z) and needs no world geometry, so it is safe to
+    // register here rather than gating it behind the async world build. Without
+    // it, findSpawnPosition's base falls to { x: 0, y: 1, z: 0 } — the keep
+    // centre — and the player spawns in the wrong place until a later pass
+    // (noclip / a respawn / the server correction) relocates them.
+    this.registerAureliaSpawnPoints();
+
     this.localPlayerAuthorityCoordinator = createLocalPlayerAuthorityCoordinator({
       getExistingLocalPlayerEntity: () => ClientWorldRuntimeCoordinator.findExistingLocalPlayerEntity(),
       spawnSystem: this.spawnSystem,
@@ -589,11 +598,20 @@ export class ClientWorldRuntimeCoordinator {
 
     // ── MULTIPLAYER MATCH HOOK: Automatic Level Building & Lighting ─
     const handleMultiplayerGameStart = async (_data: { map?: string; sessionId?: string; mode?: string }) => {
-      // Multiplayer launches are owned by runMultiplayerMatchLaunch (loading
-      // screen, staged build, spawn fanfare, player placement). Clear the
-      // previous level immediately so the player never sees its blue
-      // background, sword or pill while the sync gate and the staged build
-      // get underway. runMultiplayerMatchLaunch paints the overlay from here.
+      // THE LAUNCH ALREADY OWNS THIS WORLD — DO NOT CLEAR IT.
+      //
+      // The playOnline frontier/hub path builds and mounts the world BEFORE it
+      // connects (`preserveActiveWorld`). By the time GAME_START arrives the
+      // level is already live, so clearing it here removes the world the player
+      // is standing in (the "loads into the skybox / map is gone" bug) and
+      // `runMultiplayerMatchLaunch` skips its rebuild for the same reason, so
+      // nothing brings it back. Only clear when no level group is mounted yet
+      // (the server-browser path, where `runMultiplayerMatchLaunch` owns the
+      // build and paints the overlay from here).
+      const activeGroup = this.activeLevelGroup;
+      if (activeGroup !== null && activeGroup.children.length > 0) {
+        return;
+      }
       // Leaving the persistent hub: allow the level and player state to be
       // torn down. Without this, clearActiveLevel and hardResetRuntimeState
       // return early and the previous hub's blue background, sword and pill

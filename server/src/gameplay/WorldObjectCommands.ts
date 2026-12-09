@@ -70,6 +70,12 @@ const LEGACY_HANDLED_ACTIONS: ReadonlySet<string> = new Set([
   'WORLD_OBJECT_REMOVE',
   'WORLD_OBJECT_PLACE',
   'WORLD_OBJECT_UPDATE',
+  // Phase-4 loot intents, handled by dedicated GameSession branches downstream
+  // (see `_handleItemPickupIntent` / `_handleInventoryDrop`).
+  'item_pickup_intent',
+  'ITEM_PICKUP_INTENT',
+  'inventory_drop',
+  'INVENTORY_DROP',
 ]);
 
 export function mapWorldObjectAction(action: string): WorldObjectCommand | null {

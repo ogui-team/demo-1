@@ -56,6 +56,7 @@ export class KernelMovementIntegration {
   private readonly damageNumberUISystem: DamageNumberUISystem;
   private readonly dummyEnemySystem: DummyEnemySystem;
   private readonly playerHandleById = new Map<string, EntityHandle>();
+  private readonly loggedNetworkMappings = new Set<string>();
   private readonly fixedStep = 1 / 60;
   private isReconciling = false;
   private accumulator = 0;
@@ -259,9 +260,13 @@ export class KernelMovementIntegration {
         this.playerHandleById.set(playerId, handle);
       }
 
-      console.log(
-        `[KernelMovementIntegration] Registered networkEntityId="${networkEntityId}" → handle=${handle} for playerId="${playerId}"`
-      );
+        const mappingKey = `${playerId}|${String(networkEntityId)}|${handle}`;
+        if (!this.loggedNetworkMappings.has(mappingKey)) {
+          this.loggedNetworkMappings.add(mappingKey);
+          console.log(
+            `[KernelMovementIntegration] Registered networkEntityId="${networkEntityId}" → handle=${handle} for playerId="${playerId}"`
+          );
+        }
       gameBus.emit('NETWORK_ENTITY_HANDLE_MAPPED', {
         playerId,
         networkEntityId,

@@ -326,6 +326,10 @@ export function refusalForReason(reason: string): string {
       return 'That cannot be collected.';
     case 'drop_not_found':
       return 'Someone already took it.';
+    case 'already_taken':
+      return 'Already taken.';
+    case 'credit_failed':
+      return 'Your bag is full.';
     default:
       return 'Pickup refused.';
   }

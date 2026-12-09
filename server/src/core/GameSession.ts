@@ -1572,6 +1572,24 @@ export class GameSession {
         break;
       }
 
+      case 'set_time': {
+        // Jump the server-authoritative day/night cycle to a given hour (0..24).
+        // The next tick broadcasts ENVIRONMENT_SYNC, so every client follows.
+        const rawHours = (data as { hours?: unknown } | undefined)?.hours;
+        const hours = typeof rawHours === 'number' && Number.isFinite(rawHours) ? rawHours : 12;
+        const state = this.timeOfDaySystem.setTimeOfDay(hours);
+        this._broadcastAll(this.timeOfDaySystem.createSyncMessage());
+        this._sendTo(ws, {
+          type: 'DEV_COMMAND_RESULT',
+          command,
+          success: true,
+          message: `Time of day → ${state.timeOfDay.toFixed(2)}h`,
+          details: { hours: state.timeOfDay },
+        });
+        console.log('[DevCommand] Time of day set:', { hours: state.timeOfDay });
+        break;
+      }
+
       default: {
         this._sendTo(ws, {
           type: 'ERROR',
@@ -1582,12 +1600,12 @@ export class GameSession {
     }
   }
 
-  setEntity(entity: EntityState): void {
-    this.entities.set(entity.id, entity);
-  }
-
   removeEntity(id: string): void {
     this.entities.delete(id);
+  }
+
+  setEntity(entity: EntityState): void {
+    this.entities.set(entity.id, entity);
   }
 
   setPlayerPing(ws: WebSocket, ping: number): void {
@@ -2931,11 +2949,15 @@ export class GameSession {
 
     this._ensureFrontierMobProfile();
 
-    // One mob. Deliberately. The sprint plan requires a single working
-    // server-authoritative mob before the pack runtime is ported, so raising
-    // this number before that mob is verified end to end would multiply an
-    // unverified assumption rather than test it.
-    return [{ profileId: FRONTIER_SERVER_MOB_PROFILE_ID, targetCount: 1 }];
+    // Retired legacy request. This used to ask for the single Phase-2
+    // stepping-stone mob (one server-authoritative `prop` actor carrying
+    // placeholder box renderData) "before the pack runtime is ported". The
+    // pack runtime has since landed and owns mob spawning and presentation on
+    // Aurelia sessions (`FrontierPackRuntime` + the client presenter), so the
+    // legacy actor only replicated a stray red placeholder box beside the real
+    // pack mobs. Request nothing; the profile stays registered (and is
+    // destroyed on teardown) but spawns no instances.
+    return [];
   }
 
   private _updateBots(now: number): void {
@@ -4104,7 +4126,7 @@ export class GameSession {
         reason: result.reason,
         availableAt: result.availableAt ?? null,
       });
-      if (result.reason === 'drop_not_found' || result.reason === 'on_cooldown') {
+      if (result.reason === 'drop_not_found' || result.reason === 'on_cooldown' || result.reason === 'credit_failed') {
         console.log('[GameSession] Pickup refused', { dropId, playerId: actor.id, reason: result.reason });
       }
       return;

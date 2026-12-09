@@ -1044,7 +1044,6 @@ export class RuntimeAuxiliaryAssembly {
           );
         }
         if (!this.syncToolbarWeaponSelection(runtimePlayerId)) {
-          console.log('[CombatSystem] syncToolbarWeaponSelection failed');
           return false;
         }
         console.log('[CombatSystem] Firing weapon');

@@ -103,7 +103,11 @@ export class TerrainWorkerClient {
     });
 
     this.worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
-      console.log('[TerrainWorkerClient] Received message:', event.data.type);
+      // Per-chunk messages arrive hundreds of times per build; logging each one
+      // buries the console. Only lifecycle messages are worth a line.
+      if (event.data.type !== 'chunkReady') {
+        console.log('[TerrainWorkerClient] Received message:', event.data.type);
+      }
       const { type } = event.data;
       if (type === 'ready') {
         this.workerReady = true;

@@ -178,6 +178,7 @@ export class MultiplayerRuntimeCoordinator {
 
   private inputSendEnabled = false;
   private inputSendAccumulator = 0;
+  private lastInputBlockedSignature: string | null = null;
   private lastLoggedMovementIntent = { jump: false, crouch: false };
   private lastLobbyUpdateAt = 0;
   private lastGameStartAt = 0;
@@ -469,9 +470,13 @@ export class MultiplayerRuntimeCoordinator {
     if (shouldBlockInput) {
       // ─ SUPPRESS: Don't spam console with every blocked input frame in offline mode
       // Only log if it's a real multiplayer blocking issue (not just waiting for gameplay.active)
-      if (!inputSendEnabled && this.mpClient.connected) {
-        console.debug(`[MultiplayerRuntimeCoordinator] INPUT BLOCKED: sendEnabled=false, dead=${isLocalPlayerDead}, awaiting=${isAwaitingAuthoritativeSpawn}, sessionActive=${isGameplaySessionActive}`);
-      }
+        if (!inputSendEnabled && this.mpClient.connected) {
+          const blockedSignature = `${isLocalPlayerDead}|${isAwaitingAuthoritativeSpawn}|${isGameplaySessionActive}`;
+          if (blockedSignature !== this.lastInputBlockedSignature) {
+            this.lastInputBlockedSignature = blockedSignature;
+            console.debug(`[MultiplayerRuntimeCoordinator] INPUT BLOCKED: sendEnabled=false, dead=${isLocalPlayerDead}, awaiting=${isAwaitingAuthoritativeSpawn}, sessionActive=${isGameplaySessionActive}`);
+          }
+        }
       this.networkSyncSystem.clearLiveLocalInput();
       // ─ CAMERA KEEP-ALIVE: keep the camera glued to the local player even while
       // input is gated, otherwise the camera freezes at its pre-spawn orbit position
@@ -480,6 +485,7 @@ export class MultiplayerRuntimeCoordinator {
       return;
     }
 
+    this.lastInputBlockedSignature = null;
     const movementInput = Engine.getPlayController()?.getMovementInput();
     if (!movementInput) {
       this.networkSyncSystem.clearLiveLocalInput();
@@ -1057,6 +1063,12 @@ export class MultiplayerRuntimeCoordinator {
       if (data.playerId) {
         this.playerModelSystem?.setLocalPlayerId(data.playerId);
         Engine.setRuntimePlayerId(data.playerId);
+        // Adopt into the stateManager copy too (mirrors `setRuntimePlayerIdInState`):
+        // the scoreboard/HUD reads `players.local.id` from there, and updating only
+        // the Engine global left it showing the offline freeplay id after a guest
+        // connect on a cold-launched session.
+        Engine.getStateManagerInstance()?.set('multiplayer.playerId', data.playerId);
+        Engine.getStateManagerInstance()?.set('players.local.id', data.playerId);
       }
       this.transitionEngineState('lobby', 'join_ack');
       // The Play Online flow readies up ON THE PLAYER'S BEHALF: a flow that ends
@@ -1096,6 +1108,8 @@ export class MultiplayerRuntimeCoordinator {
       if (this.mpClient.playerId) {
         this.playerModelSystem?.setLocalPlayerId(this.mpClient.playerId);
         Engine.setRuntimePlayerId(this.mpClient.playerId);
+        Engine.getStateManagerInstance()?.set('multiplayer.playerId', this.mpClient.playerId);
+        Engine.getStateManagerInstance()?.set('players.local.id', this.mpClient.playerId);
       }
       this.beginSyncGate(data);
     });

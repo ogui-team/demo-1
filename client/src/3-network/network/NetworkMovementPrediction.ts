@@ -628,23 +628,6 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.isAirborne = true;
     runtime.jumpBufferRemaining = 0;
     runtime.coyoteTimeRemaining = 0;
-
-    console.log('[JUMP_DEBUG] Jump applied in client prediction', {
-      playerId: binding.playerId,
-      jumpImpulse,
-      positionBefore: {
-        x: currentPosition.x.toFixed(2),
-        y: currentPosition.y.toFixed(2),
-        z: currentPosition.z.toFixed(2),
-      },
-      velocityAfter: {
-        x: runtime.velocity.x.toFixed(2),
-        y: runtime.velocity.y.toFixed(2),
-        z: runtime.velocity.z.toFixed(2),
-      },
-      wasAirborne: runtime.isAirborne,
-      hadCoyote: runtime.coyoteTimeRemaining > 0,
-    });
   } else if (
     runtime.jumpBufferRemaining > 0 &&
     runtime.isAirborne &&
@@ -658,12 +641,6 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.velocity.y = jumpImpulse;
     runtime.jumpBufferRemaining = 0;
     runtime.airJumpsRemaining -= 1;
-
-    console.log('[JUMP_DEBUG] Air jump applied in client prediction', {
-      playerId: binding.playerId,
-      jumpImpulse,
-      remaining: runtime.airJumpsRemaining,
-    });
   }
 
   // Gravity only applies while airborne. When supported on the ground the
