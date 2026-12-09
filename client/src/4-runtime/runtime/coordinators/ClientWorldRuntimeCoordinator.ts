@@ -529,7 +529,7 @@ export class ClientWorldRuntimeCoordinator {
     });
 
     // Install the player spawn resolver BEFORE the local player is spawned.
-    // The answer (AURELIA_STARTING_SPAWN plus the analytic surface height) is
+    // The answer (the starting-spawn point plus the analytic surface height) is
     // pure data about (x, z) and needs no world geometry, so it is safe to
     // register here rather than gating it behind the async world build. Without
     // it, findSpawnPosition's base falls to { x: 0, y: 1, z: 0 } — the keep

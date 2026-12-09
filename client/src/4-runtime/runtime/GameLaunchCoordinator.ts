@@ -1045,6 +1045,11 @@ export class GameLaunchCoordinator {
    * depend on whether the world was cold-built or restored from the buffer.
    */
   private async finishAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions, archetypeId?: string | null): Promise<void> {
+    // Fresh launch, fresh ownership decision: clear any flag left over from a
+    // previous launch that never produced a GAME_START, so it cannot wrongly
+    // skip a later build. The connect block below re-sets it when this launch
+    // actually connects to the persistent hub.
+    this.multiplayerWorldOwned = false;
     // Phase -1: the launch id used to be `getLocalFreeplayPlayerId()`, a
     // constant. In multiplayer that handed every client the same id, so the two
     // of them were indistinguishable to anything keyed on player id. Resolve
@@ -1071,9 +1076,13 @@ export class GameLaunchCoordinator {
           playerName: playerId,
         });
       } catch (error) {
-        // Offline fallback: no GAME_START will arrive, so the flag must not
-        // leak into a later server-browser match and wrongly skip its build.
-        this.multiplayerWorldOwned = false;
+        // Do NOT clear `multiplayerWorldOwned` here. The common failure is an
+        // expired auth token: this connect attempt throws, but the client
+        // discards the token and reconnects as a guest, and that guest session
+        // still sends GAME_START for the world this launch just built. Clearing
+        // the flag here made `runMultiplayerMatchLaunch` tear down and rebuild
+        // that world (the second ~45 s load). The flag is instead consumed at
+        // GAME_START and cleared at the next launch entry above.
         console.warn('[GameLaunch] Frontier server connection failed, falling back to offline freeplay', error);
       }
     }
