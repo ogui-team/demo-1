@@ -30,6 +30,7 @@ import {
   stopVerdantHubAtmosphere,
 } from './verdant/VerdantHubAtmosphere';
 import { setVerdantPerformanceMode } from '@engine/2-systems/render/world/VerdantWorldStyle';
+import { RENDER_PERFORMANCE_BUDGETS, setRenderBudgetOverride } from '@engine/1-kernel/core/PerformanceBudgets';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
@@ -950,6 +951,14 @@ export class GameLaunchCoordinator {
 
   async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
     try {
+      // The spawn sequence (cold build, buffer restore, and the fanfare's wide
+      // drift over the assembling world) legitimately submits far more than a
+      // steady-state gameplay frame: observed peaks of 755k-1.08M triangles
+      // against the 340k gameplay budget. Install the sanctioned transient
+      // override for this launch only (cleared in `finally` below) rather than
+      // weakening the steady-state budget the measurement test arms. Other
+      // limits stay at their base values.
+      setRenderBudgetOverride({ ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 1_250_000 });
       // the world is normally resumed from the editor with P, and P means "start
       // playing where I am looking", so the editor camera is the player's
       // chosen starting point THERE. Capture it before any world work
@@ -1037,6 +1046,8 @@ export class GameLaunchCoordinator {
       // no way back to the menu.
       hideLoadingScreen();
       throw error;
+    } finally {
+      setRenderBudgetOverride(null);
     }
   }
 
