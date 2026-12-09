@@ -1040,9 +1040,18 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       const preferred = this.preferredActiveItemId
         ? this.slots.find((slot) => slot.itemId === this.preferredActiveItemId)
         : undefined;
-      const firstOccupied = preferred ?? this.slots.find((slot) => !!slot.itemId);
-      if (firstOccupied) {
-        this._activateSlot(firstOccupied.index);
+      // Prefer the equipped weapon's slot over a merely-occupied one: after a
+      // transition rebuild (inventory cleared, then refilled) the first
+      // occupied slot can be a consumable, which resolves to no weapon and
+      // leaves clicks dead until a manual switch. The equipped slot always
+      // holds a weapon, so landing there makes firing work immediately
+      // post-transition. This path only runs when the rebuild emptied the
+      // active slot, so a deliberate tool/weapon hold (a non-empty active
+      // slot) is untouched.
+      const equippedSlot = equippedSlotIndex >= slotStartIndex ? this.slots[equippedSlotIndex] : undefined;
+      const target = equippedSlot ?? preferred ?? this.slots.find((slot) => !!slot.itemId);
+      if (target) {
+        this._activateSlot(target.index);
       }
     }
   }
