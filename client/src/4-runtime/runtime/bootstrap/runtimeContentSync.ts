@@ -29,6 +29,9 @@ export function wireInitialMapSync(
       });
     } catch (error) {
       console.error('[bootstrapClientRuntime] Initial map sync failed', error);
+      if (error instanceof Error && error.stack) {
+        console.error(`[bootstrapClientRuntime] Initial map sync stack:\n${error.stack}`);
+      }
     }
   };
 

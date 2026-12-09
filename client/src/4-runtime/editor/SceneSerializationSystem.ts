@@ -268,9 +268,21 @@ export class SceneSerializationSystem {
     for (let i = 0; i < entries.length; i += DESERIALIZE_BATCH_SIZE) {
       const batch = entries.slice(i, i + DESERIALIZE_BATCH_SIZE);
       for (const entry of batch) {
-        const recreatedEntity = this.recreateSerializedEntity(entry, options);
-        if (recreatedEntity) {
-          recreated += 1;
+        // Isolate per-entity failures: one entry that cannot be recreated must
+        // not abort the whole sync after `clearScene` has already wiped the
+        // scene. Log it (with stack, so the failing site stays pinpointable)
+        // and continue with the rest of the map.
+        try {
+          const recreatedEntity = this.recreateSerializedEntity(entry, options);
+          if (recreatedEntity) {
+            recreated += 1;
+          }
+        } catch (error) {
+          const stack = error instanceof Error ? error.stack : undefined;
+          editorWarn(
+            `[SceneSerialization] Failed to recreate entity "${entry.sourceEntityId}" (${entry.entityType}); skipping it${stack ? `\n${stack}` : ''}`,
+            { error: error instanceof Error ? error.message : String(error) },
+          );
         }
       }
       if (i + DESERIALIZE_BATCH_SIZE < entries.length) {
@@ -298,7 +310,17 @@ export class SceneSerializationSystem {
     const entityIds: string[] = [];
 
     for (const entry of [...entries].sort(compareSceneEntries)) {
-      const recreated = this.recreateSerializedEntity(entry, options);
+      let recreated: Entity | null = null;
+      try {
+        recreated = this.recreateSerializedEntity(entry, options);
+      } catch (error) {
+        const stack = error instanceof Error ? error.stack : undefined;
+        editorWarn(
+          `[SceneSerialization] Failed to recreate entity "${entry.sourceEntityId}" (${entry.entityType}); skipping it${stack ? `\n${stack}` : ''}`,
+          { error: error instanceof Error ? error.message : String(error) },
+        );
+        continue;
+      }
       if (!recreated) continue;
       entityIds.push(recreated.id);
     }
