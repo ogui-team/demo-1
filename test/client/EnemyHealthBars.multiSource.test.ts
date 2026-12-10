@@ -50,7 +50,7 @@ describe('EnemyHealthBars', () => {
   it('draws nothing without a camera', () => {
     const { scene } = makeHarness()
     const bars = makeBars(scene, null as unknown as THREE.Camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
 
     bars.update()
@@ -60,7 +60,7 @@ describe('EnemyHealthBars', () => {
   it('renders one bar per live mob', () => {
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
       visit(target('b', 2), 0.5)
     })
 
@@ -74,13 +74,13 @@ describe('EnemyHealthBars', () => {
     // would report 2 instead of 4.
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('dummy-1'), 1)
-      visit(target('dummy-2'), 1)
+      visit(target('dummy-1'), 0.8)
+      visit(target('dummy-2'), 0.8)
     })
 
     bars.setAdditionalMobSource((visit) => {
-      visit(target('pack:1'), 1)
-      visit(target('pack:2'), 1)
+      visit(target('pack:1'), 0.8)
+      visit(target('pack:2'), 0.8)
     }, fixedHeight)
 
     bars.update()
@@ -93,10 +93,10 @@ describe('EnemyHealthBars', () => {
     // detach has to take effect on the very next frame.
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('dummy-1'), 1)
+      visit(target('dummy-1'), 0.8)
     })
     bars.setAdditionalMobSource((visit) => {
-      visit(target('pack:1'), 1)
+      visit(target('pack:1'), 0.8)
     }, fixedHeight)
 
     bars.update()
@@ -115,13 +115,13 @@ describe('EnemyHealthBars', () => {
     const heights: number[] = []
     const bars = makeBars(scene, camera, () => {}, {
       forEachTarget: (visit) => {
-        visit(target('dummy-1'), 1)
+        visit(target('dummy-1'), 0.8)
         heights.push(fixedHeight(target('dummy-1')))
       },
     })
 
     bars.setAdditionalMobSource(
-      (visit) => visit(target('pack:1'), 1),
+      (visit) => visit(target('pack:1'), 0.8),
       () => 4.4,
     )
     bars.update()
@@ -138,10 +138,10 @@ describe('EnemyHealthBars', () => {
     // cannot collide with a local dummy's id.
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('shared-id'), 1)
+      visit(target('shared-id'), 0.8)
     })
     bars.setAdditionalMobSource((visit) => {
-      visit(target('pack:0'), 1)
+      visit(target('pack:0'), 0.8)
     }, fixedHeight)
 
     bars.update()
@@ -155,11 +155,11 @@ describe('EnemyHealthBars', () => {
     // point of the change, so each is pinned.
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('alive'), 1)                          // rendered
-      visit(target('far', 5000), 1)                      // skippedTooFar
+      visit(target('alive'), 0.8)                          // rendered
+      visit(target('far', 5000), 0.8)                      // skippedTooFar
       visit(target('dead'), 0)                           // skippedDeadRatio
-      visit({ ...target('tiered'), spatialTier: 'dormant' }, 1)  // skippedDormant
-      visit({ ...target('anonymous'), visualEntityId: '' }, 1)  // skippedNoVisualId
+      visit({ ...target('tiered'), spatialTier: 'dormant' }, 0.8)  // skippedDormant
+      visit({ ...target('anonymous'), visualEntityId: '' }, 0.8)  // skippedNoVisualId
     })
 
     bars.update()
@@ -182,7 +182,7 @@ describe('EnemyHealthBars', () => {
     // unfixed for a session and got blamed on the gate instead of on the caller.
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('idle'), 1)
+      visit(target('idle'), 0.8)
     })
 
     expect(bars.getDebugState().frames).toBe(0)
@@ -199,7 +199,7 @@ describe('EnemyHealthBars', () => {
     // different fixes, and `groupAttached` reads false for both.
     const { camera } = makeHarness()
     const noScene = makeBars(null as unknown as THREE.Scene, camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
     noScene.update()
     expect(noScene.getDebugState().sceneResolved).toBe(false)
@@ -208,7 +208,7 @@ describe('EnemyHealthBars', () => {
 
     const scene = new THREE.Scene()
     const noCamera = makeBars(scene, null as unknown as THREE.Camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
     noCamera.update()
     expect(noCamera.getDebugState().sceneResolved).toBe(true)
@@ -218,7 +218,7 @@ describe('EnemyHealthBars', () => {
   it('drops a mob past the distance cut instead of pooling it forever', () => {
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('far', 5000), 1)
+      visit(target('far', 5000), 0.8)
     }, { maxDistance: 10 })
 
     bars.update()
@@ -237,10 +237,29 @@ describe('EnemyHealthBars', () => {
     expect(bars.getDebugState().rendered).toBe(0)
   })
 
+  it('draws no bar for an undamaged mob, and shows one once damaged', () => {
+    // The behaviour the player asked for: a bar is the readout of a fight
+    // already joined, not a nameplate for every mob in range. Full health
+    // claims no slot at all, so untouched mobs cost no sprites or writes.
+    const { scene, camera } = makeHarness()
+    let ratio = 1
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('a'), ratio)
+    })
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(0)
+    expect(bars.getDebugState().pooled).toBe(0)
+
+    ratio = 0.8
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(1)
+  })
+
   it('reuses a slot across frames so bars do not flicker', () => {
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
 
     bars.update()
@@ -254,18 +273,19 @@ describe('EnemyHealthBars', () => {
 
   it('fills the bar to full height against the black backdrop', () => {
     // The green fill must flush the black background: same height, left-anchored,
-    // so a healthy mob shows green across the whole bar and a wounded mob shows
-    // green from the left up to its ratio — never a centred green sliver.
+    // so a wounded mob shows green from the left up to its ratio — never a
+    // centred green sliver. (An undamaged mob draws no bar at all now.)
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
     bars.update()
     const slot = (bars as any).slots[0]
     // BAR_WORLD_HEIGHT == 0.11; the old buggy value was 0.11 * 0.78 = 0.0858.
     expect(slot.fill.scale.y).toBeCloseTo(0.11, 4)
-    // Full width with padding: 1.05 * 1.18 = 1.239.
-    expect(slot.fill.scale.x).toBeCloseTo(1.239, 4)
+    // Width with padding, scaled by the 0.8 ratio that made the bar show:
+    // 1.05 * 1.18 * 0.8 = 0.9912.
+    expect(slot.fill.scale.x).toBeCloseTo(0.9912, 4)
     // Left-anchored: fill starts at the backdrop's left edge.
     expect(slot.fill.position.x).toBeCloseTo(
       target('a').position[0] - 1.239 * 0.5,
@@ -296,7 +316,7 @@ describe('EnemyHealthBars', () => {
     camera.updateMatrixWorld()
 
     const bars = makeBars(scene, camera, (visit) => {
-      visit(target('a'), 1)
+      visit(target('a'), 0.8)
     })
     bars.update()
 

@@ -99,7 +99,12 @@ export interface EnemyHealthBarsConfig {
   mobHeight: (target: EnemyHealthBarTarget) => number;
   /** Beyond this distance no bar is drawn. */
   maxDistance?: number;
-  /** Below this, the bar hides itself: a corpse should not advertise a bar. */
+  /**
+   * The bar is shown only while the mob's ratio is BELOW this (i.e. once it
+   * has taken damage); at/above it the mob is pristine and draws no bar and
+   * claims no slot. Corpses are excluded separately by the dead-ratio check.
+   * Default 1.0: any damage shows the bar.
+   */
   showBelowRatio?: number;
   enableLogging?: boolean;
 }
@@ -196,7 +201,7 @@ function levelTexture(level: number): THREE.CanvasTexture {
   return texture;
 }
 const DEFAULT_MAX_DISTANCE = 60;
-const DEFAULT_SHOW_BELOW = 1.01;
+const DEFAULT_SHOW_BELOW = 1;
 /**
  * Ceiling on pooled bars, Phase 3.
  *
@@ -519,6 +524,13 @@ export class EnemyHealthBars {
       const dz = anchorZ - this.cameraScratch.z;
       const distanceSq = dx * dx + dy * dy + dz * dz;
       if (distanceSq > this.maxDistanceSq) { this.tally.tooFar += 1; return; }
+
+      // Undamaged (full-health) mobs draw nothing and claim no slot: a bar is
+      // the readout of a fight already joined, not a nameplate for every mob
+      // in range. Gating before acquisition means unattacked mobs allocate no
+      // sprites and cost no per-frame writes; `releaseStaleSlots` frees the
+      // slot the frame a mob heals back to full, so a healed bar disappears.
+      if (ratio >= this.showBelowRatio) return;
 
       const slot = this.acquireSlot(visualId);
       if (slot === null) { this.tally.noSlot += 1; return; }
