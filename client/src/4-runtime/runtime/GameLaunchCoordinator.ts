@@ -611,7 +611,10 @@ export class GameLaunchCoordinator {
       }
     });
 
-    const intersections = raycaster.intersectObjects(candidates, true);
+    // Non-recursive: `candidates` already holds every visible mesh, so testing
+    // them directly covers all ground without raycasting sprite children
+    // (which need `raycaster.camera` and only ever log errors here).
+    const intersections = raycaster.intersectObjects(candidates, false);
     const groundHit = intersections.find((intersection) => {
       const object = intersection.object;
       if (object.name.toLowerCase().includes('skybox')) return false;
@@ -681,7 +684,8 @@ export class GameLaunchCoordinator {
         candidates.push(object);
       }
     });
-    const hit = raycaster.intersectObjects(candidates, true).find((intersection) => {
+    // Non-recursive for the same reason as `validateSpawnAgainstGround`.
+    const hit = raycaster.intersectObjects(candidates, false).find((intersection) => {
       const normal = intersection.face?.normal.clone().transformDirection(intersection.object.matrixWorld).normalize();
       return normal ? normal.y >= 0.35 : false;
     });
