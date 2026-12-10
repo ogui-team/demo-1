@@ -8,6 +8,7 @@ import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 import type { QuestView } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
+import { sampleDayNight } from '@engine/2-systems/render/DayNightCycle';
 import { unmarshalWorldMapState } from '@shared/contracts';
 import type { WorldMapLedger, WorldMapState } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
@@ -863,10 +864,28 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // server sends `timeOfDay` in hours (0..24); the control wants a fraction
   // (0 = midnight, 0.5 = noon), so the conversion happens once, here, at the
   // boundary.
+  let dayVisibilityMeters: number | null = null;
   mpClient.on('environment_sync', (data: { timeOfDay?: number } | undefined) => {
     const hours = data?.timeOfDay;
     if (typeof hours !== 'number' || !Number.isFinite(hours)) return;
-    getAtmosphericSkyControl().setTimeOfDay(hours / 24);
+    const fraction = hours / 24;
+    getAtmosphericSkyControl().setTimeOfDay(fraction);
+    // Also drive the frontier environment controller directly. It owns the
+    // rendered frontier fog/lights; when the world tandem is not the active
+    // writer in this boot (scene timing / report wiring), server time would
+    // otherwise move only the dome/control and never the frontier fog, leaving
+    // the spawn in perpetual editor noon. `setEnvironment` writes when the
+    // tandem is inactive and merely mirrors state (apply suppressed) when it
+    // is active, so server darkness reaches frontier fog either way.
+    const nightFactor = sampleDayNight(fraction).nightFactor;
+    const controller = worldRuntime?.getEnvironmentController();
+    if (controller) {
+      // Day endpoint captured from the controller itself on first drive, so it
+      // tracks the authored day visibility rather than a duplicated literal.
+      dayVisibilityMeters ??= controller.getState().visibilityMeters;
+      const visibility = dayVisibilityMeters + (150 - dayVisibilityMeters) * nightFactor;
+      controller.setEnvironment(nightFactor, visibility);
+    }
   });
 
   // Cache the server's world map progress, delivered in the handshake.
@@ -4612,6 +4631,14 @@ const report = {
 
   (window as any).__teardownRuntimeForMemoryAudit = teardownRuntimeForMemoryAudit;
 
+  // The reload memory gate. MUST be driven from a URL that boots the full
+  // runtime (the CLI's default --url is one) — the menu page never installs
+  // this. Two loud failures replace what used to be silent no-ops: a missing
+  // `__reloadPhase` throws instead of being optional-chained away, and every
+  // reload has to REPLACE the phase result (identity check against
+  // `__bootstrapState.phaseResults`), because `__reloadPhase` swallows its own
+  // errors with console.error — without the check a failed reload would sample
+  // the same heap five times, report delta 0 and pass by construction.
   (window as any).__validateReloadMemoryGate = async (
     options?: {
       phaseId?: string;
@@ -4660,8 +4687,26 @@ const report = {
       });
     };
 
+    const bootstrapState = (window as any).__bootstrapState;
     for (let reload = 1; reload <= reloadCount; reload++) {
-      await (window as any).__reloadPhase?.(phaseId);
+      const reloadPhase = (window as any).__reloadPhase;
+      if (typeof reloadPhase !== 'function') {
+        throw new Error(
+          'window.__reloadPhase is not installed — this page did not boot the full runtime. '
+          + 'Drive the gate with the CLI default --url (an autostart URL); '
+          + 'see scripts/validate-reload-memory-gate.mjs.',
+        );
+      }
+      const before = bootstrapState?.phaseResults?.get(phaseId);
+      await reloadPhase(phaseId);
+      const after = bootstrapState?.phaseResults?.get(phaseId);
+      if (!before || !after || before === after) {
+        throw new Error(
+          `__reloadPhase('${phaseId}') did not replace the phase result — the reload was a silent `
+          + 'no-op (phase not in the registry, or __reloadPhase swallowed an error). Sampling here '
+          + 'would measure the same heap five times and pass by construction.',
+        );
+      }
       await delay(settleMs);
       await sampleHeap(reload);
     }
@@ -4679,7 +4724,11 @@ const report = {
       deltaBytes,
       deltaMb: Number((deltaBytes / (1024 * 1024)).toFixed(3)),
       samples,
-      generatedAt: Engine.time.date().toISOString(),
+      // Real wall clock, NOT Engine.time.date(): the determinism shim freezes
+      // that clock at epoch, and every report used to claim 1970-01-01. This is
+      // diagnostic metadata, not simulation state — the doctrine's wall-clock
+      // ban is for simulation paths.
+      generatedAt: new Date().toISOString(),
     };
 
     console.table(samples.map((sample) => ({
