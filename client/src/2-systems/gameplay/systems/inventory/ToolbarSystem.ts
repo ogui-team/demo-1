@@ -1129,16 +1129,21 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
   }
 
   /**
-   * Whether an item is a TOOL — carried, but not a weapon.
+   * Whether an item is THE tool — the physgun.
    *
-   * Excludes consumables: they are hotbar-visible/usable but must not trigger
-   * physgun/tool activation callbacks or "held tool" state.
+   * This used to mean "any eligible item that is neither a weapon nor a
+   * consumable" (catalog `misc`), which made selecting a torch or a tome
+   * fire `physGunActivate` and put the PHYSGUN hint bar on screen while the
+   * player held a flame or a spellbook. That is the gold_coin bug from
+   * `isEligibleToolbarItem`'s history, generalized: a category is not an
+   * identity. Torch and tomes are held misc items (visible, equippable,
+   * viewmodel shown) — they are not tools, and tool ACTIVATION belongs to
+   * `physgun_tool` alone.
    */
   private isToolItemId(itemId: string | null): boolean {
     if (!itemId) return false;
-    if (!this.isEligibleToolbarItem(itemId)) return false;
-    const type = this.catalogTypeOf(itemId);
-    return type !== 'weapon' && type !== 'consumable';
+    if (itemId !== PHYSGUN_ITEM) return false;
+    return this.isEligibleToolbarItem(itemId);
   }
 
   private isConsumableItemId(itemId: string | null): boolean {

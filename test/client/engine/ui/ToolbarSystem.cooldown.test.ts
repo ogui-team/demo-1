@@ -104,4 +104,42 @@ describe('M4 — toolbar per-slot cooldown', () => {
     expect(fills()[0].style.width).toBe('0%')
     expect(bars()[0].style.opacity).toBe('0')
   })
+
+  it('activates the physgun only for physgun_tool, not for a torch or a tome', () => {
+    // Selecting a torch or the Tome of Poison Seed put the PHYSGUN hint bar
+    // on screen: `isToolItemId` meant "any misc item" (the torch fallback
+    // type is literally 'misc'), and every tool activation fired
+    // physGunActivate. Tool activation belongs to physgun_tool alone.
+    const activate = vi.fn()
+    const deactivate = vi.fn()
+    toolbar.setPhysGunCallbacks(activate, deactivate)
+
+    const state = toolbar as unknown as {
+      slots: Array<{ itemId: string | null; instanceId: string | null }>
+      activeIndex: number
+      _activateSlot: (index: number) => void
+    }
+    state.slots[0].itemId = 'torch'
+    state.slots[0].instanceId = 's_torch'
+    state.slots[1].itemId = 'tome_poison_seed'
+    state.slots[1].instanceId = 's_tome'
+    state.slots[2].itemId = 'physgun_tool'
+    state.slots[2].instanceId = 's_physgun'
+
+    state.activeIndex = -1
+    state._activateSlot(0)
+    expect(activate).not.toHaveBeenCalled()
+
+    state.activeIndex = -1
+    state._activateSlot(1)
+    expect(activate).not.toHaveBeenCalled()
+
+    state.activeIndex = -1
+    state._activateSlot(2)
+    expect(activate).toHaveBeenCalledTimes(1)
+
+    state.activeIndex = -1
+    state._activateSlot(0)
+    expect(deactivate).toHaveBeenCalledTimes(1)
+  })
 })
