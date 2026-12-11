@@ -2555,9 +2555,6 @@ wss.on('connection', (ws: WebSocket, req) => {
     // remaining members — a ghost member would be allocated a dungeon seat
     // that no socket can occupy.
     partyService.handleDisconnect(ws);
-    // An instance whose last player left is dead weight: drop its allocation
-    // so the next party gets a fresh room instead of a tomb.
-    dungeonInstanceService.releaseEmpty();
     // The close code and reason are the difference between "the client hung
     // up" (1000/1001, clean) and "the connection died" (1006, abnormal) —
     // the log used to print only `unknown`, which made every join failure
@@ -2581,6 +2578,13 @@ wss.on('connection', (ws: WebSocket, req) => {
 
     // Remove from lobby
     lobbyManager.leaveRoom(ws);
+
+    // An instance whose last player left is dead weight: drop its allocation
+    // so the next party gets a fresh room instead of a tomb. AFTER leaveRoom:
+    // releaseEmpty keys off lobby-room occupancy, so running it before the
+    // leave would count the departing player and keep the tomb allocated
+    // until some unrelated disconnect happened to sweep again.
+    dungeonInstanceService.releaseEmpty();
 
     // Remove from active session
     const session = sessions.get(sessionId);
