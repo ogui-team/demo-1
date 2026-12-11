@@ -92,7 +92,7 @@ function sunShadowFrustum(at: THREE.Vector3): THREE.Frustum {
   );
 }
 
-async function buildFrontierLevel(): Promise<THREE.Group> {
+async function buildFrontierLevel(signal?: AbortSignal): Promise<THREE.Group> {
   vi.spyOn(Engine, 'getEngineScene').mockReturnValue(new THREE.Scene());
   const { buildAureliaFrontierWorld } = await import(
     '@engine/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder'
@@ -114,6 +114,7 @@ async function buildFrontierLevel(): Promise<THREE.Group> {
       registerTerrainHeightSampler: () => undefined,
       tagGeneratedBoundsEntity: () => undefined,
       reportBuildProgress: () => undefined,
+      signal,
     } as never,
     'chunking-guard',
   );
@@ -198,4 +199,14 @@ describe('instanced prop batching stays spatially chunked', () => {
       `${batches} instanced batches — each is a draw call; the chunk is too small and the host is draw-call-bound`,
     ).toBeLessThan(1500);
   }, 180_000);
+
+  it('aborts before building when the caller signal is already aborted', async () => {
+    // Cancellation contract (S4-T3): a build the user left mid-load unwinds
+    // at its first stage checkpoint instead of mounting an orphan world.
+    // Pre-aborted keeps this fast: the guard test above proves the un-aborted
+    // path builds; this case proves the signal is actually consulted.
+    const controller = new AbortController();
+    controller.abort();
+    await expect(buildFrontierLevel(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  }, 60_000);
 });

@@ -5,6 +5,7 @@ import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/Scrip
 import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
+import { disposeWorldGroup } from './AureliaWorldResources';
 
 export interface DebugConsoleManagerFactoryParams {
   currentManager: ReturnType<typeof createClientDebugConsoleManager> | null;
@@ -159,57 +160,11 @@ export function clearActiveLevelHelper(context: ClearActiveLevelContext): THREE.
   if (context.activeLevelGroup) {
     context.unregisterStaticLevelGeometryFromCulling(context.activeLevelGroup);
     Engine.getEngineScene()?.remove(context.activeLevelGroup);
-    context.activeLevelGroup.traverse((object) => {
-      // Disposes anything that OWNS GPU RESOURCES, not just `THREE.Mesh`.
-      //
-      // This used to test `object instanceof THREE.Mesh` alone, and
-      // `THREE.Line` / `LineLoop` / `LineSegments` / `Points` all extend
-      // `Object3D` directly rather than `Mesh` — so every line in the level was
-      // skipped: its `BufferGeometry` and its material were never released.
-      //
-      // The lines are not a handful of decorative extras. The Aurelia zone
-      // rings are 10 `LineLoop`s and the spawner gizmos are 2 `Line`s each
-      // across roughly 35 sites, and the world is torn down and rebuilt on
-      // every editor/play cycle. That is on the order of a hundred geometry
-      // and a hundred material allocations per cycle that were never freed,
-      // on a path whose entire job is freeing them.
-      //
-      // Keyed on the presence of a `geometry` rather than on a type list, so a
-      // new line-ish primitive is covered by construction instead of needing
-      // to be remembered here. `Scene` and `Group` have no `geometry`, so they
-      // are excluded without a type check.
-      //
-      // Sprites are the exception that must be handled BEFORE that rule, not
-      // by it: three.js hands every Sprite the same module-level quad as its
-      // `geometry` (`_geometry` in Sprite.js), so a sprite DOES have a
-      // geometry — one this level does not own. Disposing it would release a
-      // resource shared by every sprite still alive (enemy health bars, the
-      // pickup prompt) and force their re-upload. The material is the
-      // opposite: it is built per label, and disposing a SpriteMaterial does
-      // not dispose its map. Each world label's CanvasTexture — one 512×96
-      // GPU upload per authored label — is owned by this tree and is released
-      // here; without this, the GPU copy of every label survived every
-      // editor/play cycle.
-      const sprite = object as THREE.Sprite;
-      if (sprite.isSprite) {
-        const map = sprite.material.map;
-        if (map instanceof THREE.CanvasTexture) {
-          map.dispose();
-        }
-        sprite.material.dispose();
-        return;
-      }
-
-      const disposable = object as THREE.Mesh;
-      if (!disposable.geometry) return;
-      disposable.geometry?.dispose?.();
-      const material = disposable.material;
-      if (Array.isArray(material)) {
-        material.forEach((entry) => entry.dispose?.());
-      } else {
-        material?.dispose?.();
-      }
-    });
+    // Disposal rules (line coverage, sprite-owned CanvasTextures, shared
+    // sprite-quad protection, dedup) live in ONE owner:
+    // `disposeWorldGroup` in AureliaWorldResources.ts. It also drains the
+    // builder's WorldResourceTracker for resources outside the tree.
+    disposeWorldGroup(context.activeLevelGroup);
     context.activeLevelGroup = null;
   }
 

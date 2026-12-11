@@ -31,6 +31,14 @@ import {
 } from '@engine/2-systems/render/world/FoliageCards3D';
 import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
 import {
+  WorldResourceTracker,
+  AURELIA_RESOURCE_TRACKER_KEY,
+  disposeWorldGroup,
+} from './AureliaWorldResources';
+
+/** Dispose a built frontier world (tree traverse + tracker drain). */
+export { disposeWorldGroup as disposeWorld };
+import {
   ROAD_STYLES,
   buildRoadStripGeometry,
   mergeRoadStripGeometries,
@@ -82,6 +90,12 @@ interface AureliaWorldContext extends LevelBuilderContext {
    * otherwise the overlay itself never renders.
    */
   reportBuildProgress?: (label: string, progress: number) => Promise<void> | void;
+  /**
+   * Cooperative cancellation. Checked at every staged `report()` point;
+   * aborting throws `AbortError` and unwinds the build instead of
+   * mounting a world the user already left.
+   */
+  signal?: AbortSignal;
 }
 
 interface WorldPoint {
@@ -307,6 +321,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // no-callback path (e.g. buildMatchLevel fire-and-forget) needs the fallback.
   let lastReportAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const report = async (label: string, progress: number): Promise<void> => {
+    context.signal?.throwIfAborted();
     const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const deltaMs = now - lastReportAt;
     lastReportAt = now;
@@ -335,6 +350,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   const root = new THREE.Group();
   root.name = `frontier_${sessionId}`;
+  // Resource tracker: base materials and any resource handed outside the
+  // returned tree register here as they are created; `disposeWorldGroup`
+  // (via clearActiveLevel) drains it. Shared surface-library textures are
+  // deliberately NOT registered — the cache owns those.
+  const resourceTracker = new WorldResourceTracker();
+  resourceTracker.registerRoot(root);
+  root.userData[AURELIA_RESOURCE_TRACKER_KEY] = resourceTracker;
   root.userData.worldProfile = 'aurelia-frontier';
   root.userData.mapSize = { width: AURELIA_WORLD_SIZE, depth: AURELIA_WORLD_SIZE };
   root.userData.playableHalf = AURELIA_PLAYABLE_HALF;
@@ -352,7 +374,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   const random = seededRandom(0xa17e11a);
   const material = (color: number, emissive = 0x000000) =>
-    new THREE.MeshLambertMaterial({ color, emissive, flatShading: true, vertexColors: true });
+    resourceTracker.trackMaterial(
+      new THREE.MeshLambertMaterial({ color, emissive, flatShading: true, vertexColors: true }),
+    );
 
   const roadMaterial = material(0x8b704b);
   const fieldAMaterial = material(0x8e9d3c);
@@ -374,7 +398,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
    const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
    waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
    waterTex.repeat.set(12, 12);
-   const waterMaterial = new THREE.MeshLambertMaterial({
+   const waterMaterial = resourceTracker.trackMaterial(new THREE.MeshLambertMaterial({
      color: 0x6fb7d8,
      transparent: true,
      opacity: 0.78,
@@ -382,7 +406,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
      side: THREE.DoubleSide,
      map: waterTex,
      emissive: 0x0a2a3a,
-   });
+   }));
   console.log('[AureliaBuild] setup: water texture ready');
 
   // ── Terrain surface texture ─────────────────────────────────────────────

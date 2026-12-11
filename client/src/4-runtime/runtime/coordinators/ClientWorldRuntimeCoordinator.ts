@@ -3,6 +3,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { levelClock } from '@engine/4-runtime/runtime/foundation/LevelClock';
+import { disposeWorldGroup } from './AureliaWorldResources';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
@@ -404,6 +405,12 @@ export class ClientWorldRuntimeCoordinator {
    * players join and leave.
    */
   private persistentHubActive = false;
+  /**
+   * Cancellation for the in-flight frontier/hub build, if any.
+   * `clearActiveLevel` aborts it: a build the user has left must unwind at
+   * its next stage checkpoint instead of mounting a world nobody is in.
+   */
+  private frontierBuildAbort: AbortController | null = null;
   /**
    * Projects the world's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
@@ -1451,6 +1458,12 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   clearActiveLevel(): void {
+    // Cancel any in-flight world build first: leaving mid-load must unwind
+    // the builder at its next checkpoint, not mount a level after exit.
+    // (When the hub is already mounted there is no build in flight and
+    // this is a no-op.)
+    this.frontierBuildAbort?.abort();
+    this.frontierBuildAbort = null;
     // The persistent hub stays mounted between sessions: never tear it down,
     // and keep its weather running.
     if (this.persistentHubActive) return;
@@ -2253,6 +2266,8 @@ export class ClientWorldRuntimeCoordinator {
     const endHeightMemo = beginHeightMemo();
     let level: THREE.Group;
     this.markLaunchStep('aurelia:build:start');
+    const buildAbort = new AbortController();
+    this.frontierBuildAbort = buildAbort;
     try {
       if (worldSeed !== undefined && worldSeed !== 0) {
         setWorldSeed(worldSeed);
@@ -2262,9 +2277,24 @@ export class ClientWorldRuntimeCoordinator {
         tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),
         registerTerrainHeightSampler: (sampler) => this.setTerrainHeightSampler(sampler),
         reportBuildProgress,
+        signal: buildAbort.signal,
       }, sessionId);
+    } catch (error) {
+      if (buildAbort.signal.aborted) {
+        console.log('[WorldBuild] Frontier build cancelled (level left mid-load); returning detached placeholder');
+        return new THREE.Group();
+      }
+      throw error;
     } finally {
       endHeightMemo();
+      if (this.frontierBuildAbort === buildAbort) this.frontierBuildAbort = null;
+    }
+    // Abort raced past the builder's last checkpoint: the group exists but
+    // nobody is entering it. Dispose it instead of mounting an orphan.
+    if (buildAbort.signal.aborted) {
+      disposeWorldGroup(level);
+      console.log('[WorldBuild] Frontier build aborted after completion; disposed instead of mounting');
+      return new THREE.Group();
     }
     enableRuntimeForestDensityCache();
     enableRuntimeTerrainHeightCache();
@@ -2407,15 +2437,30 @@ export class ClientWorldRuntimeCoordinator {
     const endHeightMemo = beginHeightMemo();
     let level: THREE.Group;
     this.markLaunchStep('hub:build:start');
+    const hubBuildAbort = new AbortController();
+    this.frontierBuildAbort = hubBuildAbort;
     try {
       level = await buildAureliaFrontierWorld({
         ...this.getLevelBuilderContext(),
         tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),
         registerTerrainHeightSampler: (sampler) => this.setTerrainHeightSampler(sampler),
         reportBuildProgress,
+        signal: hubBuildAbort.signal,
       }, sessionId);
+    } catch (error) {
+      if (hubBuildAbort.signal.aborted) {
+        console.log('[WorldBuild] (hub) build cancelled (left mid-load); returning detached placeholder');
+        return new THREE.Group();
+      }
+      throw error;
     } finally {
       endHeightMemo();
+      if (this.frontierBuildAbort === hubBuildAbort) this.frontierBuildAbort = null;
+    }
+    if (hubBuildAbort.signal.aborted) {
+      disposeWorldGroup(level);
+      console.log('[WorldBuild] (hub) build aborted after completion; disposed instead of mounting');
+      return new THREE.Group();
     }
     enableRuntimeForestDensityCache();
     enableRuntimeTerrainHeightCache();
