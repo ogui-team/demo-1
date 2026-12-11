@@ -561,6 +561,7 @@ async function run() {
       controlProbe,
       hubMenuSnapshot,
       hubGameChecks,
+      renderInfo: hubGameChecks?.snapshot?.renderInfo ?? hubMenuSnapshot?.renderInfo ?? null,
       menuProbe,
       menuFps: menuFpsSample,
       gameStateProbe,

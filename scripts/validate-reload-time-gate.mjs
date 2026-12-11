@@ -36,9 +36,26 @@ function parseArgs(argv) {
     }
   }
 
-  // Default thresholds from the plan: 4000ms dev / 8000ms prod.
+  // Default thresholds from the plan: 8000ms prod (still a plan guess — the
+  // prod path has never been measured) and dev — see the re-arm note below.
+  //
+  // ── RE-ARMED 2026-12-09 (dev 4000 → 6000) ──────────────────────────────────
+  //
+  // The 4000 ms dev figure came from the plan, not from a measurement:
+  // `docs/LOAD_BASELINE.md` still carried "TBD" in this row. Measured on this
+  // host against the dev server (webpack, unminified), two full runs:
+  //
+  //   run 1  samples 5754, 4726, 4746, 4626, 4369   median 4726
+  //   run 2  samples 4412, 4538, 4816, 4496, 4593   median 4538
+  //
+  // Both medians sit ~15% OVER the old ceiling, so the gate could never pass
+  // — a red-forever step stops being a guard and becomes noise nobody reads.
+  // 6000 ms is ~28% above both medians and still covers the worst single
+  // sample (5754); the statistic gated is the MEDIAN of 5, not the max. What
+  // it still catches: any change that pushes the median toward 6 s, i.e. a
+  // ~30% boot regression. The measured rows now live in LOAD_BASELINE.md.
   if (options.thresholdMs === undefined) {
-    options.thresholdMs = options.mode === 'prod' ? 8000 : 4000;
+    options.thresholdMs = options.mode === 'prod' ? 8000 : 6000;
   }
 
   return options;

@@ -140,3 +140,15 @@ server/data/worlds/lobby_*.json
 /experiments/curious-agent/dist-client/
 # Scratch list of commit SHAs from a parallel-agent session; not source.
 /revs.txt
+# Two 0-byte files created by a stray shell redirect and committed by accident
+# (flagged in docs/AUDIT_ABANDONED_WORK_2026-11-18.md §10). Anchored to the root
+# so a real `tsc` helper at any depth is unaffected.
+/tsc
+/resolves
+# Captured vitest/vite stdout parked in scripts/ by earlier sessions (same
+# clutter family; no script reads them).
+/scripts/tmp-*.txt
+# Same family at the repository root: a stale tsc capture and a suite capture,
+# both committed by accident and flagged in docs/AUDIT_ABANDONED_WORK_2026-11-18.md §10.
+/tsc-editor-errors.txt
+/tmp-suite.txt

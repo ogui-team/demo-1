@@ -1,7 +1,10 @@
 # 📚 PS1 Engine Documentation Index
 
 **Solo Developer Quick Navigation**  
-*Last Updated: September 13, 2026 — reconciled to v0.3.1 (SystemContract architecture, 88/88 kernel test baseline)*
+*Last Updated: 2026-12-09 — reconciled to v0.3.2. The "read the newest first" list below is the
+currency index: when a handover lands, it goes there. Everything else on this page is structure,
+and structure does not go stale — status claims do, so the status block at the bottom says where
+to measure rather than quoting a number.*
 
 ---
 
@@ -20,6 +23,9 @@
 
 **Audits and measurement (read the newest first — each supersedes part of the one before):**
 
+- [SESSION_HANDOFF_2026-12-06_server-connect.md](SESSION_HANDOFF_2026-12-06_server-connect.md) — 2026-12-06, the hub's online join: a `READY` action name the server never listened for, a collider-schema checksum answered from the wrong table, and a launch that rebuilt a world it already owned. **Newest — start here.**
+- [SESSION_HANDOFF_2026-12-05_s25-vitest-finish.md](SESSION_HANDOFF_2026-12-05_s25-vitest-finish.md) — 2026-12-05, the vitest triage (18 failing files / 35 failing tests) finished and the render budgets re-armed.
+- [SESSION_HANDOFF_2026-11-30_editor-vanish.md](SESSION_HANDOFF_2026-11-30_editor-vanish.md) · [SESSION_HANDOFF_2026-11-30_cc0-models.md](SESSION_HANDOFF_2026-11-30_cc0-models.md) · [SESSION_HANDOFF_2026-11-27_editor-marathon-m24.md](SESSION_HANDOFF_2026-11-27_editor-marathon-m24.md) — the 11-27…11-30 run. Older handovers are named `SESSION_HANDOFF_<date>*.md` in this directory; sort by name, it is chronological.
 - [SESSION_HANDOFF_2026-10-29.md](SESSION_HANDOFF_2026-10-29.md) — 2026-10-29, ADS: the input path called a global facade member the proxy did not forward, so right-click was a silent no-op. Live measurement 75 → 61 → 75 fov.
 - [SESSION_HANDOFF_2026-10-28.md](SESSION_HANDOFF_2026-10-28.md) — 2026-10-28, the delta from the scrutiny pass: terrain chunked and measured, budgets re-armed, five foreign failures named, and the draw-call instrument found bound to `null`.
 - [REFERENCE_ENGINE_SCRUTINY.md](REFERENCE_ENGINE_SCRUTINY.md) — 2026-10-28, how this engine compares to the AAA class, what is a real gap and what is not, and the three instruments needed before any optimisation. **Start here for "where do we stand".**
@@ -60,7 +66,7 @@ High-level project overview, features, and structure.
 Get the engine running in 5 minutes.
 
 👉 **[00_START_HERE/CURRENT_OVERVIEW.md](00_START_HERE/CURRENT_OVERVIEW.md)**  
-Live project status (Phase 3 locked, Phase 4 ready).
+Status snapshot (2026-09-13) — the page names the commands that answer it today.
 
 👉 **[00_START_HERE/PROJECT_EVOLUTION_2026.md](00_START_HERE/PROJECT_EVOLUTION_2026.md)**  
 Master plan, architecture decisions, roadmap.
@@ -125,7 +131,7 @@ Fast reference for common dev tasks (bookmarks this!)
 
 **[03_SYSTEMS/](03_SYSTEMS/)** — Individual system documentation
 
-- **[DEBUG_SYSTEM.md](03_SYSTEMS/DEBUG_SYSTEM.md)** — Debug infrastructure
+- **[DEBUG_SYSTEM.md](01_GUIDES/DEBUG_SYSTEM.md)** — Debug infrastructure (moved out of `03_SYSTEMS/` into the guides)
 - **[ENGINE_CAPABILITY_TRUTH_TABLE.md](03_SYSTEMS/ENGINE_CAPABILITY_TRUTH_TABLE.md)** — Feature matrix
 - **[EVENTS.md](03_SYSTEMS/EVENTS.md)** — Event system & message types
 - **[SCALING_RULES_5000_NPC.md](03_SYSTEMS/SCALING_RULES_5000_NPC.md)** — Performance targets
@@ -149,7 +155,7 @@ Fast reference for common dev tasks (bookmarks this!)
 **[05_PERFORMANCE/](05_PERFORMANCE/)** — Build optimization & runtime profiling
 
 - **[LAZY_LOAD_INTEGRATION.md](05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md)** — Lazy-loading architecture
-- **[WEBPACK_OPTIMIZATION_SUMMARY.md](05_PERFORMANCE/WEBPACK_OPTIMIZATION_SUMMARY.md)** — Build config & caching
+- **[WEBPACK_OPTIMIZATION_SUMMARY.md](archive/2026-05/phase_0_and_1/WEBPACK_OPTIMIZATION_SUMMARY.md)** — Build config & caching (archived 2026-05)
 - **[GRAPHICS_DEBUG_GUIDE.md](05_PERFORMANCE/GRAPHICS_DEBUG_GUIDE.md)** — GPU profiling & optimization
 - **[NETCODE_MEMORY_UPGRADE_PLAN.md](05_PERFORMANCE/NETCODE_MEMORY_UPGRADE_PLAN.md)** — Memory optimization
 
@@ -172,9 +178,9 @@ Fast reference for common dev tasks (bookmarks this!)
 **[07_REFERENCE/](07_REFERENCE/)** — Code snippets, audit reports, changelogs
 
 - **[CHANGELOG_v0.1.4.md](07_REFERENCE/CHANGELOG_v0.1.4.md)** — Version history
-- **[DEPENDENCY_AUDIT.md](07_REFERENCE/DEPENDENCY_AUDIT.md)** — NPM dependencies review
+- **[DEPENDENCY_AUDIT.md](archive/2026-05/audits_completed/DEPENDENCY_AUDIT.md)** — NPM dependencies review (archived 2026-05)
 - **[FULL_SYSTEM_AUDIT_v0.1.4.md](07_REFERENCE/FULL_SYSTEM_AUDIT_v0.1.4.md)** — System health report
-- **[PROJECT_AUDIT_AND_ROADMAP.md](07_REFERENCE/PROJECT_AUDIT_AND_ROADMAP.md)** — Audit + roadmap combined
+- **[PROJECT_AUDIT_AND_ROADMAP.md](archive/2026-05/historical/PROJECT_AUDIT_AND_ROADMAP.md)** — Audit + roadmap combined (archived 2026-05)
 - **[TEAM_MEMO_LAUNCH.md](07_REFERENCE/TEAM_MEMO_LAUNCH.md)** — Team communication template
 
 ---
@@ -202,17 +208,19 @@ All completed phase documentation and audit history preserved here for reference
 | **Optimize performance** | [05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md](05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md) |
 | **Fix a multiplayer issue** | [archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md](archive/2026-05/network_completed/NETWORK_DIAGNOSTICS_FINDINGS.md) |
 | **Add a new feature** | [06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md](06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md) |
-| **Find code references** | [07_REFERENCE/PROJECT_AUDIT_AND_ROADMAP.md](07_REFERENCE/PROJECT_AUDIT_AND_ROADMAP.md) |
+| **Find code references** | [archive/2026-05/historical/PROJECT_AUDIT_AND_ROADMAP.md](archive/2026-05/historical/PROJECT_AUDIT_AND_ROADMAP.md) (archived) |
 | **View changelog** | [07_REFERENCE/CHANGELOG_v0.1.4.md](07_REFERENCE/CHANGELOG_v0.1.4.md) |
 
 ---
 
 ## 📊 Project Status
 
-**Current Phase**: v0.3.1 ✅ SHIPPED (SystemContract architecture live)  
-**Build Status**: Zero errors  
-**Test Baseline**: 88/88 kernel tests green (multi-instance + teardown isolation)  
-**Version**: v0.3.1
+**Current Phase**: v0.3.2 — package version, verified against `package.json`  
+**Build Status**: `npm run type-check` (server + client)  
+**Test Baseline**: `npm run coverage` — the full suite plus coverage floors, which is
+what `.github/workflows/ci.yml` runs. Quoting a test count here is how this block went
+stale; run the command instead.  
+**Version**: v0.3.2  
 
 → See [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) and [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) for current architecture
 

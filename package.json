@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "dev:contracts": "npm --prefix packages/shared-contracts run build",
+  "dev:client": "npm run dev:contracts && npm --prefix client run dev",
     "dev": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "dev:both": "concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "debug:driftbomb": "node scripts/debug-driftbomb.mjs",

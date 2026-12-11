@@ -116,7 +116,7 @@ Undo later with `powercfg /change standby-timeout-ac 30`.
 From `C:\Projekte\demo`:
 
 ```
-npm run build:contracts
+npm run dev:contracts
 npm run build:server:prod
 npm run build:client:prod
 ```

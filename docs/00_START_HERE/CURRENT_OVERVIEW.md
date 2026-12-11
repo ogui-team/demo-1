@@ -1,8 +1,22 @@
 # 🎯 CURRENT PROJECT OVERVIEW — v0.3.2
 
-**Last Updated**: September 13, 2026 (documentation reconciliation)
-**Purpose**: Live project status
-**Status**: ✅ v0.3.2 SHIPPED — SystemContract architecture, 88/88 kernel test baseline
+**Last Updated**: September 13, 2026 (documentation reconciliation)  
+**Purpose**: status **snapshot** from that date — not a live feed  
+**Status**: ✅ v0.3.2 SHIPPED — SystemContract architecture live
+
+> **Read the commands, not the ticks.** Every row in the table below can drift, and
+> some already have: the suite is far larger than the "88/88 kernel" figure quoted
+> there, and "zero errors" is a claim about a command rather than a property of the
+> tree. The three that answer the question this page exists for:
+>
+> ```
+> npm run type-check            # server + client
+> npm run validate:architecture # layer boundaries, leakage ratchet, doctrine
+> npm run coverage              # the full suite + coverage floors (what CI runs)
+> ```
+>
+> Rows below are kept as the 2026-09-13 record. When a row is re-verified, date it
+> here; do not leave an undated tick standing.
 
 | Item | Status | Details |
 |------|--------|---------|

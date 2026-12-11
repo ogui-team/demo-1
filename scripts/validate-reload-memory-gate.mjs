@@ -1,10 +1,29 @@
+// CLI runner for the reload memory gate (heap delta across N phase reloads).
+//
+// WHY THE DEFAULT URL IS AN AUTOSTART URL (2026-12-09)
+// ------------------------------------------------------
+// The in-page hook this drives (`window.__validateReloadMemoryGate`) is
+// installed by `bootstrapClientRuntime` — the FULL runtime. The plain menu
+// page boots only MinimalRuntime, so since the menu/runtime split the hook
+// never appears on `/` and this script died on `waitForFunction` after 120 s.
+// `?autostart=aurelia_frontier` is the documented handoff from the phase-1
+// menu to the extended runtime (bootloader.menu.ts), which is where both
+// `__validateReloadMemoryGate` AND `__reloadPhase` live — measured present
+// ~15.6 s after load. A gate nobody can run is a gate that reports nothing.
+//
+// `--js-flags=--expose-gc`: the in-page sampler calls `window.gc()` before
+// every sample when it exists (bootstrapClientRuntime) — the intent was always
+// a forced GC, but the launcher never exposed it, so every sample was taken
+// on an uncollected heap. This flag is what makes the measurement the one the
+// hook was written for.
+
 import { chromium } from 'playwright';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 function parseArgs(argv) {
   const options = {
-    url: 'http://localhost:3000/',
+    url: 'http://localhost:3000/?autostart=aurelia_frontier',
     phaseId: 'phase3',
     reloadCount: 5,
     settleMs: 350,
@@ -49,16 +68,24 @@ function parseArgs(argv) {
 
 async function run() {
   const options = parseArgs(process.argv);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ['--js-flags=--expose-gc'] });
   const context = await browser.newContext();
   const page = await context.newPage();
 
   try {
     await page.goto(options.url, { waitUntil: 'networkidle', timeout: 120000 });
 
-    await page.waitForFunction(() => typeof window.__validateReloadMemoryGate === 'function', null, {
-      timeout: 120000,
-    });
+    try {
+      await page.waitForFunction(() => typeof window.__validateReloadMemoryGate === 'function', null, {
+        timeout: 120000,
+      });
+    } catch (error) {
+      console.error('[validate-reload-memory-gate] window.__validateReloadMemoryGate never appeared.');
+      console.error('  The plain menu page boots MinimalRuntime only; the hook lives in the full runtime');
+      console.error('  (bootstrapClientRuntime). Drive the gate from an autostart URL:');
+      console.error('  --url "http://localhost:3000/?autostart=aurelia_frontier"');
+      throw error;
+    }
 
     const report = await page.evaluate(async (validationOptions) => {
       // @ts-ignore runtime-injected diagnostics helper

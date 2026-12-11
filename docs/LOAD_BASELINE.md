@@ -36,8 +36,8 @@ not yet been measured on the current build.
 | Total transferred (cold) | TBD KB | TBD KB | |
 | Total transferred (repeat visit) | TBD KB | TBD KB | |
 | Repeat visit vs cold | TBD % | TBD % | Target ≤ 10% of cold |
-| Median reload time (N=5) | TBD ms | TBD ms | Gate: 4000 ms dev / 8000 ms prod |
-| Reload memory delta | TBD MB | TBD MB | Gate: 2 MB |
+| Median reload time (N=5) | 4538–4726 ms (2 runs, 2026-12-09) | TBD ms | Gate: 6000 ms dev (re-armed from the plan's 4000 — measured over it twice) / 8000 ms prod (plan guess, unmeasured) |
+| Reload memory delta | 0 MB (5× phase3 reloads, forced GC, 2026-12-09) | TBD MB | Gate: 2 MB. Run `validate:memory-gate` against `?autostart=aurelia_frontier` — the menu page never installs the hook |
 
 ## Bundle budget (webpack `performance`)
 

@@ -302,6 +302,7 @@ module.exports = (_env, argv = {}) => {
             options: {
               configFile: path.resolve(__dirname, 'tsconfig.json'),
               transpileOnly: !isProduction,
+              logLevel: 'INFO',
               compilerOptions: {
                 sourceMap: !isProduction,
               },
