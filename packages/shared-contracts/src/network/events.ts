@@ -1,10 +1,63 @@
 import type { RoundState } from '../gameplay/session';
+import type { AuthProvider } from '../sdk/auth-contracts';
+import type { ProtocolVersion } from './capabilities';
+
+/**
+ * Who the authenticated connection is, as carried on the wire. Single source
+ * of truth for the shape: the server's `auth/types.ts` imports this type, so
+ * the snapshot the server mints and the snapshot the client adopts cannot
+ * drift apart. (`AuthProvider` itself is owned by `sdk/auth-contracts`.)
+ */
+export interface IdentitySnapshot {
+  userId: string;
+  isGuest: boolean;
+  permissions: string[];
+  provider: AuthProvider;
+  sessionId: string | null;
+}
+
+/**
+ * The hydration payload. There is no separate `PLAYER_HYDRATE` wire message:
+ * hydration IS the adoption of an `IdentitySnapshot`, carried by
+ * `AUTH_CONTEXT` (on connect), `JOIN_ACK`, and `GAME_START`. The client
+ * applies it in exactly one place (`_applyIdentitySnapshot`), and typing a
+ * message nobody sends would be a field that lies.
+ */
+export type PlayerHydratePayload = IdentitySnapshot;
+
+/**
+ * Server -> client, sent on every WebSocket handshake. Carries the refreshed
+ * game JWT (the token ages from the last handshake, not from sign-in) and
+ * the protocol version this server speaks.
+ */
+export interface AuthContextEvent {
+  type: 'AUTH_CONTEXT';
+  identitySnapshot: IdentitySnapshot;
+  sessionId: string | null;
+  gameApiJwt: string;
+  expiresAtSeconds: number;
+  protocolVersion: ProtocolVersion;
+}
+
+/**
+ * Auth rejection reasons, carried as `ErrorEvent.code` on the pre-join
+ * socket rejection. The distinction is load-bearing: `AUTH_EXPIRED` means
+ * "fetch a new token and retry"; `AUTH_INVALID` means "stop".
+ */
+export type AuthFailureCode = 'AUTH_EXPIRED' | 'AUTH_INVALID';
 
 export interface JoinAckEvent {
   type: 'JOIN_ACK';
+  /** @deprecated The account id. Read `accountId`; kept for wire compatibility. */
   playerId: string;
+  /** Persistent account identity (survives reconnects). Owns persistence-shaped state. */
+  accountId: string;
+  /** Connection-scoped room identity. Owns live routing/transforms for this session. */
+  sessionPlayerId: string;
   roomId: string;
   hosted?: boolean;
+  identitySnapshot?: IdentitySnapshot | null;
+  protocolVersion: ProtocolVersion;
   protocol?: Record<string, unknown>;
 }
 
@@ -19,7 +72,19 @@ export interface GameStartEvent {
   mode: string;
   sessionId: string;
   playerId?: string;
+  /** Persistent account identity, when the server stamps it on this path. */
+  accountId?: string;
+  /** Connection-scoped room identity the client must adopt as its local id. */
+  sessionPlayerId?: string;
+  identitySnapshot?: IdentitySnapshot | null;
+  protocolVersion?: ProtocolVersion;
   late?: boolean;
+  dungeon?: {
+    portalId: string;
+    dungeonId: string;
+    instanceId: string;
+    returnToMap: string;
+  };
   protocol?: Record<string, unknown>;
 }
 
@@ -181,6 +246,7 @@ export interface VoiceSignalEvent {
 }
 
 export type ServerToClientMessage =
+  | AuthContextEvent
   | JoinAckEvent
   | LobbyUpdateEvent
   | GameStartEvent

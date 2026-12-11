@@ -28,7 +28,7 @@ import type {
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
 // function is erased — the call site then reads `isAureliaFrontierMap is not
 // defined` with nothing in any log to say the import had been dropped.
-import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
+import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot, PROTOCOL_VERSION } from '@shared/contracts';
 import type { WorldMapLedger } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
@@ -1660,6 +1660,22 @@ sendItemPickupIntent(dropId: string): boolean {
     };
   }
 
+  /**
+   * The server-stamped wire protocol version (`AUTH_CONTEXT` / `JOIN_ACK` /
+   * `GAME_START`). Present-and-incompatible is a loud stop: suspend reconnect,
+   * surface the mismatch, close the socket — the same fate as a handshake
+   * mismatch. Absent is tolerated (a server predating the field); the
+   * snapshot/collision handshake in `_validateServerProtocol` still gates.
+   */
+  private _validateProtocolVersion(value: unknown): boolean {
+    if (typeof value !== 'number') return true;
+    if (Math.floor(value) === PROTOCOL_VERSION) return true;
+    this._handleProtocolMismatch(
+      `Protocol version mismatch: client ${PROTOCOL_VERSION} vs server ${value}`,
+    );
+    return false;
+  }
+
   private _handleProtocolMismatch(message: string, code = 'PROTOCOL_MISMATCH'): void {
     this._reconnectSuspended = true;
     this._reconnectAttempts = this._maxReconnectAttempts;
@@ -2291,6 +2307,7 @@ sendItemPickupIntent(dropId: string): boolean {
           appearance: this._pendingJoinAppearance,
           archetypeId: this._pendingJoinArchetypeId,
           characterId: this._pendingCharacterId,
+          protocolVersion: PROTOCOL_VERSION,
           protocol: this._getProtocolHandshake(),
         });
       } else {
@@ -2303,6 +2320,7 @@ sendItemPickupIntent(dropId: string): boolean {
           appearance: this._pendingJoinAppearance,
           archetypeId: this._pendingJoinArchetypeId,
           characterId: this._pendingCharacterId,
+          protocolVersion: PROTOCOL_VERSION,
           protocol: this._getProtocolHandshake(),
         });
       }
@@ -2464,6 +2482,7 @@ sendItemPickupIntent(dropId: string): boolean {
 
 switch (msg.type) {
       case 'AUTH_CONTEXT': {
+        if (!this._validateProtocolVersion(msg.protocolVersion)) break;
         const identitySnapshot = this._normalizeIdentitySnapshot(msg.identitySnapshot);
         if (!identitySnapshot) {
           break;
@@ -2499,6 +2518,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
         this.emit('lobby_update', msg.lobby as LobbyState);
         break;
       case 'JOIN_ACK':
+        if (!this._validateProtocolVersion(msg.protocolVersion)) break;
         if (!this._validateServerProtocol(msg.protocol as Record<string, unknown> | undefined)) break;
         if (this._pendingJoinRoomId && msg.roomId !== this._pendingJoinRoomId) {
           console.warn('[MultiplayerClient] JOIN_ACK room mismatch; rejecting stale/foreign lobby ack', {
@@ -2536,6 +2556,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
         this.emit('connected', { playerId: this._playerId, roomId: this._roomId, hosted: msg.hosted });
         break;
       case 'GAME_START':
+        if (!this._validateProtocolVersion(msg.protocolVersion)) break;
         if (!this._validateServerProtocol(
           msg.protocol as Record<string, unknown> | undefined,
           typeof msg.map === 'string' ? msg.map : undefined,

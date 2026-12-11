@@ -39,6 +39,10 @@ export type {
   VoiceSignalCommand,
 } from './commands';
 export type {
+  IdentitySnapshot,
+  PlayerHydratePayload,
+  AuthContextEvent,
+  AuthFailureCode,
   JoinAckEvent,
   LobbyUpdateEvent,
   GameStartEvent,

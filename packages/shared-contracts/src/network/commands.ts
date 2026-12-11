@@ -1,5 +1,6 @@
 import type { EquipmentSlot } from '../gameplay/equipment';
 import type { PartyCommand } from '../gameplay/party';
+import type { ProtocolVersion } from './capabilities';
 
 export type ClientActionType =
   | 'LOBBY_READY'
@@ -28,6 +29,8 @@ export interface HostGameCommand {
   settings?: unknown;
   appearance?: unknown;
   archetypeId?: string | null;
+  /** Wire protocol version the client speaks. Mismatch is rejected loudly server-side. */
+  protocolVersion?: ProtocolVersion;
   /**
    * WHICH CHARACTER this player is joining as.
    *
@@ -57,6 +60,8 @@ export interface PlayerJoinCommand {
   allowLateJoin?: boolean;
   appearance?: unknown;
   archetypeId?: string | null;
+  /** Wire protocol version the client speaks. Mismatch is rejected loudly server-side. */
+  protocolVersion?: ProtocolVersion;
   /** See {@link HostGameCommand.characterId} — same rationale, same lack of authority. */
   characterId?: string | null;
   protocol?: Record<string, unknown>;

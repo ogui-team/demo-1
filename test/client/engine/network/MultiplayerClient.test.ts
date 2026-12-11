@@ -15,6 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MultiplayerClient } from '../../../../client/src/3-network/network/MultiplayerClient'
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../../../../client/src/3-network/network/SnapshotContract'
+import { PROTOCOL_VERSION } from '@shared/contracts'
 import * as EnginePublicApi from '../../../../client/src/1-kernel/core/public-api'
 
 const mockGameBusEmit = vi.fn()
@@ -114,6 +115,48 @@ describe('MultiplayerClient', () => {
     expect(connectedFn).toHaveBeenCalledWith({ playerId: 'player-123', roomId: 'room-123', hosted: true })
     expect(client.playerId).toBe('player-123')
     expect(client.roomId).toBe('room-123')
+  })
+
+  it('accepts JOIN_ACK stamped with the matching protocol version', () => {
+    const connectedFn = vi.fn()
+    client.on('connected', connectedFn)
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'JOIN_ACK',
+      playerId: 'player-123',
+      sessionPlayerId: 'sess-123',
+      accountId: 'player-123',
+      protocolVersion: PROTOCOL_VERSION,
+      roomId: 'room-123',
+      hosted: true,
+      protocol: { snapshotSchemaVersion: 2 },
+    }))
+
+    expect(connectedFn).toHaveBeenCalledWith({ playerId: 'sess-123', roomId: 'room-123', hosted: true })
+  })
+
+  it('rejects JOIN_ACK stamped with an incompatible protocol version loudly', () => {
+    const connectedFn = vi.fn()
+    const errorFn = vi.fn()
+    client.on('connected', connectedFn)
+    client.on('error', errorFn)
+    const ws = new FakeWebSocket('wss://example.com') as any
+    client['ws'] = ws
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'JOIN_ACK',
+      playerId: 'player-123',
+      sessionPlayerId: 'sess-123',
+      accountId: 'player-123',
+      protocolVersion: PROTOCOL_VERSION + 1,
+      roomId: 'room-123',
+      hosted: true,
+      protocol: { snapshotSchemaVersion: 2 },
+    }))
+
+    expect(connectedFn).not.toHaveBeenCalled()
+    expect(errorFn).toHaveBeenCalledWith(expect.objectContaining({ code: 'PROTOCOL_MISMATCH' }))
+    expect(ws.close).toHaveBeenCalled()
   })
 
   it('disconnects cleanly and emits disconnected event', () => {

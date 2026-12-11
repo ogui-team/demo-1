@@ -74,6 +74,7 @@ import {
   type ClientToServerMessage,
   type MovementTechnique,
   MOVEMENT_TECHNIQUES,
+  PROTOCOL_VERSION,
 } from '@shared/contracts';
 
 function sanitizeOwnedPlayerAppearance(value: unknown, ownerUserId: string): Record<string, unknown> | null {
@@ -615,8 +616,10 @@ function provisionDungeonTransfer(
     map: roomMap,
     mode: room.selectedMode ?? 'ffa',
     sessionId: room.id,
+    accountId,
     sessionPlayerId,
     identitySnapshot: identitySnapshot ?? null,
+    protocolVersion: PROTOCOL_VERSION,
     protocol,
     dungeon: { portalId: request.portalId, dungeonId: request.dungeonId, instanceId: room.id, returnToMap },
   }));
@@ -780,7 +783,16 @@ export function validateClientProtocol(
   ws: WebSocket,
   protocol: Record<string, unknown> | undefined,
   expected: { collisionAuthority: { version: number; checksum: string }; snapshotSchemaVersion: number },
+  clientProtocolVersion?: unknown,
 ): boolean {
+  // Wire protocol version, when the client stamps one. Present-and-wrong is
+  // rejected loudly (the client must not silently play under a contract it
+  // does not speak); absent is tolerated for clients that predate the field,
+  // and the handshake checks below still gate the join.
+  if (typeof clientProtocolVersion === 'number' && Math.floor(clientProtocolVersion) !== PROTOCOL_VERSION) {
+    rejectProtocolMismatch(ws, `Protocol version mismatch: client ${clientProtocolVersion} vs server ${PROTOCOL_VERSION}`);
+    return false;
+  }
   const collisionAuthority = protocol?.collisionAuthority as Record<string, unknown> | undefined;
   const snapshotSchemaVersion = typeof protocol?.snapshotSchemaVersion === 'number'
     ? protocol.snapshotSchemaVersion
@@ -1381,8 +1393,10 @@ lobbyManager.onGameStart((room) => {
         map:       room.selectedMap,
         mode:      room.selectedMode,
         sessionId: room.id,
+        accountId: p.accountId,
         sessionPlayerId: p.id,
         identitySnapshot: identityBinding?.authContext.identitySnapshot ?? null,
+        protocolVersion: PROTOCOL_VERSION,
         protocol:  session.getProtocolHandshake(),
       }));
       // Each selected character owns a separate saved inventory.
@@ -1481,6 +1495,7 @@ wss.on('connection', (ws: WebSocket, req) => {
       sessionId: authResult.context.sessionId,
       gameApiJwt: authResult.context.gameApiJwt,
       expiresAtSeconds: Math.floor(Date.now() / 1000) + JWT_TTL_SECONDS,
+      protocolVersion: PROTOCOL_VERSION,
     }));
   }
   const socketGuard: SocketGuardState = {
@@ -1640,7 +1655,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap, room.worldSeed);
-        if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
+        if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol, msg.protocolVersion)) {
           break;
         }
 
@@ -1688,6 +1703,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         ws.send(JSON.stringify({
           type: 'JOIN_ACK',
           playerId,
+          accountId: playerId,
           // The id THIS connection plays under in the room — the account id or a
           // connection-scoped id when the account id was already seated. The
           // client adopts it as its network identity so its local binding,
@@ -1696,6 +1712,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           roomId: room.id,
           hosted: true,
           identitySnapshot: authResult.context.identitySnapshot,
+          protocolVersion: PROTOCOL_VERSION,
           protocol: roomProtocol,
         }));
         sendStagedLobbyObjects(ws, room as any);
@@ -1784,7 +1801,7 @@ wss.on('connection', (ws: WebSocket, req) => {
               }));
               break;
             }
-            if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, activeSession.getProtocolHandshake())) {
+            if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, activeSession.getProtocolHandshake(), msg.protocolVersion)) {
               break;
             }
             // THE COLLISION CHECK IS AGAINST THE SESSION, NOT THE ROOM.
@@ -1808,10 +1825,12 @@ wss.on('connection', (ws: WebSocket, req) => {
               mode:      candidate.selectedMode,
               sessionId: candidate.id,
               playerId,
+              accountId: playerId,
               // See the JOIN_ACK note: the network identity this connection
               // plays under, adopted by the client as its local player id.
               sessionPlayerId,
               identitySnapshot: authResult.context.identitySnapshot,
+              protocolVersion: PROTOCOL_VERSION,
               late:      true,
               protocol:  activeSession.getProtocolHandshake(),
             }));
@@ -1867,7 +1886,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap, room.worldSeed);
-        if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
+        if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol, msg.protocolVersion)) {
           break;
         }
 
@@ -1894,10 +1913,12 @@ wss.on('connection', (ws: WebSocket, req) => {
         ws.send(JSON.stringify({
           type:     'JOIN_ACK',
           playerId,
+          accountId: playerId,
           // The id THIS connection plays under in the room — see `sessionIdentity.ts`.
           sessionPlayerId,
           roomId:   room.id,
           identitySnapshot: authResult.context.identitySnapshot,
+          protocolVersion: PROTOCOL_VERSION,
           protocol: roomProtocol,
         }));
         sendStagedLobbyObjects(ws, room as any);
@@ -2129,8 +2150,10 @@ wss.on('connection', (ws: WebSocket, req) => {
             map: targetRoom.selectedMap,
             mode: targetRoom.selectedMode,
             sessionId: targetRoom.id,
+            accountId: authResult.context.identitySnapshot.userId,
             sessionPlayerId: targetSessionPlayerId,
             identitySnapshot: authResult.context.identitySnapshot,
+            protocolVersion: PROTOCOL_VERSION,
             protocol: targetProtocol,
             dungeon: { portalId, dungeonId: targetMap, instanceId: targetRoom.id, returnToMap: sourceSessionId },
           }));
@@ -2207,8 +2230,10 @@ wss.on('connection', (ws: WebSocket, req) => {
             map: reusableRoom.selectedMap ?? portal.dungeonId,
             mode: reusableRoom.selectedMode ?? 'ffa',
             sessionId: reusableRoom.id,
+            accountId: authResult.context.identitySnapshot.userId,
             sessionPlayerId: reusedSessionPlayerId,
             identitySnapshot: authResult.context.identitySnapshot,
+            protocolVersion: PROTOCOL_VERSION,
             protocol: reusedProtocol,
             dungeon: { portalId, dungeonId: portal.dungeonId, instanceId: reusableRoom.id, returnToMap: sourceSessionId },
           }));
@@ -2299,8 +2324,10 @@ wss.on('connection', (ws: WebSocket, req) => {
           map: dungeonRoom.selectedMap,
           mode: dungeonRoom.selectedMode,
           sessionId: dungeonRoom.id,
+          accountId: authResult.context.identitySnapshot.userId,
           sessionPlayerId: dungeonSessionPlayerId,
           identitySnapshot: authResult.context.identitySnapshot,
+          protocolVersion: PROTOCOL_VERSION,
           protocol: roomProtocol,
           dungeon: { portalId, dungeonId: portal.dungeonId, instanceId: dungeonRoom.id, returnToMap: sourceSessionId },
         }));

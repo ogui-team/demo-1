@@ -102,6 +102,7 @@ vi.mock('../../server/src/system/RuntimeMetricsStore', async (importOriginal) =>
 })
 
 import { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, consumeRateLimit, validateClientProtocol } from '../../server/src/index'
+import { PROTOCOL_VERSION } from '@shared/contracts'
 import { requireAdminApi } from '../../server/src/auth/admin-guard'
 import express from 'express'
 
@@ -145,6 +146,26 @@ describe('server index helpers', () => {
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 1 }, expected)).toBe(true)
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 2, checksum: 'bad' }, snapshotSchemaVersion: 1 }, expected)).toBe(false)
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 2 }, expected)).toBe(false)
+  })
+
+  it('rejects a present-but-incompatible wire protocol version loudly', () => {
+    const expected = { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 1 }
+    const handshake = { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 1 }
+
+    // Matching version passes; same-major minor passes; absent passes
+    // (pre-field clients are still gated by the handshake checks below).
+    expect(validateClientProtocol({ readyState: 1, send: vi.fn(), close: vi.fn() } as any, handshake, expected, PROTOCOL_VERSION)).toBe(true)
+    expect(validateClientProtocol({ readyState: 1, send: vi.fn(), close: vi.fn() } as any, handshake, expected, PROTOCOL_VERSION + 0.5)).toBe(true)
+    expect(validateClientProtocol({ readyState: 1, send: vi.fn(), close: vi.fn() } as any, handshake, expected, undefined)).toBe(true)
+
+    // Incompatible major: rejected, and the rejection is OBSERVABLE — a
+    // PROTOCOL_MISMATCH error frame goes out and the socket is closed.
+    const ws = { readyState: 1, send: vi.fn(), close: vi.fn() }
+    expect(validateClientProtocol(ws as any, handshake, expected, PROTOCOL_VERSION + 1)).toBe(false)
+    expect(ws.close).toHaveBeenCalled()
+    const sent = (ws.send.mock.calls[0]?.[0] as string) ?? ''
+    expect(sent).toContain('PROTOCOL_MISMATCH')
+    expect(sent).toContain('Protocol version mismatch')
   })
 })
 
