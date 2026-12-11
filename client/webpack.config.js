@@ -606,6 +606,17 @@ module.exports = (_env, argv = {}) => {
           target: 'http://localhost:8080',
           changeOrigin: true,
         },
+        {
+          // Main-menu news feed (`NEWS_FEED_PATH = '/news'`), served by the
+          // game server from `server/data/news.json`. Without this the dev
+          // server's historyApiFallback answers `/news` with index.html
+          // (200, text/html) and the menu always falls back to bundled
+          // updates — the content-type gate in NewsFeedClient logs it, but
+          // the live feed never reaches dev.
+          context: ['/news'],
+          target: 'http://localhost:8080',
+          changeOrigin: true,
+        },
       ],
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',

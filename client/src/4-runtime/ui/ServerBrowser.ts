@@ -70,7 +70,7 @@ export class ServerBrowser {
   private onConnected: ((data: { playerId: string; roomId: string; hosted?: boolean }) => void) | null = null;
   private onLobbyUpdate: ((lobby: LobbyState) => void) | null = null;
   private onGameStartEvent: ((data: { map: string; mode: string; sessionId: string; late?: boolean }) => void) | null = null;
-  private onDisconnected: (() => void) | null = null;
+  private onDisconnected: ((payload: { reason: string }) => void) | null = null;
   private onError: ((data: { message: string; code?: string }) => void) | null = null;
   private mapsProvider: (() => string[]) | null = null;
   private resolvedWsUrl: string;
@@ -176,7 +176,18 @@ export class ServerBrowser {
       this.hide();
       this.onGameStartCallback?.(data);
     });
-    this.client.on('disconnected', this.onDisconnected = () => {
+    this.client.on('disconnected', this.onDisconnected = (payload) => {
+      // A DELIBERATE disconnect is a relaunch in progress, not a session
+      // ending: `prepareMultiplayerLobby`/`openMultiplayer` disconnect the
+      // previous socket synchronously before the new connect, and
+      // `MultiplayerClient.disconnect()` reports that as
+      // `disconnected_by_client`. Answering it here (as this handler used to,
+      // ignoring the payload) reopened the server list over the launch that
+      // was just starting — "I log in, then I have to connect again". This
+      // mirrors the guard `SessionLifecycleCoordinator.handleDisconnected`
+      // already applies to the same event; the new socket's own outcome
+      // decides what the browser shows next.
+      if (payload?.reason === 'disconnected_by_client') return;
       // Only return to the list if the browser or a lobby was actually open.
       // A BACKGROUND attempt — the offline frontier fallback's failed
       // reconnect, which never reached a lobby — also emits `disconnected`, and

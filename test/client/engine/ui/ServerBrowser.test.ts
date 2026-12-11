@@ -175,6 +175,45 @@ describe('ServerBrowser', () => {
     browser.destroy()
   })
 
+  it('ignores a deliberate disconnected_by_client relaunch but reopens the list on a real disconnect', async () => {
+    // Regression: `prepareMultiplayerLobby` disconnects the previous socket
+    // on purpose before every host/join relaunch, and `disconnect()` emits
+    // `disconnected` synchronously with reason 'disconnected_by_client'.
+    // This handler used to ignore the payload and reopen the server list
+    // over the launch — "I log in, then I have to connect again". A real
+    // socket loss must still return the player to the list.
+    const fakeClient = new FakeServerBrowserClient()
+    const browser = new ServerBrowser(
+      {
+        httpUrl: 'http://localhost:8080',
+        wsUrl: 'ws://localhost:8080',
+      },
+      fakeClient as any,
+    )
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: false })
+    fakeClient.emit('lobby_update', {
+      players: [{ id: 'player1', name: 'Alice', ping: 22, ready: true, isHost: true }],
+      selectedMap: 'forest_arena',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      maxPlayers: 1,
+    } as LobbyState)
+
+    fakeClient.emit('disconnected', { reason: 'disconnected_by_client' })
+    expect((browser as any).screen).toBe('lobby')
+    expect(document.body.textContent).not.toContain('Disconnected')
+
+    fakeClient.emit('disconnected', { reason: 'connection_closed' })
+    // `reopenToServerList` sets the screen synchronously, then refreshes —
+    // the status text races from 'Disconnected' to 'Refreshing…', so the
+    // screen is the durable claim here.
+    expect((browser as any).screen).toBe('list')
+
+    browser.destroy()
+  })
+
   it('offers bot seats only for the Free For All host mode', async () => {
     const fakeClient = new FakeServerBrowserClient()
     const browser = new ServerBrowser(
