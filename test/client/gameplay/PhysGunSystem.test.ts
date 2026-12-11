@@ -310,6 +310,34 @@ describe('PhysGunSystem — activation / deactivation', () => {
     h.pg.activate();
     expect(h.pg.isActive()).toBe(true);
   });
+
+  it('Shift+G toggles on from the never-enabled state (coordinator launches never enable)', () => {
+    // Regression, live 2026-12-11: "Shift+G doesn't work, I don't have it in
+    // my equipment". The coordinator launch paths do not run
+    // enablePlayRuntimeLifecycle, so `_enabled` stayed false all session and
+    // handleKeyDown refused every key. The toggle must self-enable (as
+    // activate() already did on the toolbar path) — owning physgun_tool is
+    // possession, not activation.
+    expect(h.pg.isEnabled?.()).toBe(false);
+    const result = h.pg.handleKeyDown(keydown('G', 'KeyG', true));
+    expect(result).toBe(true);
+    expect(h.pg.isEnabled?.()).toBe(true);
+    expect(h.pg.isActive()).toBe(true);
+
+    const off = h.pg.handleKeyDown(keydown('G', 'KeyG', true));
+    expect(off).toBe(true);
+    expect(h.pg.isActive()).toBe(false);
+  });
+
+  it('Shift+G does nothing when the mode does not offer the tool', () => {
+    // The toggle used to bypass the policy `activate()` enforces, switching
+    // the tool on in modes that had revoked it. Returning false also lets the
+    // router fall through to the next handler instead of consuming the key.
+    h.pg.setModeAvailable(false);
+    const result = h.pg.handleKeyDown(keydown('G', 'KeyG', true));
+    expect(result).toBe(false);
+    expect(h.pg.isActive()).toBe(false);
+  });
 });
 
 describe('PhysGunSystem — grab / release flow', () => {

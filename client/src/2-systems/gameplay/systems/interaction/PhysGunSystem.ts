@@ -484,16 +484,32 @@ export class PhysGunSystem implements RoutedInputHandler {
   // ── Input routing ─────────────────────────────────────────────────────────
 
   handleKeyDown(e: KeyboardEvent): boolean {
-    if (!this._enabled) return false;
-
     // Shift+G (the physgun binding) toggles active/inactive. The default
     // combo lives in the keybinding store, so a player who prefers plain G —
     // or a different key entirely — gets that instead.
+    //
+    // This check runs BEFORE the `_enabled` gate, and self-enables, for two
+    // reasons found live 2026-12-11 ("Shift+G doesn't work, I don't have it in
+    // my equipment"): the coordinator launch paths never run
+    // `enablePlayRuntimeLifecycle` (the only routine that enables this system
+    // besides the toolbar's `activate()`), so `_enabled` stayed false for a
+    // whole session and every key was refused; and owning the `physgun_tool`
+    // item is possession, not activation — in granted modes the toggle is the
+    // access path for a player who was never issued the item. `activate()`
+    // already self-enables on the toolbar path; the toggle is the same door.
+    // The router only delivers this handler in game context, so self-enabling
+    // here cannot resurrect the tool in the editor or menus.
     if (isActionBindingActive(e, 'physgun')) {
+      // The mode policy gates the toggle too: `activate()` checks it, and a
+      // toggle that bypassed it switched the tool on in modes that revoked it.
+      if (!this._modeAvailable) return false;
+      if (!this._enabled) this.enable();
       e.preventDefault();
       this._setActive(!this._active);
       return true;
     }
+
+    if (!this._enabled) return false;
 
     // Press R to drop grabbed object (only when physgun is active AND holding).
     // Gated on `_heldId` too: consuming reload while empty-handed blocked the
