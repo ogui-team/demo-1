@@ -83,6 +83,19 @@ type RenderCallback = (visualDeltaTime: number) => void;
  */
 type FixedUpdateCallback = (fixedDeltaTime: number) => void;
 
+/**
+ * The longest frame delta the loop will ever accept, in seconds.
+ *
+ * Anything longer — a hidden tab, a debugger pause, a GC freeze — is
+ * CLAMPED, not replayed: the fixed-step budget (MAX_FIXED_STEPS_PER_FRAME)
+ * would discard the excess anyway, and the frame channel (movement,
+ * camera) must never see a 15-second delta. 50 ms is a 20 fps floor:
+ * below that the game slows down instead of exploding, which is the
+ * honest failure mode. The floor of the clamp is 0 — a backwards clock
+ * step yields a zero frame, never a negative advance.
+ */
+export const MAX_FRAME_DELTA_SECONDS = 0.05;
+
 let isRunning = false;
 const callbacks = {
   update: [] as UpdateCallback[],
@@ -402,11 +415,50 @@ function runFixedStep(fixedDelta: number): void {
   simulationState.flip(slot);
 }
 
+/**
+ * Tab-hidden time must not exist. rAF pauses while hidden, so the first
+ * frame back would otherwise carry the whole hidden span as its delta
+ * (clamped, but still a full bogus frame plus a poisoned FPS ring).
+ * On becoming visible: rebase the clock and drop the accumulator
+ * leftover, so the frame after the switch is an ordinary frame.
+ */
+function onVisibilityChange(): void {
+  if (typeof document === 'undefined') return;
+  if (document.visibilityState !== 'visible') return;
+  lastTime = performance.now();
+  fixedStepClock.resetAccumulator();
+  resetFpsWindow();
+}
+
+let visibilityListenerRegistered = false;
+
+function ensureVisibilityListener(): void {
+  if (visibilityListenerRegistered) return;
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  visibilityListenerRegistered = true;
+}
+
+function removeVisibilityListener(): void {
+  if (!visibilityListenerRegistered) return;
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  }
+  visibilityListenerRegistered = false;
+}
+
 export function startGameLoop(): void {
   if (isRunning) return;
+  // Single-RAF guarantee, belt over braces: never schedule over a live
+  // request, whatever path left `activeFrameRequest` populated.
+  if (activeFrameRequest !== null) {
+    cancelAnimationFrame(activeFrameRequest);
+    activeFrameRequest = null;
+  }
   isRunning = true;
   lastTime = performance.now();
   resetFpsWindow();
+  ensureVisibilityListener();
 
   function tick(currentTime: number) {
     if (!isRunning) {
@@ -416,10 +468,10 @@ export function startGameLoop(): void {
 
     // Clamp long RAF gaps so tab switches/debugger pauses cannot explode physics.
     const rawDeltaTime = (currentTime - lastTime) / 1000;
-    if (rawDeltaTime > 0.1) {
+    if (rawDeltaTime > MAX_FRAME_DELTA_SECONDS) {
       droppedFrameCount += Math.max(0, Math.floor(rawDeltaTime / FIXED_TIMESTEP_SECONDS) - 1);
     }
-    deltaTime = Math.min(rawDeltaTime, 0.1);
+    deltaTime = Math.min(Math.max(rawDeltaTime, 0), MAX_FRAME_DELTA_SECONDS);
     lastTime = currentTime;
     frameIndex += 1;
     const frameStartedAt = performance.now();
@@ -502,6 +554,7 @@ export function stopGameLoop(): void {
     cancelAnimationFrame(activeFrameRequest);
     activeFrameRequest = null;
   }
+  removeVisibilityListener();
   isRunning = false;
   // A ramp cannot finish once the loop that advances it is stopped, so without
   // this the scale would sit wherever it was when the loop died and the next

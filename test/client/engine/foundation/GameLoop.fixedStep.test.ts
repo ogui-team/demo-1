@@ -30,6 +30,8 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import {
   FIXED_TIMESTEP_SECONDS,
   MAX_FIXED_STEPS_PER_FRAME,
+  MAX_FRAME_DELTA_SECONDS,
+  getDeltaTime,
   getFixedStepState,
   getGameLoopStats,
   getInterpolatedSimulationTime,
@@ -279,8 +281,8 @@ describe('GameLoop — the fixed-step backbone', () => {
   it('bounds the backlog: an over-budget frame does not leave a queue behind', () => {
     startGameLoop();
 
-    // 100 ms is the loop's own clamp, so this is the worst frame the loop
-    // will ever accept. Repeated, it must not accumulate.
+    // 100 ms frames are TWICE the loop's 50 ms clamp, so every frame
+    // arrives over-budget. Repeated, it must not accumulate.
     harness.frames(30, 100);
 
     const state = getFixedStepState();
@@ -302,6 +304,47 @@ describe('GameLoop — the fixed-step backbone', () => {
     // the property; the split is not.
     expect(stats.fixedStepsLastFrame).toBeGreaterThanOrEqual(0);
     expect(stats.fixedStepsLastFrame).toBeLessThanOrEqual(MAX_FIXED_STEPS_PER_FRAME);
+  });
+
+  it('clamps a debugger-pause-sized gap to MAX_FRAME_DELTA_SECONDS', () => {
+    startGameLoop();
+
+    // One frame stamped 15 s after the previous: the delta the loop accepts
+    // is the clamp, never the gap.
+    harness.frame(15_000);
+
+    expect(getDeltaTime()).toBe(MAX_FRAME_DELTA_SECONDS);
+    expect(getFixedStepState().stepsLastFrame).toBeLessThanOrEqual(MAX_FIXED_STEPS_PER_FRAME);
+  });
+
+  it('treats a backwards clock step as a zero frame, never a negative advance', () => {
+    startGameLoop();
+    harness.frames(2, FIXED_DT * 1000);
+
+    harness.frame(0);
+
+    expect(getDeltaTime()).toBe(0);
+  });
+
+  it('discards hidden-tab time on visibility restore', () => {
+    startGameLoop();
+    // One step plus an 8 ms leftover sitting in the accumulator.
+    harness.frames(1, FIXED_DT * 1000 + 8);
+    expect(getFixedStepState().accumulator).toBeGreaterThan(0.001);
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      // Leftover dropped, clock rebased: the next frame is an ordinary
+      // 16.67 ms frame, not the hidden span.
+      expect(getFixedStepState().accumulator).toBe(0);
+      harness.frames(1, FIXED_DT * 1000);
+      expect(getDeltaTime()).toBeGreaterThan(0.01);
+      expect(getDeltaTime()).toBeLessThanOrEqual(MAX_FRAME_DELTA_SECONDS);
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
   });
 
   it('unsubscribes a fixed-step callback', () => {
