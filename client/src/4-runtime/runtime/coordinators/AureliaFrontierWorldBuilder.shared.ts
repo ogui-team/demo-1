@@ -4,6 +4,9 @@
  */
 
 import * as THREE from 'three';
+import { WORLD_LABELS_ENABLED, createDisabledLabelSprite } from './worldLabels';
+
+export { WORLD_LABELS_ENABLED, createDisabledLabelSprite } from './worldLabels';
 
 export function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -41,9 +44,15 @@ export function getRoadDistance(x: number, z: number, roads: Array<{ a: { x: num
   return nearest;
 }
 
+/**
+ * The label gate itself lives in `./worldLabels` (see that file for the
+ * 2026-12-11 removal rationale); re-exported above so existing importers of
+ * this module keep one address for it.
+ */
+
 /** Creates a canvas-texture label sprite. Returns an empty sprite in non-DOM environments. */
 export function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
-  if (typeof document === 'undefined') return new THREE.Sprite();
+  if (!WORLD_LABELS_ENABLED || typeof document === 'undefined') return createDisabledLabelSprite();
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 96;

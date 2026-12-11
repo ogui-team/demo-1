@@ -141,6 +141,12 @@ export class PickupSystem implements RoutedInputHandler {
   private _lastPromptId: string | null = null;
 
   /**
+   * Whether the world-anchored prompt billboard is drawn. Off since
+   * 2026-12-11 (floating map text removed); the HUD prompt is unaffected.
+   */
+  private static readonly WORLD_PROMPT_ENABLED = false;
+
+  /**
    * World-space "[ E ]" billboard above the target.
    *
    * Created lazily and only once: a `CanvasTexture` is a real GPU upload, and
@@ -629,6 +635,15 @@ export class PickupSystem implements RoutedInputHandler {
    * puts the label inside the crate.
    */
   private _syncWorldPrompt(): void {
+    // Floating world prompts removed 2026-12-11 at the user's direction
+    // ("remove all the floating text in the map"): the screen-space HUD
+    // prompt below the crosshair still shows the key, item and cooldown —
+    // only the world-anchored billboard is gone, so no sprite is created.
+    if (!PickupSystem.WORLD_PROMPT_ENABLED) {
+      if (this._worldPromptSprite) this._worldPromptSprite.visible = false;
+      this._worldPromptTargetId = null;
+      return;
+    }
     const target = this.im.getProximityTarget();
 
     if (!target) {

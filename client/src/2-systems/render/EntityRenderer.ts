@@ -373,6 +373,9 @@ export class EntityRenderer {
     });
     let material = EntityRenderer.primitiveMaterialCache.get(key);
     if (!material) {
+      // `map` is included only when a texture exists: passing the key with an
+      // `undefined` value makes three log "parameter 'map' has value of
+      // undefined" for every untextured cached material (four per launch).
       material = new THREE.MeshStandardMaterial({
         color: color,
         emissive: new THREE.Color(emissive),
@@ -383,7 +386,7 @@ export class EntityRenderer {
         roughness: roughness,
         metalness: metalness,
         wireframe: wireframe,
-        map: map,
+        ...(map ? { map } : {}),
       });
       EntityRenderer.primitiveMaterialCache.set(key, material);
     }

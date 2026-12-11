@@ -68,6 +68,7 @@ import {
   isOutsideAureliaBounds,
 } from './AureliaFrontierTerrain';
 import { TerrainWorkerClient } from '../../../workers/TerrainWorkerClient';
+import { WORLD_LABELS_ENABLED, createDisabledLabelSprite } from './worldLabels';
 
 export const AURELIA_SPAWN_POINTS = AURELIA_ANCHORS;
 
@@ -177,7 +178,10 @@ function distanceSquared(a: WorldPoint, b: WorldPoint): number {
 }
 
 function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
-  if (typeof document === 'undefined') return new THREE.Sprite();
+  // Floating map labels removed 2026-12-11 (see WORLD_LABELS_ENABLED in
+  // worldLabels): quest board, citadel, settlements,
+  // waypoints, portals and stations no longer draw text sprites.
+  if (!WORLD_LABELS_ENABLED || typeof document === 'undefined') return createDisabledLabelSprite();
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 56;

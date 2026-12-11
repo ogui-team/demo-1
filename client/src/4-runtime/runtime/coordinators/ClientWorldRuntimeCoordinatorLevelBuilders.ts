@@ -6,6 +6,7 @@ import { createLevelSun } from '@engine/2-systems/render/Lights';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
+import { WORLD_LABELS_ENABLED } from './worldLabels';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { CollisionBox } from '../../../3-network/network/MapCollisionData';
@@ -965,6 +966,9 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
 
   // ── Label sprite for the return portal (inlined to avoid importing from a
   // file whose name carries domain vocabulary) ───────────────────────────────
+  // Floating map labels removed 2026-12-11 (WORLD_LABELS_ENABLED): the portal
+  // banner no longer creates a CanvasTexture sprite.
+  if (WORLD_LABELS_ENABLED) {
   const labelCanvas = document.createElement('canvas');
   labelCanvas.width = 512;
   labelCanvas.height = 96;
@@ -990,6 +994,7 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   label.userData.cullRadius = 11 * 0.6;
   label.position.set(0, portalBaseY + 4.2, 0);
   rootPortal.add(label);
+  }
 
   group.add(rootPortal);
 
