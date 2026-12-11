@@ -936,6 +936,25 @@ export class MultiplayerClient {
     this._connect(wsUrl, playerName);
   }
 
+  /**
+   * Sever a transport socket completely: every handler nulled BEFORE close,
+   * so no late callback (message, error, or a close racing a reconnect) can
+   * fire into the next session. Nulling only `onclose` — the previous
+   * behaviour — left `onmessage` live on a socket the client had forgotten.
+   */
+  private _detachTransportSocket(socket: MultiplayerTransportSocket): void {
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    try {
+      socket.close();
+    } catch {
+      // Already closed; detachment is about handlers, not the close itself.
+    }
+    if (this.ws === socket) this.ws = null;
+  }
+
   disconnect(): void {
     this._connectGeneration += 1;
     if (this._reconnectTimer) {
@@ -946,9 +965,7 @@ export class MultiplayerClient {
     this._reconnectAttempts = this._maxReconnectAttempts;
     this._reconnectSuspended = true;
     if (this.ws) {
-      this.ws.onclose = null;
-      this.ws.close();
-      this.ws = null;
+      this._detachTransportSocket(this.ws);
     }
     this._connected = false;
     this._inGame = false;
@@ -2280,6 +2297,13 @@ sendItemPickupIntent(dropId: string): boolean {
     generation: number,
     mqttTransport: boolean,
   ): void {
+    // A new attach supersedes any previous socket: sever it first, or two
+    // live sockets dispatch into one client (the generation guard on
+    // onopen/onclose does not cover onmessage, and an already-open stale
+    // socket never re-fires onopen to learn it is stale).
+    if (this.ws && this.ws !== socket) {
+      this._detachTransportSocket(this.ws);
+    }
     this.ws = socket;
     // Binary frames arrive as ArrayBuffer rather than Blob. Without this the
     // server's `SNAPSHOT_BINARY=1` frames arrive undecodable — the browser
@@ -2291,12 +2315,7 @@ sendItemPickupIntent(dropId: string): boolean {
     const fallbackBeforeOpen = (): void => {
       if (!mqttTransport || didOpen || fellBack || generation !== this._connectGeneration) return;
       fellBack = true;
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.close();
-      if (this.ws === socket) this.ws = null;
+      this._detachTransportSocket(socket);
       this._openWebSocketFallback(allowLateJoin, generation);
     };
 
@@ -2345,6 +2364,9 @@ sendItemPickupIntent(dropId: string): boolean {
     };
 
     socket.onmessage = (event: MessageEvent) => {
+      // Stale-socket guard, defense in depth behind handler detachment: a
+      // frame from a superseded generation must never dispatch.
+      if (generation !== this._connectGeneration) return;
       // Frames arrive in one of two encodings. The server sends JSON text
       // for everything, and BINARY for WORLD_DELTA when `SNAPSHOT_BINARY=1`
       // is set on the server. `String(event.data)` on an ArrayBuffer is
@@ -2462,6 +2484,7 @@ sendItemPickupIntent(dropId: string): boolean {
     };
 
     socket.onerror = () => {
+      if (generation !== this._connectGeneration) return;
       if (!didOpen && mqttTransport) {
         fallbackBeforeOpen();
         return;
@@ -3730,6 +3753,12 @@ switch (msg.type) {
 
   private _tryReconnect(): void {
     if (this._reconnectAttempts >= this._maxReconnectAttempts) return;
+    // Single-timer invariant: clear any pending attempt before scheduling,
+    // so racing close/error paths cannot stack two reconnects.
+    if (this._reconnectTimer) {
+      Engine.timer.clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
     this._reconnectAttempts += 1;
     // Exponential backoff WITH jitter: a pure power-of-two backoff makes every
     // client that disconnected at the same time (e.g. after a server restart)

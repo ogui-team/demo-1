@@ -181,6 +181,48 @@ describe('MultiplayerClient', () => {
     expect(client.inGame).toBe(false)
   })
 
+  it('severs every handler and timer across 5 connect/disconnect cycles, leaving one live socket', async () => {
+    const transports: Array<Record<string, unknown>> = []
+    for (let cycle = 0; cycle < 5; cycle++) {
+      client.joinRoom('wss://example.com', 'Alice', 'room-1')
+      await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(cycle + 1))
+      const ws = FakeWebSocket.instances[cycle]
+      ws.onopen?.()
+      transports.push(client['ws'] as Record<string, unknown>)
+
+      client.disconnect()
+
+      // Severed means severed: all four handlers nulled on the transport
+      // before close (the wrapper's inner bridges become inert no-ops), so
+      // no late frame from this socket can dispatch into the next session.
+      const transport = transports[cycle]
+      expect(transport['onopen']).toBeNull()
+      expect(transport['onmessage']).toBeNull()
+      expect(transport['onclose']).toBeNull()
+      expect(transport['onerror']).toBeNull()
+      expect(ws.close).toHaveBeenCalled()
+      expect(client['ws']).toBeNull()
+      expect(client['_pingInterval']).toBeNull()
+      expect(client['_pongTimeout']).toBeNull()
+      expect(client['_reconnectTimer']).toBeNull()
+      expect(client.connected).toBe(false)
+    }
+
+    client.joinRoom('wss://example.com', 'Alice', 'room-1')
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(6))
+    const liveInner = FakeWebSocket.instances[5]
+    liveInner.onopen?.()
+    expect(client['ws']).not.toBeNull()
+    expect(client['ws']['onmessage']).not.toBeNull()
+    for (const stale of transports) {
+      expect(stale['onmessage']).toBeNull()
+    }
+    for (const staleInner of FakeWebSocket.instances.slice(0, 5)) {
+      expect(staleInner.close).toHaveBeenCalled()
+    }
+    client.disconnect()
+  })
+
   it('returns debug state and uses system context only after init', () => {
     expect(client.getDebugState().metrics.hasSystemContext).toBe(false)
 
