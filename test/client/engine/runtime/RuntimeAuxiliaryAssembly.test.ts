@@ -266,7 +266,10 @@ describe('RuntimeAuxiliaryAssembly', () => {
   })
 
   it('handles combat pointer and weapon input when enabled', () => {    const combatSystem = (assembly as any).createCombatSystem()
-    assembly.enableCombat()
+    // The combat system's own enable() is the live activation path (the
+    // deprecated assembly-level enableCombat() wrapper was removed — it had
+    // no production caller, only this test).
+    combatSystem.enable()
 
     const pointerResult = combatSystem.handlePointerDown({ button: 0 } as MouseEvent)
     expect(config.weaponSystem.equip).toHaveBeenCalledWith('player_1', 'rifle')

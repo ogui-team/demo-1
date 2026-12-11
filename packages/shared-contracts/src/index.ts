@@ -62,6 +62,9 @@ export * from './world/dungeon-portals';
 // the floor that was still maintained twice.
 export * from './world/map-floor';
 export * from './world/collision-checksum';
+// World-object holder-lock ranges/speeds: one definition for the server's
+// claim/hold validation and the client physgun's reach/hold clamps.
+export * from './world/world-objects';
 // The binary WORLD_DELTA codec. One format for both sides: the server
 // encodes behind `SNAPSHOT_BINARY=1` (default off) and the client decodes
 // the same bytes, so the flag cannot ever ship a frame no client can read.

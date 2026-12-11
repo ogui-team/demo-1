@@ -30,36 +30,24 @@
  * would additionally cost, and why that is a later phase.
  */
 
+import {
+  WORLD_OBJECT_GRAB_RANGE_METERS,
+  WORLD_OBJECT_HOLD_RANGE_METERS,
+  WORLD_OBJECT_MAX_HOLD_SPEED_METERS_PER_SEC,
+} from '@shared/contracts';
 import { type Vec3 } from '../sessionContracts';
 import { type WorldObjectState } from './WorldObjects';
 
-/**
- * How close a player must stand to take something, in meters.
- *
- * Matches the client's grab affordance closely enough that "I clicked it and
- * nothing happened" cannot be blamed on a hidden server radius, while staying
- * far below the client's 34 m raycast reach so a long-range click cannot drag
- * a crate across the map from somewhere the holder could never have walked.
- */
-export const WORLD_OBJECT_GRAB_RANGE_METERS = 8;
-
-/**
- * How far a held object may sit from its holder, in meters.
- *
- * The client physgun lets you hold up to 22 m out. The server is deliberately
- * tighter: a crate 22 m away is a projectile with a grudge, and 12 m is still
- * far enough that nobody notices the difference in normal play.
- */
-export const WORLD_OBJECT_HOLD_RANGE_METERS = 12;
-
-/**
- * Upper bound on how fast a held object may travel, meters per second.
- *
- * Anything above this is treated as a teleport attempt. The excess is CLAMPED
- * rather than rejected — see `resolveWorldObjectIntent` for why rejecting is
- * the worse failure mode.
- */
-export const WORLD_OBJECT_MAX_HOLD_SPEED_METERS_PER_SEC = 25;
+// Re-exported so existing importers of this store keep one address for the
+// values. The definitions live in `@shared/contracts` (`world/world-objects`)
+// because the client physgun derives its reach/hold clamps from the same
+// numbers — two private copies is how the client ended up grabbing at 34 m
+// against an 8 m server claim and holding at 22 m against a 12 m radius.
+export {
+  WORLD_OBJECT_GRAB_RANGE_METERS,
+  WORLD_OBJECT_HOLD_RANGE_METERS,
+  WORLD_OBJECT_MAX_HOLD_SPEED_METERS_PER_SEC,
+};
 
 /**
  * Floor on the elapsed time used to derive a speed, in seconds.
@@ -280,6 +268,10 @@ export class WorldObjectStore {
       return { accepted: false, reason: 'not_held_by_you' };
     }
     object.holderPlayerId = null;
+    // Zero the velocity like `releaseAllFor` does: the replicated velocity is
+    // state other clients read, and a throw-velocity surviving the release
+    // reads as the object still carrying momentum nobody is driving.
+    object.velocity = { x: 0, y: 0, z: 0 };
     object.updatedAt = this.now();
     return { accepted: true, object, clamped: false };
   }

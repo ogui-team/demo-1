@@ -1144,10 +1144,18 @@ export class WorldObjectAuthorityService {
    * So the holder check comes first and covers both directions. When this
    * client holds the object, an intent goes out instead of a write, and the
    * server's broadcast is what moves the local proxy.
+   *
+   * THE HOLDER CHECK MUST RUN BEFORE THE OWNED GATE (fixed 2026-12-11): the
+   * owned gate (`getOwnedAuthorityId`) only passes when authority id ===
+   * entity id, which is FALSE for every server-replicated prop — so the
+   * holder branch below was unreachable for exactly the objects a physgun
+   * grab takes (server-placed crates). The grab was sent, the server locked,
+   * and no move intent ever left this client. The holder branch now runs on
+   * the RESOLVED authority id first; the owned gate only decides the
+   * unheld-write path underneath it.
    */
   syncOwnedEntity(entity: Entity): boolean {
-    const authorityId = this.getOwnedAuthorityId(entity.id);
-    if (!authorityId) return false;
+    const authorityId = this.getAuthorityIdForLocalEntity(entity.id) ?? entity.id;
 
     this.syncDynamicCollider(authorityId, entity.id);
 
@@ -1164,6 +1172,11 @@ export class WorldObjectAuthorityService {
       }
       return true;
     }
+
+    // Not held. A replicated proxy's transform is the server's to say (reason
+    // 1 above); only a locally-owned entity (authority id is its own) may be
+    // written directly.
+    if (authorityId !== entity.id) return false;
 
     const payload = this.buildWorldObjectPayload(entity, authorityId);
     if (payload && this.transport?.isConnected()) {

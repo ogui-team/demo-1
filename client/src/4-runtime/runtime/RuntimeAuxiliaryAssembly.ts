@@ -299,15 +299,10 @@ export class RuntimeAuxiliaryAssembly {
     this.worldRuntime.syncActiveHealthChannels();
   }
 
-  enableCombat(): void {
-    console.warn('[RuntimeAuxiliaryAssembly] Direct combat enabling is deprecated. EngineController owns gameplay activation.');
-    this.combatEnabled = true;
-  }
-
-  disableCombat(): void {
-    console.warn('[RuntimeAuxiliaryAssembly] Direct combat disabling is deprecated. EngineController owns gameplay activation.');
-    this.combatEnabled = false;
-  }
+  // `enableCombat()`/`disableCombat()` removed 2026-12-11: they only logged a
+  // deprecation warning and set `combatEnabled`, and no production caller
+  // remained (the combat system's own enable/disable, registered with the
+  // InputRouter in `register()`, is the live path EngineController drives).
 
   enableGameplayRuntime(): void {
     this.gameplayRuntimeActive = true;
@@ -465,6 +460,21 @@ export class RuntimeAuxiliaryAssembly {
         //
         // GATED ON PLAY MODE, like `dummyEnemySystem` above: the editor must not
         // grow proximity highlights and a pickup prompt over its own scene.
+        // `PhysGunSystem` ticks IMMEDIATELY BEFORE `interactionManager`: its
+        // header requires that order (the physgun registers its held/hover
+        // override, then the manager resolves priorities against it), and
+        // like the manager it must read the camera committed by `localCamera`
+        // above. Without this tick the physgun — constructed and bound in the
+        // bootstrap — never updated: held objects never followed the camera,
+        // hover never refreshed, and the grab-target list was frozen at
+        // activation (the "constructed is not wired, wired is not ticked"
+        // shape, third instance). The system's own `_enabled` latch gates the
+        // work, so unlike the interaction tick this needs no play-mode check
+        // here; `update()` returns immediately while disabled.
+        physgunSystem: {
+          update: (dt: number) => Engine.getPhysGunSystem()?.update(dt),
+          getDebugState: () => Engine.getPhysGunSystem()?.getDebugState() ?? null,
+        },
         interactionManager: {
           update: (dt: number) => {
             if (!Engine.isEngineInPlayMode()) return;

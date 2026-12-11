@@ -946,6 +946,12 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     const previousEquippedInstanceId = this.lastSyncedEquippedInstanceId;
     this.lastSyncedEquippedInstanceId = inv.equippedWeapon ?? null;
     const presentIds = new Set(inv.items.map((i) => i.instanceId));
+    // Capture the ACTIVE slot's instance BEFORE the rebuild below clears every
+    // slot. The post-rebuild `activeMissing` check used to read the slot after
+    // it had been rebuilt from present items only, so it could never be true —
+    // a dropped active item was undetectable. Capture-first is the only honest
+    // version of that check.
+    const previousActiveInstanceId = this.slots[this.activeIndex]?.instanceId ?? null;
 
     // The pin map is a SERVER FACT, so the sync is what tells this toolbar where
     // the player's pins are. Before this, the map was written here and nowhere
@@ -1007,9 +1013,24 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
 
     this._renderCells();
 
+    // Tool state follows the ACTIVE SLOT's item, and a rebuild can change which
+    // item that is without any slot activation: drop the held `physgun_tool`
+    // and the refill puts a pistol in the active index — the physgun stayed
+    // "active" (`activeToolItemId` still `physgun_tool`) while a weapon
+    // viewmodel showed, so LMB grabbed instead of firing and no equip callback
+    // fired. `_activateSlot` cannot repair this (it early-returns on the same
+    // index), so re-derive the tool state here, mirroring `_activateSlot`'s
+    // tool rule exactly.
+    const activeItemIdAfterRebuild = this.slots[this.activeIndex]?.itemId ?? null;
+    const nextToolItemId = this.isToolItemId(activeItemIdAfterRebuild) ? activeItemIdAfterRebuild : null;
+    if (nextToolItemId !== this.activeToolItemId) {
+      if (this.activeToolItemId !== null) this.physGunDeactivate?.();
+      this.activeToolItemId = nextToolItemId;
+      if (nextToolItemId !== null) this.physGunActivate?.();
+    }
+
     const equippedSlotIndex = this.slots.findIndex((slot) => slot.instanceId === inv.equippedWeapon);
-    const activeSlot = this.slots[this.activeIndex];
-    const activeMissing = !!activeSlot?.instanceId && !presentIds.has(activeSlot.instanceId);
+    const activeMissing = previousActiveInstanceId !== null && !presentIds.has(previousActiveInstanceId);
     // Did the LOADOUT change, as opposed to the contents?
     const equipmentChanged = previousEquippedInstanceId !== (inv.equippedWeapon ?? null);
     // Only these two justify moving the player's selection for them.

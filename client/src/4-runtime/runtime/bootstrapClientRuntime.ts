@@ -1441,6 +1441,15 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     },
   });
 
+  // Inject the authority service into the physgun NOW that it exists. The
+  // physgun is constructed earlier in this bootstrap (before this service),
+  // and its `init({ systems: null, resolveSystem: () => null })` therefore
+  // resolved nothing: every authority-dependent grab/move/release in
+  // multiplayer was a no-op while the tool appeared fully wired. The
+  // interaction manager needed no such late injection — it arrives through
+  // the physgun constructor deps.
+  Engine.getPhysGunSystem()?.setWorldObjectAuthority(worldObjectAuthorityService);
+
   // Note: CharacterActorSystem needs worldRuntime which isn't available yet
   // It will need to be finalized after worldRuntime is created
   

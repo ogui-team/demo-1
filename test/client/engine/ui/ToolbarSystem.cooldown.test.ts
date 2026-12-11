@@ -142,4 +142,41 @@ describe('M4 — toolbar per-slot cooldown', () => {
     state._activateSlot(0)
     expect(deactivate).toHaveBeenCalledTimes(1)
   })
+
+  it('releases the physgun when an inventory sync rebuilds the active slot without it', () => {
+    // Regression: `_syncFromInventory` rebuilds every slot from the inventory.
+    // Dropping the held physgun put a pistol in the active index, but nothing
+    // re-derived the tool state — `activeToolItemId` stayed `physgun_tool`
+    // while a weapon showed, LMB grabbed instead of firing, and the
+    // post-rebuild `activeMissing` check could never fire because it read the
+    // ALREADY-REBUILT slot. `_activateSlot` cannot repair a same-index change
+    // (it early-returns), so the sync itself must re-derive tool state.
+    const activate = vi.fn()
+    const deactivate = vi.fn()
+    toolbar.setPhysGunCallbacks(activate, deactivate)
+
+    const state = toolbar as unknown as {
+      slots: Array<{ itemId: string | null; instanceId: string | null }>
+      activeIndex: number
+      activeToolItemId: string | null
+      _activateSlot: (index: number) => void
+      _syncFromInventory: (inv: unknown) => void
+    }
+    state.slots[0].itemId = 'physgun_tool'
+    state.slots[0].instanceId = 's_physgun'
+    state.activeIndex = -1
+    state._activateSlot(0)
+    expect(activate).toHaveBeenCalledTimes(1)
+    vi.clearAllMocks()
+
+    state._syncFromInventory({
+      items: [{ instanceId: 's_pistol', itemId: 'weapon_pistol' }],
+      equippedWeapon: 's_pistol',
+      toolbarPins: {},
+    })
+
+    expect(deactivate).toHaveBeenCalledTimes(1)
+    expect(state.activeToolItemId).toBeNull()
+    expect(state.slots[0].itemId).toBe('weapon_pistol')
+  })
 })

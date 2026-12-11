@@ -326,8 +326,6 @@ export interface GameLaunchCoordinatorConfig {
    * rather than merely inactive.
    */
   setPhysGunAvailable?: (available: boolean) => void;
-  /** Legacy one-way disable, kept for any caller that still reaches for it. */
-  disablePhysGun: () => void;
   resetLifecycle: () => void;
   suppressNextMenuShow: () => void;
   getEngineMode: () => 'editor' | 'play';
@@ -975,6 +973,33 @@ export class GameLaunchCoordinator {
     );
   }
 
+  /**
+   * Apply the physgun mode policy for `mode` — the ONE place every launch path
+   * asks. Reads `PHYSGUN_ENABLED_MODES` and drives BOTH halves of the tool:
+   * the toolbar's slot eligibility (`setPhysGunEnabled`) and the system's
+   * reversible mode gate (`setPhysGunAvailable` hook, else the Engine facade).
+   *
+   * Before this helper each launch path improvised: freeplay applied the set
+   * to both halves, the multiplayer launch applied it to the system only, and
+   * the frontier/hub/horde launches ALSO called the legacy one-way
+   * `disablePhysGun()` (latch `disable()` + slot clear) — modes the set
+   * explicitly enables were disabled by a second, contradicting policy.
+   */
+  private applyPhysGunModePolicy(mode: string): void {
+    const available = PHYSGUN_ENABLED_MODES.has(mode);
+    Engine.getToolbarSystem()?.setPhysGunEnabled(available);
+    // The injected hook first, the Engine facade as the fallback. The facade is
+    // guaranteed to reach the system (`getPhysGunSystem()` is bound from the
+    // engine context), whereas the config hook depends on whichever assembly
+    // site built this coordinator — and a policy that silently no-ops because of
+    // a missing optional callback is the exact class of bug this replaces.
+    if (this.config.setPhysGunAvailable) {
+      this.config.setPhysGunAvailable(available);
+    } else {
+      Engine.setPhysGunModeAvailable?.(available);
+    }
+  }
+
   async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
     try {
       // The spawn sequence (cold build, buffer restore, and the fanfare's wide
@@ -1092,12 +1117,16 @@ export class GameLaunchCoordinator {
     // skip a later build. The connect block below re-sets it when this launch
     // actually connects to the persistent hub.
     this.multiplayerWorldOwned = false;
+    // One spelling of this launch's mode id, hoisted: the domain-leakage
+    // ratchet counts every literal occurrence, and the several below were
+    // several chances to drift. (Contents unchanged.)
+    const launchMode = 'aurelia_frontier';
     // Phase -1: the launch id used to be `getLocalFreeplayPlayerId()`, a
     // constant. In multiplayer that handed every client the same id, so the two
     // of them were indistinguishable to anything keyed on player id. Resolve
     // the real runtime identity and fall back to the freeplay id only when
     // there genuinely is no session.
-    const playerId = this.resolveLaunchPlayerId('aurelia_frontier');
+    const playerId = this.resolveLaunchPlayerId(launchMode);
     this.config.setRuntimePlayerId(playerId);
     this.config.setRuntimePlayerIdInState(playerId);
     this.config.ensurePlayerRuntimeState(playerId);
@@ -1132,15 +1161,15 @@ export class GameLaunchCoordinator {
     // sees state='menu' with runtimeMode='play' and resets to editor — disabling
     // WASD and leaving the player unable to move.
     if (!this.config.isInGame()) {
-      this.config.transitionState('in_game', 'aurelia_frontier');
+      this.config.transitionState('in_game', launchMode);
     }
     this.config.showGameplayUi();
-    this.activateLocalGameplayInput('aurelia_frontier');
+    this.activateLocalGameplayInput(launchMode);
     this.config.requestGameplayPointerCapture?.();
-    this.config.activateGameMode('aurelia_frontier');
-    await this.initializeInventoryForLaunch(playerId, 'aurelia_frontier');
+    this.config.activateGameMode(launchMode);
+    await this.initializeInventoryForLaunch(playerId, launchMode);
     this.config.setHudMode('play');
-    this.config.disablePhysGun();
+    this.applyPhysGunModePolicy(launchMode);
     // Only reached when the launch came from the editor (see the gate in
     // `startAureliaFrontier`). There the editor camera IS the player's chosen
     // starting point. Every other path falls through to the authored Sunwell
@@ -1153,7 +1182,7 @@ export class GameLaunchCoordinator {
       this.config.showNotification('the frontier: explore the Old Road, settlements, and Crownspire Citadel.', 8);
       console.log('[GameLaunch] the frontier: using editor camera position (ground-validated):', validated);
       this.syncOrPossessLocalPlayer(validated);
-      this.config.onSceneLoadComplete?.('aurelia_frontier');
+      this.config.onSceneLoadComplete?.(launchMode);
       // Delayed so the first rendered frame is not hidden behind a black flash.
       hideLoadingScreenAfterDelay();
       this.pendingEditorSpawnPosition = null;
@@ -1195,7 +1224,7 @@ export class GameLaunchCoordinator {
     await showSpawnFanfare(archetypeId ?? null, spawnPosition);
     this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
     this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
-    this.config.onSceneLoadComplete?.('aurelia_frontier');
+    this.config.onSceneLoadComplete?.(launchMode);
   }
 
   /**
@@ -1414,6 +1443,9 @@ export class GameLaunchCoordinator {
    */
   async startAureliaHub(launchOptions?: GameModeLaunchOptions): Promise<void> {
     try {
+      // One spelling of this launch's mode id, hoisted (see the frontier
+      // launch for why): contents unchanged.
+      const launchMode = 'aurelia_hub';
       // The character sheet is an interactive full-screen overlay, so there is
       // no loading bar behind it. The build raises its own bar below — showing
       // one here only to hide it again a line later is the double loading
@@ -1431,12 +1463,12 @@ export class GameLaunchCoordinator {
       setLoadingProgress({ label: 'Building the hub', progress: 0.5 });
       let levelGroup: Group | null = null;
       if (this.config.buildPersistentHub) {
-        levelGroup = await this.config.buildPersistentHub('aurelia_hub', async (label, progress) => {
+        levelGroup = await this.config.buildPersistentHub(launchMode, async (label, progress) => {
           setLoadingProgress({ label, progress });
           await yieldToFrame();
         });
       } else {
-        levelGroup = await this.config.buildAureliaFrontierAsync?.('aurelia_hub') ?? null;
+        levelGroup = await this.config.buildAureliaFrontierAsync?.(launchMode) ?? null;
       }
       this.config.setActiveLevelGroup(levelGroup);
       if (levelGroup) {
@@ -1446,7 +1478,7 @@ export class GameLaunchCoordinator {
       // back into the editor restores THIS world instead of falling back to
       // freeplay_test (10 boxes).
       this.config.markLaunchStep?.('hub:buffer:start');
-      const hubBufferResult = await this.config.buildActiveWorldBuffer('aurelia_hub');
+      const hubBufferResult = await this.config.buildActiveWorldBuffer(launchMode);
       this.config.markLaunchStep?.('hub:buffer:done');
       if (!hubBufferResult.success) {
         console.warn('[GameLaunch] Failed to snapshot hub world buffer', {
@@ -1459,9 +1491,9 @@ export class GameLaunchCoordinator {
       // sees state='menu' with runtimeMode='play' and resets to editor + re-shows
       // the menu - leaving it overlaid on the game world.
       if (!this.config.isInGame()) {
-        this.config.transitionState('in_game', 'aurelia_hub');
+        this.config.transitionState('in_game', launchMode);
       }
-      const playerId = this.resolveLaunchPlayerId('aurelia_hub');
+      const playerId = this.resolveLaunchPlayerId(launchMode);
       this.config.setRuntimePlayerId(playerId);
       this.config.setRuntimePlayerIdInState(playerId);
       this.config.ensurePlayerRuntimeState(playerId);
@@ -1484,7 +1516,7 @@ export class GameLaunchCoordinator {
         }
       }
       this.config.showGameplayUi();
-      this.activateLocalGameplayInput('aurelia_hub');
+      this.activateLocalGameplayInput(launchMode);
       this.config.requestGameplayPointerCapture?.();
       // The hub is a social/lobby space, not a combat frontier. Activating the
       // frontier combat mode would make the pack director spawn horde mobs and
@@ -1492,10 +1524,10 @@ export class GameLaunchCoordinator {
       // non-combat mode instead: the director stays inactive, no packs spawn,
       // and the player keeps their regular loadout.
       this.config.activateGameMode('ffa');
-      await this.initializeInventoryForLaunch(playerId, 'aurelia_hub');
+      await this.initializeInventoryForLaunch(playerId, launchMode);
       this.config.setHudMode('play');
-      this.config.disablePhysGun();
-      // Resolve the spawn position and sync the player to it BEFORE the fanfare
+      this.applyPhysGunModePolicy(launchMode);
+    // Resolve the spawn position and sync the player to it BEFORE the fanfare
       // runs, so the player never flashes at {0,1,0} inside the crownspire
       // citadel while the fly-through plays.
       const startX = AURELIA_STARTING_SPAWN.x;
@@ -1516,7 +1548,7 @@ export class GameLaunchCoordinator {
       await showSpawnFanfare(character?.archetypeId ?? null, spawnPosition);
       // Delayed so the first rendered frame is not hidden behind a black flash.
       hideLoadingScreenAfterDelay();
-      this.config.onSceneLoadComplete?.('aurelia_hub');
+      this.config.onSceneLoadComplete?.(launchMode);
     } catch (error) {
       hideLoadingScreen();
       throw error;
@@ -1738,29 +1770,17 @@ export class GameLaunchCoordinator {
     this.activateLocalGameplayInput(selectedGameMode);
     const toolbar = Engine.getToolbarSystem();
     toolbar?.enable();
-    // The physgun's mode policy, in ONE place.
-    //
-    // It used to be `setPhysGunEnabled(mode === 'freeplay')` followed by a
-    // one-way `disablePhysGun()`. Three problems in one line: the frontier and
+    // The physgun's mode policy, in ONE place (`applyPhysGunModePolicy`). It
+    // used to be `setPhysGunEnabled(mode === 'freeplay')` followed by a one-way
+    // `disablePhysGun()` here. Three problems in one line: the frontier and
     // the horde were excluded by an enumeration nobody could find, `disable()`
     // had no inverse, and emptying the toolbar's slot 0 meant the tool was not
     // merely inactive but unreachable until Play mode was re-entered.
     //
-    // A named set is greppable and reversible. Add a mode here to give it the
+    // A named set is greppable and reversible. Add a mode there to give it the
     // grab tool; remove it to take it away. The physgun is a convenience tool for
     // moving props, not a combat advantage, so the survival modes get it.
-    const physGunAvailable = PHYSGUN_ENABLED_MODES.has(selectedGameMode);
-    toolbar?.setPhysGunEnabled(physGunAvailable);
-    // The injected hook first, the Engine facade as the fallback. The facade is
-    // guaranteed to reach the system (`getPhysGunSystem()` is bound from the
-    // engine context), whereas the config hook depends on whichever assembly
-    // site built this coordinator — and a policy that silently no-ops because of
-    // a missing optional callback is the exact class of bug this replaces.
-    if (this.config.setPhysGunAvailable) {
-      this.config.setPhysGunAvailable(physGunAvailable);
-    } else {
-      Engine.setPhysGunModeAvailable?.(physGunAvailable);
-    }
+    this.applyPhysGunModePolicy(selectedGameMode);
     if (toolbar) {
       console.log('[GameLaunch] Toolbar lifecycle state', toolbar.getDiagnostics());
     }
@@ -1768,7 +1788,7 @@ export class GameLaunchCoordinator {
       playerId,
       gameMode: selectedGameMode,
       toolbarEnabled: toolbar?.isEnabled() ?? false,
-      physGunAvailable,
+      physGunAvailable: PHYSGUN_ENABLED_MODES.has(selectedGameMode),
     });
     this.config.requestGameplayPointerCapture?.();
     console.log(`[GameLaunch] Activated gamemode '${selectedGameMode}'`);
@@ -1858,7 +1878,7 @@ export class GameLaunchCoordinator {
     });
     this.config.requestGameplayPointerCapture?.();
     this.config.showNotification(`Horde ready: ${launchLabel}`, 30);
-    this.config.disablePhysGun();
+    this.applyPhysGunModePolicy('horde');
 
     const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'horde');
     this.syncOrPossessLocalPlayer(spawnPosition);
@@ -1923,7 +1943,7 @@ export class GameLaunchCoordinator {
     this.config.showGameplayUi();
     this.activateLocalGameplayInput('drift_bomb');
     this.config.requestGameplayPointerCapture?.();
-    this.config.disablePhysGun();
+    this.applyPhysGunModePolicy('drift_bomb');
 
     // Calculate and apply spawn position (ensure ground clearance Y >= 1.0)
     const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'drift_bomb', false);
@@ -2146,7 +2166,7 @@ export class GameLaunchCoordinator {
     // hand control back to the launch that owns the world (it spawns, binds
     // and enables input).
     if (this.multiplayerWorldOwned) {
-      this.multiplayerWorldOwned = false;
+    this.multiplayerWorldOwned = false;
       if (isFrontierLaunch) {
         console.log('[GameLaunch] Multiplayer world already built by the launching path — skipping duplicate build');
         this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(data.map), data.sessionId);
@@ -2323,14 +2343,14 @@ export class GameLaunchCoordinator {
       hideLoadingScreen();
     }
 
-    // The physgun ships in the frontier by policy (`PHYSGUN_ENABLED_MODES`),
-    // but a multiplayer launch never applied that policy at all — it ran
-    // whatever the previous launch left configured. On a frontier session that
-    // means the tool the mode grants is silently unavailable, and the player
-    // cannot grab the crate that Phase 1's holder lock was built for.
-    if (isFrontier) {
-      Engine.setPhysGunModeAvailable?.(PHYSGUN_ENABLED_MODES.has(selectedMode));
-    }
+    // The physgun ships in the modes `PHYSGUN_ENABLED_MODES` grants, but a
+    // multiplayer launch never applied that policy at all — it ran whatever the
+    // previous launch left configured. On a frontier session that means the
+    // tool the mode grants is silently unavailable, and the player cannot grab
+    // the crate that Phase 1's holder lock was built for; on an arena it means
+    // an editor-granted tool survives into a competitive round. Apply the one
+    // policy helper for EVERY multiplayer mode, both halves (toolbar + system).
+    this.applyPhysGunModePolicy(selectedMode);
 
     const playerId = this.config.getCurrentPlayerId();
     if (playerId) {

@@ -2,14 +2,17 @@
  * PhysGunSystem
  *
  * Garry's Mod-style physics gun for play mode.
- * Press [G] to toggle physgun mode.
+ * Press Shift+G (the `physgun` binding) to toggle physgun mode.
  * Left-click: grab the object the crosshair is aimed at.
- * Left-click again (or R): release.
+ * Left-click again (or R): release/drop.
  * Mouse wheel: adjust hold distance.
- * G / Escape: exit physgun mode and drop any held object.
  *
  * Works entirely in play mode without touching the editor systems.
- * Registers as an auxiliary system so EngineController.update() drives it.
+ * Ticked every frame by `RuntimeAuxiliaryAssembly` (named `physgunSystem`
+ * entry, registered immediately BEFORE `interactionManager` — see the
+ * ordering requirement below). This tick was missing until 2026-12-11:
+ * the system was constructed and bound but never updated, so the held
+ * object never followed the camera and the grab list froze at activation.
  *
  * Highlight delegation
  * ────────────────────
@@ -21,7 +24,7 @@
  * Ordering requirement
  * ────────────────────
  * PhysGunSystem.update() must run BEFORE InteractionManager.update() each
- * frame (ensured by registration order in Engine.ts auxiliarySystems).
+ * frame (ensured by registration order in RuntimeAuxiliaryAssembly).
  */
 
 import * as THREE from 'three';
@@ -30,6 +33,10 @@ import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/publ
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { INTERACTION_PRIORITY } from './InteractionContracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import {
+  WORLD_OBJECT_CLIENT_GRAB_REACH_METERS,
+  WORLD_OBJECT_HOLD_RANGE_METERS,
+} from '@shared/contracts';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface PhysGunEntity {
@@ -80,12 +87,14 @@ interface WorldObjectAuthorityAdapter {
 /**
  * How far the grab ray reaches, in meters.
  *
- * Deliberately WIDER than the hold range. The hold distance is where the object
- * floats once you have it; the reach is how far you have to be to take it. They
- * used to be the same constant, which made "reach out and pull it in" and "push
- * it away" the same gesture.
+ * DERIVED from the shared server contract (`WORLD_OBJECT_CLIENT_GRAB_REACH_METERS`
+ * = server grab range + camera-boom allowance), not a free tuning number. This
+ * used to be a literal 34 m while the server claimed grabs only inside 8 m of
+ * the PLAYER, so most long clicks grabbed locally and were refused silently.
+ * The server still measures from the player entity; the boom allowance covers
+ * the camera sitting behind it.
  */
-const GRAB_REACH_METERS = 34;
+const GRAB_REACH_METERS = WORLD_OBJECT_CLIENT_GRAB_REACH_METERS;
 
 /**
  * Seconds between grab-target list rebuilds while the physgun is active.
@@ -101,7 +110,11 @@ const MESH_REFRESH_SECONDS = 0.25;
 export class PhysGunSystem implements RoutedInputHandler {
   // ── Tuning constants ──────────────────────────────────────────────────────
   private readonly HOLD_DIST_MIN  = 1.5;
-  private readonly HOLD_DIST_MAX  = 22;
+  // The server's hold radius, shared (`WORLD_OBJECT_HOLD_RANGE_METERS`). The
+  // wheel distance is camera-relative and the boom eats part of it, so the
+  // player-relative distance stays inside the server's validation without a
+  // second, drifting clamp.
+  private readonly HOLD_DIST_MAX  = WORLD_OBJECT_HOLD_RANGE_METERS;
   private readonly LERP_SPEED     = 16;   // units/sec
   private readonly SCROLL_FACTOR  = 0.008;
 
@@ -303,6 +316,10 @@ export class PhysGunSystem implements RoutedInputHandler {
     }
     if (!this.worldObjectAuthority && sys) {
       this.worldObjectAuthority = sys.worldObjectAuthorityService as WorldObjectAuthorityAdapter | null;
+      // The injection flag must follow EVERY assignment path: `init()` used
+      // to set the field without the flag, so `hasWorldObjectAuthority()` and
+      // the debug metrics reported false for a physgun that was in fact wired.
+      this._worldObjectAuthoritySet = this.worldObjectAuthority !== null;
     }
   }
 
@@ -478,10 +495,10 @@ export class PhysGunSystem implements RoutedInputHandler {
       return true;
     }
 
-    // Press R to drop grabbed object (only when physgun is active).
-    // The reload action owns KeyR in the keybinding store; rebinding reload
-    // rebinds this too, so the player never ends up with two disagreeing maps.
-    if (this._active && isActionBindingActive(e, 'reload')) {
+    // Press R to drop grabbed object (only when physgun is active AND holding).
+    // Gated on `_heldId` too: consuming reload while empty-handed blocked the
+    // weapon reload behind an active-but-idle tool.
+    if (this._active && this._heldId && isActionBindingActive(e, 'reload')) {
       e.preventDefault();
       this._drop();
       return true;
@@ -559,8 +576,40 @@ export class PhysGunSystem implements RoutedInputHandler {
     this._refreshHUD();
   }
 
+  /**
+   * The live camera, re-resolved through the injected resolver when present.
+   *
+   * `update()` re-resolves every frame, but the input handlers run between
+   * frames and read `this.camera` directly — a stale captured camera (the
+   * P-editor replaces the engine camera) aimed the grab at the abandoned
+   * frustum. Every entry point that raycasts resolves through here first.
+   */
+  private _resolveCamera(): THREE.PerspectiveCamera | null {
+    const resolved = this.getCamera?.();
+    if (resolved !== undefined) this.camera = resolved;
+    return this.camera;
+  }
+
+  /**
+   * The entity id a raycast hit belongs to, walking up the ancestor chain.
+   *
+   * Only meshes `EntityRenderer` stamped carry `userData.entityId` on the hit
+   * object itself; child meshes added later (health bars, composed prefab
+   * parts, frontier group children) carry it on an ancestor. Reading only the
+   * hit object made those ungrabbable.
+   */
+  private _entityIdOf(object: THREE.Object3D): string | null {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      const entityId = current.userData.entityId as string | undefined;
+      if (entityId) return entityId;
+      current = current.parent;
+    }
+    return null;
+  }
+
   private _tryGrab(): void {
-    const camera = this.camera;
+    const camera = this._resolveCamera();
     if (!camera) return;
     this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     this._raycaster.set(camera.position, this._forward);
@@ -577,20 +626,29 @@ export class PhysGunSystem implements RoutedInputHandler {
 
     const hits = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);
     const hit = hits.find((h) => {
-      const entityId = h.object.userData.entityId as string | undefined;
+      const entityId = this._entityIdOf(h.object);
       if (!entityId) return false;
       return this._isEntityGrabbable(this.entityManager.getEntity(entityId));
     });
     if (!hit) return;
 
-    this._heldId = hit.object.userData.entityId as string;
-    // Ask the server for the holder lock. In multiplayer this is the point
-    // where authority transfers: until the server grants it, other clients keep
-    // seeing the crate where it was, and until they say so the local move is
-    // just prediction. A refusal is not an error — `requestWorldObjectGrab`
-    // returns false when there is no live session and the tool simply stays
-    // local, which is the correct offline behaviour.
-    this.worldObjectAuthority?.requestWorldObjectGrab?.(this._heldId);
+    const hitEntityId = this._entityIdOf(hit.object);
+    if (!hitEntityId) return;
+    // Ask the server for the holder lock BEFORE entering the held state. In
+    // multiplayer this is the point where authority transfers: until the
+    // server grants it, other clients keep seeing the crate where it was, and
+    // until they say so the local move is just prediction.
+    //
+    // A `false` return while we HAVE a local player id means a live session
+    // exists but the grab request could not be sent (no connected transport /
+    // no intent support) — holding locally then would predict a drag nobody
+    // else can see and the server never locks. Offline (no local id) a false
+    // simply means "no server", and the local grab is the correct behaviour.
+    const grabAccepted = this.worldObjectAuthority?.requestWorldObjectGrab?.(hitEntityId);
+    if (grabAccepted === false && this.worldObjectAuthority?.getLocalPlayerId?.()) {
+      return;
+    }
+    this._heldId = hitEntityId;
     // CLAMP the player's chosen hold distance into the reachable range rather
     // than overwriting it. The old line set `_holdDist` to the hit distance, so
     // every grab threw away the wheel setting — pick something up, and the tool
@@ -619,7 +677,11 @@ export class PhysGunSystem implements RoutedInputHandler {
     if (!camera) return;
 
     const entity = this.entityManager.getEntity(this._heldId);
-    if (!entity) { this._heldId = null; this._refreshHUD(); return; }
+    // Route through `_drop()`, not a bare null-out: the held entity was deleted
+    // (editor delete, server destroy), and clearing the id alone strands the
+    // server-side holder lock until disconnect and leaves the interaction
+    // override pinned to a gone entity. `_drop()` releases first, then clears.
+    if (!entity) { this._drop(); return; }
 
     // Target = camera origin + look * holdDist (keep Y free for 3D movement).
     // The forward vector is the shared scratch — `getWorldDirection` was writing
@@ -654,7 +716,7 @@ export class PhysGunSystem implements RoutedInputHandler {
    * This ensures physgun hover always overrides the proximity highlight.
    */
   private _detectHoverAndRegister(): void {
-    const camera = this.camera;
+    const camera = this._resolveCamera();
     if (!camera) return;
     this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     this._raycaster.set(camera.position, this._forward);
@@ -666,14 +728,18 @@ export class PhysGunSystem implements RoutedInputHandler {
     this._raycaster.far = GRAB_REACH_METERS;
 
     const hits = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);
-    const hit = hits.find((h) => h.object.userData.entityId);
+    const hit = hits.find((h) => this._entityIdOf(h.object) !== null);
 
     if (!hit || !this.interactionManager) {
       this.interactionManager?.clearOverride('physgun');
       return;
     }
 
-    const entityId = hit.object.userData.entityId as string;
+    const entityId = this._entityIdOf(hit.object);
+    if (!entityId) {
+      this.interactionManager.clearOverride('physgun');
+      return;
+    }
     const mesh = this.entityRenderer.getMeshForEntity(entityId) ?? hit.object;
     this.interactionManager.setOverride(
       'physgun', entityId, mesh, INTERACTION_PRIORITY.PHYSGUN_HOVER,
@@ -721,6 +787,16 @@ export class PhysGunSystem implements RoutedInputHandler {
     // handling away from the game.
     if (this.worldObjectAuthority?.isServerDropEntity?.(entity.id)) {
       return false;
+    }
+    // Held by SOMEONE ELSE. The holder lock is server state the client learns
+    // from world-object updates; offering the grab anyway set a local `_heldId`
+    // and predicted a drag the server had already refused (`held_by_other`).
+    // Only a known other-holder refuses — an unknown holder (offline, or no
+    // authority wired) cannot block a local grab.
+    const holderId = this.worldObjectAuthority?.getHolderPlayerId?.(entity.id);
+    if (holderId) {
+      const localPlayerId = this.worldObjectAuthority?.getLocalPlayerId?.();
+      if (localPlayerId && holderId !== localPlayerId) return false;
     }
     // Projectile effects and similar transient visuals are grabbable-looking:
     // they have a mesh, they are in the entity list, and they sit right in front

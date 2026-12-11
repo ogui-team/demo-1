@@ -397,10 +397,6 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
         console.error('[GameLaunch] Failed to sync freeplay world objects', error);
       }
     },
-    disablePhysGun: () => {
-      Engine.getPhysGunSystem()?.disable();
-      Engine.getToolbarSystem()?.clearPhysGunSlot();
-    },
     resetLifecycle: () => {
       console.log('[GameLaunch] Resetting lifecycle orchestrator phase to BOOT');
       options.lifecycleOrchestrator.reset();

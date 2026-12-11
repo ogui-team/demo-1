@@ -532,7 +532,6 @@ describe('startAureliaHub', () => {
     const result = makeConfig({
       showGameplayUi: () => {},
       setHudMode: (...args: unknown[]) => result.calls.push({ name: 'setHudMode', args }),
-      disablePhysGun: () => {},
       markLaunchStep: (...args: unknown[]) => result.calls.push({ name: 'markLaunchStep', args }),
       onSceneLoadComplete: (...args: unknown[]) => result.calls.push({ name: 'onSceneLoadComplete', args }),
     })
@@ -564,7 +563,6 @@ describe('startAureliaHub', () => {
     const result = makeConfig({
       showGameplayUi: () => {},
       setHudMode: () => {},
-      disablePhysGun: () => {},
       buildPersistentHub: (...args: unknown[]) => {
         result.calls.push({ name: 'buildPersistentHub', args })
         return Promise.resolve(null)

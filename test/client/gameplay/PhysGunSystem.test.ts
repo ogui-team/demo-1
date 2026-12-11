@@ -18,6 +18,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { PhysGunSystem } from '../../../client/src/2-systems/gameplay/systems/interaction/PhysGunSystem';
+import { WORLD_OBJECT_HOLD_RANGE_METERS } from '@shared/contracts';
 import { INTERACTION_PRIORITY } from '../../../client/src/2-systems/gameplay/systems/interaction/InteractionContracts';
 import { gameBus } from '../../../client/src/1-kernel/core/EventBus';
 
@@ -443,7 +444,10 @@ describe('PhysGunSystem — hold distance', () => {
     expect(h.pg.getHoldDistance()).toBeGreaterThanOrEqual(1.5);
 
     h.pg.handleWheel(wheel(10000)); // scroll way out — clamped to max
-    expect(h.pg.getHoldDistance()).toBe(22);
+    // The max is the SHARED server hold radius (12 m), not the old client-only
+    // 22 m literal this test used to pin: two numbers for one rule is how
+    // grabs silently failed server validation at long hold distances.
+    expect(h.pg.getHoldDistance()).toBe(WORLD_OBJECT_HOLD_RANGE_METERS);
   });
 
   it('hold distance is preserved across grab / release (not overwritten by hit distance)', () => {

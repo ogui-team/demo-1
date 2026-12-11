@@ -106,6 +106,20 @@ describe('interaction stack — the two systems are actually ticked every frame'
     expectTicked(ASSEMBLY, /getPickupSystem\(\)\?\.update\(/, 'PickupSystem tick')
   })
 
+  it('ticks PhysGunSystem', () => {
+    // The physgun was constructed and bound by the bootstrap but NEVER ticked
+    // until 2026-12-11: held objects never followed the camera, hover never
+    // refreshed, and the grab list froze at activation. "Constructed is not
+    // wired, wired is not ticked" — third instance of the shape.
+    expectTicked(ASSEMBLY, /getPhysGunSystem\(\)\?\.update\(/, 'PhysGunSystem tick')
+  })
+
+  it('registers the physgun as a named auxiliary system, not an inline thunk', () => {
+    const source = read(ASSEMBLY)
+    expect(source.length).toBeGreaterThan(1000)
+    expect(/^\s*physgunSystem:\s*\{/m.test(source)).toBe(true)
+  })
+
   it('registers both as named auxiliary systems, not as inline thunks', () => {
     // Named entries are what makes them addressable by the debug overlay. An
     // anonymous arrow inside another entry would tick identically and be
@@ -125,9 +139,16 @@ describe('interaction stack — the two systems are actually ticked every frame'
     const camera = source.indexOf('localCamera:')
     const interaction = source.indexOf('interactionManager:')
     const pickup = source.indexOf('pickupSystem:')
+    const physgun = source.indexOf('physgunSystem:')
     expect(camera).toBeGreaterThan(-1)
     expect(interaction).toBeGreaterThan(camera)
     expect(pickup).toBeGreaterThan(camera)
+    // The physgun sits between the camera write and the interaction manager:
+    // after `localCamera` (it raycasts from the committed camera) and BEFORE
+    // `interactionManager` (it registers its held/hover override first, the
+    // manager resolves priorities against it second).
+    expect(physgun).toBeGreaterThan(camera)
+    expect(physgun).toBeLessThan(interaction)
   })
 })
 
