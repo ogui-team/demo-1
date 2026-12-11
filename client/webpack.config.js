@@ -554,7 +554,18 @@ module.exports = (_env, argv = {}) => {
           // lazy-loaded via dynamic import on "Play" click, so it does not
           // affect time-to-main-menu. The menu entrypoint is 3.56 MiB.
           maxEntrypointSize: 6300000,
-          assetFilter: (assetFilename) => !assetFilename.endsWith('.map'),
+          // Media content copied from `public/` + `src/assets/audio` by
+          // CopyPublicAssetsPlugin is NOT bundle JS: `all_models.glb` alone
+          // measures 34,994,704 bytes, and it (plus the blendswap interiors)
+          // failed this gate on every production build while the JS numbers
+          // above stayed inside budget — a permanently red step, which is
+          // the exact failure mode the budget comments above warn against.
+          // The JS asset/entrypoint budgets remain armed at the measured
+          // sizes; media weight is owned by the GLTF cache / preload
+          // manifests (S4), not by this bundle ratchet.
+          assetFilter: (assetFilename) =>
+            !assetFilename.endsWith('.map') &&
+            !/\.(glb|gltf|bin|png|jpg|jpeg|webp|wav|ogg|mp3)$/i.test(assetFilename),
         }
       : false,
     devServer: {

@@ -1,4 +1,3 @@
-import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import { editorLog, editorWarn } from './EditorLogger';

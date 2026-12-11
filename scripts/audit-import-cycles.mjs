@@ -14,9 +14,13 @@
  *
  * This tool counts only synchronous VALUE edges (imports, re-exports, `require`),
  * then reports strongly connected components. A component larger than one file
- * is a real cycle in the module graph. It is diagnostic, not a gate: the one
- * remaining component is architectural debt with no known init-order failure,
- * and a gate would have to be baselined against it.
+ * is a real cycle in the module graph. It is diagnostic, not a gate.
+ *
+ * (stabilization marathon, S1-T4, 2026-12-11): the last component — a
+ * 6-file SCC in 4-runtime closed by a dead `import * as Engine` in
+ * EditorEventRouter.ts (imported, never referenced) — is gone. Groups = 0.
+ * Treat any future group as a regression to break, preferably by deleting
+ * the dead edge that closes the loop before reaching for lazy imports.
  *
  * Usage:
  *   node scripts/audit-import-cycles.mjs
