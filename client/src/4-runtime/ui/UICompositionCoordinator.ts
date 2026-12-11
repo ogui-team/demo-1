@@ -12,6 +12,7 @@ import type { InGamePlayerMode } from './InGameModePanel';
 import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
 import type { ServerBrowser } from './ServerBrowser';
 import * as Engine from '../runtime/foundation/Engine';
+import { levelClock } from '../runtime/foundation/LevelClock';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
 import { getLoginVista } from '../runtime/login/LoginVista';
@@ -1001,6 +1002,12 @@ export class UICompositionCoordinator {
 
   public async openEditor(options: { preserveActiveLevel?: boolean } = {}): Promise<void> {
     this.transitionGuard.arm(500);
+    // Play → Editor: level time ends here. The loop itself is NOT stopped —
+    // the editor viewport renders through it — so the freeze is the time
+    // scale (below) plus this reset: no level timer may carry play time
+    // into the editor or back into the next play session (which re-enters
+    // through `buildMatchLevel`'s reset + mount-time start regardless).
+    levelClock.reset();
     // The verdant atmosphere is a play-time layer: grass, fireflies, lake fog.
     // In the editor it is expensive, resets fog on movement, and hides the lake
     // the player is trying to edit. Remove it for the editor session.
