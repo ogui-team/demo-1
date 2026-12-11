@@ -1424,6 +1424,12 @@ wss.on('connection', (ws: WebSocket, req) => {
     // means fetch a new token and try once more, `AUTH_INVALID` means stop. Both used to arrive
     // as one code, which is what turned a 15-minute TTL into a permanent lockout.
     const rejection = socketRejectionFor(authResult.tokenFailure);
+    // AUTH-DIAG: name the exact verification failure. `expired` means the
+    // signature verified under an accepted secret and only `exp` failed —
+    // paired with the client's AUTH-DIAG presentation line, this separates
+    // "client presented a token it believed fresh" from "client presented
+    // an already-dead one" on the next reproduction.
+    console.warn(`[Server] AUTH-DIAG rejecting socket: code=${rejection.code} failure=${authResult.tokenFailure ?? 'none'} source=${authResult.source}`);
     rejectSocket(ws, rejection.code, rejection.message);
     return;
   }

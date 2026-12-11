@@ -1045,9 +1045,21 @@ export class MultiplayerClient {
   }
 
   setReady(ready: boolean): void {
-    // LOBBY_READY is a LOBBY action, not a gameplay action. Sending it as an
-    // ACTION made the server log `unknown action "LOBBY_READY"` and drop it.
-    this.sendLobbyAction('READY', { ready });
+    // The action name MUST be 'LOBBY_READY': that is the only name the server's
+    // lobby-action set (`index.ts` `lobbyActions`) admits, and the only name
+    // `LobbyManager.handleLobbyAction` switches on to flip `actor.ready` and
+    // run `_checkAllReady`. A bare 'READY' is not in that set, so it falls
+    // through to `sessions.get(sessionId)?.handleAction(...)` — and while the
+    // room is still 'waiting' there is no session, so the action is dropped in
+    // silence. The player never becomes ready, the countdown never starts, no
+    // GAME_START is ever sent, and the client's sync gate stays 'locked' for
+    // the whole session: input is blocked and the player cannot move.
+    //
+    // An earlier WIP pass changed this to 'READY' under a comment claiming
+    // 'LOBBY_READY' was dropped as an unknown action. That was the drift: the
+    // server-side set and switch have always used 'LOBBY_READY'. See
+    // `test/client/engine/network/MultiplayerClient.readyAction.test.ts`.
+    this.sendLobbyAction('LOBBY_READY', { ready });
   }
 
   sendLobbyTeam(team: 'attacker' | 'defender' | 'vampire' | 'human'): void {
@@ -1073,6 +1085,16 @@ export class MultiplayerClient {
     );
     
     this._send({ type: 'GAMEPLAY_COMMAND', command, data });
+  }
+
+  /**
+   * Send a dev-only command to the server (DEV_COMMAND). The server ignores
+   * these in production. Used by the admin panel to drive server-authoritative
+   * state that the client cannot own — e.g. `set_time` for the day/night cycle.
+   */
+  sendDevCommand(command: string, data?: Record<string, unknown>): void {
+    this.emit('action_sent', { action: `dev:${command}`, data: data ?? {} });
+    this._send({ type: 'DEV_COMMAND', command, data });
   }
 
   /**
@@ -1871,6 +1893,25 @@ sendItemPickupIntent(dropId: string): boolean {
    * treated as expired: sending a token we cannot read is how the original lockout happened,
    * and the refresh costs one request.
    */
+  /**
+   * Seconds until the token's `exp`, or null when the payload will not decode.
+   * Diagnostic companion to `_isStoredJwtExpired`: when the server refuses a
+   * presented token as expired although the pre-connect check passed it, the
+   * two sides' readings of the same `exp` are the whole story — logging the
+   * client's reading at presentation time is what tells them apart next run.
+   */
+  private _jwtSecondsUntilExpiry(token: string): number | null {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: unknown };
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return null;
+      return payload.exp - Math.floor(Date.now() / 1000);
+    } catch {
+      return null;
+    }
+  }
+
   private _isStoredJwtExpired(token: string): boolean {
     const parts = token.split('.');
     if (parts.length !== 3) return true;
@@ -2119,6 +2160,13 @@ sendItemPickupIntent(dropId: string): boolean {
     const token = this._readStoredJwt();
     if (token && this._isStoredJwtExpired(token)) {
       this._clearStoredJwt();
+    } else if (token) {
+      const secondsLeft = this._jwtSecondsUntilExpiry(token);
+      if (secondsLeft === null || secondsLeft < 300) {
+        console.warn(
+          `[MultiplayerClient] AUTH-DIAG presenting stored JWT with ${secondsLeft === null ? 'unreadable exp' : `${secondsLeft}s until exp`} (pre-connect check passed it as fresh)`,
+        );
+      }
     }
     const generation = ++this._connectGeneration;
     void this._connectWithMqttFallback(allowLateJoin, generation);

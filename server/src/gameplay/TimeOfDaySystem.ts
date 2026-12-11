@@ -52,6 +52,7 @@ export class TimeOfDaySystem {
   private config: TimeOfDayConfig;
   private startTick: number | null = null;
   private lastBroadcastTick = -1;
+  private lastTick = 0;
   private currentState: CelestialState;
 
   constructor(config: Partial<TimeOfDayConfig> = {}) {
@@ -61,6 +62,7 @@ export class TimeOfDaySystem {
 
   /** Advance simulation by one tick (called from GameSession._gameTick). */
   tick(currentTick: number): CelestialState | null {
+    this.lastTick = currentTick;
     if (this.startTick === null) {
       this.startTick = currentTick;
     }
@@ -72,6 +74,20 @@ export class TimeOfDaySystem {
       return this.currentState;
     }
     return null;
+  }
+
+  /**
+   * Jump the cycle to a given hour (0..24) and force a broadcast on the next
+   * tick. The cycle origin is reset so the elapsed time restarts from zero at
+   * the new hour, then advances normally from there.
+   */
+  setTimeOfDay(hours: number): CelestialState {
+    const wrapped = ((hours % 24) + 24) % 24;
+    this.config.startTimeHours = wrapped;
+    this.startTick = this.lastTick;
+    this.currentState = this.computeState(this.lastTick, this.lastTick);
+    this.lastBroadcastTick = -1;
+    return this.currentState;
   }
 
   /** Get current state without advancing. */

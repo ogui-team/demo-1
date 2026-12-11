@@ -108,6 +108,20 @@ export class SessionLifecycleCoordinator {
    */
   private inventoryInitiatedForPlayerId: string | null = null;
 
+  /**
+   * Whether a real multiplayer session was ever established in this
+   * coordinator's lifetime.
+   *
+   * THE OFFLINE-FALLBACK KICK: the frontier launches offline when no
+   * backend is reachable, but `MultiplayerClient`'s reconnect loop keeps
+   * opening sockets that fail and each failure emits `disconnected`. That is a
+   * FAILED ATTEMPT, not a session that went away — yet `handleDisconnected`
+   * tore the world down and opened the ServerBrowser, so a player who was
+   * happily in the offline world got kicked to the lobby browser every few
+   * seconds. A disconnect only means "the session ended" if there was one.
+   */
+  private hasEverConnected = false;
+
   constructor(config: SessionLifecycleCoordinatorConfig) {
     this.config = config;
   }
@@ -218,6 +232,7 @@ export class SessionLifecycleCoordinator {
   }
 
   handleConnected(payload: ConnectedPayload): void {
+    this.hasEverConnected = true;
     this.config.setRuntimePlayerId(payload.playerId);
     this.config.setHudPlayerId(payload.playerId);
     this.config.attachInGameModePanelClient(!!payload.hosted);
@@ -225,6 +240,11 @@ export class SessionLifecycleCoordinator {
   }
 
   handleDisconnected(): void {
+    // A failed reconnect attempt in the OFFLINE fallback (no backend was ever
+    // reached) is not a session ending. Do not tear the world down or open the
+    // ServerBrowser — that is the "kicked to the lobby browser" loop. See
+    // `hasEverConnected`.
+    if (!this.hasEverConnected) return;
     // Clear dedup guard so the next connection issues a fresh inventory init.
     this.inventoryInitiatedForPlayerId = null;
     this.emitEngineReset('disconnect_cleanup', 'soft');

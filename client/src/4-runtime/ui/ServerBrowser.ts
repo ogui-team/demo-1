@@ -177,6 +177,13 @@ export class ServerBrowser {
       this.onGameStartCallback?.(data);
     });
     this.client.on('disconnected', this.onDisconnected = () => {
+      // Only return to the list if the browser or a lobby was actually open.
+      // A BACKGROUND attempt — the offline frontier fallback's failed
+      // reconnect, which never reached a lobby — also emits `disconnected`, and
+      // reopening there is the "kicked to the lobby browser" loop: the player
+      // is in the offline world, the browser was never shown, and this yanks
+      // them out of it every few seconds.
+      if (!this.visible && this.lobbyState === null) return;
       void this.reopenToServerList('Disconnected');
     });
     this.client.on('error', this.onError = (data) => {

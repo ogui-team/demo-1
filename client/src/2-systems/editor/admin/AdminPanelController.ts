@@ -506,6 +506,13 @@ export interface AdminPanelDependencies {
    * that owns the instance); it must be the instance the sky reads.
    */
   atmosphere?: AtmosphereControlLike;
+  /**
+   * Send a dev-only command to the SERVER (DEV_COMMAND). Optional: absent in a
+   * local/offline session. Used to drive server-authoritative state the client
+   * cannot own — the time-of-day slider calls `set_time` so the change sticks
+   * instead of being overwritten by the next ENVIRONMENT_SYNC.
+   */
+  sendDevCommand?: (command: string, data?: Record<string, unknown>) => void;
   // ── Graphics effects (the new GRAPHICS tab) ────────────────────────────
   /** The live composite look: 'raw' | 'ps1' | 'crunchy' | 'modern' | 'ps2'. */
   setGraphicsLook?: (look: RenderLook) => void;
@@ -2084,6 +2091,10 @@ export class AdminPanelController {
     if (!Number.isFinite(timeOfDay)) return;
     const active = this.atmosphere.isActive();
     this.atmosphere.setTimeOfDay(clamp(timeOfDay, 0, 1));
+    // The server owns the day/night cycle and rebroadcasts it, so a client-only
+    // set is undone on the next ENVIRONMENT_SYNC. Push the hour to the server
+    // too (no-op offline) so the change actually sticks for everyone.
+    this.deps.sendDevCommand?.('set_time', { hours: clamp(timeOfDay, 0, 1) * 24 });
     if (!active) {
       this.appendLog(
         'Time of day set, but the atmospheric sky is not running, so nothing is reading it yet',

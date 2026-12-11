@@ -14,6 +14,8 @@
 
 import { ADMIN_TAB_IDS, type AdminPanelController, type AdminTabId, ALL_ENEMY_MODEL_KEYS } from '@engine/2-systems/editor/admin/AdminPanelController';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { setContext } from '@engine/1-kernel/core/public-api';
+import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import type { EnemyVariantId } from '@shared/contracts';
 import { ENEMY_VARIANT_IDS } from '@shared/contracts';
 
@@ -73,8 +75,8 @@ export interface AdminPanelUIConfig {
 }
 
 const DEFAULT_POSITION = { x: 48, y: 64 };
-const MIN_WIDTH = 380;
-const MIN_HEIGHT = 260;
+const MIN_WIDTH = 560;
+const MIN_HEIGHT = 420;
 
 export class AdminPanelUI {
   private readonly controller: AdminPanelController;
@@ -145,6 +147,14 @@ export class AdminPanelUI {
   show(): void {
     if (this.disposed || this.open) return;
     this.open = true;
+    // A DOM panel needs a free cursor: the native <select> dropdowns (enemy
+    // spawner) cannot open while the pointer is locked to the canvas, which is
+    // why they were only clickable after ESC opened the menu. Switch to the 'ui'
+    // input context and release the lock, exactly as the main menu does.
+    setContext('ui');
+    if (typeof document !== 'undefined' && document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      document.exitPointerLock();
+    }
     this.root.style.display = 'flex';
     this.refresh();
     this.refreshConsoleOutput();
@@ -158,6 +168,9 @@ export class AdminPanelUI {
     if (this.consoleTextFocused && document.activeElement === this.consoleInput) {
       this.consoleInput.blur();
     }
+    // Hand the input context back to whatever the panel interrupted (game or
+    // editor), so closing it does not leave the engine stuck in 'ui'.
+    setContext(Engine.getAuthoritativeInputContext());
     this.notify('Admin panel closed');
   }
 

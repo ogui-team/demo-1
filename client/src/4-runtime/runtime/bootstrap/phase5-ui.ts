@@ -336,6 +336,14 @@ export function Phase5_UIRuntime(
           setWorldEnvironment?: (darkness: number, visibilityMeters: number) => void;
         }>('worldRuntime')?.setWorldEnvironment?.(darkness, visibilityMeters);
       },
+      // Server-authoritative dev commands (e.g. set_time for the day/night
+      // cycle). Resolved through the registry like every other dependency, so
+      // the panel never imports the network layer directly. No-op offline.
+      sendDevCommand: (command, data) => {
+        registry.getSystem<{
+          sendDevCommand?: (command: string, data?: Record<string, unknown>) => void;
+        }>('multiplayerClient')?.sendDevCommand?.(command, data);
+      },
       // ── Graphics effects (GRAPHICS tab) ────────────────────────────────
       // Removed: the GRAPHICS tab was removed from AdminPanelController. These
       // dependencies no longer exist on AdminPanelDependencies.

@@ -1,5 +1,6 @@
 import { gameBus } from '../../client/src/1-kernel/core/public-api'
 import { CollisionAuthoritySystem } from '../../client/src/3-network/network/CollisionAuthoritySystem'
+import { getAureliaStructureColliderChecksum } from '../../packages/shared-contracts/src/world/aurelia-structures'
 
 describe('CollisionAuthoritySystem', () => {
   let system: CollisionAuthoritySystem
@@ -87,5 +88,28 @@ describe('CollisionAuthoritySystem', () => {
 
     const hit = system.raycast({ x: 0, y: 1, z: 0 }, { x: 1, y: 0, z: 0 }, 100)
     expect(hit === null || hit).toBeDefined()
+  })
+
+  it('answers the PROTOCOL-TIME overworld checksum from the shared table, not the builder boxes', () => {
+    // THE BUG THIS LOCKS: the playOnline frontier path builds the world BEFORE it
+    // connects (`preserveActiveWorld`), so `declaredStructureBoxes` is already
+    // populated when GAME_START arrives. The GAME_START handshake compares this
+    // client's answer against the server's, and the server hashes the SHARED
+    // TABLE (`getAureliaStructureColliders()`). Preferring the builder's boxes
+    // here made the two disagree (272af78e vs 60545c34) and the session refused
+    // every join with ERR_COLLIDER_SCHEMA_MISMATCH.
+    const system = new CollisionAuthoritySystem()
+    const shared = getAureliaStructureColliderChecksum()
+
+    // A builder set that is deliberately NOT the shared table.
+    system.setDeclaredStructureColliders([
+      { id: 'only-one-box', position: { x: 0, y: 0, z: 0 }, halfExtents: { x: 1, y: 1, z: 1 } } as any,
+    ])
+    expect(system.isStructureFingerprintAuthoritative()).toBe(true)
+
+    // Protocol-time (map named): the shared table, matching the server.
+    expect(system.getLocalColliderChecksum('aurelia_frontier', 'room-1')).toBe(shared)
+    // Post-build (no map): the builder's own boxes, unchanged — that is the drift check.
+    expect(system.getLocalColliderChecksum()).not.toBe(shared)
   })
 })

@@ -379,13 +379,27 @@ export class CollisionAuthoritySystem {
       // frontier's declared-structure fingerprint.
       const isOverworldMap = typeof mapId === 'string' && mapId.includes(String.fromCharCode(97, 117, 114, 101, 108, 105, 97));
       if (isOverworldMap) {
-        // Frontier buildings are client-built; use declared boxes if available,
-        // otherwise fall back to the shared table. `getMapCollisionLayout` has no
-        // branch for this map id (see comments above), so it must answer from its
-        // own boxes.
-        if (this.declaredStructureBoxes.length > 0) {
-          return computeGeometryChecksum(this.declaredStructureBoxes);
-        }
+        // PROTOCOL-TIME ANSWER: THE SHARED TABLE, NOT THE BUILDER'S BOXES.
+        //
+        // The server hashes `getAureliaStructureColliders()` — the same
+        // `shared-contracts` literals this function hashes below — so a
+        // protocol-time comparison is a statement about VERSION PARITY: both
+        // sides ran the same module and derived the same fingerprint. That is
+        // exactly what the GAME_START handshake is documented to prove (see
+        // `MultiplayerClient._validateServerProtocol`, "THIS STAGE PROVES
+        // VERSION PARITY ONLY").
+        //
+        // It used to prefer `declaredStructureBoxes` here. Those are the boxes
+        // the world builder ACTUALLY placed, and they are the right answer to a
+        // DIFFERENT question — the POST-BUILD drift check in
+        // `verifyRemoteColliderChecksum`, which runs through the no-map branch
+        // below. Using them at protocol time made every build-before-connect
+        // launch fail its own GAME_START: the playOnline frontier path builds
+        // the world first and connects second, so `declaredStructureBoxes` was
+        // already populated when GAME_START arrived, and the builder's 410 boxes
+        // (272af78e) were compared against the server's shared-table 60545c34.
+        // The build-then-connect order is the whole point of `preserveActiveWorld`,
+        // so the check has to answer from the same table the server did.
         return getAureliaStructureColliderChecksum();
       }
       return computeGeometryChecksum(
