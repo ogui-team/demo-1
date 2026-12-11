@@ -8,6 +8,8 @@
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { initializeEditorUIOverlay } from '../editor/ui/EditorUIOverlay';
+import { exposeRuntimeDebugGlobals } from './bootstrap/runtimeWindowUtilities';
+import { mountDiagnosticsHubApi } from '../diagnostics/hub/hubApi';
 import type { BootstrapPort } from '../runtime/BootstrapPort'; // Sprint 1 — breaks cycle
 
 /**
@@ -69,6 +71,16 @@ export async function bootstrapMinimalRuntime(canvas: HTMLCanvasElement): Promis
     if (!systemContext) {
       throw new Error('System context initialization failed');
     }
+
+    // The menu IS a runtime surface: the loop is already running (started
+    // by the bootloader right after this returns), so the debug globals
+    // and the pure-data diagnostics hub must exist in the minimal phase
+    // too — otherwise `window.__Engine` / `window.__diagnosticsHub` are
+    // absent until Play is clicked and every menu-phase consumer (FPS
+    // scorecard, diagnostics probes) reads null against a live loop.
+    // Both are idempotent; the full bootstrap re-mounts harmlessly.
+    exposeRuntimeDebugGlobals();
+    mountDiagnosticsHubApi();
 
     console.log('[MinimalRuntime] ✓ Kernel ready. Game systems can now be lazy-loaded.');
 
