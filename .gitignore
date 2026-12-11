@@ -152,3 +152,5 @@ server/data/worlds/lobby_*.json
 # both committed by accident and flagged in docs/AUDIT_ABANDONED_WORK_2026-11-18.md §10.
 /tsc-editor-errors.txt
 /tmp-suite.txt
+# Stabilization-marathon baseline diagnostic capture (S0-T3). Regenerated per run.
+/DIAGNOSE.txt
