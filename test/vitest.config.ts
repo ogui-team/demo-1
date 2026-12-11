@@ -44,10 +44,12 @@ export default defineConfig({
     maxWorkers: 6,
     coverage: {
       provider: 'v8',
-      // `shared/**/*.ts` matched exactly ONE file - the legacy
-      // `shared/PhysicsConstants.ts` - so the shared-contracts package, which
-      // holds the game's contracts and is the most heavily imported source in
-      // the repository, was NOT in the coverage denominator at all. It is now.
+      // `shared/**/*.ts` used to match exactly ONE file - the legacy
+      // `shared/PhysicsConstants.ts` duplicate (deleted in the stabilization
+      // marathon, S1-T2; the client copy is the live one) - so the
+      // shared-contracts package, which holds the game's contracts and is the
+      // most heavily imported source in the repository, was NOT in the
+      // coverage denominator at all. It is now.
       //
       // The thresholds below were measured BEFORE this include changed, so
       // adding it lowers the percentages. The floors are re-measured once the
@@ -58,7 +60,6 @@ export default defineConfig({
         'client/src/**/*.ts',
         'server/src/**/*.ts',
         'packages/shared-contracts/src/**/*.ts',
-        'shared/**/*.ts',
       ],
       exclude: ['**/node_modules/**', '**/test/**', '**/*.d.ts'],
       reporter: ['text', 'lcov', 'html'],

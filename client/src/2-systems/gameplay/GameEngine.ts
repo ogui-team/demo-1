@@ -16,7 +16,7 @@
  * ─── Usage ───────────────────────────────────────────────────────────────────
  *
  *   // client/src/games/my_game/bootstrap.ts
- *   import { GameEngine } from '../../engine/GameEngine';
+ *   import { GameEngine } from '@engine/2-systems/gameplay/GameEngine';
  *   import { MY_GAME_CONFIG } from './config';
  *
  *   const canvas = document.getElementById('canvas') as HTMLCanvasElement;

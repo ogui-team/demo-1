@@ -30,9 +30,9 @@
  *   };
  *
  *   // client/src/games/my_looter/index.ts
- *   import * as Engine from '../../engine/Engine';
+ *   import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
  *   import { LOOTER_CONFIG } from './config';
- *   import { GameEngine } from '../../engine/GameEngine';
+ *   import { GameEngine } from '@engine/2-systems/gameplay/GameEngine';
  *
  *   const canvas = document.getElementById('canvas') as HTMLCanvasElement;
  *   const game = new GameEngine();
