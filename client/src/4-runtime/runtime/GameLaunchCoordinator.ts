@@ -953,16 +953,37 @@ export class GameLaunchCoordinator {
     }
   }
 
+  /**
+   * The spawn-sequence render-budget override: time-boxed, refreshed at
+   * GAME_START.
+   *
+   * A launch legitimately submits far more than a steady-state gameplay
+   * frame (cold-build overview, buffer restore, the fanfare's wide drift,
+   * then — on the multiplayer path — the pack sync landing after the
+   * launching coroutine has already returned). Live peaks measured
+   * 2026-12-10: 1,655,171 triangles during the build (near-chunk radius 3)
+   * and 1,113,628 on the first post-spawn frames, against the 380k steady
+   * budget. The override is therefore NOT cleared synchronously by either
+   * coroutine that installs it; its deadline is. The steady-state numbers
+   * (380k / 360) are armed from the live steady frame in
+   * `PerformanceBudgets`, so expiry back to them is the gate re-arming.
+   */
+  private installSpawnRenderBudgetOverride(): void {
+    setRenderBudgetOverride(
+      { ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 2_000_000, maxMaterials: 512 },
+      { expiresAfterMs: 300_000 },
+    );
+  }
+
   async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
     try {
       // The spawn sequence (cold build, buffer restore, and the fanfare's wide
       // drift over the assembling world) legitimately submits far more than a
-      // steady-state gameplay frame: observed peaks of 755k-1.08M triangles
-      // against the 340k gameplay budget. Install the sanctioned transient
-      // override for this launch only (cleared in `finally` below) rather than
-      // weakening the steady-state budget the measurement test arms. Other
-      // limits stay at their base values.
-      setRenderBudgetOverride({ ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 1_250_000 });
+      // steady-state gameplay frame. Install the time-boxed sanctioned
+      // override (see `installSpawnRenderBudgetOverride`); it expires on its
+      // own and is refreshed at GAME_START, rather than being cleared here in
+      // a `finally` that fires before the multiplayer spawn sequence lands.
+      this.installSpawnRenderBudgetOverride();
       // the world is normally resumed from the editor with P, and P means "start
       // playing where I am looking", so the editor camera is the player's
       // chosen starting point THERE. Capture it before any world work
@@ -1050,9 +1071,15 @@ export class GameLaunchCoordinator {
       // no way back to the menu.
       hideLoadingScreen();
       throw error;
-    } finally {
-      setRenderBudgetOverride(null);
     }
+    // No `finally` clear for the spawn override: it is time-boxed and
+    // refreshed at GAME_START (`runMultiplayerMatchLaunch`), because the
+    // multiplayer spawn sequence (pack sync, fanfare) lands after this
+    // coroutine returns. Clearing here raced that refresh and re-exposed
+    // spawn frames to the steady budget (live 2026-12-10). A failed launch
+    // leaves the raised ceilings in place for at most the remaining
+    // deadline — menu frames are light, and the next launch or editor
+    // transition replaces the override outright.
   }
 
   /**
@@ -1165,7 +1192,7 @@ export class GameLaunchCoordinator {
     // visible. The player is synced right after the fanfare, so there is no
     // {0,1,0} flash — the fanfare owns the full screen during the drift.
     hideLoadingScreen();
-    await showSpawnFanfare(archetypeId ?? null);
+    await showSpawnFanfare(archetypeId ?? null, spawnPosition);
     this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
     this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     this.config.onSceneLoadComplete?.('aurelia_frontier');
@@ -1486,7 +1513,7 @@ export class GameLaunchCoordinator {
       hideLoadingScreen();
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
-      await showSpawnFanfare(character?.archetypeId ?? null);
+      await showSpawnFanfare(character?.archetypeId ?? null, spawnPosition);
       // Delayed so the first rendered frame is not hidden behind a black flash.
       hideLoadingScreenAfterDelay();
       this.config.onSceneLoadComplete?.('aurelia_hub');
@@ -2094,6 +2121,12 @@ export class GameLaunchCoordinator {
     }
 
     console.log(`[GameLaunch] Starting MULTIPLAYER: map=${data.map}, mode=${data.mode}, sessionId=${data.sessionId}`);
+    // Refresh the time-boxed spawn override: GAME_START is where the pack
+    // sync, the owned-world early return below, and (on non-owned launches)
+    // this launch's own fanfare begin — all after `startAureliaFrontier`'s
+    // coroutine has returned and its install may be near expiry on a slow
+    // cold build. Expiry, not a clear, ends the transient.
+    this.installSpawnRenderBudgetOverride();
     // Phase 3: one line per decision on the frontier path, because the failure
     // this guards against is SILENT. A grey screen with a working viewmodel has
     // at least three unrelated causes — GAME_START discarded by the session
@@ -2134,6 +2167,10 @@ export class GameLaunchCoordinator {
     }
 
     let character: { archetypeId: string } | null = null;
+    // The spawn this launch placed the player at, handed to the fanfare
+    // below so its drift lands where the player actually arrived (the
+    // fanfare module is generic UI and owns no spawn answer of its own).
+    let fanfareSpawnPosition: { x: number; z: number } | null = null;
     if (isFrontierLaunch) {
       console.log('[GameLaunch] Frontier MP launch trace', {
         map: data.map,
@@ -2353,6 +2390,7 @@ export class GameLaunchCoordinator {
       // server genuinely has no answer yet: a host whose first snapshot has not
       // arrived, and a launch with no session at all (offline host path).
       const spawnSeed = this.resolveMultiplayerSpawnSeed(data.map);
+      fanfareSpawnPosition = spawnSeed.position;
       console.log('[GameLaunch] multiplayer spawn seed', spawnSeed.details);
       this.config.markLaunchStep?.(`multiplayer:spawnSeed:${spawnSeed.source}`);
       this.syncOrPossessLocalPlayer(spawnSeed.position, { x: 0, y: 0, z: 0 });
@@ -2366,7 +2404,7 @@ export class GameLaunchCoordinator {
       // synced above, so the loading screen is not needed during the drift —
       // hide it first so the fanfare overlay is visible.
       hideLoadingScreen();
-      await showSpawnFanfare(character?.archetypeId ?? null);
+      await showSpawnFanfare(character?.archetypeId ?? null, fanfareSpawnPosition ?? undefined);
       this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
     }
 

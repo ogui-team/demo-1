@@ -204,6 +204,19 @@ export class MultiplayerRuntimeCoordinator {
    */
   private pendingAutoReady = false;
 
+  /**
+   * The in-flight `playOnline` attempt, or null between attempts.
+   *
+   * SINGLE-FLIGHT: two entry points reach `playOnline` for the same launch —
+   * the menu's Play Online handler and `connectToPersistentHub` from the
+   * frontier/hub launch. Without this guard both run concurrently, and the
+   * second one's `prepareMultiplayerLobby` disconnects the socket the first
+   * one just joined on (`JOIN_ACK` → close 1005), which then reads as a
+   * dropped session instead of a duplicate attempt. A concurrent caller
+   * coalesces onto the attempt already running.
+   */
+  private playOnlineInFlight: Promise<void> | null = null;
+
   private lobbyFailureReported = false;
   /**
    * The local player's authoritative stat mirror, one per player id, held for
@@ -715,7 +728,13 @@ export class MultiplayerRuntimeCoordinator {
      */
     preserveActiveWorld?: boolean;
   }): Promise<void> {
-    return this.runAfterAuthLock('playOnline', async () => {
+    // Single-flight (see `playOnlineInFlight`): a concurrent second caller —
+    // menu handler racing the launch's `connectToPersistentHub` — coalesces
+    // onto the attempt already running instead of re-running
+    // `prepareMultiplayerLobby`, whose disconnect would tear down the socket
+    // the first attempt just joined on.
+    if (this.playOnlineInFlight) return this.playOnlineInFlight;
+    const attempt = this.runAfterAuthLock('playOnline', async () => {
       const wsUrl = config.wsUrl ?? this.resolveRuntimeWsUrl();
       const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
       await this.stageOwnedCosmetic(httpUrl);
@@ -811,6 +830,12 @@ export class MultiplayerRuntimeCoordinator {
 
       await connectedPromise;
     });
+    this.playOnlineInFlight = attempt;
+    const clearInFlight = (): void => {
+      if (this.playOnlineInFlight === attempt) this.playOnlineInFlight = null;
+    };
+    void attempt.then(clearInFlight, clearInFlight);
+    return attempt;
   }
 
   dispose(): void {

@@ -176,6 +176,67 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // on 2026-10-25; the live measurement was still 110, so the arithmetic above
   // is current.
   //
+  // ── RE-ARMED 2026-12-09 ────────────────────────────────────────────────────
+  //
+  // `PROP_CHUNK_SIZE` moved 256 → 1024 m (the draw-call-bound host: 8,169
+  // batches is ~8,000 draw calls, and a GTX 1060 pays ~40 ms of driver
+  // overhead for them). That is a deliberate trade of INSTANCES for DRAW
+  // CALLS, documented at the constant — so the two columns moved in opposite
+  // directions and the 2026-12-05 table above describes a world that no longer
+  // exists. Draw calls FELL (385 → 335 at Castle Gate); the triangles the
+  // coarser sphere test re-admits ROSE (43,703 → 200,560 at the Verdant Deep).
+  // Widening the triangle ceiling alone would have been the ratchet moving the
+  // wrong way; this is the fresh measurement it owes, taken with the same
+  // harness, same vantages, same real cull:
+  //
+  //   vantage        draw calls   triangles   shadow casters   materials
+  //   spawn meadow      269        72,370           0             115
+  //   Verdant Deep      100       200,560           0              75
+  //   Castle Gate       335        81,963           0             121
+  //
+  // (1,908 meshes in the world — the batch count fell with the chunk size,
+  // which is the whole point of the change.)
+  //
+  //   maxDrawCalls      1,800 =    335 measured (Castle Gate)
+  //                              + 1,408 for the documented 64-mob pack
+  //                              +    57 (3 % over the composed cost)
+  //   maxTriangles    340,000 = 200,560 measured (Verdant Deep)
+  //                              + 133,638 carried-over mob pack allowance
+  //                              +  5,802 (1.7 % over the composed cost)
+  //   maxShadowCasters    400 = unchanged, still a tripwire (measured 0)
+  //   maxMaterials        150 =    121 measured + 29
+  //
+  // Both new numbers sit inside the band `RenderBudgetMeasurement` enforces
+  // from BOTH ends: maxDrawCalls ∈ [1,743 … 1,826], maxTriangles ∈
+  // [334,198 … 384,338]. The upper bound is what stops a re-arm from quietly
+  // becoming a decoration, and the lower bound is what stops it from tripping
+  // on a full mob pack every frame.
+  //
+  // ── CORRECTED 2026-12-10 FROM A LIVE FRAME ─────────────────────────────────
+  //
+  // The table above is the STATIC world measured by a harness that mocks the
+  // terrain worker empty and builds no mob pack. A live frontier launch
+  // (guest reconnect after AUTH_EXPIRED, pack synced, fanfare camera
+  // restored) then threw `RenderBudgetExceededError` on steady-state frames:
+  //
+  //   triangles 344,178 (steady) / 1,113,628 (post-spawn transient)
+  //   materials 336 (steady, every frame)
+  //
+  // The 1.1M transient is the spawn sequence's — covered by the time-boxed
+  // spawn override in `GameLaunchCoordinator`, not by this table. The steady
+  // numbers are this table's job:
+  //
+  //   maxTriangles 380,000 = 344,178 live steady + ~10 % headroom. Still
+  //                  inside the measurement band [334,198 … 384,338], so the
+  //                  ceiling that stops a decoration still binds.
+  //   maxMaterials   360 = 121 static measured (Castle Gate) + 215 pack/
+  //                  terrain/avatar delta measured live (336) + 24 headroom.
+  //                  The 2026-12-09 re-arm gave materials NO pack allowance
+  //                  (unlike triangles/draw calls) — that omission, not scene
+  //                  bloat, is what threw every frame. `RenderBudgetMeasurement`
+  //                  now carries the same allowance for materials and asserts
+  //                  both ends: [336 … 366].
+  //
   // EDITOR: the material budget is set very high for editor builds. Editor preview
   // scenes, gizmo handles, inspector thumbnails, and the editor grid each
   // create their own materials, so a fixed gameplay budget (140) would throw
@@ -183,10 +244,10 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // 10,000 keeps the budget code path intact while making the materials check
   // effectively a no-op for editor workloads — the editor is a dev tool, not
   // a shipping frame.
-  maxDrawCalls: 1_850,
-  maxTriangles: 180_000,
+  maxDrawCalls: 1_800,
+  maxTriangles: 380_000,
   maxShadowCasters: 400,
-  maxMaterials: 150,
+  maxMaterials: 360,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //
@@ -368,6 +429,8 @@ export type RenderBudgetLimits = {
 };
 
 let activeRenderBudgetOverride: RenderBudgetLimits | null = null;
+/** Wall-clock deadline for a time-boxed override, or null for a persistent one. */
+let activeRenderBudgetOverrideExpiresAt: number | null = null;
 
 /**
  * Temporarily replace the render budget.
@@ -376,13 +439,36 @@ let activeRenderBudgetOverride: RenderBudgetLimits | null = null;
  * gameplay budget; a tech demo that aborts its own frame on the guard it was
  * written to showcase is not a tech demo. The override is explicit, logged by
  * the caller, and restored on teardown — it is not a silent global raise.
+ *
+ * `expiresAfterMs` time-boxes the override: {@link getRenderBudgets} stops
+ * honouring it once the deadline passes. The frontier spawn sequence needs
+ * this shape because its transient outlives every function that could clear
+ * it — the cold build installs it, but the guest-reconnect `GAME_START`, the
+ * pack sync and the fanfare camera all land *after* the launching coroutine
+ * returns (measured live 2026-12-10: clearing in that coroutine's `finally`
+ * re-exposed 1.1M-triangle spawn frames to the 340k steady budget). A
+ * deadline refreshed at `GAME_START` covers the sequence wherever it
+ * settles; a persistent override (editor, hub) passes no deadline and is
+ * cleared explicitly on teardown as before. The clock is the render path's
+ * own — budgets gate frames, never simulation state.
  */
-export function setRenderBudgetOverride(override: RenderBudgetLimits | null): void {
+export function setRenderBudgetOverride(
+  override: RenderBudgetLimits | null,
+  options?: { readonly expiresAfterMs?: number },
+): void {
   activeRenderBudgetOverride = override;
+  activeRenderBudgetOverrideExpiresAt =
+    override !== null && options?.expiresAfterMs !== undefined
+      ? performance.now() + Math.max(0, options.expiresAfterMs)
+      : null;
 }
 
 /** The live limits: the override while one is installed, otherwise the defaults. */
 export function getRenderBudgets(): RenderBudgetLimits {
+  if (activeRenderBudgetOverrideExpiresAt !== null && performance.now() >= activeRenderBudgetOverrideExpiresAt) {
+    activeRenderBudgetOverride = null;
+    activeRenderBudgetOverrideExpiresAt = null;
+  }
   return activeRenderBudgetOverride ?? RENDER_PERFORMANCE_BUDGETS;
 }
 

@@ -104,6 +104,22 @@ const MOB_PACK_DRAW_CALL_ALLOWANCE = 1408;
  */
 const MOB_PACK_TRIANGLE_ALLOWANCE = 133_638;
 
+/**
+ * The materials the live scene carries that this harness does not build: the
+ * mob pack's per-archetype materials, the streamed terrain chunks (the
+ * terrain worker is mocked empty above), the avatar and its weapon, and the
+ * health-bar/prompt overlays.
+ *
+ * Measured live 2026-12-10 on a guest frontier launch at steady state: 336
+ * materials in frame against this harness's 121-material static worst
+ * (Castle Gate). Delta: 215. The 2026-12-09 re-arm armed materials at the
+ * static measurement + 29 with NO allowance — the only metric denied one —
+ * and the live game threw `RenderBudgetExceededError` on materials every
+ * frame. Like the triangle allowance, this figure is a live measurement to
+ * be re-derived when the pack models change; this suite cannot measure it.
+ */
+const LIVE_SCENE_MATERIAL_ALLOWANCE = 215;
+
 interface Vantage {
   label: string;
   /** The frame's draw calls: the visible world plus the shadow pass's re-draw. */
@@ -278,7 +294,7 @@ describe('the render budgets are armed at the real frontier world', () => {
     // Each metric is armed at ITS OWN worst vantage. The old version reduced
     // to one `worst` by draw calls and then read all four metrics from it,
     // which understated triangles: at Castle Gate (the draw-call worst) the
-    // frame carries 16,970 triangles, while the Verdant Deep carries 43,703.
+    // frame carries 81,963 triangles, while the Verdant Deep carries 200,560.
     const worstDrawCalls = vantages.reduce((left, right) => (right.drawCalls > left.drawCalls ? right : left));
     const worstTriangles = vantages.reduce((left, right) => (right.triangles > left.triangles ? right : left));
     const worstShadowCasters = vantages.reduce((left, right) => (right.shadowCasters > left.shadowCasters ? right : left));
@@ -305,10 +321,19 @@ describe('the render budgets are armed at the real frontier world', () => {
       `the triangle budget (${RENDER_PERFORMANCE_BUDGETS.maxTriangles}) is more than the measurement (${worstTriangles.triangles}) plus the mob pack allowance (${MOB_PACK_TRIANGLE_ALLOWANCE}) by over a quarter — re-arm it`,
     ).toBeLessThanOrEqual(Math.floor(worstTriangles.triangles * 1.25) + MOB_PACK_TRIANGLE_ALLOWANCE);
 
+    // MATERIALS: same floor/ceiling shape as triangles, with the live-scene
+    // allowance above. Floor: the budget must cover static + live delta or
+    // every steady frame throws (the 2026-12-10 bug). Ceiling: no more than
+    // a quarter over the static measurement plus the allowance, or the
+    // budget is a decoration. Band at the current measurement: [336 … 366].
     expect(
-      worstMaterials.materials / RENDER_PERFORMANCE_BUDGETS.maxMaterials,
-      `the material budget (${RENDER_PERFORMANCE_BUDGETS.maxMaterials}) is more than 1.67x the measurement (${worstMaterials.materials}) — re-arm it`,
-    ).toBeGreaterThan(0.6);
+      RENDER_PERFORMANCE_BUDGETS.maxMaterials,
+      `the material budget (${RENDER_PERFORMANCE_BUDGETS.maxMaterials}) does not cover the measured static world (${worstMaterials.materials}) plus the live pack/terrain/avatar allowance (${LIVE_SCENE_MATERIAL_ALLOWANCE})`,
+    ).toBeGreaterThanOrEqual(worstMaterials.materials + LIVE_SCENE_MATERIAL_ALLOWANCE);
+    expect(
+      RENDER_PERFORMANCE_BUDGETS.maxMaterials,
+      `the material budget (${RENDER_PERFORMANCE_BUDGETS.maxMaterials}) is more than the static measurement (${worstMaterials.materials}) plus the live allowance (${LIVE_SCENE_MATERIAL_ALLOWANCE}) by over a quarter — re-arm it`,
+    ).toBeLessThanOrEqual(Math.floor(worstMaterials.materials * 1.25) + LIVE_SCENE_MATERIAL_ALLOWANCE);
 
     // SHADOW CASTERS: the ratio rule is undefined at a zero measurement (0
     // divided by any budget is 0), and zero is the real number here. On

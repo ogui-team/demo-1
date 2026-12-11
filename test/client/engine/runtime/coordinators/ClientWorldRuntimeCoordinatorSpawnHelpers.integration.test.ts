@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// W17-client-tests — client-side integration tests.
+// W17-client-tests ï¿½ client-side integration tests.
 //
 // Tests the W14 spawn-helpers integration: registerArenaSpawnPoints wires the
 // SpawnSystem to a terrain ground-height function, and registerScriptedSpawnPoints
@@ -39,7 +39,7 @@ afterEach(() => {
   // No module-level state to leak between these tests.
 })
 
-describe('registerArenaSpawnPoints — spawn + terrain integration', () => {
+describe('registerArenaSpawnPoints ï¿½ spawn + terrain integration', () => {
   it('clears existing points before registering a fresh circle', () => {
     const spawnSystem = new SpawnSystem(
       { getEntities: () => [] },
@@ -148,12 +148,30 @@ describe('registerArenaSpawnPoints — spawn + terrain integration', () => {
 
     const found = spawnSystem.findSpawnPosition({ tag: 'player' })
     expect(found).toBeDefined()
-    // Should not land at the origin fallback (0,1,0) — the ring has real points.
-    expect(found.x === 0 && found.y === 1 && found.z === 0).toBe(false)
+
+    // The answer has to come from the REGISTRY, and this is a precise claim
+    // rather than a "not the origin" guess: neither fallback path can produce
+    // these coordinates. The spiral around the base starts 1.5 m out
+    // (`clearance` + `attempt * 1.35`, attempt 0), and the origin fallback is
+    // lifted by `SPAWN_FALLBACK_Y_LIFT` (2 m) â€” so `(0, 1, 0)` is reachable
+    // ONLY as the arena's registered centre point, which sits on the origin by
+    // design (see the `test_center` case above).
+    //
+    // The previous assertion forbade exactly `(0, 1, 0)`, i.e. it failed
+    // whenever `weightedPick`'s roll chose the centre â€” a correct answer
+    // reported as a regression, and it tripped at random in a full-suite run.
+    const registered = spawnPointsOf(spawnSystem).filter((p) => p.tags.includes('player'))
+    expect(registered.length).toBeGreaterThan(1)
+    expect(
+      registered.some(
+        (p) => p.position.x === found.x && p.position.y === found.y && p.position.z === found.z,
+      ),
+      `findSpawnPosition returned ${JSON.stringify(found)}, which is not one of the ${registered.length} registered 'player' points`,
+    ).toBe(true)
   })
 })
 
-describe('registerScriptedSpawnPoints — spawn + level data integration', () => {
+describe('registerScriptedSpawnPoints ï¿½ spawn + level data integration', () => {
   it('registers spawn points from a scripted level and returns the player spawn', () => {
     const spawnSystem = new SpawnSystem(
       { getEntities: () => [] },

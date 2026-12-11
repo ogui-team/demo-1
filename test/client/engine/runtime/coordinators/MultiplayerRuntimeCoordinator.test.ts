@@ -214,6 +214,23 @@ describe('MultiplayerRuntimeCoordinator', () => {
       expect(mpClient.joinRoom).not.toHaveBeenCalled()
     })
 
+    it('coalesces a concurrent second playOnline onto the in-flight attempt instead of disconnecting the first socket', async () => {
+      const mpClient = playOnlineClient()
+      const coordinator = makePlayOnlineCoordinator(mpClient)
+
+      const first = coordinator.playOnline({ playerName: 'Kestrel' })
+      const second = coordinator.playOnline({ playerName: 'Kestrel' })
+
+      // The menu handler and the hub launch's connectToPersistentHub can race
+      // for the same launch. Without single-flight, the second attempt's
+      // prepareMultiplayerLobby disconnects the socket the first just joined
+      // on (JOIN_ACK → close 1005).
+      expect(second).toBe(first)
+      await vi.waitFor(() => expect(mpClient.hostRoom).toHaveBeenCalled(), { timeout: 10_000 })
+      expect(mpClient.hostRoom).toHaveBeenCalledTimes(1)
+      expect(mpClient.joinRoom).not.toHaveBeenCalled()
+    })
+
     it('readies up for the player when the shared world had to be hosted', async () => {
       const mpClient = playOnlineClient()
       const coordinator = makePlayOnlineCoordinator(mpClient)

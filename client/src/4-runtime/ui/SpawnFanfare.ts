@@ -37,9 +37,20 @@ let savedCamera:
   | { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number }
   | null = null;
 
-/** Sunwell Meadow XZ — the drift's destination. */
-const SPAWN_X = 0;
-const SPAWN_Z = 0;
+/**
+ * Where this showing's drift lands, supplied by the launching caller — the
+ * exact spawn position that launch computed for the player.
+ *
+ * This used to hardcode a destination of (0, 0) in this generic UI module:
+ * the world origin inside the Crownspire citadel, while every launch
+ * actually spawned the player at its own selected point. The drift
+ * therefore flew to the map centre and then snapped, and the hardcoded
+ * answer was a second, stale source of truth for "where does the player
+ * arrive" (the two-authorities defect shape). The caller owns the spawn;
+ * the fanfare only flies to it. With no destination the overlay still
+ * scrolls its lore and the camera is left alone.
+ */
+let driftDestination: { readonly x: number; readonly z: number } | null = null;
 
 /** Build the blurred backdrop and the scrolling text node. */
 function buildOverlay(lore: string): HTMLElement {
@@ -104,11 +115,15 @@ function tick(): void {
   // Smooth ease-out so the drift settles gently onto the subject.
   const ease = 1 - Math.pow(1 - t, 3);
 
-  const start = new THREE.Vector3(SPAWN_X - START_DISTANCE_METRES, START_ALTITUDE_METRES, SPAWN_Z);
-  const end = new THREE.Vector3(SPAWN_X, START_ALTITUDE_METRES * 0.25, SPAWN_Z);
-  camera.position.copy(start).lerp(end, ease);
-  camera.lookAt(SPAWN_X, 1.5, SPAWN_Z);
-  camera.updateMatrixWorld();
+  // Ease the drift settles with; the camera move itself is skipped when the
+  // caller supplied no destination (lore still scrolls, camera left alone).
+  if (driftDestination) {
+    const start = new THREE.Vector3(driftDestination.x - START_DISTANCE_METRES, START_ALTITUDE_METRES, driftDestination.z);
+    const end = new THREE.Vector3(driftDestination.x, START_ALTITUDE_METRES * 0.25, driftDestination.z);
+    camera.position.copy(start).lerp(end, ease);
+    camera.lookAt(driftDestination.x, 1.5, driftDestination.z);
+    camera.updateMatrixWorld();
+  }
 
   // Scroll the lore line up through the marquee from bottom to top.
   const marquee = text.parentElement;
@@ -149,6 +164,7 @@ function finish(resolve: () => void): void {
     camera.updateMatrixWorld();
   }
   savedCamera = null;
+  driftDestination = null;
 
   resolve();
 }
@@ -158,9 +174,17 @@ function finish(resolve: () => void): void {
  * because there is no camera, or the player presses Escape/F9). The launch must
  * await this before spawning the player, so the camera arrives with the player
  * rather than the fanfare being painted over a character that is already there.
+ *
+ * `destination` is the XZ the drift lands on — the caller passes the exact
+ * spawn position it selected for the player. Omit it and only the lore
+ * overlay shows; the camera is not moved.
  */
-export async function showSpawnFanfare(archetypeId: string | null): Promise<void> {
+export async function showSpawnFanfare(
+  archetypeId: string | null,
+  destination?: { readonly x: number; readonly z: number },
+): Promise<void> {
   console.info('[SpawnFanfare] entering, archetypeId =', archetypeId);
+  driftDestination = destination ?? null;
 
   const camera = Engine.getEngineCamera();
   if (!camera) {

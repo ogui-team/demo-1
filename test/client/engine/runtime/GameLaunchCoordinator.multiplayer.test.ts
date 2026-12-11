@@ -601,3 +601,67 @@ describe('startAureliaHub', () => {
     expect(result.calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')).toBeUndefined()
   })
 })
+
+describe('startMultiplayerMatch — the world the launching path already built', () => {
+  let calls: Array<{ name: string; args: unknown[] }>
+  let config: Record<string, unknown>
+  let buildCount: number
+
+  beforeEach(() => {
+    buildCount = 0
+    const result = makeConfig({
+      buildAureliaFrontierAsync: () => {
+        buildCount += 1
+        return Promise.resolve({ children: [] })
+      },
+    })
+    calls = result.calls
+    config = result.config
+  })
+
+  it('does NOT rebuild or reset when the playOnline launch already owns the world', async () => {
+    // THE DOUBLE LOAD. `finishAureliaFrontierLaunch` builds the world and connects
+    // with `preserveActiveWorld`; GAME_START then arrives for the map it is
+    // already running. Re-running the full launch here tore down and rebuilt the
+    // world the player was standing in — a second ~30–60 s load. The flag is set
+    // by that launch; this drives the real `startMultiplayerMatch` and asserts it
+    // does the non-destructive setup and skips the build + reset.
+    const coordinator = makeCoordinator(config)
+    ;(coordinator as unknown as { multiplayerWorldOwned: boolean }).multiplayerWorldOwned = true
+
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(buildCount).toBe(0)
+    expect(calls.find((call) => call.name === 'hardResetRuntimeState')).toBeUndefined()
+    expect(calls.find((call) => call.name === 'setActiveLevelGroup')).toBeUndefined()
+    expect(calls.find((call) => call.name === 'openCharacterSelect')).toBeUndefined()
+    // The non-destructive multiplayer setup still runs.
+    expect(calls.find((call) => call.name === 'enableMultiplayerFeature')).toBeDefined()
+  })
+
+  it('consumes the flag so a later match builds normally', async () => {
+    const coordinator = makeCoordinator(config)
+    ;(coordinator as unknown as { multiplayerWorldOwned: boolean }).multiplayerWorldOwned = true
+
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+    expect(buildCount).toBe(0)
+
+    // A second GAME_START (e.g. a fresh server-browser match) must build again.
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+    expect(buildCount).toBe(1)
+    expect(calls.find((call) => call.name === 'hardResetRuntimeState')).toBeDefined()
+  })
+
+  it('still builds when the launch did NOT own the world (normal server-browser path)', async () => {
+    const coordinator = makeCoordinator(config)
+    // flag left false
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(buildCount).toBe(1)
+    expect(calls.find((call) => call.name === 'hardResetRuntimeState')).toBeDefined()
+  })
+})

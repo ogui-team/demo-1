@@ -251,6 +251,26 @@ describe('a dev build fails on a render budget', () => {
     }
   });
 
+  it('expires a time-boxed override and falls back to the steady budgets', () => {
+    // The frontier spawn sequence installs a time-boxed override because its
+    // transient (build overview, pack sync, fanfare) outlives every coroutine
+    // that could clear it. Inside the window the raised ceiling holds; after
+    // the deadline the steady budgets gate again — with no explicit clear.
+    setRenderBudgetOverride(
+      { ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 2_000_000 },
+      { expiresAfterMs: 1_000 },
+    );
+    try {
+      expect(getRenderBudgets().maxTriangles).toBe(2_000_000);
+      clock += 999;
+      expect(getRenderBudgets().maxTriangles).toBe(2_000_000);
+      clock += 1;
+      expect(getRenderBudgets().maxTriangles).toBe(RENDER_PERFORMANCE_BUDGETS.maxTriangles);
+    } finally {
+      setRenderBudgetOverride(null);
+    }
+  });
+
   function makeShadowCasterPipeline(shadowCasters: number): PS1RenderingPipeline {
     const info = {
       autoReset: true,
