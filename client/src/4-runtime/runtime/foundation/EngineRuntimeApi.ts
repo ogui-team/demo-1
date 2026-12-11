@@ -7,6 +7,7 @@ import { initLights, updateGlobalSunlight, setAmbientIntensity, setDirectionalCo
 import { initFog, setFogDensity, setFogColor, getFogConfig } from '@engine/2-systems/render/Fog';
 import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import { startGameLoop, stopGameLoop, onUpdate, onRender, getGameLoopStats, isGameLoopRunning } from './GameLoop';
+import { installLevelClock } from './LevelClock';
 import {
   setEngineTimeScale,
   getEngineTimeScale,
@@ -636,6 +637,7 @@ export function runRuntimeCleanup(): void {
 }
 
 export function startEngineLoop(): void {
+  installLevelClock();
   startGameLoop();
 }
 

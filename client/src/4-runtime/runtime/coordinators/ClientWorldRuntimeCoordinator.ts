@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import { levelClock } from '@engine/4-runtime/runtime/foundation/LevelClock';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
@@ -2170,6 +2171,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
+    // Level enter: level time restarts from zero and does not advance
+    // until the level mounts (sync path below, or the async frontier
+    // build's mount point) — loading time is not level time.
+    levelClock.reset();
     if (map === 'aurelia_frontier') {
       // the world generation is staged and async so the loading overlay can paint.
       // The real group is produced later by the promise, which adopts it via
@@ -2212,7 +2217,10 @@ export class ClientWorldRuntimeCoordinator {
       buildDriftBombClassicMap: (id) => this.buildDriftBombClassicMap(id),
       buildSunwellCatacombs: (id) => this.buildSunwellCatacombs(id),
     }, sessionId, map);
-    return this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
+    const mountedLevel = this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
+    // WORLD_READY for the synchronous maps: level time starts at the mount.
+    levelClock.start();
+    return mountedLevel;
   }
 
   /**
@@ -2220,6 +2228,10 @@ export class ClientWorldRuntimeCoordinator {
    * stages. Resolves with the mounted level group.
    */
   async buildAureliaFrontierAsync(sessionId: string, worldSeed?: number, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+    // Level enter for direct awaited callers (the `buildMatchLevel` route
+    // already reset at its entry; resetting again here is a no-op at 0).
+    // Level time stays at zero until the mount point below.
+    levelClock.reset();
     // THE BUILD MEMO LIVES HERE, in a try/finally, rather than inside the
     // builder.
     //
@@ -2303,6 +2315,9 @@ export class ClientWorldRuntimeCoordinator {
     // instead of leaving the finished level orphaned in the scene.
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('aurelia:build:mounted');
+    // WORLD_READY: the async build took as long as it took; level time
+    // starts NOW, at the mount — not when the build began.
+    levelClock.start();
     return mounted;
   }
 
@@ -2381,8 +2396,12 @@ export class ClientWorldRuntimeCoordinator {
       this.markLaunchStep('hub:build:reused');
       await reportBuildProgress?.('Hub ready', 1);
       console.log('[WorldBuild] (hub) reused existing persistent hub');
+      // Re-entering the persistent hub resumes its clock; it does not
+      // restart a level that never stopped existing.
+      levelClock.start();
       return this.activeLevelGroup;
     }
+    levelClock.reset();
 
     const buildStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const endHeightMemo = beginHeightMemo();
@@ -2427,6 +2446,7 @@ export class ClientWorldRuntimeCoordinator {
     this.persistentHubActive = true;
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('hub:build:mounted');
+    levelClock.start();
     return mounted;
   }
 
