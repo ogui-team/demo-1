@@ -137,6 +137,31 @@ function createContextWithRegistry(systemRegistry: PublicSystemRegistry): {
   return { context, publicEventBus, pluginRegistry, sdk };
 }
 
+interface BootAwareAuth {
+  getBootPhase(): string;
+  onBootPhaseChanged(handler: (phase: string) => void): () => void;
+}
+
+function seedStoredAccountSession(): void {
+  window.localStorage.setItem('sdk.auth.profile', JSON.stringify({
+    userId: 'usr_old',
+    provider: 'google',
+    displayName: 'Old Player',
+    isGuest: false,
+    permissions: ['play'],
+  }));
+  window.localStorage.setItem('sdk.auth.jwt', 'stale-jwt');
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    json: async () => body,
+  } as Response;
+}
+
 describe('AuthPlugin scaffold', () => {
   let publicSystemRegistry: PublicSystemRegistry;
   let context: PluginInitContext;
@@ -226,5 +251,93 @@ describe('AuthPlugin scaffold', () => {
 
     off();
     authPlugin.dispose();
+  });
+
+  it('clears a stored account session the server rejects with 401, then settles as guest', async () => {
+    seedStoredAccountSession();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => jsonResponse(401, { ok: false, error: 'No refreshable session. Sign in again.' })) as typeof fetch;
+    try {
+      const authPlugin = new AuthPlugin();
+      authPlugin.init(context);
+      const auth = sdk.getService<IAuthManager>('auth.manager') as unknown as BootAwareAuth & IAuthManager;
+
+      // Subscribed synchronously after init, while validation is in flight:
+      // the immediate callback reports AUTH_CHECKING, then the 401 path must
+      // pass through AUTH_REQUIRED before the guest settle.
+      const phases: string[] = [];
+      const offPhase = auth.onBootPhaseChanged((phase) => phases.push(phase));
+
+      await expect(auth.waitForLock(2000)).resolves.toBeDefined();
+      offPhase();
+
+      expect(phases).toEqual(['AUTH_CHECKING', 'AUTH_REQUIRED', 'AUTH_READY']);
+      expect(auth.getBootPhase()).toBe('AUTH_READY');
+      // Stale artifacts are GONE, not merely ignored: a leftover usr_ profile
+      // would resurrect the dead identity on the next boot.
+      expect(window.localStorage.getItem('sdk.auth.jwt')).toBeNull();
+      const storedProfile = JSON.parse(window.localStorage.getItem('sdk.auth.profile') ?? '{}') as { userId?: string };
+      expect(storedProfile.userId).toMatch(/^guest_/);
+      const identity = auth.getIdentity();
+      expect(identity?.isGuest).toBe(true);
+      expect(identity?.userId).toMatch(/^guest_/);
+
+      authPlugin.dispose();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('adopts the server snapshot when refresh validates a stored account session', async () => {
+    seedStoredAccountSession();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => jsonResponse(200, {
+      ok: true,
+      gameApiJwt: 'fresh-jwt',
+      identitySnapshot: { userId: 'usr_42', isGuest: false, permissions: ['play', 'build'], provider: 'discord', sessionId: 'sess-1' },
+      expiresInSeconds: 900,
+    })) as typeof fetch;
+    try {
+      const authPlugin = new AuthPlugin();
+      authPlugin.init(context);
+      const auth = sdk.getService<IAuthManager>('auth.manager') as unknown as BootAwareAuth & IAuthManager;
+
+      await expect(auth.waitForLock(2000)).resolves.toBeDefined();
+
+      expect(auth.getBootPhase()).toBe('AUTH_READY');
+      expect(auth.getIdentity()?.userId).toBe('usr_42');
+      expect(auth.getStatus().provider).toBe('discord');
+      expect(window.localStorage.getItem('sdk.auth.jwt')).toBe('fresh-jwt');
+      const storedProfile = JSON.parse(window.localStorage.getItem('sdk.auth.profile') ?? '{}') as { userId?: string; provider?: string };
+      expect(storedProfile.userId).toBe('usr_42');
+      expect(storedProfile.provider).toBe('discord');
+
+      authPlugin.dispose();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('keeps the cached account session when validation is inconclusive (server unreachable)', async () => {
+    seedStoredAccountSession();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => { throw new Error('network down'); }) as typeof fetch;
+    try {
+      const authPlugin = new AuthPlugin();
+      authPlugin.init(context);
+      const auth = sdk.getService<IAuthManager>('auth.manager') as unknown as BootAwareAuth & IAuthManager;
+
+      await expect(auth.waitForLock(2000)).resolves.toBeDefined();
+
+      // Absence of an answer is not a rejection: the cached identity and JWT
+      // survive an outage instead of being wiped into a guest.
+      expect(auth.getBootPhase()).toBe('AUTH_READY');
+      expect(auth.getIdentity()?.userId).toBe('usr_old');
+      expect(window.localStorage.getItem('sdk.auth.jwt')).toBe('stale-jwt');
+
+      authPlugin.dispose();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

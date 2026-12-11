@@ -133,6 +133,10 @@ describe('MultiplayerClient', () => {
     }))
 
     expect(connectedFn).toHaveBeenCalledWith({ playerId: 'sess-123', roomId: 'room-123', hosted: true })
+    // Account identity and session identity are separate bindings: the
+    // session id owns live routing, the account id survives byte-identical.
+    expect(client.playerId).toBe('sess-123')
+    expect(client.accountPlayerId).toBe('player-123')
   })
 
   it('rejects JOIN_ACK stamped with an incompatible protocol version loudly', () => {

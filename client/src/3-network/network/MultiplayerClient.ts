@@ -664,7 +664,23 @@ export class MultiplayerClient {
   /** Optional hook to the client world runtime coordinator (set at bootstrap). */
   private _clientWorldRuntimeCoordinator: { cleanupRemotePlayers?: () => void } | null = null;
 
+  /**
+   * The id THIS CONNECTION plays under: a provisional random id from
+   * `_connect`, replaced by the server-stamped `sessionPlayerId` on
+   * JOIN_ACK/GAME_START (the only places session identity binds). Owns live
+   * routing — entity ids, snapshot `localPlayerId`, lobby slot for this
+   * connection. It is NOT the account id and must never be used as one.
+   */
   private _playerId = '';
+  /**
+   * The persistent ACCOUNT id (`usr_…` / `guest_…`), stamped only by the
+   * auth gate: `AUTH_CONTEXT`/`JOIN_ACK`/`GAME_START` identity snapshots and
+   * the `accountId` wire field. Session bindings never write it, so it
+   * survives reconnects and dungeon transfers unchanged. Persistence-shaped
+   * consumers (who am I across sessions) read this; live-world consumers
+   * read `_playerId`.
+   */
+  private _accountPlayerId = '';
   private _roomId = '';
   private _connected = false;
   private _inGame = false;
@@ -1479,6 +1495,7 @@ sendItemPickupIntent(dropId: string): boolean {
   }
 
   get playerId(): string { return this._playerId; }
+  get accountPlayerId(): string { return this._accountPlayerId; }
   get roomId(): string { return this._roomId; }
   get connected(): boolean { return this._connected; }
   get worldSeed(): number | undefined { return this._worldSeed; }
@@ -2487,11 +2504,9 @@ switch (msg.type) {
         if (!identitySnapshot) {
           break;
         }
-        this._identitySnapshot = identitySnapshot;
-        (window as { __serverIdentitySnapshot?: unknown }).__serverIdentitySnapshot = identitySnapshot;
-if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot === 'function') {
-          (window as unknown as { __applyServerIdentitySnapshot: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
-        }
+        // One applier owns snapshot adoption (identity store, account-id
+        // stamp, window globals) — AUTH_CONTEXT used to duplicate it inline.
+        this._applyIdentitySnapshot(identitySnapshot);
         // THE SERVER REFRESHES THE TOKEN ON EVERY HANDSHAKE, AND THIS IS WHERE IT IS KEPT.
         //
         // `resolveAuthFromRequest` mints a new `gameApiJwt` for whichever identity it resolved
@@ -2534,6 +2549,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
           break;
         }
         this._applyIdentitySnapshot(msg.identitySnapshot);
+        this._bindAccountPlayerIdFromWire(msg);
         // The id this connection plays under in the room/session. Prefer the
         // session-scoped id when the server provides one (collision/late-join
         // safe) so local bindings, snapshots and entity ownership agree.
@@ -2616,6 +2632,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
           }
         }
         this._applyIdentitySnapshot(msg.identitySnapshot);
+        this._bindAccountPlayerIdFromWire(msg);
         this._inGame = false;
         this._entitySyncCache.clear();
         // Recorded on EVERY game start, not only the late one: the normal path
@@ -3208,6 +3225,23 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
     };
   }
 
+  /**
+   * Stamp the persistent account id from a join wire message. Prefer the
+   * explicit `accountId` field; fall back to the snapshot already applied
+   * (AUTH_CONTEXT/JOIN_ACK), then to the legacy `playerId` field on old
+   * servers. Session bindings never call this — account identity comes
+   * from the auth gate only.
+   */
+  private _bindAccountPlayerIdFromWire(msg: { accountId?: unknown; playerId?: unknown }): void {
+    if (typeof msg.accountId === 'string' && msg.accountId.length > 0) {
+      this._accountPlayerId = msg.accountId;
+      return;
+    }
+    if (!this._accountPlayerId && typeof msg.playerId === 'string' && msg.playerId.length > 0) {
+      this._accountPlayerId = msg.playerId;
+    }
+  }
+
   private _applyIdentitySnapshot(value: unknown): void {
     const identitySnapshot = this._normalizeIdentitySnapshot(value);
     if (!identitySnapshot) {
@@ -3215,6 +3249,7 @@ if (typeof (window as unknown as { __applyServerIdentitySnapshot?: (snapshot: un
     }
 
     this._identitySnapshot = identitySnapshot;
+    this._accountPlayerId = identitySnapshot.userId;
     (window as { __serverIdentitySnapshot?: unknown }).__serverIdentitySnapshot = identitySnapshot;
     if (typeof (window as { __applyServerIdentitySnapshot?: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot === 'function') {
       (window as unknown as { __applyServerIdentitySnapshot: (snapshot: unknown, guest: string | null) => void }).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);

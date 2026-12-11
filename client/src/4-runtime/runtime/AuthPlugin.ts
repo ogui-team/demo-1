@@ -15,6 +15,25 @@ import { setFrontierCharacterLocked } from '../ui/AureliaAttributeAllocator';
 const AUTH_MANAGER_SERVICE_ID = 'auth.manager';
 const PROFILE_SERVICE_ID = 'profile.service';
 
+/**
+ * Client boot phases for the AUTH SEGMENT of boot (S2-T2). The rest of the
+ * ticket's chain — WS_CONNECTING → JOIN_ACKED → HYDRATING → WORLD_READY →
+ * RUNNING → DISCONNECTED — already lives where it belongs: MultiplayerClient
+ * lifecycle events (`networkLifecycle` states) and the join coordinators.
+ * One mega-machine spanning menu, socket and world would be a second owner
+ * of transitions those subsystems already emit; this phase covers exactly
+ * BOOT → AUTH_CHECKING → AUTH_REQUIRED | AUTH_READY, which is the segment
+ * this service owns. Illegal transitions throw, mirroring `AuthState`.
+ */
+export type ClientBootPhase = 'BOOT' | 'AUTH_CHECKING' | 'AUTH_REQUIRED' | 'AUTH_READY';
+
+const BOOT_PHASE_TRANSITIONS: Record<ClientBootPhase, ReadonlyArray<ClientBootPhase>> = {
+  BOOT: ['AUTH_CHECKING', 'AUTH_READY'],
+  AUTH_CHECKING: ['AUTH_REQUIRED', 'AUTH_READY'],
+  AUTH_REQUIRED: ['AUTH_READY'],
+  AUTH_READY: ['AUTH_CHECKING', 'AUTH_READY'],
+};
+
 const GUEST_ID_STORAGE_KEY = 'sdk.auth.guestId';
 const PROFILE_STORAGE_KEY = 'sdk.auth.profile';
 const JWT_STORAGE_KEY = 'sdk.auth.jwt';
@@ -43,21 +62,150 @@ class AuthService implements IAuthManager {
   private profile: UserProfile | null = null;
   private readonly listeners = new Set<(snapshot: AuthSnapshot) => void>();
   private readonly waiters = new Set<(snapshot: AuthSnapshot) => void>();
+  private bootPhase: ClientBootPhase = 'BOOT';
+  private readonly bootPhaseListeners = new Set<(phase: ClientBootPhase) => void>();
+  private initializePromise: Promise<void> | null = null;
 
   constructor(private readonly context: PluginInitContext) {}
 
-  initialize(): void {
+  getBootPhase(): ClientBootPhase {
+    return this.bootPhase;
+  }
+
+  onBootPhaseChanged(handler: (phase: ClientBootPhase) => void): () => void {
+    this.bootPhaseListeners.add(handler);
+    handler(this.bootPhase);
+    return () => {
+      this.bootPhaseListeners.delete(handler);
+    };
+  }
+
+  private setBootPhase(next: ClientBootPhase): void {
+    if (next === this.bootPhase) return;
+    if (!BOOT_PHASE_TRANSITIONS[this.bootPhase].includes(next)) {
+      throw new Error(`Illegal boot phase transition: ${this.bootPhase} -> ${next}`);
+    }
+    this.bootPhase = next;
+    for (const listener of this.bootPhaseListeners) {
+      listener(next);
+    }
+  }
+
+  initialize(): Promise<void> {
+    if (this.initializePromise) return this.initializePromise;
+    this.initializePromise = this.initializeOnce();
+    return this.initializePromise;
+  }
+
+  private async initializeOnce(): Promise<void> {
     const profileFromStorage = this.readProfileFromStorage();
     const jwt = this.readJwtFromStorage();
 
     // JWT/session artifacts are only consumed by the auth module.
     // Runtime and kernel only ever see opaque identity metadata.
     if (profileFromStorage && jwt) {
-      this.setAuthenticated(profileFromStorage, 'Recovered authenticated session from local auth cache');
+      // A cached session is a CLAIM, not a fact: the previous behaviour
+      // settled AUTHENTICATED from localStorage alone, so an expired token
+      // rode into the WebSocket handshake and came back as a rejection the
+      // player could neither see nor act on. Validate against the server
+      // first (`POST /auth/refresh` mints-or-401s); the auth lock stays
+      // unsettled until it answers, which is what `waitForLock` is for.
+      this.setBootPhase('AUTH_CHECKING');
+      await this.validateStoredSession(jwt, profileFromStorage);
       return;
     }
 
     this.ensureGuestIdentity('Initialized guest identity');
+  }
+
+  /**
+   * Settle a cached account session against the server.
+   *
+   *  - 200: trust the SERVER's snapshot (new JWT persisted, identity from
+   *    the response, not from the cache that asked to be trusted).
+   *  - 401: the stored credential is dead. Clear jwt+profile immediately
+   *    and fall back to a clean guest — carrying a stale `usr_…` identity
+   *    forward would file the player under an account they no longer hold.
+   *  - anything else (offline, 5xx, non-JSON from a wrong-origin fallback):
+   *    keep the cached session. Absence of an answer is not an answer;
+   *    the WebSocket handshake's own AUTH_EXPIRED path remains the net.
+   */
+  private async validateStoredSession(jwt: string, cachedProfile: UserProfile): Promise<void> {
+    const fallbackToCache = (reason: string): void => {
+      console.warn(`[AuthPlugin] Stored-session validation inconclusive (${reason}); keeping cached identity.`);
+      this.setAuthenticated(cachedProfile, 'Stored session kept (server unreachable during validation)');
+    };
+
+    try {
+      const baseUrl = this.resolveAuthHttpBaseUrl();
+      if (!baseUrl || typeof window === 'undefined') {
+        fallbackToCache('no auth base URL');
+        return;
+      }
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${jwt}` },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      // `historyApiFallback` serves index.html with HTTP 200 for unknown
+      // paths, so content-type is the only honest gate (see
+      // `refreshCharacterLock` for the same rule).
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        fallbackToCache(`non-JSON response (status ${response.status})`);
+        return;
+      }
+
+      if (response.status === 401) {
+        this.clearStoredAuthArtifacts();
+        this.setBootPhase('AUTH_REQUIRED');
+        this.ensureGuestIdentity('Stored session rejected by server (401); cleared to guest');
+        return;
+      }
+      if (!response.ok) {
+        fallbackToCache(`unexpected status ${response.status}`);
+        return;
+      }
+
+      const body = await response.json() as {
+        ok?: boolean;
+        gameApiJwt?: string;
+        identitySnapshot?: { userId?: string; isGuest?: boolean; permissions?: string[]; provider?: string } | null;
+      };
+      const snapshot = body.identitySnapshot;
+      if (!body.ok || typeof body.gameApiJwt !== 'string' || !body.gameApiJwt || !snapshot || typeof snapshot.userId !== 'string' || !snapshot.userId) {
+        fallbackToCache('malformed refresh response');
+        return;
+      }
+
+      this.persistJwt(body.gameApiJwt);
+      const provider: AuthProvider =
+        snapshot.provider === 'google' || snapshot.provider === 'discord' ? snapshot.provider : cachedProfile.provider;
+      const profile: UserProfile = {
+        userId: snapshot.userId,
+        provider,
+        displayName: cachedProfile.displayName,
+        avatarUrl: cachedProfile.avatarUrl,
+        isGuest: snapshot.isGuest !== false,
+        permissions: Array.isArray(snapshot.permissions)
+          ? snapshot.permissions.filter((permission): permission is string => typeof permission === 'string')
+          : cachedProfile.permissions,
+        progressionSummary: cachedProfile.progressionSummary,
+      };
+      this.persistProfile(profile);
+      this.setAuthenticated(profile, 'Validated stored session against server');
+    } catch (error) {
+      fallbackToCache(error instanceof Error ? error.message : 'network failure');
+    }
   }
 
   async login(provider: AuthProvider): Promise<boolean> {
@@ -163,6 +311,7 @@ class AuthService implements IAuthManager {
   dispose(): void {
     this.listeners.clear();
     this.waiters.clear();
+    this.bootPhaseListeners.clear();
   }
 
   private ensureGuestIdentity(reason: string): void {
@@ -191,6 +340,7 @@ class AuthService implements IAuthManager {
     };
 
     this.transition('AUTHENTICATED', profile.provider, true, reason);
+    this.setBootPhase('AUTH_READY');
   }
 
   private transition(state: AuthState, provider: AuthProvider | null, locked: boolean, reason: string): void {
@@ -546,7 +696,12 @@ export class AuthPlugin implements GamePlugin {
       // And it CANNOT REJECT because of the refresh. `refreshCharacterLock` already swallows its
       // own failures; this is the belt to that braces, because a gate that every join waits on
       // rejecting because an optional side-request failed is a new failure mode nobody asked for.
-      (window as any).__authLockReady = authService.waitForLock(1).then(async (lock) => {
+      // The budget was 1ms because settle used to be synchronous (cached
+      // profile + JWT → AUTHENTICATED inline). Validation is now async, so
+      // the lock waits the same 3s the join path already budgets
+      // (`runAfterAuthLock`); validation itself aborts at 2.5s and falls
+      // back to the cached identity rather than leaving the lock unsettled.
+      (window as unknown as { __authLockReady: Promise<unknown> | null }).__authLockReady = authService.waitForLock(3000).then(async (lock) => {
         try {
           await authService.refreshCharacterLock();
         } catch {
