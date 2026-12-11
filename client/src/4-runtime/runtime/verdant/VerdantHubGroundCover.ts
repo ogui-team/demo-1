@@ -29,12 +29,51 @@ import {
   KEMNADER_WATER_Y,
 } from '@shared/contracts';
 import { createSeededRandom } from '@engine/2-systems/render/cinematic/ShowcaseNoise';
+import { getQualityTierProfile } from '@engine/2-systems/render/QualityTier';
 import { getAureliaWalkableSurfaceHeightAt } from '../coordinators/AureliaFrontierTerrain';
 
-const PATCH_SIZE = 110;
+// 330 m square (was 110) with the SAME tier-scaled count → density 1/3: "spread
+// 3× wider over 3× the space". The 110 m patch left a visible grass ring; 330 m
+// pushes the edge past ground-level view, and the same count is a perf win (same
+// tris, less overdraw). Cell-anchored to a 330 m grid so clients in one cell agree.
+const PATCH_SIZE = 330;
 const TUFT_COUNT = 16_000;
 const LITTER_COUNT = 3_000;
 const SAPLING_COUNT = 450;
+
+/**
+ * THE GRASS IS THE ONE FOLIAGE POPULATION THAT IGNORED THE QUALITY TIER.
+ *
+ * `QualityTierProfile.foliageDensityMultiplier` is documented to scale
+ * "foliage / prop instance counts", and the world builder and the ambient
+ * scatter both read it — but this module hardcoded 16,000 DoubleSide tufts,
+ * 3,000 leaf cards and 450 saplings, all `frustumCulled = false`, so the
+ * forced `low` tier (0.35) thinned everything EXCEPT the hub's ground cover.
+ * A settings control whose value nothing reads is a field that lies: the
+ * player picks Low and the densest, most overdraw-heavy population in the
+ * world is the one thing that does not change.
+ *
+ * The tufts are flat cards drawn DoubleSide with a per-vertex wind shader, so
+ * they are pure fill-rate cost — and the hub is the only mode that pays it.
+ * Scaling the counts by the tier is the lever the tier already promises: at
+ * `low` the patch drops to ~5,600 tufts / ~1,050 leaves / ~158 saplings, a
+ * ~2.9× cut in ground-cover fill, while `high` keeps the authored density.
+ */
+function scaledCount(base: number): number {
+  const density = getQualityTierProfile().foliageDensityMultiplier * zoneDensity;
+  return Math.max(1, Math.round(base * density));
+}
+
+/**
+ * Zone density (0..1+) set by the atmosphere from {@link resolveZoneStyle}: the
+ * castle is sparse, the mountains treeless, the deep forest dense. Defaults to 1
+ * (meadow) so a caller that never sets it is unchanged.
+ */
+let zoneDensity = 1;
+
+export function setVerdantZoneDensity(multiplier: number): void {
+  zoneDensity = Math.max(0, Number.isFinite(multiplier) ? multiplier : 1);
+}
 
 function buildTuftGeometry(): THREE.BufferGeometry {
   const blades = 2;
@@ -161,10 +200,15 @@ function applyGrassWind(material: THREE.MeshLambertMaterial, time: { value: numb
 export interface VerdantGroundCover {
   readonly group: THREE.Group;
   update(camera: THREE.PerspectiveCamera, elapsed: number, originX?: number, originY?: number, originZ?: number): void;
+  /** Force the next update to rebuild (e.g. after a zone-density change). */
+  invalidate(): void;
   dispose(): void;
 }
 
 export function buildVerdantGroundCover(): VerdantGroundCover {
+  const tuftCount = scaledCount(TUFT_COUNT);
+  const litterCount = scaledCount(LITTER_COUNT);
+  const saplingCap = scaledCount(SAPLING_COUNT);
   const group = new THREE.Group();
   group.name = 'verdant-ground-cover';
   const time = { value: 0 };
@@ -177,7 +221,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     emissiveIntensity: 0.3,
   });
   applyGrassWind(material, time);
-  const mesh = new THREE.InstancedMesh(geometry, material, TUFT_COUNT);
+  const mesh = new THREE.InstancedMesh(geometry, material, tuftCount);
   mesh.name = 'verdant-grass';
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -191,7 +235,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     emissive: new THREE.Color(0x1a0f06),
     emissiveIntensity: 0.2,
   });
-  const litter = new THREE.InstancedMesh(litterGeometry, litterMaterial, LITTER_COUNT);
+  const litter = new THREE.InstancedMesh(litterGeometry, litterMaterial, litterCount);
   litter.name = 'verdant-leaf-litter';
   litter.frustumCulled = false;
   litter.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -207,7 +251,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     vertexColors: true,
     flatShading: true,
   });
-  const saplings = new THREE.InstancedMesh(saplingGeometry, saplingMaterial, SAPLING_COUNT);
+  const saplings = new THREE.InstancedMesh(saplingGeometry, saplingMaterial, saplingCap);
   saplings.name = 'verdant-saplings';
   saplings.frustumCulled = false;
   saplings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -247,7 +291,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     const lakeDx = cx - KEMNADER_AURELIA_OFFSET_X;
     const lakeDz = cz - KEMNADER_AURELIA_OFFSET_Z;
     const inLakeArea = lakeDx * lakeDx + lakeDz * lakeDz < KEMNADER_LAKE_RADIUS * KEMNADER_LAKE_RADIUS;
-    for (let i = 0; i < TUFT_COUNT; i += 1) {
+    for (let i = 0; i < tuftCount; i += 1) {
       const x = baseX + (rng() - 0.5) * PATCH_SIZE;
       const z = baseZ + (rng() - 0.5) * PATCH_SIZE;
       let y = getAureliaWalkableSurfaceHeightAt(x, z);
@@ -270,7 +314,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
-    for (let i = 0; i < LITTER_COUNT; i += 1) {
+    for (let i = 0; i < litterCount; i += 1) {
       const x = baseX + (rng() - 0.5) * PATCH_SIZE;
       const z = baseZ + (rng() - 0.5) * PATCH_SIZE;
       let y = getAureliaWalkableSurfaceHeightAt(x, z);
@@ -290,7 +334,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     if (litter.instanceColor) litter.instanceColor.needsUpdate = true;
 
     let saplingCount = 0;
-    for (let i = 0; i < SAPLING_COUNT; i += 1) {
+    for (let i = 0; i < saplingCap; i += 1) {
       const x = baseX + (rng() - 0.5) * PATCH_SIZE;
       const z = baseZ + (rng() - 0.5) * PATCH_SIZE;
       const y = getAureliaWalkableSurfaceHeightAt(x, z);
@@ -310,8 +354,8 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
     saplings.count = saplingCount;
     saplings.instanceMatrix.needsUpdate = true;
 
-    mesh.count = TUFT_COUNT;
-    litter.count = LITTER_COUNT;
+    mesh.count = tuftCount;
+    litter.count = litterCount;
     lastCellX = cellX;
     lastCellZ = cellZ;
     if (!logged) {
@@ -319,7 +363,7 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
       getEngineLogger().info(
         'VerdantGround',
         `Grass patch at ${cx.toFixed(0)},${cz.toFixed(0)} · feet ${feetY.toFixed(2)} · ` +
-          `${TUFT_COUNT} tufts + ${LITTER_COUNT} leaves`,
+          `${tuftCount} tufts + ${litterCount} leaves`,
       );
     }
   }
@@ -332,6 +376,11 @@ export function buildVerdantGroundCover(): VerdantGroundCover {
       const cellZ = Math.floor((camera.position.z + originZ) / PATCH_SIZE);
       if (cellX === lastCellX && cellZ === lastCellZ) return;
       rebuild(camera, originX, originY, originZ);
+    },
+    /** Force the next update to rebuild (e.g. after a zone-density change). */
+    invalidate(): void {
+      lastCellX = Number.NaN;
+      lastCellZ = Number.NaN;
     },
     dispose(): void {
       group.removeFromParent();

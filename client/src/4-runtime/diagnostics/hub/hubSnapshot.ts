@@ -100,6 +100,22 @@ export interface RuntimeDiagnosticSnapshot {
     readonly message: string | null;
     readonly violations: readonly RenderBudgetViolationView[];
   };
+  /**
+   * Live per-frame render counters (draw calls, triangles) and the renderer's
+   * GPU-resource counts (geometries, textures).
+   *
+   * THE number to watch on a draw-call- or fill-bound host: `drawCalls` and
+   * `triangles` are the frame totals the render path recorded, and
+   * `geometries`/`textures` are what the GPU is holding. Read on demand from the
+   * Engine facade — never a second stats store.
+   */
+  readonly renderInfo: {
+    readonly available: boolean;
+    readonly drawCalls: number | null;
+    readonly triangles: number | null;
+    readonly geometries: number | null;
+    readonly textures: number | null;
+  };
 }
 
 const safe = <T>(fn: () => T): T | null => {
@@ -158,6 +174,8 @@ export function readRuntimeDiagnosticSnapshot(): RuntimeDiagnosticSnapshot {
   const debugStats = safe(() => mpClient?.getDebugStats?.()) ?? null;
 
   const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+
+  const renderInfo = safe(() => Engine.getEngineDiagnostics()?.getRenderInfo?.() ?? null) ?? null;
 
   return {
     capturedAt: new Date().toISOString(),
@@ -223,6 +241,13 @@ export function readRuntimeDiagnosticSnapshot(): RuntimeDiagnosticSnapshot {
         violations: budget.violations.map((violation) => ({ ...violation })),
       };
     })(),
+    renderInfo: {
+      available: renderInfo !== null,
+      drawCalls: safeNumber(renderInfo?.drawCalls),
+      triangles: safeNumber(renderInfo?.triangles),
+      geometries: safeNumber(renderInfo?.geometries),
+      textures: safeNumber(renderInfo?.textures),
+    },
   };
 }
 

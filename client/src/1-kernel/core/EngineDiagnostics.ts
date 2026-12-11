@@ -10,7 +10,16 @@ export interface EngineStats {
   entityCount: number;
   activeSystems: string[];
   drawCalls: number;
+  triangles: number;
   timestamp: number;
+}
+
+/** Live per-frame render counters, read from the renderer's own `info`. */
+export interface RenderInfo {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
 }
 
 export class EngineDiagnostics {
@@ -35,6 +44,7 @@ export class EngineDiagnostics {
    * reports only the final composite pass.
    */
   private lastFrameDrawCalls = 0;
+  private lastFrameTriangles = 0;
   private lastStats: EngineStats = {
     fps: 0,
     frameTimeMs: 0,
@@ -42,6 +52,7 @@ export class EngineDiagnostics {
     entityCount: 0,
     activeSystems: [],
     drawCalls: 0,
+    triangles: 0,
     timestamp: Engine.time.now(),
   };
 
@@ -51,11 +62,30 @@ export class EngineDiagnostics {
   }
 
   /**
-   * Record the draw-call total for the frame that just rendered. The value must
-   * span the whole frame (all passes), not a single `WebGLRenderer.render()`.
+   * Record the draw-call and triangle totals for the frame that just rendered.
+   * The values must span the whole frame (all passes), not a single
+   * `WebGLRenderer.render()`.
    */
-  recordFrameDrawCalls(drawCalls: number): void {
+  recordFrameDrawCalls(drawCalls: number, triangles?: number): void {
     this.lastFrameDrawCalls = Math.max(0, Math.round(drawCalls));
+    this.lastFrameTriangles = Number.isFinite(triangles) ? Math.max(0, Math.round(triangles as number)) : 0;
+  }
+
+  /**
+   * Live render counters for the diagnostics hub / scorecard.
+   *
+   * `drawCalls`/`triangles` are the frame totals recorded by the render path;
+   * `geometries`/`textures` are the renderer's live GPU-resource counts. Read on
+   * demand, never cached — a harness measuring a frame, not a hot loop.
+   */
+  getRenderInfo(): RenderInfo {
+    const info = this.renderer.info;
+    return {
+      drawCalls: this.lastFrameDrawCalls,
+      triangles: this.lastFrameTriangles,
+      geometries: info?.memory?.geometries ?? 0,
+      textures: info?.memory?.textures ?? 0,
+    };
   }
 
   /**
@@ -79,6 +109,7 @@ export class EngineDiagnostics {
         fps: this.lastFps,
         frameTimeMs: this.lastFrameTimeMs,
         drawCalls: this.lastFrameDrawCalls,
+        triangles: this.lastFrameTriangles,
       };
       return;
     }
@@ -92,6 +123,7 @@ export class EngineDiagnostics {
       entityCount: this.entityManager.getEntityCount(),
       activeSystems: getActiveSystemNames(),
       drawCalls: this.lastFrameDrawCalls,
+      triangles: this.lastFrameTriangles,
       timestamp: Engine.time.now(),
     };
   }

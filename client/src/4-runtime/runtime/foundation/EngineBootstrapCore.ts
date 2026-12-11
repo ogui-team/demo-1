@@ -523,7 +523,10 @@ const engineScope = new ResourceScope();
         renderingPipeline.render();
         // Frame-total draw calls accumulated across every pipeline pass.
         // Reading renderer.info here would report only the final pass.
-        engineDiagnostics.recordFrameDrawCalls(renderingPipeline.getLastFrameDrawCalls());
+        engineDiagnostics.recordFrameDrawCalls(
+          renderingPipeline.getLastFrameDrawCalls(),
+          renderingPipeline.getLastFrameTriangles(),
+        );
       } catch (pipelineError) {
         console.error('[Engine Core] PS1 pipeline render failed', pipelineError);
       }

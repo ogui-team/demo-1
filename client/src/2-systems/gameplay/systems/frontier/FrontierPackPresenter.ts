@@ -689,7 +689,7 @@ export class FrontierPackPresenter {
     this.scene = options.scene;
     this.entityRoot = options.entityRoot ?? this.scene;
     this.baseColor = options.baseColor ?? 0x8b3a3a;
-    this.drawDistance = options.drawDistance ?? 120;
+    this.drawDistance = options.drawDistance ?? 160;
     this.drawDistanceSq = this.drawDistance * this.drawDistance;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
     this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);

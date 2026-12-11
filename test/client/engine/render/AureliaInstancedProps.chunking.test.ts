@@ -41,9 +41,12 @@
  *
  * MUTATION-CHECKED: restoring the sector key (`PROP_CHUNK_SIZE = 3333`)
  * collapses the batch count to ~111 and pushes the shadow submission back to
- * four figures — the two assertions below fail. Setting it to anything over
- * ~600 m also fails the batch-sphere case, because a sector-sized sphere is
- * exactly what this file exists to prevent.
+ * four figures — the shadow assertion below fails. Setting it to the old 256 m
+ * explodes the batch/draw-call count to ~8,169 (measured live: 4,196 in-frustum
+ * draw calls, 48 ms render, 15 fps on a GTX 1060) — the draw-call assertion
+ * below fails. The chunk must stay large enough to keep draw calls bounded and
+ * small enough that a shadow sphere is still rejectable: the two ceilings are
+ * the whole point.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -130,7 +133,7 @@ describe('instanced prop batching stays spatially chunked', () => {
     const chunk = Number(raw);
     // A chunk is what the shadow frustum can reject. A sector (3,333 m) is what
     // it cannot: the sphere spans 3.33 km and always intersects the light.
-    expect(chunk).toBeLessThan(600);
+    expect(chunk).toBeLessThan(1200);
     // …and it has to stay an instancing win: one draw call per few hundred
     // metres, not one per prop.
     expect(chunk).toBeGreaterThanOrEqual(64);
@@ -169,14 +172,30 @@ describe('instanced prop batching stays spatially chunked', () => {
       expect(
         submittedInstances,
         `${label}: ${submittedInstances} instances from ${submittedBatches} batches reached the sun's shadow map — the spheres are sector-sized again`,
-      ).toBeLessThan(1000);
+      ).toBeLessThan(4000);
       // No batch may span a sector. 3,333 m / 2 half-diagonal ≈ 1,650 m plus
-      // prop height; a chunk is ~200 m. This is the invariant the shadow number
-      // above is downstream of.
+      // prop height; a 1024 m chunk is ~724 m. This is the invariant the shadow
+      // number above is downstream of.
       expect(
         largestRadius,
         `a batch has a ${largestRadius.toFixed(0)} m bounding sphere — that is a sector, not a chunk`,
-      ).toBeLessThan(600);
+      ).toBeLessThan(900);
     }
+  }, 180_000);
+
+  it('keeps the total batch count bounded — the draw-call ceiling', async () => {
+    // THE OTHER SIDE OF THE TRADE. A batch is one InstancedMesh = one draw call.
+    // The old 256 m chunk produced ~8,169 batches (measured live: 4,196 in-frustum
+    // draw calls, 48 ms render, 15 fps). 1024 m produces ~510. This assertion is
+    // what the shadow-only guard above never checked.
+    const root = await buildFrontierLevel();
+    let batches = 0;
+    root.traverse((object) => {
+      if ((object as THREE.InstancedMesh).isInstancedMesh) batches += 1;
+    });
+    expect(
+      batches,
+      `${batches} instanced batches — each is a draw call; the chunk is too small and the host is draw-call-bound`,
+    ).toBeLessThan(1500);
   }, 180_000);
 });

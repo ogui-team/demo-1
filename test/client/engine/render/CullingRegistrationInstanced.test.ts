@@ -80,10 +80,12 @@ describe('registerStaticLevelGeometryForCulling', () => {
 
     // The other half of the trade. If chunks shrink or grow, the entry count
     // and therefore the cull-pass cost move, and the skip decision has to be
-    // re-measured rather than inherited.
+    // re-measured rather than inherited. 1024 m is the draw-call-bound setting
+    // (256 m produced ~8,169 batches = ~8,000 draw calls, 15 fps live); see
+    // AureliaInstancedProps.chunking.test.ts for the two-sided guard.
     const props = readFileSync(INSTANCED_PROPS, 'utf8')
     expect(props, 'PROP_CHUNK_SIZE moved without revisiting the culling trade')
-      .toMatch(/const PROP_CHUNK_SIZE = 256;/)
+      .toMatch(/const PROP_CHUNK_SIZE = 1024;/)
 
     // The skip's premise: the batches really do carry their own cull data, so
     // skipping them is "unregistered distance budget", not "no distance data".

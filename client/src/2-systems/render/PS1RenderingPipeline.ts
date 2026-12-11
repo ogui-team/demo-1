@@ -47,6 +47,19 @@ export interface PS1PipelineConfig {
   enableResolutionScaling?: boolean;
   internalResolutionScale?: number; // 0.5 = half resolution
 
+  /**
+   * The BACKBUFFER scale: the drawing buffer is `viewport × renderScale` and the
+   * canvas is CSS-upscaled to the full viewport.
+   *
+   * `internalResolutionScale` shrinks the WORLD target; this shrinks the whole
+   * frame INCLUDING the composite (the only full-res pass). On a fill-bound host
+   * (a GTX 1060 at 1280×800 was ~37 ms of GPU for a near-empty scene) this is the
+   * lever that reaches 60 fps: 0.5 renders a quarter of the pixels and the browser
+   * upscales the canvas. The DOM HUD is untouched and stays sharp. Default 1 (no
+   * cap) so every other mode is unchanged.
+   */
+  renderScale?: number;
+
   // Color quantization
   enableColorQuantization?: boolean;
   colorBits?: number; // Bits per channel (e.g., 5 for 15-bit color)
@@ -547,6 +560,7 @@ export class PS1RenderingPipeline {
     this.config = {
       enableResolutionScaling: config.enableResolutionScaling !== false,
       internalResolutionScale: config.internalResolutionScale ?? 0.4,
+      renderScale: config.renderScale ?? 1,
       enableColorQuantization: config.enableColorQuantization !== false,
       colorBits: config.colorBits ?? 4,
       enableDithering: false,
@@ -614,6 +628,7 @@ export class PS1RenderingPipeline {
 
     // Setup composite shader material
     this.setupComposite();
+    this.applyRenderScale();
   }
 
   private ensureLookMaterial(look: RenderLook): THREE.ShaderMaterial {
@@ -1016,6 +1031,7 @@ export class PS1RenderingPipeline {
    * Handle window resize
    */
   onWindowResize(): void {
+    this.applyRenderScale();
     if (!this.config.enableResolutionScaling) return;
 
     const { width: viewportWidth, height: viewportHeight } = this.getSafeViewportSize();
@@ -1035,6 +1051,25 @@ export class PS1RenderingPipeline {
     const width = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 1;
     const height = Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 1;
     return { width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
+  }
+
+  /**
+   * Cap the drawing buffer to `viewport × renderScale` and let CSS upscale.
+   *
+   * `updateStyle = false` is the whole trick: the canvas's CSS size stays the full
+   * viewport (set by the engine's resize), so the browser upscales the smaller
+   * buffer to fill it. Called from `onWindowResize` AFTER the engine's own
+   * `setSize`, so the cap is the last word on the drawing-buffer size.
+   */
+  private applyRenderScale(): void {
+    const scale = this.config.renderScale;
+    if (scale >= 1) return;
+    const { width, height } = this.getSafeViewportSize();
+    this.renderer.setSize(
+      Math.max(1, Math.floor(width * scale)),
+      Math.max(1, Math.floor(height * scale)),
+      false,
+    );
   }
 
   /**

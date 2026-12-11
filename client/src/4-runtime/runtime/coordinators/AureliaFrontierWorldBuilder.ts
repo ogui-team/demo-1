@@ -624,7 +624,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
     const spawnX = AURELIA_STARTING_SPAWN.x;
     const spawnZ = AURELIA_STARTING_SPAWN.z;
-    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 2);
+    const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 3);
 
     // Remove the placeholder and add the near chunks.
     root.remove(placeholderGround);

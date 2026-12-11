@@ -24,6 +24,7 @@ import {
   KEMNADER_WATER_Y,
 } from '@shared/contracts';
 import { createSeededRandom } from '@engine/2-systems/render/cinematic/ShowcaseNoise';
+import { getQualityTierProfile } from '@engine/2-systems/render/QualityTier';
 import { getAureliaSurfaceHeight } from '../coordinators/AureliaFrontierTerrain';
 
 const LAKE_CX = KEMNADER_AURELIA_OFFSET_X;
@@ -278,7 +279,11 @@ export function buildVerdantLake(): VerdantLake {
   disposables.push(causticGeometry, causticMaterial);
 
   // ── Kelp forest on the bed ───────────────────────────────────────────────
-  const kelpCount = 6_000;
+  // Tier-scaled for the same reason the ground cover is: 6,000 DoubleSide
+  // kelp cards with a per-vertex sway shader are `frustumCulled = false`, so
+  // they are pure fill cost the `low` tier never reduced. See
+  // `VerdantHubGroundCover.scaledCount` for the full rationale.
+  const kelpCount = Math.max(1, Math.round(6_000 * getQualityTierProfile().foliageDensityMultiplier));
   const kelpGeometry = buildKelpGeometry();
   const kelpMaterial = new THREE.MeshLambertMaterial({
     color: 0xffffff,

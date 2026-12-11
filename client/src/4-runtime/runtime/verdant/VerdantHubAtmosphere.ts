@@ -42,7 +42,11 @@ import {
   restoreVerdantWorldStyle,
 } from '@engine/2-systems/render/world/VerdantWorldStyle';
 import { buildVerdantLake, type VerdantLake } from './VerdantHubLake';
-import { buildVerdantGroundCover, type VerdantGroundCover } from './VerdantHubGroundCover';
+import { buildVerdantGroundCover, setVerdantZoneDensity, type VerdantGroundCover } from './VerdantHubGroundCover';
+import { resolveZoneStyle } from './VerdantZoneStyle';
+import { getQualityTierProfile } from '@engine/2-systems/render/QualityTier';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
+import { sampleDayNight } from '@engine/2-systems/render/DayNightCycle';
 
 const LAKE_CX = KEMNADER_AURELIA_OFFSET_X;
 const LAKE_CZ = KEMNADER_AURELIA_OFFSET_Z;
@@ -57,6 +61,24 @@ const ORCHARD_X = -318;
 const ORCHARD_Z = 268;
 const ORCHARD_RADIUS = 300;
 
+// Forest light shafts: warm sun through the canopy — a DAYTIME cue, and the
+// single heaviest overdraw in the forest air (large additive cylinders). Kept
+// few, and faded out at night by the day-night factor in `update()` so they do
+// not read as glowing pillars after dark (and stop costing fill-rate there).
+const FOREST_SHAFT_COUNT = 6;
+const FOREST_SHAFT_OPACITY = 0.1;
+
+/**
+ * Forest light-shaft opacity for a day-night factor (0 = full day, 1 = full
+ * night). Shafts are a daytime cue — warm sun through the canopy — so they are
+ * at full strength by day and gone by night. Pure, so the night gating is
+ * testable without booting the whole atmosphere.
+ */
+export function forestShaftOpacity(nightFactor: number): number {
+  const n = Math.min(1, Math.max(0, nightFactor));
+  return FOREST_SHAFT_OPACITY * (1 - n);
+}
+
 const UNDERWATER_FOG_COLOR = 0x0a3b4a;
 const UNDERWATER_FOG_DENSITY = 0.035;
 const UNDERWATER_AMBIENT = 0x2a6f7a;
@@ -69,6 +91,77 @@ const underwaterFog = new THREE.FogExp2(UNDERWATER_FOG_COLOR, UNDERWATER_FOG_DEN
 const underwaterBackground = new THREE.Color(0x06222a);
 const forestFog = new THREE.FogExp2(FOREST_FOG_COLOR, FOREST_FOG_DENSITY);
 const forestBackground = new THREE.Color(0x0a1a12);
+
+/**
+ * THE HUB IS FOGGED, SO DISTANT GEOMETRY IS INVISIBLE BUT STILL DRAWN.
+ *
+ * The world's buildings are registered for culling WITHOUT a `cullMaxDistance`
+ * (`ClientWorldRuntimeCoordinator.registerStaticLevelGeometryForCulling`), so the
+ * `CullingSystem` only frustum-culls them: every in-frustum building on the 10 km
+ * map is submitted every frame. That is ~4,000 draw calls / ~48 ms of render /
+ * ~15 fps on a GTX 1060 (measured live: drawCalls 3942, render 48 ms).
+ *
+ * The hub's forest fog (`FogExp2` density 0.012) is fully opaque past ~250 m, so
+ * a 500 m static-geometry cull removes draw calls the player cannot see — the
+ * same trade the instanced props already make at 660 m. `InstancedMesh` batches
+ * carry their own `cullCenter`/`cullRadius`/`cullMaxDistance` and are skipped.
+ * Reversible: `stopVerdantHubAtmosphere` deletes exactly the values set here.
+ *
+ * ONE NUMBER, FOUR READERS: the value is named by this docblock, by the
+ * `GameLaunchCoordinator` call-site comment ("the 500 m static cull"), by the
+ * stop-path comment ("not left culled at 500 m") and by
+ * `test/client/render/VerdantHubStaticCull.test.ts`, which asserts it. It was
+ * 350 in the constant alone — a value no reader knew about, and the guard test
+ * is what caught it. If this moves, those four move with it.
+ */
+const HUB_STATIC_CULL_DISTANCE = 500;
+
+/**
+ * Mount the atmosphere group in WORLD space, not under the level group.
+ *
+ * THE REBASE BUG: the level group is moved by `RenderOriginShift` by `-origin`
+ * every time the origin snaps, so anything parented under it reports render-space
+ * coordinates. The foliage is WORLD-anchored (it sits at fixed world x/z, like the
+ * player entity mesh), so under the level group it rendered at `world − origin`
+ * and drifted away from the player as the origin moved — "the little trees get
+ * rebased weirdly". The scene root is never shifted, so mounting there keeps the
+ * foliage in world space, matching the player. Falls back to the level group only
+ * when there is no scene (headless boot).
+ */
+export function mountAtmosphereGroup(
+  group: THREE.Object3D,
+  scene: THREE.Scene | null | undefined,
+  parent: THREE.Object3D | null | undefined,
+): void {
+  if (scene) scene.add(group);
+  else if (parent) parent.add(group);
+}
+
+/**
+ * Give static level geometry (buildings) a fog-matched cull distance.
+ *
+ * The meshes are registered for culling without a `cullMaxDistance`, so the
+ * `CullingSystem` only frustum-culls them. `InstancedMesh` batches carry their
+ * own cull data and are left alone. Only meshes with NO distance are touched, so
+ * an authored value (a label's 200 m) is never overwritten.
+ */
+export function applyHubStaticCullDistance(parent: THREE.Object3D): void {
+  parent.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh) return;
+    if (object instanceof THREE.Mesh && typeof object.userData.cullMaxDistance !== 'number') {
+      object.userData.cullMaxDistance = HUB_STATIC_CULL_DISTANCE;
+    }
+  });
+}
+
+/** Undo {@link applyHubStaticCullDistance}, deleting only the values it set. */
+export function restoreHubStaticCullDistance(parent: THREE.Object3D): void {
+  parent.traverse((object) => {
+    if (object.userData.cullMaxDistance === HUB_STATIC_CULL_DISTANCE) {
+      delete object.userData.cullMaxDistance;
+    }
+  });
+}
 
 const SHAFT_VERTEX = `
   uniform float uTime;
@@ -190,11 +283,14 @@ let group: THREE.Group | null = null;
 let underwaterGroup: THREE.Group | null = null;
 let underwaterLocal: THREE.Group | null = null;
 let forestGroup: THREE.Group | null = null;
+let forestShafts: THREE.Group | null = null;
+let forestShaftMaterial: THREE.ShaderMaterial | null = null;
 let lake: VerdantLake | null = null;
 let groundCover: VerdantGroundCover | null = null;
 let underwater = false;
 let forestActive = false;
 let saved: SavedAtmosphere | null = null;
+let cullAdjustedParent: THREE.Object3D | null = null;
 
 const timeUniform = { value: 0 };
 const pixelRatio = typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number'
@@ -312,20 +408,30 @@ function buildForest(): void {
   forestGroup.name = 'verdant-forest-air';
   forestGroup.visible = false;
 
+  // Light shafts are grouped so `update()` can fade/hide them by the day-night
+  // factor: they are a daytime cue and pure overdraw at night.
+  forestShafts = new THREE.Group();
+  forestShafts.name = 'verdant-forest-shafts';
   const shaftGeometry = new THREE.CylinderGeometry(0.3, 4.5, 1, 8, 1, true);
   shaftGeometry.translate(0, -0.5, 0);
-  const shaftMaterial = makeShaftMaterial(0xffe2a0, 0.1);
-  for (let i = 0; i < 10; i += 1) {
+  forestShaftMaterial = makeShaftMaterial(0xffe2a0, FOREST_SHAFT_OPACITY);
+  for (let i = 0; i < FOREST_SHAFT_COUNT; i += 1) {
     const angle = Math.random() * Math.PI * 2;
     const radius = Math.random() * 70;
-    const shaft = new THREE.Mesh(shaftGeometry, shaftMaterial);
+    const shaft = new THREE.Mesh(shaftGeometry, forestShaftMaterial);
     shaft.position.set(Math.cos(angle) * radius, 26 + Math.random() * 8, Math.sin(angle) * radius);
     shaft.scale.set(0.7 + Math.random() * 0.8, 26, 0.7 + Math.random() * 0.8);
     shaft.renderOrder = 3;
-    forestGroup.add(shaft);
+    forestShafts.add(shaft);
   }
+  forestGroup.add(forestShafts);
 
-  const fireflies = makeParticles(700, 0xffcf6a, 90, 12, 0.35);
+  // Fireflies scale with the quality tier: 700 at high, ~245 at the forced low
+  // (0.35) — a swarm that ignores the tier is a control that reads nothing.
+  const fireflies = makeParticles(
+    Math.max(1, Math.round(700 * getQualityTierProfile().foliageDensityMultiplier)),
+    0xffcf6a, 90, 12, 0.35,
+  );
   fireflies.name = 'verdant-fireflies';
   fireflies.renderOrder = 4;
   forestGroup.add(fireflies);
@@ -394,6 +500,21 @@ function applyForest(scene: THREE.Scene): void {
   }
 }
 
+let currentBiome = '';
+
+/**
+ * Position → biome id. A simple region test (the resolver maps the id to a
+ * foliage/atmosphere profile): lake shore, deep forest, the Crownspire citadel
+ * plateau, the northern Stonecrag mountains, else lowland meadow.
+ */
+function biomeAt(wx: number, wz: number, inLake: boolean, isForest: boolean): string {
+  if (inLake) return 'marsh';
+  if (isForest) return 'deepwood';
+  if (Math.abs(wx) < 90 && Math.abs(wz) < 90) return 'citadel';
+  if (wz < -420) return 'mountain';
+  return 'lowland';
+}
+
 function update(camera: THREE.PerspectiveCamera, scene: THREE.Scene, delta: number): void {
   if (!active) return;
   timeUniform.value += delta;
@@ -413,6 +534,16 @@ function update(camera: THREE.PerspectiveCamera, scene: THREE.Scene, delta: numb
   const inOrchard = orchardDx * orchardDx + orchardDz * orchardDz < ORCHARD_RADIUS * ORCHARD_RADIUS;
   const isForest = (wx > FOREST_EDGE || inOrchard) && !isUnderwater;
 
+  // Zone-keyed foliage: the castle is sparse, the mountains treeless, the deep
+  // forest dense. On a biome change, re-density the ground cover and force a
+  // rebuild so the new zone's grass takes effect.
+  const biome = biomeAt(wx, wz, inLake, isForest);
+  if (biome !== currentBiome) {
+    currentBiome = biome;
+    setVerdantZoneDensity(resolveZoneStyle(biome).density);
+    groundCover?.invalidate();
+  }
+
   if (isUnderwater !== underwater) {
     underwater = isUnderwater;
     if (underwaterGroup !== null) underwaterGroup.visible = underwater;
@@ -430,6 +561,16 @@ function update(camera: THREE.PerspectiveCamera, scene: THREE.Scene, delta: numb
   if (underwater) applyUnderwater(scene);
   else if (isForest) applyForest(scene);
   if (groundCover !== null) groundCover.group.visible = !underwater;
+
+  // Light shafts are a daytime cue. Fade them out as night falls (the time of
+  // day is server-driven via `AtmosphericSkyControl`) and stop drawing them
+  // entirely once night is full, so they neither read as glowing pillars after
+  // dark nor cost their overdraw there.
+  if (forestShaftMaterial !== null) {
+    const nightFactor = sampleDayNight(getAtmosphericSkyControl().getTimeOfDay()).nightFactor;
+    forestShaftMaterial.uniforms.uOpacity.value = forestShaftOpacity(nightFactor);
+    if (forestShafts !== null) forestShafts.visible = nightFactor < 0.98;
+  }
 
   if (forestGroup !== null && isForest) {
     forestGroup.position.set(p.x + ox, oy, p.z + oz);
@@ -457,6 +598,13 @@ export function startVerdantHubAtmosphere(parent?: THREE.Object3D | null): boole
 
   applyVerdantWorldStyle(renderer);
   captureSaved(scene);
+  // Cull static level geometry (buildings) at the fog's visibility. They are
+  // registered without a cullMaxDistance, so without this every in-frustum
+  // building on the 10 km map draws every frame. See HUB_STATIC_CULL_DISTANCE.
+  if (parent) {
+    cullAdjustedParent = parent;
+    applyHubStaticCullDistance(parent);
+  }
   // The hub's 20k-tree forest plus the grass/kelp/underwater pass is heavier
   // than the gameplay budget by design. Raise the guard for the session and
   // restore it on teardown; the default budget and its tests are untouched.
@@ -470,11 +618,10 @@ export function startVerdantHubAtmosphere(parent?: THREE.Object3D | null): boole
   group = new THREE.Group();
   group.name = 'verdant-hub-atmosphere';
   group.frustumCulled = false;
-  // Parent to the level group when the caller has one: the floating origin
-  // re-bases the level group, and the grass, kelp and lake bed are authored in
-  // world space. A scene-level sibling would stay behind after a rebase.
-  if (parent) parent.add(group);
-  else scene.add(group);
+  // World-space mount (scene root), NOT the level group: the level group is moved
+  // by the floating origin, and the grass/kelp/lake bed are authored in world
+  // space, so under the level group they render at `world − origin` and drift.
+  mountAtmosphereGroup(group, scene, parent);
   buildUnderwater();
   buildForest();
   groundCover = buildVerdantGroundCover();
@@ -535,9 +682,17 @@ export function stopVerdantHubAtmosphere(): void {
   underwaterGroup = null;
   underwaterLocal = null;
   forestGroup = null;
+  forestShafts = null;
+  forestShaftMaterial = null;
   underwater = false;
   forestActive = false;
   saved = null;
+  // Restore the cullMaxDistance values this session added, so a level that
+  // outlives the atmosphere (editor transition) is not left culled at 500 m.
+  if (cullAdjustedParent) {
+    restoreHubStaticCullDistance(cullAdjustedParent);
+    cullAdjustedParent = null;
+  }
   getEngineLogger().info('Verdant', 'Hub atmosphere stopped; original fog, lights and sky restored.');
 }
 

@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildVerdantLake } from '../../../client/src/4-runtime/runtime/verdant/VerdantHubLake';
+import { getQualityTierProfile } from '../../../client/src/2-systems/render/QualityTier';
 
 describe('VerdantHubLake', () => {
   it('builds the kelp, fish, mantas, caustics, bubbles and landmarks', () => {
@@ -18,7 +19,12 @@ describe('VerdantHubLake', () => {
     const caustics = lake.group.getObjectByName('verdant-lake-caustics');
 
     expect(kelp).toBeInstanceOf(THREE.InstancedMesh);
-    expect((kelp as THREE.InstancedMesh).count).toBe(6_000);
+    // Tier-scaled: the kelp is `frustumCulled = false` DoubleSide fill, so the
+    // forced `low` tier (0.35) thins it from 6,000 to ~2,100. See
+    // `VerdantHubGroundCover` for the full rationale.
+    expect((kelp as THREE.InstancedMesh).count).toBe(
+      Math.max(1, Math.round(6_000 * getQualityTierProfile().foliageDensityMultiplier)),
+    );
     expect(fish).toBeInstanceOf(THREE.InstancedMesh);
     expect(bubbles).toBeInstanceOf(THREE.Points);
     expect(caustics).toBeInstanceOf(THREE.Mesh);

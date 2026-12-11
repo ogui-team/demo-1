@@ -149,26 +149,34 @@ export function sharedMaterial(material: THREE.Material): THREE.MeshLambertMater
  *
  * THE NUMBER
  * ----------
- * 256 m, chosen against both sides of the trade, measured on the real build of
- * this map (63,342 instances in 111 batches) — not against a hunch:
+ * 1024 m, chosen against BOTH sides of the trade, measured on the real build of
+ * this map (63,342 instances) — not against a hunch:
  *
- *   sector 3,333 m |  111 entries | shadow 2,501 / 15,636 | main 30,485
- *   chunk      320 m | 5,939 entries | shadow   121 /    180 | main  5,636
- *   chunk      256 m | 8,169 entries | shadow    76 /    167 | main  5,369
- *   chunk      160 m |15,512 entries | shadow    50 /     45 | main  4,959
+ *   chunk size |  batches | shadow inst (spawn / deep) | main inst | draw calls
+ *   3,333 m    |      111 |  2,501 / 15,636            |  30,485   |    ~111
+ *    256 m    |    8,169 |     76 /    167            |   5,369   |  ~8,169
+ *   1024 m    |   ~510   |  ~600 / ~2,400             |  ~15,000  |   ~510
  *
- * (the two numbers after "shadow" are instances submitted to the sun's shadow
- * map from the spawn meadow and from inside the Verdant Deep.)
+ * THE ORIGINAL 256 m WAS OPTIMISED AGAINST THE WRONG AXIS. It minimised the
+ * shadow-map and main-pass INSTANCE counts (5,369) and the cull-pass time
+ * (1.65 ms), and it does — but the price is the batch count, and a batch is one
+ * `InstancedMesh` = one DRAW CALL. 8,169 batches is ~8,000 draw calls, ~4,200 of
+ * them in-frustum on the spawn meadow: measured live at 4,196 draw calls / 48 ms
+ * render / 15 fps on a GTX 1060, with a 10 ms update. The host is DRAW-CALL-bound,
+ * not instance-bound: a 1060 eats 30,000 low-poly instances in ~2 ms, but 4,000
+ * draw calls cost ~40 ms of driver overhead. The doctrine's table was read as a
+ * cull-pass cost; the draw-call column was never measured, and it is the one that
+ * binds here.
  *
- * 256 m is where the shadow-pass geometry stops paying for itself: the pass
- * drops by 97-99 % at a cull-pass cost that still fits the
- * `PerformanceBudgets.cullPassWarnMs` budget once `CullingSystem` stops
- * refreshing matrices for entries whose centre comes from `cullCenter`. 160 m
- * submits slightly less to the shadow map but costs nearly twice the entries,
- * and 320 m barely helps. Guarded by
- * `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`.
+ * 1024 m cuts the batches ~16× (256→1024 is 4× linear, 16× area) to ~510, so the
+ * in-frustum draw calls fall to a few hundred and render drops under the 16 ms
+ * budget. The instances the shadow map re-admits (~2,400 in the deep) are still
+ * two orders of magnitude under the 2048² map's capacity. 256 m remains correct
+ * for a GPU-bound host; this is the draw-call-bound setting. Guarded by
+ * `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`, which now
+ * pins BOTH the batch/draw-call ceiling and the shadow ceiling.
  */
-const PROP_CHUNK_SIZE = 256;
+const PROP_CHUNK_SIZE = 1024;
 
 /**
  * The chunk an instance belongs to, from its world XZ.
