@@ -135,7 +135,13 @@ export class LocalPlayerBootstrapCoordinator {
   }
 
   setLocalPlayerDead(dead: boolean): void {
+    if (this.localPlayerDead === dead) return;
     this.localPlayerDead = dead;
+    // The one funnel every death/respawn path writes through. PlayerModelSystem
+    // listens so the LOCAL avatar tips over and greys like remote ones do —
+    // before this event the local body simply kept standing idle through its
+    // own death, because nothing told the model layer the flag had flipped.
+    gameBus.emit('LOCAL_PLAYER_DEAD_CHANGED', { dead });
   }
 
   getActualizationState(): LocalPlayerActualizationState {

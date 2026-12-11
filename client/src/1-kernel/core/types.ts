@@ -801,6 +801,11 @@ export interface GameEvents {
     source: string;
   };
 
+  /** The local player's dead flag flipped (LocalPlayerBootstrapCoordinator.setLocalPlayerDead). */
+  LOCAL_PLAYER_DEAD_CHANGED: {
+    dead: boolean;
+  };
+
   /** ─ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
   SPAWN_AUTHORITY_VALIDATED: {
     playerId: string;

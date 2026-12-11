@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -235,7 +235,14 @@ export function sanitizePlayerAppearancePayload(value: unknown): Record<string, 
   if (candidate.modelVariant === 'operator' || candidate.modelVariant === 'scout' || candidate.modelVariant === 'heavy') {
     sanitized.modelVariant = candidate.modelVariant;
   }
-  if (candidate.gender === 'masculine' || candidate.gender === 'feminine' || candidate.gender === 'neutral') {
+  // Gender reads the SHARED member list (`CHARACTER_GENDERS`), not a private
+  // copy. The private copy used to list only masculine/feminine/neutral, so
+  // `undead` — the skeleton silhouette the avatar builder draws for graveborn
+  // characters — was stripped here and every peer rebuilt a default masculine
+  // avatar: "my skeleton never shows for my friend". One list, one owner:
+  // `character-identity.ts` in shared contracts.
+  if (typeof candidate.gender === 'string'
+    && (CHARACTER_GENDERS as readonly string[]).includes(candidate.gender)) {
     sanitized.gender = candidate.gender;
   }
   if (typeof candidate.cosmeticProductId === 'string'
@@ -248,7 +255,10 @@ export function sanitizePlayerAppearancePayload(value: unknown): Record<string, 
     sanitized.textureStyle = candidate.textureStyle;
   }
 
-  const numericKeys = ['bodyColor', 'accentColor', 'skinColor', 'legColor', 'scaleX', 'scaleY', 'scaleZ', 'heightScale', 'widthScale'] as const;
+  // Every numeric field of the shared `CharacterAppearance`: the bone colour
+  // (the skeleton's skull/ribs tint) and the silhouette proportions were
+  // missing from this list, so they silently reset to defaults on every peer.
+  const numericKeys = ['bodyColor', 'accentColor', 'skinColor', 'legColor', 'boneColor', 'scaleX', 'scaleY', 'scaleZ', 'heightScale', 'widthScale', 'chestSize', 'shoulderWidth', 'armLength'] as const;
   for (const key of numericKeys) {
     const next = candidate[key];
     if (typeof next === 'number' && Number.isFinite(next)) {

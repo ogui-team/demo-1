@@ -234,6 +234,31 @@ describe('GameSession', () => {
       bodyColor: 1,
       accentColor: 2,
     })
+    // Regression (live 2026-12-11): the skeleton ("undead" gender) never
+    // showed on a friend's client. The sanitizer's private gender list lacked
+    // `undead`, and boneColor/proportions were not allow-listed at all, so
+    // peers rebuilt a default masculine avatar with default colours.
+    expect(sanitizePlayerAppearancePayload({
+      modelVariant: 'operator',
+      textureStyle: 'checker',
+      bodyColor: 1,
+      boneColor: 0xe8e0d0,
+      gender: 'undead',
+      chestSize: 1.2,
+      shoulderWidth: 0.9,
+      armLength: 1.1,
+    })).toEqual({
+      modelVariant: 'operator',
+      textureStyle: 'checker',
+      bodyColor: 1,
+      boneColor: 0xe8e0d0,
+      gender: 'undead',
+      chestSize: 1.2,
+      shoulderWidth: 0.9,
+      armLength: 1.1,
+    })
+    // An invented gender is still refused, not defaulted into the payload.
+    expect(sanitizePlayerAppearancePayload({ gender: 'robot' })).toBeNull()
   })
 
   it('adds a player, sends join state, and then removes the player cleanly', () => {

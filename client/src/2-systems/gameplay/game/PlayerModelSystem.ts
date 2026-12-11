@@ -231,6 +231,9 @@ interface PlayerRecord {
   targetRot: Vector3;
   alpha: number;
   dead: boolean;
+  /** Current death tip-over angle (radians, 0 = upright). Damped toward π/2
+   *  while dead in `update()` — the fall is an animation, not a teleport. */
+  deathTipAngle: number;
   lastVisualX: number;
   lastVisualZ: number;
   animationTime: number;
@@ -314,6 +317,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private readonly entityRegistry: Map<string, EntityRegistryEntry> = new Map();
   private appearanceUnsubs: Map<string, () => void> = new Map();
   private localAppearanceUnsub: (() => void) | null = null;
+  /** Local death visual state, driven by LOCAL_PLAYER_DEAD_CHANGED (emitted by
+   *  LocalPlayerBootstrapCoordinator.setLocalPlayerDead, the single funnel all
+   *  death/respawn paths write through). Mirrors the remote records' `dead`. */
+  private localAvatarDead = false;
+  private localDeathTipAngle = 0;
+  private localDeadUnsub: (() => void) | null = null;
   private localAvatarAnimationTime = 0;
   private localAvatarLastX = 0;
   private localAvatarLastZ = 0;
@@ -365,6 +374,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.resolveParent  = resolveParent ?? (() => entityRoot ?? scene);
     this.localAppearance = this.readPendingLocalAppearance();
     this.bindLocalAppearanceSubscription();
+    this.localDeadUnsub = gameBus.on('LOCAL_PLAYER_DEAD_CHANGED', ({ dead }) => {
+      this.localAvatarDead = dead;
+      this._applyLocalDeadTint(dead);
+    });
   }
 
   /** The live group player meshes belong under. Never the detached boot root. */
@@ -782,6 +795,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       targetRot: { ...rotation },
       alpha:     1,
       dead:      false,
+      deathTipAngle: 0,
       lastVisualX: position.x,
       lastVisualZ: position.z,
       animationTime: 0,
@@ -1196,6 +1210,16 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
         group.position.set(ix, this.toVisualGroundY(iy), iz);
         group.rotation.y = iry;
+        // Death fall: damp the tip toward flat instead of snapping (the old
+        // _applyDeadState set rotation.z = π/2 in one frame — a teleport
+        // players read as "no death animation"). update() owns the angle
+        // every frame here, so respawn just targets 0 again.
+        const targetTip = rec.dead ? Math.PI / 2 : 0;
+        if (rec.deathTipAngle !== targetTip) {
+          rec.deathTipAngle += (targetTip - rec.deathTipAngle) * Math.min(1, dt * 5);
+          if (Math.abs(targetTip - rec.deathTipAngle) < 0.002) rec.deathTipAngle = targetTip;
+        }
+        group.rotation.z = rec.deathTipAngle;
         this.applyProceduralAnimation(group, rec, planarSpeed, dt);
         this.applyEmotePose(group, rec, now, planarSpeed, dt);
 
@@ -1267,6 +1291,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     record.targetRot = { ...rotation };
     record.alpha = 1;
     record.dead = false;
+    record.deathTipAngle = 0;
     record.lastVisualX = position.x;
     record.lastVisualZ = position.z;
     record.animationTime = 0;
@@ -1360,6 +1385,9 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const group = this.playerGroups.get(playerId);
     if (!group) return;
 
+    // Tint only. The tip-over itself is damped in update() via
+    // `rec.deathTipAngle` — setting rotation.z here snapped the corpse flat
+    // in a single frame, which reads as no animation at all.
     group.traverse((obj) => {
       if (obj.userData.isHitbox) return;
       if (obj instanceof THREE.Mesh) {
@@ -1373,8 +1401,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
         }
       }
     });
-
-    group.rotation.z = dead ? Math.PI / 2 : 0;
   }
 
   private _disposeGroup(group: THREE.Group): void {
@@ -1385,8 +1411,26 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.clearAll();
     this.localAppearanceUnsub?.();
     this.localAppearanceUnsub = null;
+    this.localDeadUnsub?.();
+    this.localDeadUnsub = null;
     this.characterDashboardPanel?.destroy();
     this.characterDashboardPanel = null;
+  }
+
+  private _applyLocalDeadTint(dead: boolean): void {
+    const group = this.localAvatarGroup;
+    if (!group) return;
+    group.traverse((obj) => {
+      if (obj.userData.isHitbox || obj.userData.isEquipmentMesh) return;
+      if (obj instanceof THREE.Mesh) {
+        const mat = obj.material as THREE.MeshLambertMaterial;
+        if (dead) {
+          mat.color.setHex(DEAD_COLOR);
+        } else if (typeof obj.userData._baseColor === 'number') {
+          mat.color.setHex(obj.userData._baseColor);
+        }
+      }
+    });
   }
 
   private rebuildLocalAvatarGroup(): void {
@@ -1406,6 +1450,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.localAvatarAnimationTime = 0;
     this.localAvatarMotionInitialized = true;
     this.applyIdlePose(this.localAvatarGroup, 0);
+    if (this.localAvatarDead) this._applyLocalDeadTint(true);
     this.syncLocalAvatarTransform();
   }
 
@@ -1430,7 +1475,17 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.toVisualGroundY(transform.position.y) + oy,
       transform.position.z + oz,
     );
-    this.localAvatarGroup.rotation.set(0, transform.rotation.y + Math.PI, 0);
+    // Death tip-over, damped like the remote records': the local body falls
+    // to π/2 over ~0.5s and rights itself on respawn instead of standing
+    // idle through its own death (in third person / on a partner's client the
+    // local avatar is visible; in first person this is harmless).
+    const targetTip = this.localAvatarDead ? Math.PI / 2 : 0;
+    if (this.localDeathTipAngle !== targetTip) {
+      this.localDeathTipAngle += (targetTip - this.localDeathTipAngle)
+        * Math.min(1, this.lastUpdateDt * 5);
+      if (Math.abs(targetTip - this.localDeathTipAngle) < 0.002) this.localDeathTipAngle = targetTip;
+    }
+    this.localAvatarGroup.rotation.set(0, transform.rotation.y + Math.PI, this.localDeathTipAngle);
     this.localAvatarGroup.visible = this.localAvatarVisible;
     this.applyLocalAvatarAnimation(planarSpeed, this.lastUpdateDt);
     this.localAvatarLastX = transform.position.x;
@@ -1449,6 +1504,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private applyLocalAvatarAnimation(planarSpeed: number, dt: number): void {
     if (!this.localAvatarGroup) return;
     const { isCrouching, isAirborne } = this.localPresentationMovementState;
+    if (this.localAvatarDead) {
+      // Corpse: limbs settle to idle; the group tip in syncLocalAvatarTransform
+      // carries the fall. (Remote records do the same in applyProceduralAnimation.)
+      this.applyIdlePose(this.localAvatarGroup, dt);
+      return;
+    }
     if (!this.localAvatarVisible) {
       this.applyIdlePose(this.localAvatarGroup, dt);
       this.applyAirbornePose(this.localAvatarGroup, isAirborne, dt);
@@ -1677,6 +1738,46 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const group = this.playerGroups.get(playerId);
     if (!group) return;
     const normalized = normalizeAvatarAppearance(appearance);
+
+    // Structural fields decide the GEOMETRY (variant proportions, gender
+    // silhouette — `undead` draws a skeleton, masculine a rounded head).
+    // Recolouring a masculine avatar can never produce a skeleton, and the
+    // spawn race is real: the snapshot usually spawns this player with the
+    // default appearance BEFORE their PLAYER_APPEARANCE broadcast lands, so
+    // the broadcast is the first moment the true silhouette is known. When a
+    // structural field actually changed, rebuild the group and swap it in
+    // (rig accessors all read `group.userData.avatarRig` per call, so the
+    // swap is invisible to animation; equipment + cosmetic are reapplied).
+    const current = group.userData.avatarAppearance as AvatarAppearance | undefined;
+    const structuralChange = !current
+      || current.modelVariant !== normalized.modelVariant
+      || current.gender !== normalized.gender
+      || current.chestSize !== normalized.chestSize
+      || current.shoulderWidth !== normalized.shoulderWidth
+      || current.armLength !== normalized.armLength;
+    if (structuralChange) {
+      const replacement = createAvatarGroup(normalized);
+      setAvatarCosmeticProduct(replacement, appearance.cosmeticProductId);
+      replacement.position.copy(group.position);
+      replacement.rotation.copy(group.rotation);
+      replacement.visible = group.visible;
+      replacement.userData.playerId = playerId;
+      replacement.userData.isPlayerModel = true;
+      setRaycastLayersRecursive(replacement, 'player');
+      const record = this.players.get(playerId);
+      if (record?.renderedEquipmentId) {
+        setAvatarEquippedItem(replacement, record.renderedEquipmentId);
+      }
+      const parent = group.parent;
+      if (parent) {
+        parent.add(replacement);
+        parent.remove(group);
+      }
+      this.playerGroups.set(playerId, replacement);
+      this._disposeGroup(group);
+      return;
+    }
+
     setAvatarCosmeticProduct(group, appearance.cosmeticProductId);
 
     group.traverse((obj) => {
