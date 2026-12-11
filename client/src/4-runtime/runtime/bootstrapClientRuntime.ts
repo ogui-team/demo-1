@@ -4442,9 +4442,6 @@ const report = {
     vfxSystem,
     pathfindingSystem,
     debugManager,
-    dodInspectorPlugin,
-    authPlugin,
-    runtimeMixerPlugin,
     scriptedLevelSystem,
   });
 

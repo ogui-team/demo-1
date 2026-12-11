@@ -74,9 +74,6 @@ export interface RegisterSystemMetadataOptions {
   vfxSystem: VFXSystem;
   pathfindingSystem: PathfindingSystem;
   debugManager: unknown;
-  dodInspectorPlugin: unknown;
-  authPlugin: unknown;
-  runtimeMixerPlugin: unknown;
   scriptedLevelSystem: unknown | null;
   hordeSystem: HordeSystem;
   gatherSystem: GatherSystem;
@@ -139,9 +136,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     vfxSystem,
     pathfindingSystem,
     debugManager,
-    dodInspectorPlugin,
-    authPlugin,
-    runtimeMixerPlugin,
     scriptedLevelSystem,
     hordeSystem,
 } = options;
@@ -610,24 +604,15 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         metadata: { displayName: 'Debug Manager', category: 'Debug', order: 2 },
         capabilities: { exposesDebug: true, deterministic: false },
       },
-      {
-        id: 'dodInspectorPlugin',
-        system: dodInspectorPlugin,
-        metadata: { displayName: 'DOD Inspector Plugin', category: 'Debug', order: 3 },
-        capabilities: { exposesDebug: true, deterministic: false },
-      },
-      {
-        id: 'runtimeMixerPlugin',
-        system: runtimeMixerPlugin,
-        metadata: { displayName: 'Runtime Mixer Plugin', category: 'Debug', order: 5 },
-        capabilities: { usesEventBus: true, exposesDebug: true, deterministic: false },
-      },
-      {
-        id: 'authPlugin',
-        system: authPlugin,
-        metadata: { displayName: 'Auth Plugin', category: 'Core', order: 6 },
-        capabilities: { usesEventBus: true, exposesDebug: true, deterministic: false },
-      },
+      // The three SDK plugins (dod-inspector, runtime-mixer, auth) used to sit
+      // in this manifest and fail every boot: the corridor calls
+      // `system.init(systemContext)`, but a GamePlugin's init expects a
+      // PluginInitContext — `context.systemRegistry` and `context.sdk` do not
+      // exist on the corridor context, so all three threw (and AuthPlugin had
+      // already half-run: AuthService constructed, window globals set) before
+      // the PluginRegistry initialized them properly minutes later. Plugins
+      // have exactly one lifecycle owner, the PluginRegistry registration in
+      // bootstrapClientRuntime; they are not corridor systems.
     ],
     contextDeps: getContextDeps(mpClient),
     systemContext: systemContext as any,
