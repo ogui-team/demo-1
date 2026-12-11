@@ -75,7 +75,7 @@ describe('getMapCollisionLayout for the frontier', () => {
     // That has changed, deliberately. `hasMapCollisionLayout` now answers TRUE for the
     // frontier and `getMapCollisionLayout` serves the boxes transcribed from
     // `shared-contracts/world/aurelia-structures.ts` — the same table the client declares
-    // through the collision-authority handshake. See `HANDOVER_2026-10-02_QUESTS.md` and
+    // through the collision-authority handshake. See `archive/root-md/HANDOVER_2026-10-02_QUESTS.md` and
     // `AureliaStructureColliders.test.ts`, which pins the new behaviour.
     //
     // So the promise is now KEPT, and that is the stronger claim worth pinning: the
