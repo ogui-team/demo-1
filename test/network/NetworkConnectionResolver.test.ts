@@ -116,6 +116,39 @@ describe('NetworkConnectionResolver', () => {
     process.env.SERVER_URL = savedGeneric
   })
 
+  it('falls through to host:8080 on a LAN dev origin instead of reusing the page port', () => {
+    // Regression (phone connect, 2026-12-11): opening the dev page from a
+    // phone at http://192.168.x.x:3000 made the same-origin shortcut return
+    // ws://192.168.x.x:3000 — the WebSocket to the WEBPACK server, which
+    // cannot speak the game protocol. The page port is not the game port;
+    // only an empty port (80/443/proxy) or the service port itself may claim
+    // same-origin. Everything else resolves host + configured service port.
+    ;(import.meta as any).env = {}
+    const savedHttp = process.env.SERVER_HTTP_URL
+    const savedWs = process.env.SERVER_WS_URL
+    const savedGeneric = process.env.SERVER_URL
+    delete process.env.SERVER_HTTP_URL
+    delete process.env.SERVER_WS_URL
+    delete process.env.SERVER_URL
+
+    Object.defineProperty(window, 'location', {
+      value: {
+        protocol: 'http:',
+        hostname: '192.168.178.25',
+        port: '3000',
+      },
+      writable: true,
+    })
+
+    const resolver = new NetworkConnectionResolver()
+    expect(resolver.resolveWebSocketUrl()).toBe('ws://192.168.178.25:8080')
+    expect(resolver.resolveHttpUrl()).toBe('http://192.168.178.25:8080')
+
+    process.env.SERVER_HTTP_URL = savedHttp
+    process.env.SERVER_WS_URL = savedWs
+    process.env.SERVER_URL = savedGeneric
+  })
+
   it('validates snapshot schema constants and delta mode', () => {
     expect(SNAPSHOT_SCHEMA_VERSION).toBe(2)
     expect(SNAPSHOT_DELTA_MODE).toBe('sparse-entity-delta-v1')

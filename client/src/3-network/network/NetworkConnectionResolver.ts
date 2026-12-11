@@ -204,6 +204,18 @@ export class NetworkConnectionResolver {
       return null;
     }
 
+    // Same-origin is only correct when the PAGE is served from the game
+    // server's own port (production single-port deploy, or behind a proxy on
+    // 80/443). On a LAN dev origin the page sits on the webpack port (:3000)
+    // while the game server is :8080 — returning the page origin made the
+    // phone connect its WebSocket to webpack, which answered with the dev
+    // server instead of the game. A mismatched page port falls through to
+    // `resolveHost():servicePort` below, which is the address that works.
+    const expectedPort = kind === 'ws' ? this.config.wsPort : this.config.httpPort;
+    if (port && port !== String(expectedPort)) {
+      return null;
+    }
+
     const nextProtocol = kind === 'ws'
       ? (protocol === 'https:' ? 'wss:' : 'ws:')
       : protocol;
