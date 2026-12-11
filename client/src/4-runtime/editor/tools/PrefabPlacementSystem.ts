@@ -1130,15 +1130,22 @@ public selectPlacedEntity(entity: Entity): void {
       this.raycaster.set(originVec, directionVec);
       const objects: THREE.Object3D[] = [];
       activeScene.traverseVisible((object: THREE.Object3D) => {
-        if (matchesRaycastLayers(object, ['world'])) {
+        // Meshes only: `traverseVisible` already enumerates every mesh, so a
+        // non-recursive cast over this list hits the same ground without
+        // descending into sprite children. The previous recursive cast over
+        // layer-matched objects (groups included) tested every label/health
+        // sprite in the scene, and `Sprite.raycast` logs an error per sprite
+        // when no camera is set — 22 errors from one fallback cast during
+        // map-sync deserialize. Filtering hits afterwards could not prevent
+        // the log; the cast itself must not test sprites.
+        if ((object as THREE.Mesh).isMesh && matchesRaycastLayers(object, ['world'])) {
           objects.push(object);
         }
       });
-      const intersects = this.raycaster.intersectObjects(objects, true).filter((intersection) => {
-        // Ground queries only ever hit meshes. Recursive intersection also
-        // returns sprite children (health bars), whose raycast needs a camera
-        // set and which have no face — filtering them here keeps both the
-        // sprite errors and non-mesh hits out of the result.
+      const intersects = this.raycaster.intersectObjects(objects, false).filter((intersection) => {
+        // Kept as a guard so a non-mesh intersection (e.g. a Line) can never
+        // be read as ground; the mesh-only collection above already keeps
+        // sprites out of the cast itself.
         if (!(intersection.object as THREE.Mesh).isMesh) return false;
         const entityId = this.getEntityIdFromObject(intersection.object);
         return ignoreEntityId ? entityId !== ignoreEntityId : true;

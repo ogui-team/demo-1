@@ -2225,7 +2225,7 @@ metadata: {
         options.engineController.setGameMode(modeId, 'main-menu');
         logEvent('engine', `Gamemode set to ${modeId} (menu)`);
         if (options.mpClient.connected) {
-          options.mpClient.sendLobbyAction('GAME_MODE_SET', { mode: modeId });
+          options.mpClient.sendLobbyAction('LOBBY_MODE', { mode: modeId });
         }
       },
       getIdentityPanel: () => compositeAccessoryPanel,

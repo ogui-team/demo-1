@@ -95,6 +95,10 @@ export class RaycastInteraction {
 
     camera.getWorldDirection(this._dir);
     this._raycaster.set(camera.position, this._dir);
+    // Sprite.raycast needs the casting camera; `set()` does not assign it
+    // (only `setFromCamera` does). Without this, every sprite under the
+    // recursive candidate cast logs "Raycaster.camera needs to be set".
+    this._raycaster.camera = camera;
     this._raycaster.far = this.maxDist;
 
     const meshes = this._collectCandidateMeshes();

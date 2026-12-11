@@ -938,7 +938,10 @@ export class RuntimeAuxiliaryAssembly {
         targets.push(object);
       });
 
-      const intersections = raycaster.intersectObjects(targets, true);
+      // Non-recursive: `targets` already holds every mesh in the scene, so
+      // testing them directly covers every shootable without descending
+      // into sprite children (which need `raycaster.camera` set).
+      const intersections = raycaster.intersectObjects(targets, false);
       for (const hit of intersections) {
         const entityId = this.resolveCombatTargetId(hit.object);
         if (!entityId || entityId === this.worldRuntime.getActiveRuntimePlayerId()) continue;

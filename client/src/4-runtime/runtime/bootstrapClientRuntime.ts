@@ -2612,7 +2612,7 @@ void (async () => {
     // Z does nothing at all" looks like from the player's seat.
     mountSystem,
     // The raw client, for the sacrifice's server-relayed broadcast. It is the same
-    // instance `runtimeEventHandlers` uses for `GAME_MODE_SET`, and it is what
+    // instance `runtimeEventHandlers` uses for `LOBBY_MODE`, and it is what
     // `MultiplayerRuntimeCoordinator` does NOT expose — so passing the
     // coordinator here would produce an optional chain that compiles and reaches
     // nobody.

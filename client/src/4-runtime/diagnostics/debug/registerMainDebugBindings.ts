@@ -199,7 +199,7 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
       if (!engineGameModes.getMode(debugSelectedGameMode)) return;
       Engine.getEngineController()?.setGameMode(debugSelectedGameMode, 'debug-ui');
       if (mpClient.connected) {
-        mpClient.sendLobbyAction('GAME_MODE_SET', { mode: debugSelectedGameMode });
+        mpClient.sendLobbyAction('LOBBY_MODE', { mode: debugSelectedGameMode });
       }
       debugManager.refreshUI();
     },

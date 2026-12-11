@@ -369,7 +369,10 @@ export class PlayerPossessionService {
       }
     });
 
-    const intersections = raycaster.intersectObjects(candidates, true);
+    // Non-recursive: `candidates` already holds every visible mesh, so
+    // testing them directly covers all ground without descending into
+    // sprite children (which need `raycaster.camera` and only log errors).
+    const intersections = raycaster.intersectObjects(candidates, false);
     if (intersections.length === 0) {
       return null;
     }

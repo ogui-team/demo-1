@@ -138,7 +138,10 @@ describe('bootstrapRuntimeEventHandlers', () => {
 
   it('sends lobby action when game mode starts and client is connected', () => {
     gameBus.emit('gameModeStarted', { modeName: 'freeplay' })
-    expect(mpClient.sendLobbyAction).toHaveBeenCalledWith('GAME_MODE_SET', { mode: 'freeplay' })
+    // `LOBBY_MODE` is the action the server's lobby gate actually accepts
+    // (`LobbyManager` case 'LOBBY_MODE'); `GAME_MODE_SET` fell through to the
+    // gameplay-action mappers, which logged it as unknown and dropped it.
+    expect(mpClient.sendLobbyAction).toHaveBeenCalledWith('LOBBY_MODE', { mode: 'freeplay' })
   })
 
   it('records authoritative snapshot events to replay system', () => {

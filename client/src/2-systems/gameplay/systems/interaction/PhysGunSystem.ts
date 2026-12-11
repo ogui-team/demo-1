@@ -564,6 +564,11 @@ export class PhysGunSystem implements RoutedInputHandler {
     if (!camera) return;
     this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     this._raycaster.set(camera.position, this._forward);
+    // Sprite.raycast needs the casting camera; `set()` does not assign it
+    // (only `setFromCamera` does). Without this, every health-bar/pickup
+    // sprite under the recursive grab cast logs "Raycaster.camera needs to
+    // be set" and never hit-tests.
+    this._raycaster.camera = camera;
     // Longer than the hold range on purpose: you should be able to REACH OUT and
     // take something, then pull it in with the wheel. The old far plane was
     // HOLD_DIST_MAX, so the maximum reach and the maximum hold distance were the
@@ -653,6 +658,11 @@ export class PhysGunSystem implements RoutedInputHandler {
     if (!camera) return;
     this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     this._raycaster.set(camera.position, this._forward);
+    // Sprite.raycast needs the casting camera; `set()` does not assign it
+    // (only `setFromCamera` does). Without this, every health-bar/pickup
+    // sprite under the recursive grab cast logs "Raycaster.camera needs to
+    // be set" and never hit-tests.
+    this._raycaster.camera = camera;
     this._raycaster.far = GRAB_REACH_METERS;
 
     const hits = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);

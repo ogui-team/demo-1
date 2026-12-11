@@ -142,7 +142,7 @@ export function bootstrapRuntimeEventHandlers(options: BootstrapRuntimeEventHand
 
   gameBus.on('gameModeStarted', ({ modeName }) => {
     if (!mpClient.connected) return;
-    mpClient.sendLobbyAction('GAME_MODE_SET', { mode: modeName });
+    mpClient.sendLobbyAction('LOBBY_MODE', { mode: modeName });
   });
 
   // ────────────────────────────────────────────────────────────────────
