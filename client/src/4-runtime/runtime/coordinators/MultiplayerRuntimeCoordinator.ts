@@ -91,7 +91,7 @@ interface SessionLifecycleAdapter {
     source: string;
   }): void;
   handleConnected(payload: { playerId: string; roomId: string; hosted?: boolean }): void;
-  handleDisconnected(): void;
+  handleDisconnected(reason?: string): void;
   handleLocalPlayerDeath(payload: { playerId: string }, localPlayerId: string | null): void;
   handlePlayerRespawn(payload: { playerId: string; position: { x: number; y: number; z: number } }, localPlayerId: string | null): void;
   handleRoundEnd(): void;
@@ -1149,7 +1149,7 @@ export class MultiplayerRuntimeCoordinator {
     this.onMpClient('disconnected', (payload) => {
       this.syncGateState = 'locked';
       this.pendingSyncStart = null;
-      this.sessionLifecycleCoordinator?.handleDisconnected();
+      this.sessionLifecycleCoordinator?.handleDisconnected(payload?.reason);
       // `prepareMultiplayerLobby` deliberately disconnects any previous socket,
       // and MultiplayerClient.disconnect() emits `disconnected` with
       // `disconnected_by_client`. Treating that as a failure would announce a

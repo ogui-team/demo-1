@@ -239,7 +239,18 @@ export class SessionLifecycleCoordinator {
     this.setRuntimeMetricsSession('multiplayer', payload.roomId);
   }
 
-  handleDisconnected(): void {
+  handleDisconnected(reason?: string): void {
+    // A DELIBERATE disconnect is not a session ending either.
+    // `prepareMultiplayerLobby` disconnects the previous socket on purpose
+    // before every host/join/playOnline relaunch, and
+    // `MultiplayerClient.disconnect()` reports that as
+    // `disconnected_by_client`. Forwarding it here tore the world down and
+    // opened the ServerBrowser over the launch that was just starting —
+    // "I log in, then I have to connect again" — whenever `hasEverConnected`
+    // was already armed by an earlier (e.g. login-time) connection in the
+    // same page load. The caller is mid-relaunch by construction; the new
+    // socket's own outcome decides what happens next.
+    if (reason === 'disconnected_by_client') return;
     // A failed reconnect attempt in the OFFLINE fallback (no backend was ever
     // reached) is not a session ending. Do not tear the world down or open the
     // ServerBrowser — that is the "kicked to the lobby browser" loop. See

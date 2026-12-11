@@ -124,6 +124,29 @@ describe('SessionLifecycleCoordinator — the offline-fallback kick', () => {
     }
   })
 
+  it('ignores a deliberate relaunch disconnect even after a real session', () => {
+    // `prepareMultiplayerLobby` disconnects the previous socket BY DESIGN
+    // before every host/join/playOnline, and `MultiplayerClient.disconnect()`
+    // reports it as `disconnected_by_client`. When `hasEverConnected` was
+    // already armed (e.g. a login-time connection earlier in the page load),
+    // forwarding that event tore the world down and opened the ServerBrowser
+    // over the launch that was just starting: "I log in, then I have to
+    // connect again."
+    const calls: Recorded[] = []
+    const coordinator = new SessionLifecycleCoordinator(makeConfig(calls))
+
+    coordinator.handleConnected({ playerId: 'guest_44', roomId: 'lobby_1' })
+    calls.length = 0
+
+    coordinator.handleDisconnected('disconnected_by_client')
+    expect(methodsOf(calls)).toEqual([])
+
+    // The deliberate disconnect must not disarm the guard either: a genuine
+    // terminal disconnect afterwards still tears down and reopens the browser.
+    coordinator.handleDisconnected('connection_lost')
+    expect(methodsOf(calls)).toContain('showServerBrowser')
+  })
+
   it('arms the guard only on a CONNECT, never on a disconnect', () => {
     // The flag is set in exactly one place. If it were ever set from
     // `handleDisconnected` (or from a failed attempt's error path), the first
