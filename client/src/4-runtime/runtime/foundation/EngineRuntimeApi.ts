@@ -179,6 +179,31 @@ let entityManager: EntityManager | null = null;
 let entityRenderer: EntityRenderer | null = null;
 let selectionSystem: SelectionSystem | null = null;
 let gizmoSystem: GizmoSystem | null = null;
+
+/**
+ * Selection <-> gizmo wiring, bound once per instance pair.
+ *
+ * This lived only inside `bootstrapEditorStack`'s minimal-boot branch, so on
+ * the full-bootstrap path (both systems already constructed by Engine
+ * phases) nothing ever called it: the gizmo never learned the selection
+ * (its current-entity sync came only from its own pointer handling), and
+ * `SelectionSystem` never heard transform changes — the orange outline
+ * froze at its drag-start box for the whole drag and only moved on
+ * release. Binding at the one place both instances are known fixes both
+ * boot paths; the pair guard keeps re-binds (stack re-registration) from
+ * stacking duplicate select forwarding.
+ */
+let boundSelectionGizmoPair: { selection: SelectionSystem; gizmo: GizmoSystem } | null = null;
+function bindSelectionToGizmo(selection: SelectionSystem, gizmo: GizmoSystem): void {
+  selection.bindGizmoTransformChangeSource(gizmo);
+  if (boundSelectionGizmoPair?.selection === selection && boundSelectionGizmoPair?.gizmo === gizmo) {
+    return;
+  }
+  boundSelectionGizmoPair = { selection, gizmo };
+  selection.onSelect(() => gizmo.setSelectedEntityIds(selection.getSelectedIds()));
+  selection.onDeselect(() => gizmo.setSelectedEntityIds(selection.getSelectedIds()));
+  gizmo.setSelectedEntityIds(selection.getSelectedIds());
+}
 let componentInspector: ComponentInspector | null = null;
 let editorToolCoordinator: EditorToolCoordinator | null = null;
 let editorEventRouter: EditorEventRouter | null = null;
@@ -1183,6 +1208,9 @@ export function bindEngineEditorStack(stack: {
       editorSelection: selectionSystem ?? undefined,
       editorGizmo: gizmoSystem,
     });
+  }
+  if (selectionSystem && gizmoSystem) {
+    bindSelectionToGizmo(selectionSystem, gizmoSystem);
   }
   if (stack.editorEventRouter && !editorEventRouter) {
     editorEventRouter = stack.editorEventRouter;

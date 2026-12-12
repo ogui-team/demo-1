@@ -157,6 +157,9 @@ function buildMeshGrid(mesh: THREE.Mesh): TerrainHeightGrid {
     maxZ = Math.max(maxZ, world.z);
   }
 
+  if (!Number.isFinite(minX) || !Number.isFinite(minZ) || !Number.isFinite(maxX) || !Number.isFinite(maxZ)) {
+    return emptyGrid();
+  }
   const sizeX = Math.max(0.001, maxX - minX);
   const sizeZ = Math.max(0.001, maxZ - minZ);
   const fastPath = buildRegularGridSampler(minX, minZ, sizeX, sizeZ, worldPositions, worldHeights);
@@ -283,7 +286,15 @@ function buildNearestGridHeights(
 ): Float32Array {
   const resolution = TERRAIN_GRID_RESOLUTION;
   const heights = new Float32Array((resolution + 1) * (resolution + 1));
-  const bucketSize = Math.max(1, Math.ceil(Math.sqrt(worldHeights.length / 64)));
+  // Bucket size must ALSO scale with world size: with vertex-count-only
+  // sizing, a huge low-density mesh (arena ground, skybox) produced
+  // (sizeX/1) x (sizeZ/1) buckets — millions of empty arrays and a
+  // RangeError that aborted the terrain stroke committing it.
+  const bucketSize = Math.max(
+    1,
+    Math.ceil(Math.sqrt(worldHeights.length / 64)),
+    Math.ceil(Math.max(sizeX, sizeZ) / 512),
+  );
   const bucketsX = Math.max(1, Math.ceil(sizeX / bucketSize) + 1);
   const bucketsZ = Math.max(1, Math.ceil(sizeZ / bucketSize) + 1);
   const buckets: number[][] = Array.from({ length: bucketsX * bucketsZ }, () => []);

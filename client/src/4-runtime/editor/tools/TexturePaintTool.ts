@@ -217,6 +217,10 @@ export class TexturePaintTool implements RoutedInputHandler {
       if (activeIndicator && !this.painting) activeIndicator.visible = false;
       return this.painting;
     }
+    // Returning to TEXTURE mode: overlays were hidden on the way out
+    // (canPaint guard above). Re-show them on first hover hit, or the
+    // existing paint reads as undone until the next click.
+    this.setOverlaysVisible(true);
     if (!this.painting) {
       this.ensureIndicator();
       this.updateIndicator(hit.point, hit.normal);

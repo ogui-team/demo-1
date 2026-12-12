@@ -326,6 +326,31 @@ export class LevelPersistenceService {
     return JSON.stringify(this.serialize(), null, 2);
   }
 
+  /**
+   * Persist a built-in map into a slot WITHOUT applying it to the live
+   * world. The first-boot drift-bomb seed used `importJson`, which also
+   * deserializes — and `deserializeWorld` clears the entity manager. The
+   * seed ran as a floating async task, so on a fresh profile it landed
+   * whenever IndexedDB answered, wiping whatever the player had just
+   * placed in the editor ("placed, then gone"). Seeding writes storage;
+   * loading is a user act.
+   */
+  async seedSlot(json: string, slot: string): Promise<LevelPersistenceResult> {
+    const slotName = normalizeSlotName(slot);
+    const world = this.parseWorld(json);
+    if (!world) {
+      return { success: false, storage: 'none', slot: slotName, reason: 'Seed payload is not a valid level JSON.' };
+    }
+    try {
+      const stored = await this.persistWorld(slotName, world);
+      if (!stored.success) return stored;
+      this.rememberSlot(slotName);
+      return { success: true, storage: stored.storage, slot: slotName, entityCount: world.entities.length };
+    } catch (error) {
+      return { success: false, storage: 'none', slot: slotName, reason: 'Seed payload could not be stored.', reasonDetail: error };
+    }
+  }
+
   async importJson(json: string, slot = 'autosave_level'): Promise<LevelPersistenceResult> {
     const slotName = normalizeSlotName(slot);
     const world = this.parseWorld(json);

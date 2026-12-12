@@ -855,8 +855,16 @@ let geometry!: THREE.BufferGeometry;
           if (Array.isArray(heightData) && geometry.attributes.position) {
             const position = geometry.attributes.position as THREE.BufferAttribute;
             if (position.count === heightData.length) {
+              // Height axis is recorded by the writer: terrain planes are
+              // mesh-rotated -90degX with displacement in local Z, while
+              // authored primitive planes carry it in local Y. Writing Z
+              // displacement into Y (the old behaviour) rebuilt a flat
+              // plane and silently ate every terrain stroke.
+              const heightAxis = (geometrySpec.heightAxis as string | undefined) ?? 'y';
               for (let index = 0; index < position.count; index += 1) {
-                position.setY(index, heightData[index]);
+                if (heightAxis === 'z') position.setZ(index, heightData[index]);
+                else if (heightAxis === 'x') position.setX(index, heightData[index]);
+                else position.setY(index, heightData[index]);
               }
               geometry.computeVertexNormals();
             }

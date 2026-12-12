@@ -308,6 +308,11 @@ export interface GameEvents {
     timestamp: number;
   };
 
+  /** Physgun released an entity it had been holding in play mode. */
+  PHYSGUN_ENTITY_DROPPED: {
+    entityId: EntityID;
+  };
+
   /** Terrain geometry was edited by editor tools. */
   EDITOR_TERRAIN_MODIFIED: {
     center: { x: number; y: number; z: number };

@@ -1029,6 +1029,13 @@ export class GizmoSystem {
     // Abort the drag instead. A drag with no origin must not fall through to a
     // delta measured from the world origin.
     const startHit = new THREE.Vector3();
+    // Aim OUR raycaster at the current pointer first: it is only aimed in
+    // handlePointerMove, so at drag start it still holds whatever stale ray
+    // the previous move left behind. Intersecting the plane with that ray
+    // either missed (drag aborted on the spot — arrow click did nothing) or
+    // seeded dragStartPlanePoint from the wrong ray, and the first real
+    // move then applied the difference as a positional jump.
+    this.raycaster.setFromCamera(this.mouse, this.camera);
     if (!this.raycaster.ray.intersectPlane(this.dragPlane, startHit)) {
       this.abortDrag();
       return;
@@ -1504,6 +1511,31 @@ export class GizmoSystem {
         position: { ...position },
         rotation: { ...rotation },
         scale: { ...scale },
+      };
+    }
+
+    // NO sceneGraph: read the MESH's world transform, not the stateManager
+    // mirror. The mirror is written by the play kernel's movement sync,
+    // which does not tick in the editor — after snap-to-floor (or any
+    // entity.setPosition) it still holds the pre-snap position
+    // (live-probed: entity at y=270.05, mirror at y=3). Dragging from that
+    // snapshot teleported the entity back to the stale mirror position on
+    // the first move — the visible "jumps a little when I grab the arrow".
+    // The mesh is synced by every editor writer (snap, inspector, gizmo),
+    // so its world matrix is the freshest editor-side truth.
+    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
+    if (mesh) {
+      mesh.updateWorldMatrix(true, false);
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      mesh.matrixWorld.decompose(position, quaternion, scale);
+      const euler = new THREE.Euler().setFromQuaternion(quaternion, 'XYZ');
+      return {
+        id: entityId,
+        position: { x: position.x, y: position.y, z: position.z },
+        rotation: { x: euler.x, y: euler.y, z: euler.z },
+        scale: { x: scale.x, y: scale.y, z: scale.z },
       };
     }
 

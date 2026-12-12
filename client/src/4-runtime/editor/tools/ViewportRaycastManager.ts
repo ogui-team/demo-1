@@ -17,6 +17,28 @@ export interface ViewportRaycastConfig {
   raycastDistance?: number;
 }
 
+/**
+ * RENDER space -> WORLD space for a point hit on `object`.
+ *
+ * Level geometry lives under the floating-origin shifted group, so a mesh
+ * raycast returns points in render space (`world - origin.x/y/z`). Entity
+ * transforms live in world space. Using the hit point raw writes the
+ * origin offset into entity Y ("objects float/placed in the sky"). The
+ * shift is a pure translation of the top-level ancestor, so inverting that
+ * ancestor's matrixWorld converts the point back. Outside any shift the
+ * ancestor matrix is identity and this is a no-op.
+ */
+export function renderPointToWorldSpace(
+  scene: THREE.Object3D,
+  object: THREE.Object3D,
+  point: THREE.Vector3,
+): THREE.Vector3 {
+  let top: THREE.Object3D = object;
+  while (top.parent && top.parent !== scene) top = top.parent;
+  top.updateWorldMatrix(true, false);
+  return point.clone().applyMatrix4(new THREE.Matrix4().copy(top.matrixWorld).invert());
+}
+
 export class ViewportRaycastManager {
   private readonly raycaster: THREE.Raycaster;
 

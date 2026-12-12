@@ -15,7 +15,7 @@ import {
 import { getRaycastLayers } from '@engine/1-kernel/core/RaycastLayers';
 import { getCamera } from '../../../2-systems/render/Camera';
 import { resolveEntityRoot } from '../../../2-systems/render/world/EntityRootOriginOffset';
-import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { renderPointToWorldSpace, ViewportRaycastManager } from './ViewportRaycastManager';
 import { DeleteEntityCommand, SpawnEntityCommand } from '../commands/EditorEntityTransactions';
 import {
   createSpawnPointComponent,
@@ -1158,12 +1158,16 @@ public selectPlacedEntity(entity: Entity): void {
         const normal = first.face
           ? first.face.normal.clone().transformDirection(first.object.matrixWorld).normalize()
           : new THREE.Vector3(0, 1, 0);
+        // Mesh hits are in RENDER space (level group carries -origin);
+        // entity Y is world space. Convert or the snap writes the origin
+        // offset into every snapped entity.
+        const worldPoint = renderPointToWorldSpace(activeScene, first.object, first.point);
         return {
           entityId: 'editor_ground_mesh',
           point: {
-            x: first.point.x,
-            y: first.point.y,
-            z: first.point.z,
+            x: worldPoint.x,
+            y: worldPoint.y,
+            z: worldPoint.z,
           },
           normal: {
             x: normal.x,
@@ -1273,24 +1277,46 @@ public selectPlacedEntity(entity: Entity): void {
     const mesh = this.entityRenderer.getMeshForEntity?.(entity.id);
     if (!mesh) return;
 
-    const originalPosition = mesh.position.clone();
-    mesh.position.set(0, 0, 0);
+    // LOCAL bounds relative to the mesh root — never world bounds.
+    // `Box3.setFromObject` reads matrixWorld, which includes the entity
+    // root's floating-origin window offset (`-origin`, e.g. y=-267 in the
+    // editor). Subtracting that render-space min.y from the world-space
+    // entity y teleported every placed prefab ~origin.y into the sky
+    // ("placed, then gone") while the same measurement taken after the
+    // window closed looked perfect. Local space has no origin in it.
     mesh.updateWorldMatrix(true, true);
-    const bounds = new THREE.Box3().setFromObject(mesh);
-    mesh.position.copy(originalPosition);
-    mesh.updateWorldMatrix(true, true);
+    const meshToLocal = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+    const scratch = new THREE.Matrix4();
+    const corner = new THREE.Vector3();
+    let localMinY = Number.POSITIVE_INFINITY;
+    mesh.traverse((object) => {
+      const part = object as THREE.Mesh;
+      if (!part.isMesh || !part.geometry) return;
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      const bb = part.geometry.boundingBox;
+      if (!bb) return;
+      scratch.multiplyMatrices(meshToLocal, part.matrixWorld);
+      for (const cx of [bb.min.x, bb.max.x]) {
+        for (const cy of [bb.min.y, bb.max.y]) {
+          for (const cz of [bb.min.z, bb.max.z]) {
+            corner.set(cx, cy, cz).applyMatrix4(scratch);
+            if (corner.y < localMinY) localMinY = corner.y;
+          }
+        }
+      }
+    });
 
-    if (!Number.isFinite(bounds.min.y) || !Number.isFinite(bounds.max.y)) return;
+    if (!Number.isFinite(localMinY)) return;
 
     const current = entity.getPosition();
-    const groundedY = current.y - bounds.min.y;
+    const groundedY = current.y - localMinY;
     if (Math.abs(current.y - groundedY) <= 0.0001) return;
 
     entity.setPosition({ x: current.x, y: groundedY, z: current.z });
     this.entityRenderer.syncEntity(entity);
     editorInfo('[PrefabPlacementSystem] Normalized placed prefab pivot to ground', {
       entityId: entity.id,
-      localBoundsMinY: bounds.min.y,
+      localBoundsMinY: localMinY,
       groundedY,
     });
   }

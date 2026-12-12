@@ -1916,7 +1916,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
 void (async () => {
   if (levelPersistenceService && !(await levelPersistenceService.hasSlot('drift_bomb_classic'))) {
     try {
-      await levelPersistenceService.importJson(JSON.stringify(driftBombClassicMap), 'drift_bomb_classic');
+      await levelPersistenceService.seedSlot(JSON.stringify(driftBombClassicMap), 'drift_bomb_classic');
     } catch {
       // Seed is best-effort; the map still loads via editor save/load.
     }

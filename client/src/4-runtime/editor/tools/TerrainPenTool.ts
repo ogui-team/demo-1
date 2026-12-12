@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { gameBus, RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { getEntityManager } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
-import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { renderPointToWorldSpace, ViewportRaycastManager } from './ViewportRaycastManager';
 
 export interface TerrainStrokeInfo {
   mesh: THREE.Mesh;
@@ -221,11 +221,41 @@ export class TerrainPenTool implements RoutedInputHandler {
     return true;
   }
 
+  /**
+   * Local axis that carries WORLD up for this mesh. Editor/arena terrain is
+   * a PlaneGeometry in XY with mesh.rotation.x=-PI/2 and heights displaced
+   * into local Z — reading local Y as "height" (the old code) persisted the
+   * plane's layout axis, so every sculpt was rebuilt flat. Unrotated planes
+   * (whitebox floors authored flat in XZ with baked geometry) report 'y'.
+   */
+  private getHeightAxis(mesh: THREE.Mesh): 'x' | 'y' | 'z' {
+    mesh.updateWorldMatrix(true, false);
+    const localUp = new THREE.Vector3(0, 1, 0)
+      .transformDirection(new THREE.Matrix4().copy(mesh.matrixWorld).invert());
+    const ax = Math.abs(localUp.x);
+    const ay = Math.abs(localUp.y);
+    const az = Math.abs(localUp.z);
+    if (az >= ax && az >= ay) return 'z';
+    if (ax >= ay) return 'x';
+    return 'y';
+  }
+
+  private readHeight(position: THREE.BufferAttribute, index: number, axis: 'x' | 'y' | 'z'): number {
+    return axis === 'z' ? position.getZ(index) : axis === 'x' ? position.getX(index) : position.getY(index);
+  }
+
+  private writeHeight(position: THREE.BufferAttribute, index: number, axis: 'x' | 'y' | 'z', value: number): void {
+    if (axis === 'z') position.setZ(index, value);
+    else if (axis === 'x') position.setX(index, value);
+    else position.setY(index, value);
+  }
+
   private snapshotHeights(mesh: THREE.Mesh): number[] {
     const position = (mesh.geometry as THREE.BufferGeometry)?.attributes?.position as THREE.BufferAttribute | undefined;
     if (!position || position.itemSize !== 3) return [];
+    const axis = this.getHeightAxis(mesh);
     const heights: number[] = [];
-    for (let index = 0; index < position.count; index += 1) heights.push(position.getY(index));
+    for (let index = 0; index < position.count; index += 1) heights.push(this.readHeight(position, index, axis));
     return heights;
   }
 
@@ -238,9 +268,10 @@ export class TerrainPenTool implements RoutedInputHandler {
     const geometry = mesh.geometry as THREE.BufferGeometry;
     const position = geometry?.attributes?.position as THREE.BufferAttribute | undefined;
     if (!geometry || !position || position.itemSize !== 3) return;
+    const axis = this.getHeightAxis(mesh);
     const count = Math.min(position.count, heights.length);
     for (let index = 0; index < count; index += 1) {
-      position.setY(index, heights[index]);
+      this.writeHeight(position, index, axis, heights[index]);
     }
     position.needsUpdate = true;
     geometry.computeVertexNormals();
@@ -249,7 +280,11 @@ export class TerrainPenTool implements RoutedInputHandler {
     const normalAttribute = geometry.attributes.normal as THREE.BufferAttribute | undefined;
     if (normalAttribute) normalAttribute.needsUpdate = true;
     this.persistHeightData(mesh);
-    TerrainHeightProvider.setActiveMesh(mesh);
+    try {
+      TerrainHeightProvider.setActiveMesh(mesh);
+    } catch {
+      // Rebake is a cache sync, never a stroke failure.
+    }
   }
 
   private finishStroke(): void {
@@ -261,12 +296,18 @@ export class TerrainPenTool implements RoutedInputHandler {
     const geometry = mesh.geometry as THREE.BufferGeometry;
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
-    TerrainHeightProvider.setActiveMesh(mesh);
     const afterY = this.snapshotHeights(mesh);
     if (afterY.length === beforeY.length && afterY.every((value, index) => Math.abs(value - beforeY[index]) <= 1e-6)) {
       return;
     }
+    // Commit FIRST: the provider rebake below must never be able to abort
+    // the undo record for a stroke that already happened.
     this.onStrokeCompleted?.({ mesh, beforeY, afterY });
+    try {
+      TerrainHeightProvider.setActiveMesh(mesh);
+    } catch {
+      // Cache sync failure leaves the previous grid; stroke stands.
+    }
   }
 
   private getTerrainHit(event: MouseEvent): THREE.Intersection<THREE.Object3D> | null {
@@ -351,8 +392,11 @@ export class TerrainPenTool implements RoutedInputHandler {
     }
 
     this.persistHeightData(this.targetMesh);
+    // Consumers compare against WORLD entity positions; the hit point is
+    // render space (level group carries -origin). Convert at the source.
+    const worldPoint = renderPointToWorldSpace(this.scene, this.targetMesh, point);
     gameBus.emit('EDITOR_TERRAIN_MODIFIED', {
-      center: { x: point.x, y: point.y, z: point.z },
+      center: { x: worldPoint.x, y: worldPoint.y, z: worldPoint.z },
       radius: this.brushRadius,
       source: 'terrain_pen',
       timestamp: Date.now(),
@@ -401,14 +445,16 @@ export class TerrainPenTool implements RoutedInputHandler {
       return;
     }
 
+    const axis = this.getHeightAxis(mesh);
     const heightData: number[] = [];
     for (let index = 0; index < position.count; index += 1) {
-      heightData.push(position.getY(index));
+      heightData.push(this.readHeight(position, index, axis));
     }
 
     renderComponent.data.geometry = {
       ...renderComponent.data.geometry,
       heightData,
+      heightAxis: axis,
     };
     if (typeof entity.touch === 'function') {
       entity.touch();

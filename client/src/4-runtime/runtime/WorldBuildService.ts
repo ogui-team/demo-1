@@ -137,8 +137,19 @@ export class WorldBuildService {
   private readonly createDefaultGround: (() => Object3D | null) | null;
   private readonly getScene: () => Object3D | null;
   private activeWorldBuffer: ActiveWorldBuffer | null = null;
+  /**
+   * Entities the physgun dropped during the current play session. The
+   * editor-granted physgun is an editing tool: on play->edit restore, ONLY
+   * these transforms merge back into the buffer (player/physics/enemies
+   * still discard). Cleared when a new buffer is captured at play entry.
+   * App-lifetime subscription: this service is constructed once per boot.
+   */
+  private readonly physgunTouchedEntityIds = new Set<string>();
 
   constructor(config: WorldBuildServiceConfig) {
+    gameBus.on('PHYSGUN_ENTITY_DROPPED', ({ entityId }) => {
+      this.physgunTouchedEntityIds.add(entityId);
+    });
     this.sceneSerializationSystem = config.sceneSerializationSystem;
     this.saveLoadManager = config.saveLoadManager;
     this.sceneGraph = config.sceneGraph;
@@ -196,6 +207,7 @@ export class WorldBuildService {
     };
 
     this.activeWorldBuffer = buffer;
+    this.physgunTouchedEntityIds.clear();
     gameBus.emit('stateMutation', {
       source: 'WorldBuildService',
       path: 'runtime.activeWorldBuffer',
@@ -220,10 +232,58 @@ export class WorldBuildService {
     this.ensureEnvironmentEntities();
   }
 
+  /**
+   * Merge ONLY physgun-touched entity transforms from the live play world
+   * into the editor buffer, ahead of restore. Returns merged count.
+   */
+  private mergePhysgunTouchedIntoBuffer(): number {
+    const buffer = this.activeWorldBuffer;
+    if (!buffer || !this.saveLoadManager || this.physgunTouchedEntityIds.size === 0) return 0;
+    const baselineIds = new Set(buffer.runtimeWorld.entities.map((entity) => entity.id));
+    const snapshot = this.saveLoadManager.serializeWorld({ includeRuntimeEntities: false, excludeEditorOnlyEntities: true });
+    const touchedEntities = snapshot.entities.filter(
+      (entity) => this.physgunTouchedEntityIds.has(entity.id) && baselineIds.has(entity.id) && !this.isPlayerEntity(entity),
+    );
+    this.physgunTouchedEntityIds.clear();
+    if (touchedEntities.length === 0) return 0;
+
+    const merged = this.mergeWorldStates(buffer.runtimeWorld, { ...snapshot, entities: touchedEntities });
+    buffer.runtimeWorld = merged.runtimeWorld;
+
+    const refreshed = this.sceneSerializationSystem?.serializeScene('object') ?? null;
+    if (refreshed) {
+      const refreshedById = new Map(refreshed.entities.map((entry) => [entry.sourceEntityId, entry]));
+      const touchedIds = new Set(touchedEntities.map((entity) => entity.id));
+      buffer.scene = {
+        ...buffer.scene,
+        entities: buffer.scene.entities.map((entry) => {
+          const updated = refreshedById.get(entry.sourceEntityId);
+          return updated && touchedIds.has(entry.sourceEntityId) && this.isValidWorldPosition(updated.transform?.position)
+            ? updated
+            : entry;
+        }),
+      };
+    }
+
+    if (buffer.sceneRoot) {
+      const transformById = new Map(touchedEntities.map((entity) => [entity.id, entity.transform] as const));
+      buffer.sceneRoot.traverse((object) => {
+        if (!object.name.startsWith('entity_')) return;
+        const transform = transformById.get(object.name.slice('entity_'.length));
+        if (!transform?.position) return;
+        object.position.set(transform.position.x, transform.position.y, transform.position.z);
+        if (transform.rotation) object.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
+        if (transform.scale) object.scale.set(transform.scale.x, transform.scale.y, transform.scale.z);
+      });
+    }
+    return touchedEntities.length;
+  }
+
   async restoreEditorWorldFromBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
     if (!this.activeWorldBuffer || !this.saveLoadManager) {
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
     }
+    this.mergePhysgunTouchedIntoBuffer();
 
     // The mounted scene-root snapshot contains meshes named `entity_<id>`. To
     // avoid orphaned duplicates, restore must be ID-preserving so

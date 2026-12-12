@@ -31,4 +31,34 @@ describe('TerrainPenTool.applyHeightData (stroke undo/redo write-back)', () => {
 
     tool.deactivate(scene);
   });
+
+  it('rotated terrain plane: heights write the LOCAL Z axis (world up), not layout Y', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    const tool = new TerrainPenTool({ scene, camera, enabled: true });
+    // Editor/arena ground shape: PlaneGeometry in XY, mesh rotated -90degX,
+    // heights displaced into local Z. Writing Y here scrambling the plane
+    // layout was the "sculpt rebuilds flat / ground never changes" bug.
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(10, 10, 4, 4));
+    mesh.rotation.x = -Math.PI / 2;
+    scene.add(mesh);
+    mesh.updateWorldMatrix(true, true);
+
+    const toolPrivate = tool as never as {
+      getHeightAxis(m: THREE.Mesh): string;
+      snapshotHeights(m: THREE.Mesh): number[];
+    };
+    expect(toolPrivate.getHeightAxis(mesh)).toBe('z');
+
+    const count = mesh.geometry.attributes.position.count;
+    tool.applyHeightData(mesh, new Array<number>(count).fill(1.5));
+    const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    expect(position.getZ(0)).toBeCloseTo(1.5);
+    // Layout axis untouched.
+    expect(position.getY(0)).toBeCloseTo(5);
+    // Snapshot round-trips the same axis values (stroke undo path).
+    expect(toolPrivate.snapshotHeights(mesh).every((v) => Math.abs(v - 1.5) < 1e-6)).toBe(true);
+
+    tool.deactivate(scene);
+  });
 });

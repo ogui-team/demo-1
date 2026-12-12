@@ -678,10 +678,16 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   private _drop(): void {
     if (!this._heldId) return;
+    const droppedId = this._heldId;
     // Hand the lock back before clearing the local id, otherwise the service
     // cannot resolve the authority id and the release would go out for an
     // untracked object.
-    this.worldObjectAuthority?.requestWorldObjectRelease?.(this._heldId);
+    this.worldObjectAuthority?.requestWorldObjectRelease?.(droppedId);
+    // Record the drop for the play->edit handoff: the editor-granted
+    // physgun is an editing tool, so its moves must survive the P cycle.
+    // WorldBuildService merges ONLY these touched transforms back into the
+    // editor buffer; every other play mutation still discards.
+    gameBus.emit('PHYSGUN_ENTITY_DROPPED', { entityId: droppedId });
     this._heldId = null;
     this.interactionManager?.clearOverride('physgun');
     this._refreshHUD();

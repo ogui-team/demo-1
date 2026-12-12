@@ -183,4 +183,37 @@ describe('TexturePaintTool stroke placement (Aurelia-scale ground)', () => {
     expect(terrain.userData.whiteboxTexture).toBeUndefined();
     tool.dispose();
   });
+
+  it('re-shows overlays on returning to TEXTURE mode (paint must not read as undone)', () => {
+    const scene = new THREE.Scene();
+    const terrain = makeGroundPlane(100);
+    scene.add(terrain);
+    let active = true;
+    const tool = new TexturePaintTool(scene, new THREE.PerspectiveCamera(), () => active);
+    (tool as any).config.selectedTexture = 'grass';
+    (tool as any).paintAt(terrain, new THREE.Vector3(), new THREE.Vector2(0.5, 0.5), new THREE.Vector3(0, 1, 0), 0);
+
+    const overlay = terrain.children.find((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh;
+    expect(overlay).toBeDefined();
+    expect(overlay.visible).toBe(true);
+
+    // Leave TEXTURE: move hides every overlay (existing behaviour).
+    active = false;
+    (tool as any).handlePointerMove({} as MouseEvent);
+    expect(overlay.visible).toBe(false);
+
+    // Return to TEXTURE and hover the surface: overlays must come back
+    // WITHOUT a new click, or existing paint reads as undone.
+    active = true;
+    (tool as any).pickGround = () => ({
+      mesh: terrain,
+      point: new THREE.Vector3(),
+      uv: new THREE.Vector2(0.5, 0.5),
+      normal: new THREE.Vector3(0, 1, 0),
+      faceIndex: 0,
+    });
+    (tool as any).handlePointerMove({} as MouseEvent);
+    expect(overlay.visible).toBe(true);
+    tool.dispose();
+  });
 });

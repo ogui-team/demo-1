@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
@@ -136,6 +137,72 @@ describe('GizmoSystem — abort/cancel end the coordinator drag and commit undo'
     expect(coordinator.endGizmoDrag).toHaveBeenCalledTimes(1);
     expect((gizmo as never as { isDraggingBody: boolean }).isDraggingBody).toBe(false);
     gizmo.destroy();
+  });
+
+  it('snapshot reads the MESH world transform, not the stale stateManager mirror (no grab jump)', () => {
+    const { gizmo, entity } = makeGizmo();
+    // Live-probed editor state: entity snapped to ground at y=270.05, but
+    // the stateManager mirror still holds the pre-snap placement y=3
+    // (kernel movement sync does not tick in the editor). A snapshot from
+    // the mirror teleports the entity back to y=3 on the first drag move.
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    mesh.name = `entity_${entity.id}`;
+    mesh.position.set(0, 270, 0);
+    (gizmo as never as { scene: THREE.Scene }).scene.add(mesh);
+    const snapshot = (gizmo as never as {
+      getTransformSnapshot(id: string): { position: { x: number; y: number; z: number } } | null;
+    }).getTransformSnapshot(entity.id);
+    expect(snapshot?.position.y).toBeCloseTo(270);
+    expect(snapshot?.position.y).not.toBeCloseTo(-5);
+    gizmo.destroy();
+  });
+
+  it('arrow pointerdown arms the drag (raycaster aimed at down, not stale) and first move does not jump', () => {
+    const { gizmo, entity } = makeGizmo();
+    const g = gizmo as never as {
+      scene: THREE.Scene;
+      camera: THREE.PerspectiveCamera;
+      raycaster: THREE.Raycaster;
+      draggedAxis: string | null;
+    };
+    // Mesh at the entity's real position; the harness stateManager mirror
+    // returns (0,0,-5) regardless — snapshot must come from the mesh.
+    entity.setPosition({ x: 0, y: 0, z: -5 });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    mesh.name = `entity_${entity.id}`;
+    mesh.position.set(0, 0, -5);
+    g.scene.add(mesh);
+    gizmo.enable();
+    gizmo.setSelectedEntityIds([entity.id]);
+    gizmo.setMode('translate');
+    gizmo.updateGizmoVisuals();
+
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('data-engine-canvas', 'true');
+    canvas.width = 800;
+    canvas.height = 600;
+    document.body.appendChild(canvas);
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => '' }) as DOMRect;
+
+    // Deliberately stale ray: aimed backwards before the down event.
+    g.raycaster.set(new THREE.Vector3(0, 0, 5), new THREE.Vector3(0, 0, 1));
+
+
+    const downEv = new MouseEvent('mousedown', { bubbles: true, clientX: 503, clientY: 300, button: 0 });
+    Object.defineProperty(downEv, 'target', { value: canvas });
+    expect(gizmo.handlePointerDown(downEv)).toBe(true);
+    expect(g.draggedAxis).toBe('x');
+    expect(entity.getPosition()).toEqual({ x: 0, y: 0, z: -5 });
+
+    const moveEv = new MouseEvent('mousemove', { bubbles: true, clientX: 543, clientY: 300, button: 0 });
+    Object.defineProperty(moveEv, 'target', { value: canvas });
+    gizmo.handlePointerMove(moveEv);
+    const pos = entity.getPosition();
+    expect(pos.x).toBeGreaterThan(0);
+    expect(pos.x).toBeLessThan(2);
+    expect(pos.y).toBeCloseTo(0);
+    gizmo.destroy();
+    canvas.remove();
   });
 
   it('cancelInteraction commits the live-applied transform (undo entry is not lost)', () => {
