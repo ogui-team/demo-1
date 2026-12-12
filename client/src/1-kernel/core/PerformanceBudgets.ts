@@ -244,23 +244,23 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // 10,000 keeps the budget code path intact while making the materials check
   // effectively a no-op for editor workloads — the editor is a dev tool, not
   // a shipping frame.
-  // RE-ARMED 2026-12-12 (stabilization marathon S4-T6) at the band ceilings:
-  // the static measurements moved — draw calls 267 (Castle Gate worst),
-  // materials 53 (was 121 on 2026-12-09) — so both budgets sat above the
-  // bands `RenderBudgetMeasurement` enforces from both ends:
+  // RE-ARMED 2026-12-12 (stabilization marathon S4-T6, corrected S5-T3):
+  // static measurements — draw calls 267 (Castle Gate worst), materials
+  // 53 (was 121 on 2026-12-09) — against LIVE hub steady-state measured
+  // the same day: 326–417 distinct visible materials (budget-sampled 403
+  // in the golden-path smoke). The bands `RenderBudgetMeasurement`
+  // enforces from both ends are therefore:
   //   maxDrawCalls ∈ [267 + 1,408 … ⌊267 × 1.25⌋ + 1,408]  = [1,675 … 1,741]
-  //   maxMaterials ∈ [53 + 215 … ⌊53 × 1.25⌋ + 215]        = [268 … 281]
-  // Both numbers below sit AT their ceilings: the maximum live headroom
-  // the guard allows. The 215-material live allowance is retained from
-  // the 2026-12-10 live measurement (336 steady); a fresh live steady
-  // re-measure is owed — if live still reads ~336, dev builds will throw
-  // and force it, which is the guard working as designed. Production
-  // folds the whole check out (see IS_DEV_BUILD below), so packaged
-  // builds cannot trip on this either way.
+  //   maxMaterials ∈ [53 + 370 … ⌊53 × 1.25⌋ + 370]        = [423 … 436]
+  // (allowance 370 = the measured live delta, up from 215 in 2026-12-10;
+  // the static spots under-read the hub spawn view, which is exactly
+  // what the allowance exists to cover). Both budgets sit inside their
+  // bands near the ceiling: maximum live headroom the guard allows.
+  // Production folds the whole check out (see IS_DEV_BUILD below).
   maxDrawCalls: 1_741,
   maxTriangles: 380_000,
   maxShadowCasters: 400,
-  maxMaterials: 281,
+  maxMaterials: 430,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //

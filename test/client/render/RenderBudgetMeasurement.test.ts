@@ -118,7 +118,12 @@ const MOB_PACK_TRIANGLE_ALLOWANCE = 133_638;
  * frame. Like the triangle allowance, this figure is a live measurement to
  * be re-derived when the pack models change; this suite cannot measure it.
  */
-const LIVE_SCENE_MATERIAL_ALLOWANCE = 215;
+// Re-measured 2026-12-12 (S5-T3 smoke): live hub steady-state distinct
+// visible materials read 326–417 across two sessions (budget-sampled 403),
+// against the harness static measurement of 53 — a delta of up to ~364.
+// 370 covers the observed top of that range with the static spots'
+// own variance; the band ceiling (⌊53 × 1.25⌋ + 370 = 436) still binds.
+const LIVE_SCENE_MATERIAL_ALLOWANCE = 370;
 
 interface Vantage {
   label: string;

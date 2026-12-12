@@ -56,6 +56,7 @@
     "scorecard:sweep": "node scripts/project-sweep-scorecard.mjs",
     "scorecard:multiplayer": "node scripts/multiplayer-scorecard.mjs",
     "scorecard:fps": "node scripts/fps-scorecard.mjs",
+    "smoke:golden-path": "node scripts/smoke-golden-path.mjs",
     "scorecard:v8-jit": "node scripts/v8-jit-scorecard.mjs",
     "sim": "node scripts/sim-runner.mjs",
     "codegen:manifest": "node scripts/codegen-manifest.mjs",
