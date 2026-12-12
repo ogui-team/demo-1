@@ -32,9 +32,9 @@ import {
 import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
 import {
   WorldResourceTracker,
-  AURELIA_RESOURCE_TRACKER_KEY,
+  WORLD_RESOURCE_TRACKER_KEY,
   disposeWorldGroup,
-} from './AureliaWorldResources';
+} from './WorldResources';
 
 /** Dispose a built frontier world (tree traverse + tracker drain). */
 export { disposeWorldGroup as disposeWorld };
@@ -356,7 +356,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // deliberately NOT registered — the cache owns those.
   const resourceTracker = new WorldResourceTracker();
   resourceTracker.registerRoot(root);
-  root.userData[AURELIA_RESOURCE_TRACKER_KEY] = resourceTracker;
+  root.userData[WORLD_RESOURCE_TRACKER_KEY] = resourceTracker;
   root.userData.worldProfile = 'aurelia-frontier';
   root.userData.mapSize = { width: AURELIA_WORLD_SIZE, depth: AURELIA_WORLD_SIZE };
   root.userData.playableHalf = AURELIA_PLAYABLE_HALF;

@@ -5,7 +5,7 @@ import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/Scrip
 import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
-import { disposeWorldGroup } from './AureliaWorldResources';
+import { disposeWorldGroup } from './WorldResources';
 
 export interface DebugConsoleManagerFactoryParams {
   currentManager: ReturnType<typeof createClientDebugConsoleManager> | null;

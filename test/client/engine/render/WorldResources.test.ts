@@ -7,10 +7,10 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 
 import {
-  AURELIA_RESOURCE_TRACKER_KEY,
+  WORLD_RESOURCE_TRACKER_KEY,
   WorldResourceTracker,
   disposeWorldGroup,
-} from '../../../../client/src/4-runtime/runtime/coordinators/AureliaWorldResources';
+} from '../../../../client/src/4-runtime/runtime/coordinators/WorldResources';
 
 function spyDispose<T extends { dispose: () => void }>(resource: T): T {
   const holder: { dispose: () => void } = resource;
@@ -72,7 +72,7 @@ describe('WorldResourceTracker + disposeWorldGroup', () => {
     tracker.registerRoot(new THREE.Group());
 
     const root = new THREE.Group();
-    root.userData[AURELIA_RESOURCE_TRACKER_KEY] = tracker;
+    root.userData[WORLD_RESOURCE_TRACKER_KEY] = tracker;
     root.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial()));
 
     disposeWorldGroup(root);
@@ -91,7 +91,7 @@ describe('WorldResourceTracker + disposeWorldGroup', () => {
     tracker.trackMaterial(shared);
 
     const root = new THREE.Group();
-    root.userData[AURELIA_RESOURCE_TRACKER_KEY] = tracker;
+    root.userData[WORLD_RESOURCE_TRACKER_KEY] = tracker;
     root.add(new THREE.Mesh(new THREE.BufferGeometry(), shared));
 
     disposeWorldGroup(root);

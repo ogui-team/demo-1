@@ -34,7 +34,7 @@
 import * as THREE from 'three';
 
 /** userData key under which a builder stashes its tracker on the root group. */
-export const AURELIA_RESOURCE_TRACKER_KEY = '__aureliaResourceTracker';
+export const WORLD_RESOURCE_TRACKER_KEY = '__worldResourceTracker';
 
 export class WorldResourceTracker {
   private readonly geometries = new Set<THREE.BufferGeometry>();
@@ -107,7 +107,7 @@ export class WorldResourceTracker {
 
 /** The tracker a builder stashed on its root group, if any. */
 export function getWorldResourceTracker(root: THREE.Object3D): WorldResourceTracker | null {
-  const tracker = (root.userData as Record<string, unknown> | undefined)?.[AURELIA_RESOURCE_TRACKER_KEY];
+  const tracker = (root.userData as Record<string, unknown> | undefined)?.[WORLD_RESOURCE_TRACKER_KEY];
   return tracker instanceof WorldResourceTracker ? tracker : null;
 }
 

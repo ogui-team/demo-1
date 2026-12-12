@@ -138,6 +138,12 @@ import { loadFrontierCharacterProfile } from '../ui/AureliaAttributeAllocator';
 import { GASBridge } from '../../2-systems/gameplay/systems/gas/GASBridge';
 import { runDOD_HealthBufferTest } from '../tests/DOD_HealthBufferTest';
 import { registerRuntimeSystems, registerSaveLoadHandlers } from './bootstrap/systemRegistration';
+import {
+  gateUpdatable,
+  getActiveBootstrapProfile,
+  profileForGameMode,
+  setActiveBootstrapProfile,
+} from './bootstrap/BootstrapProfiles';
 import { bootstrapGameplayInputStack } from './bootstrap/bootstrapInputStack';
 import { bootstrapGameplayInventoryStack } from './bootstrap/bootstrapInventoryStack';
 import { bootstrapDeveloperConsoleStack } from './bootstrap/bootstrapConsoleStack';
@@ -2394,15 +2400,30 @@ void (async () => {
     worldObjectAuthorityDiagnostics: () => worldRuntime.getWorldObjectAuthorityDiagnostics(),
     spriteSystems: {
       spriteAtlasSystem: { update: () => spriteAtlasSystem.update() },
-      camera2DSystem,
-      spriteAnimationSystem,
-      physics2DSystem,
-      input2DAdapterSystem,
-      tilemapSystem,
-      parallax2DSystem,
-      spriteRenderSystem,
-      ui2DSystem,
+      // 2D-stack ticks are profile-gated (S5-T2): constructed always (the
+      // editor/inspector reach for them), ticked only where the active
+      // bootstrap profile allows — a hub/frontier session is a 3D
+      // server world with no 2D entities to step. The gate reads the ACTIVE
+      // profile per tick, so mode transitions take effect next frame.
+      camera2DSystem: gateUpdatable(camera2DSystem, () => getActiveBootstrapProfile().tick2DStack),
+      spriteAnimationSystem: gateUpdatable(spriteAnimationSystem, () => getActiveBootstrapProfile().tick2DStack),
+      physics2DSystem: gateUpdatable(physics2DSystem, () => getActiveBootstrapProfile().tick2DStack),
+      input2DAdapterSystem: gateUpdatable(input2DAdapterSystem, () => getActiveBootstrapProfile().tick2DStack),
+      tilemapSystem: gateUpdatable(tilemapSystem, () => getActiveBootstrapProfile().tick2DStack),
+      parallax2DSystem: gateUpdatable(parallax2DSystem, () => getActiveBootstrapProfile().tick2DStack),
+      spriteRenderSystem: gateUpdatable(spriteRenderSystem, () => getActiveBootstrapProfile().tick2DStack),
+      ui2DSystem: gateUpdatable(ui2DSystem, () => getActiveBootstrapProfile().tick2DStack),
     },
+  });
+  // Bootstrap profile follows the game mode (S5-T2): frontier sessions run
+  // the hub profile (no 2D tick); every other mode — and mode end —
+  // returns to full. App-lifetime subscription, like the other mode
+  // listeners in this bootstrap.
+  gameBus.on('gameModeStarted', ({ modeName }: { modeName?: string }) => {
+    setActiveBootstrapProfile(profileForGameMode(modeName));
+  });
+  gameBus.on('gameModeEnded', () => {
+    setActiveBootstrapProfile('full');
   });
   // ── Phase 5: the quest log panel ───────────────────────────────────────
   //

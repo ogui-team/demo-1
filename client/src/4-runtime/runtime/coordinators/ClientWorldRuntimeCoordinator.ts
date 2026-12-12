@@ -3,7 +3,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { levelClock } from '@engine/4-runtime/runtime/foundation/LevelClock';
-import { disposeWorldGroup } from './AureliaWorldResources';
+import { disposeWorldGroup } from './WorldResources';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
