@@ -291,4 +291,44 @@ describe('PrefabPlacementSystem', () => {
 
     system.destroy()
   })
+
+  it('snaps to the surface at the AIM height, not the highest stacked surface (editor ground vs arena top)', () => {
+    // Live-probed stack: editor ground at y=0 under a transparent arena box
+    // whose top is y=270. The cast starts ~1024m up, so nearest-hit snapped
+    // every placement to 270 ("placed, then gone" out of the editor frustum).
+    const entity = new Entity('door_1', 'Prefab_Cc0QArchDoor')
+    entity.setPosition({ x: 0, y: 0.5, z: 0 })
+
+    const entityRenderer = { syncEntity: vi.fn() }
+    const system = new PrefabPlacementSystem({
+      selectionSystem: { getSelectedEntity: () => null },
+      toolCoordinator: {
+        getActiveTool: () => 'SELECT',
+        isBusy: () => false,
+        setActiveTool: vi.fn(() => true),
+      },
+      entityManager: {
+        getEntity: (entityId: string) => entityId === entity.id ? entity : null,
+        getEntities: () => [entity],
+        destroyEntity: () => false, createEntityFromData: vi.fn(() => null as any),
+      },
+      entityRenderer,
+      camera: new THREE.PerspectiveCamera(),
+    })
+
+    system.setRuntimeServices({
+      physicsSystem: {
+        raycastFirst: (_origin: unknown, _dir: unknown, cfg: { ignore?: string[] }) => {
+          if (!cfg?.ignore?.includes('arena_box')) {
+            return { entityId: 'arena_box', point: { x: 0, y: 270, z: 0 }, normal: { x: 0, y: 1, z: 0 } }
+          }
+          return { entityId: 'editor_ground', point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } }
+        },
+      },
+    })
+
+    expect(system.snapEntityToFloor(entity.id)).toBe(true)
+    expect(entity.getPosition().y).toBeCloseTo(0.05)
+    system.destroy()
+  })
 })

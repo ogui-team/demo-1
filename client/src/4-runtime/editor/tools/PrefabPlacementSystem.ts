@@ -1112,12 +1112,32 @@ public selectPlacedEntity(entity: Entity): void {
     };
     const direction = { x: 0, y: -1, z: 0 };
 
+    // The cast starts ~1024m above the aim point, so the nearest hit is the
+    // HIGHEST surface under it — wrong whenever surfaces stack. In the
+    // editor-after-freeplay scene the transparent arena box top (y=270)
+    // sits above the editor ground (y=0) the user actually aimed at, and
+    // every placement snapped 270m up out of the editor frustum ("placed,
+    // then gone — but still movable"). Walk hits down to the first surface
+    // at/under the aim height; the buried-entity fallback (no such surface)
+    // keeps the highest hit, which lifts buried spawns as before.
+    const AIM_TOLERANCE_Y = 2;
     if (this.physicsSystem) {
-      const hit = this.physicsSystem.raycastFirst(origin, direction, {
+      const ignored = new Set<string>(ignoreEntityId ? [ignoreEntityId] : []);
+      let hit = this.physicsSystem.raycastFirst(origin, direction, {
         maxDistance,
         layerMask: ['environment'],
-        ignore: ignoreEntityId ? [ignoreEntityId] : [],
+        ignore: [...ignored],
       });
+      let guard = 0;
+      while (hit && hit.point.y > position.y + AIM_TOLERANCE_Y && guard < 4) {
+        ignored.add(hit.entityId);
+        hit = this.physicsSystem.raycastFirst(origin, direction, {
+          maxDistance,
+          layerMask: ['environment'],
+          ignore: [...ignored],
+        });
+        guard += 1;
+      }
       if (hit) {
         return hit;
       }
@@ -1154,7 +1174,17 @@ public selectPlacedEntity(entity: Entity): void {
         return ignoreEntityId ? entityId !== ignoreEntityId : true;
       });
       if (intersects.length > 0) {
-        const first = intersects[0];
+        // Same at/under-aim selection as the physics branch above: intersects
+        // are sorted nearest-from-origin (descending height), so take the
+        // first hit at/under the aim height, else the first hit overall.
+        let first = intersects[0];
+        for (const candidate of intersects) {
+          const candidateY = renderPointToWorldSpace(activeScene, candidate.object, candidate.point).y;
+          if (candidateY <= position.y + AIM_TOLERANCE_Y) {
+            first = candidate;
+            break;
+          }
+        }
         const normal = first.face
           ? first.face.normal.clone().transformDirection(first.object.matrixWorld).normalize()
           : new THREE.Vector3(0, 1, 0);
