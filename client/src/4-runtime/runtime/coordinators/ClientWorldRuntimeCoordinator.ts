@@ -2183,6 +2183,37 @@ export class ClientWorldRuntimeCoordinator {
     return levelGroup;
   }
 
+  /**
+   * Compile every shader program the mounted scene needs NOW, while the
+   * loading surface is still up.
+   *
+   * Measured in freeplay (2026-12-12): programs otherwise linked lazily
+   * across the first ~15 s of play — 277 `linkProgram` calls, ~88% of CPU
+   * in `getProgramInfoLog` during the window — because each material
+   * variant compiles on first render, and entities/materials activate
+   * progressively after the mount. The player pays that as hitches in
+   * the first seconds of every session. `renderer.compile` walks the
+   * scene and links everything reachable; shadow-depth variants still
+   * compile on first shadow render, but the main-pass storm is gone.
+   * Best-effort: a warm-up failure must never block entering the level.
+   */
+  private warmShaderPrograms(): void {
+    try {
+      const renderer = Engine.getEngineRenderer();
+      const camera = Engine.getEngineCamera();
+      const scene = Engine.getEngineScene();
+      if (!renderer || !camera || !scene) return;
+      const startedAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      renderer.compile(scene, camera);
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt;
+      if (elapsed > 50) {
+        console.log(`[WorldBuild] shader warm-up: ${elapsed.toFixed(0)}ms`);
+      }
+    } catch (error) {
+      console.warn('[WorldBuild] shader warm-up failed (continuing):', error);
+    }
+  }
+
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
     // Level enter: level time restarts from zero and does not advance
     // until the level mounts (sync path below, or the async frontier
@@ -2233,6 +2264,7 @@ export class ClientWorldRuntimeCoordinator {
     const mountedLevel = this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
     // WORLD_READY for the synchronous maps: level time starts at the mount.
     levelClock.start();
+    this.warmShaderPrograms();
     return mountedLevel;
   }
 
@@ -2348,6 +2380,7 @@ export class ClientWorldRuntimeCoordinator {
     // WORLD_READY: the async build took as long as it took; level time
     // starts NOW, at the mount — not when the build began.
     levelClock.start();
+    this.warmShaderPrograms();
     return mounted;
   }
 
@@ -2492,6 +2525,7 @@ export class ClientWorldRuntimeCoordinator {
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('hub:build:mounted');
     levelClock.start();
+    this.warmShaderPrograms();
     return mounted;
   }
 

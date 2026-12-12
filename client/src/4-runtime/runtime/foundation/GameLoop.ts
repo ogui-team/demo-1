@@ -469,7 +469,13 @@ export function startGameLoop(): void {
     // Clamp long RAF gaps so tab switches/debugger pauses cannot explode physics.
     const rawDeltaTime = (currentTime - lastTime) / 1000;
     if (rawDeltaTime > MAX_FRAME_DELTA_SECONDS) {
-      droppedFrameCount += Math.max(0, Math.floor(rawDeltaTime / FIXED_TIMESTEP_SECONDS) - 1);
+      // Count only simulation time the clamp actually DISCARDS. A 52 ms
+      // frame under a 50 ms clamp discards 2 ms — no fixed step is lost,
+      // so nothing was "dropped"; counting floor(raw/step)-1 there made a
+      // merely slow machine report thousands of dropped frames. A hidden
+      // tab or debugger pause discards its whole excess, which is the
+      // event this counter exists to surface.
+      droppedFrameCount += Math.floor((rawDeltaTime - MAX_FRAME_DELTA_SECONDS) / FIXED_TIMESTEP_SECONDS);
     }
     deltaTime = Math.min(Math.max(rawDeltaTime, 0), MAX_FRAME_DELTA_SECONDS);
     lastTime = currentTime;
