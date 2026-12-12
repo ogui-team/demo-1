@@ -57,6 +57,8 @@ function descStyle(): string {
 export class AureliaVendorHUD {
   private root: HTMLDivElement | null = null;
   private goldHud: HTMLDivElement | null = null;
+  /** Last string written to the gold counter; `update()` runs per frame. */
+  private lastGoldHudText = '';
   private readonly disposers: Array<() => void> = [];
   private active = false;
   private openVendor: AureliaVendorDefinition | null = null;
@@ -212,9 +214,15 @@ export class AureliaVendorHUD {
     // tester read "63.141333 HP" off this counter — a raw float wearing an
     // HP-shaped slot. Round it, and keep GOLD as the leading, unambiguous label.
     const gold = Math.round(snapshot.gold);
-    this.goldHud.textContent =
+    // Write-on-change: `update()` runs every frame, but gold/kills/skills
+    // change rarely — an identical textContent write still costs layout.
+    const text =
       `GOLD ${gold}   ·   ${snapshot.enemiesFarmed} felled`
       + (learned > 0 ? `   ·   ${learned} skill${learned === 1 ? '' : 's'}` : '');
+    if (text !== this.lastGoldHudText) {
+      this.lastGoldHudText = text;
+      this.goldHud.textContent = text;
+    }
   }
 
   private render(): void {

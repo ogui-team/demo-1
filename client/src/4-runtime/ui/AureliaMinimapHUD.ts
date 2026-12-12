@@ -404,8 +404,11 @@ export class AureliaMinimapHUD {
     const label = this.ports.getCurrentZoneLabel?.() ?? null;
     const total = listMapZones().length;
     const known = discovered === null ? null : discovered.size;
-    this.captionEl.textContent = label
+    const text = label
       ? `${label.toUpperCase()}  ·  ${known === null ? `${total} ZONES` : `${known}/${total} FOUND`}`
       : `AURELIA  ·  ${known === null ? `${total} ZONES` : `${known}/${total} FOUND`}`;
+    // Write-on-change: the label/discovery pair changes on zone entry, not
+    // per frame; identical writes still cost layout.
+    if (this.captionEl.textContent !== text) this.captionEl.textContent = text;
   }
 }

@@ -85,6 +85,15 @@ export class AureliaCompassHUD {
   private active = false;
   private readonly disposers: Array<() => void> = [];
   private readonly forward = new THREE.Vector3();
+  // Marker pools, collected ONCE per activation and grown append-only.
+  // `update()` runs every frame: re-collecting `strip.children` into fresh
+  // arrays (and spreading the static POI lists) allocated per frame, and
+  // rewriting identical `textContent` forced layout work for no change.
+  // Text writes are now change-only; only left/opacity move every frame,
+  // which is the compass's actual motion.
+  private readonly cardinalMarkers: HTMLElement[] = [];
+  private readonly poiMarkers: HTMLSpanElement[] = [];
+  private readonly visiblePois: CompassPoi[] = [];
 
   constructor() {
     this.disposers.push(gameBus.on('gameModeStarted', ({ modeName }) => {
@@ -124,6 +133,9 @@ export class AureliaCompassHUD {
       this.root?.remove();
       this.root = null;
       this.strip = null;
+      this.cardinalMarkers.length = 0;
+      this.poiMarkers.length = 0;
+      this.visiblePois.length = 0;
       return;
     }
     if (this.root || typeof document === 'undefined') return;
@@ -166,42 +178,42 @@ export class AureliaCompassHUD {
 
   private renderCardinals(cameraBearing: number): void {
     if (!this.strip) return;
-    // Collected, not indexed positionally.
-    //
-    // The cardinals and the POI markers are siblings in one strip, so
-    // `children[index]` handed back POI markers as soon as the first village
-    // came into range: the compass wrote "N" onto a village label, and the real
-    // cardinal nodes — which sit at the end of the child list by then — were
-    // never touched again. Collecting the cardinals explicitly is what keeps
-    // the two marker kinds from writing over each other.
-    const markers: HTMLElement[] = [];
-    for (const child of Array.from(this.strip.children)) {
-      if (child instanceof HTMLElement && child.dataset['cardinal'] !== undefined) markers.push(child);
-    }
-    while (markers.length < CARDINALS.length) {
+    // Cardinal markers are collected into their OWN pool (never indexed
+    // positionally into `strip.children`): the cardinals and the POI
+    // markers are siblings in one strip, so `children[index]` handed back
+    // POI markers as soon as the first village came into range and the
+    // compass wrote "N" onto a village label. The pool is append-only for
+    // the life of one activation — collected once, grown to eight, then
+    // reused every frame with no allocation and no text rewrites (each
+    // cardinal's label is constant, written at creation).
+    while (this.cardinalMarkers.length < CARDINALS.length) {
       const marker = document.createElement('span');
       marker.dataset['cardinal'] = '';
       marker.style.cssText = 'position:absolute;top:10px;transform:translateX(-50%);font-size:11px;letter-spacing:1px;';
+      marker.textContent = CARDINALS[this.cardinalMarkers.length].label;
       this.strip.appendChild(marker);
-      markers.push(marker);
+      this.cardinalMarkers.push(marker);
     }
-    CARDINALS.forEach((entry, index) => {
-      const marker = markers[index];
-      if (!marker) return;
+    for (let index = 0; index < CARDINALS.length; index += 1) {
+      const marker = this.cardinalMarkers[index];
+      const entry = CARDINALS[index];
+      if (!marker || !entry) continue;
       const relative = normalizeAngle((entry.bearing * Math.PI) / 180 - cameraBearing);
-      marker.textContent = entry.label;
       marker.style.left = `${this.markerPercent(relative)}%`;
       // Fades towards the edges but stays legible, for the same reason the POI
       // markers do: a cardinal at the edge of the strip is still the direction
       // you are facing.
       marker.style.opacity = String(Math.max(0.3, 1 - Math.abs(relative) / Math.PI));
-    });
+    }
   }
 
   private renderPois(cameraBearing: number, position: { x: number; z: number }): void {
     if (!this.strip) return;
 
-    const visible: CompassPoi[] = [...PRIMARY_POIS, ...TOWN_POIS];
+    const visible = this.visiblePois;
+    visible.length = 0;
+    for (const poi of PRIMARY_POIS) visible.push(poi);
+    for (const poi of TOWN_POIS) visible.push(poi);
     for (const poi of ENEMY_OUTPOSTS) {
       if (Math.hypot(poi.x - position.x, poi.z - position.z) <= OUTPOST_REVEAL_DISTANCE) {
         visible.push(poi);
@@ -244,12 +256,7 @@ export class AureliaCompassHUD {
    */
   private ensurePoiMarkerPool(needed: number): HTMLSpanElement[] {
     if (!this.strip) return [];
-    const markers: HTMLSpanElement[] = [];
-    for (const child of Array.from(this.strip.children)) {
-      if (child instanceof HTMLSpanElement && child.dataset['poiId'] !== undefined) {
-        markers.push(child);
-      }
-    }
+    const markers = this.poiMarkers;
     while (markers.length < needed) {
       const marker = document.createElement('span');
       marker.dataset['poiId'] = '';
@@ -300,12 +307,21 @@ export class AureliaCompassHUD {
     // glance was the one that looked least deliberate.
     const isCitadel = poi.kind === 'citadel';
     const label = isCitadel ? `◆ ${poi.label}` : `· ${poi.label}`;
-    marker.textContent = `${label} ${distance}m`;
+    // Text/color write only on change: distance rounds to whole metres, so
+    // most frames rewrite the identical string — and an identical
+    // textContent write still costs layout. Position/opacity below are
+    // the compass's actual per-frame motion and always update.
+    const text = `${label} ${distance}m`;
+    if (marker.textContent !== text) marker.textContent = text;
     marker.style.left = `${this.markerPercent(relative)}%`;
     // Warm gold for the citadel, a desaturated green for everything else —
     // the pair this HUD has always used, matching the Frontier palette in
     // `FrontierJobHUD` and `AureliaVendorHUD`.
-    marker.style.color = isCitadel ? '#f2d06b' : '#9ed6ab';
+    const color = isCitadel ? '#f2d06b' : '#9ed6ab';
+    if (marker.dataset['poiKind'] !== color) {
+      marker.dataset['poiKind'] = color;
+      marker.style.color = color;
+    }
     // Fades out towards the edges of the strip, but never to nothing: a
     // destination at the very edge of the view is still a destination, and a
     // fully transparent marker reads as "nothing that way".
