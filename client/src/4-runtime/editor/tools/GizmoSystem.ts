@@ -524,10 +524,16 @@ export class GizmoSystem {
 
   cancelInteraction(reason = 'cancelled'): void {
     const wasDragging = this.draggedAxis !== null || this.isDraggingBody;
+    // Clear the drag flags FIRST: emitTransformCommit validates targets and
+    // a validation failure re-enters cancelInteraction — with flags already
+    // clear that re-entry cannot recurse into a second commit.
     this.draggedAxis = null;
     this.isDraggingBody = false;
     if (wasDragging) {
       this.toolCoordinator?.endGizmoDrag(reason);
+      // Transforms were already applied live during the drag; without this
+      // commit they would keep the new pose with NO undo entry.
+      this.emitTransformCommit();
       // Entity positions changed during drag — force gizmo re-sync next frame.
       this._gizmoDirty = true;
     }
@@ -949,14 +955,26 @@ export class GizmoSystem {
    * body teleported out of view. A drag that cannot start must not stay armed.
    */
   private abortDrag(): void {
+    const wasDragging = this.draggedAxis !== null || this.isDraggingBody;
     this.isDraggingBody = false;
     this.draggedAxis = null;
+    if (wasDragging) {
+      // Every other drag-end path ends the coordinator drag; aborting without
+      // it left busyOwner stuck on 'gizmo' and the NEXT drag refused to start.
+      this.toolCoordinator?.endGizmoDrag('abort');
+      // A mid-drag abort (plane miss) may already have applied moves live —
+      // commit them so the undo stack matches the scene.
+      this.emitTransformCommit();
+    }
     this.dragSelectionIds = [];
     this.dragStartSnapshots.clear();
   }
 
   private setupDragPlane(hitPoint: THREE.Vector3): void {
-    if (!this.ensureRuntimeBindings('setupDragPlane')) return;
+    if (!this.ensureRuntimeBindings('setupDragPlane')) {
+      this.abortDrag();
+      return;
+    }
     if (!this.selectedEntityId || !this.camera) {
       this.abortDrag();
       return;

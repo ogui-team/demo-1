@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { gameBus, RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { getEntityManager } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
+
+export interface TerrainStrokeInfo {
+  mesh: THREE.Mesh;
+  beforeY: number[];
+  afterY: number[];
+}
 
 export interface TerrainPenToolConfig {
   scene: THREE.Scene;
@@ -10,6 +17,8 @@ export interface TerrainPenToolConfig {
   brushStrength?: number;
   enabled?: boolean;
   canPaint?: () => boolean;
+  /** Fired once per stroke (pointer-up); bootstrap records a TerrainStrokeCommand. */
+  onStrokeCompleted?: (stroke: TerrainStrokeInfo) => void;
 }
 
 export class TerrainPenTool implements RoutedInputHandler {
@@ -19,6 +28,9 @@ export class TerrainPenTool implements RoutedInputHandler {
   private readonly camera: THREE.Camera;
   private readonly raycastManager = new ViewportRaycastManager();
   private readonly canPaint: (() => boolean) | null;
+  private readonly onStrokeCompleted: ((stroke: TerrainStrokeInfo) => void) | null;
+  private strokeStartHeights: number[] | null = null;
+  private strokeMesh: THREE.Mesh | null = null;
   private readonly lifecycleDisposers: Array<() => void> = [];
   private brushIndicator: THREE.Line | null = null;
   private isDragging = false;
@@ -33,6 +45,7 @@ export class TerrainPenTool implements RoutedInputHandler {
     this.brushStrength = config.brushStrength ?? 0.05;
     this.enabled = config.enabled ?? true;
     this.canPaint = config.canPaint ?? null;
+    this.onStrokeCompleted = config.onStrokeCompleted ?? null;
 
     this.lifecycleDisposers.push(
       gameBus.on('EDITOR_TOOL_CHANGED', ({ tool }) => {
@@ -147,6 +160,9 @@ export class TerrainPenTool implements RoutedInputHandler {
 
     this.targetMesh = hitMesh;
     this.isDragging = true;
+    // Stroke transaction opens BEFORE the first dab (E4): undo restores this.
+    this.strokeMesh = hitMesh;
+    this.strokeStartHeights = this.snapshotHeights(hitMesh);
 
     const normal = this.getWorldNormal(hit);
     const isRaising = event.button === 0 && !event.shiftKey;
@@ -161,6 +177,7 @@ export class TerrainPenTool implements RoutedInputHandler {
       this.hideIndicator();
       this.isDragging = false;
       this.targetMesh = null;
+      this.finishStroke();
       return false;
     }
 
@@ -200,7 +217,56 @@ export class TerrainPenTool implements RoutedInputHandler {
     this.isDragging = false;
     this.targetMesh = null;
     this.activeBrushRaises = true;
+    this.finishStroke();
     return true;
+  }
+
+  private snapshotHeights(mesh: THREE.Mesh): number[] {
+    const position = (mesh.geometry as THREE.BufferGeometry)?.attributes?.position as THREE.BufferAttribute | undefined;
+    if (!position || position.itemSize !== 3) return [];
+    const heights: number[] = [];
+    for (let index = 0; index < position.count; index += 1) heights.push(position.getY(index));
+    return heights;
+  }
+
+  /**
+   * Write a heightfield back (undo/redo entry point): vertices, normals,
+   * BOUNDS (raycast + frustum must see the new shape), persisted heightData,
+   * and the shared height provider so placement and play agree immediately.
+   */
+  public applyHeightData(mesh: THREE.Mesh, heights: readonly number[]): void {
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    const position = geometry?.attributes?.position as THREE.BufferAttribute | undefined;
+    if (!geometry || !position || position.itemSize !== 3) return;
+    const count = Math.min(position.count, heights.length);
+    for (let index = 0; index < count; index += 1) {
+      position.setY(index, heights[index]);
+    }
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    const normalAttribute = geometry.attributes.normal as THREE.BufferAttribute | undefined;
+    if (normalAttribute) normalAttribute.needsUpdate = true;
+    this.persistHeightData(mesh);
+    TerrainHeightProvider.setActiveMesh(mesh);
+  }
+
+  private finishStroke(): void {
+    const mesh = this.strokeMesh;
+    const beforeY = this.strokeStartHeights;
+    this.strokeMesh = null;
+    this.strokeStartHeights = null;
+    if (!mesh || !beforeY || beforeY.length === 0) return;
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    TerrainHeightProvider.setActiveMesh(mesh);
+    const afterY = this.snapshotHeights(mesh);
+    if (afterY.length === beforeY.length && afterY.every((value, index) => Math.abs(value - beforeY[index]) <= 1e-6)) {
+      return;
+    }
+    this.onStrokeCompleted?.({ mesh, beforeY, afterY });
   }
 
   private getTerrainHit(event: MouseEvent): THREE.Intersection<THREE.Object3D> | null {

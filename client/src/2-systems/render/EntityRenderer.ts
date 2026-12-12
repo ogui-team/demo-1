@@ -1409,13 +1409,13 @@ let geometry!: THREE.BufferGeometry;
       for (let mi = 0; mi < materials.length; mi += 1) {
         let material = materials[mi];
         if (!(material)) continue;
-        // COPY-ON-WRITE: shared primitive materials come from the EntityRenderer
-        // cache. Mutating one would repaint every entity sharing it, so clone
-        // first and swap onto the mesh. Only primitive bodies (canRecolor) are
-        // eligible — authored `.glb` models mutate in place (existing behaviour,
-        // pinned by EntityRendererAuthoredColour.test.ts). The clone is marked
-        // per-entity so the next edit finds it directly.
-        if (canRecolor && material.userData?.perEntityMaterial !== true) {
+        // COPY-ON-WRITE for EVERY body: authored `.glb` materials are shared
+        // per-key by GltfModelCache, so inspector scalars (roughness/metalness/
+        // wireframe) written in place repainted every mob of that key. Clone
+        // first and swap onto the mesh; colour rules below still gate on
+        // canRecolor, so authored palettes survive (the clone copies them).
+        // The clone is marked per-entity so the next edit finds it directly.
+        if (material.userData?.perEntityMaterial !== true) {
           const clone = material.clone();
           clone.userData.perEntityMaterial = true;
           material = clone;

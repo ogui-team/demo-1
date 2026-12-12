@@ -109,9 +109,17 @@ describe('authored .glb bodies keep their own palette', () => {
 
     renderer.applyEntityMaterialSettings('e1', { ...PREFAB_SETTINGS, metalness: 0.6, wireframe: true });
 
-    expect(materials[0].roughness).toBeCloseTo(0.35, 5);
-    expect(materials[0].metalness).toBeCloseTo(0.6, 5);
-    expect(materials[0].wireframe).toBe(true);
+    // Scalars land on the entity's OWN (copy-on-write cloned) material…
+    const applied = (root.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(applied.roughness).toBeCloseTo(0.35, 5);
+    expect(applied.metalness).toBeCloseTo(0.6, 5);
+    expect(applied.wireframe).toBe(true);
+    expect(applied.color.getHex()).toBe(AUTHORED_BODY);
+    // …and never on the shared per-key template material, or editing one mob
+    // would repaint every mob of that key (E1 copy-on-write contract).
+    expect(materials[0].roughness).toBeCloseTo(1, 5);
+    expect(materials[0].metalness).toBeCloseTo(0, 5);
+    expect(materials[0].wireframe).toBe(false);
   });
 
   it('DOES stamp the swatch on a generated body, which is what makes the case above mean something', () => {

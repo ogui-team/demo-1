@@ -25,6 +25,17 @@ function cloneSceneObject(object: THREE.Object3D): THREE.Object3D {
     // textures) leak into the snapshot and survive into the restored editor
     // world, resetting authored textures/materials after every play session.
     if (child instanceof THREE.Mesh) {
+      // Geometry too (E5 follow-up): `Object3D.clone(true)` shares
+      // BufferGeometry, so disposing a play world's meshes deallocated the
+      // geometry the editor buffer still referenced (the missing-ground
+      // bug WorldBuildService worked around). A cloned geometry owns its
+      // attribute arrays; disposing it cannot touch the snapshot's.
+      // InstancedMesh geometry is the shared unit primitive (tiny), and
+      // SkinnedMesh geometry clones cleanly. Sprites are NOT Meshes and
+      // keep three's module-shared quad — never clone/dispose that.
+      if (child.geometry) {
+        child.geometry = child.geometry.clone();
+      }
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       const clonedMaterials = materials.map((m) => (m ? m.clone() : m));
       if (Array.isArray(child.material)) {

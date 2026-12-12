@@ -21,7 +21,15 @@ import * as THREE from 'three';
 import { EventBus } from '@engine/0-foundation/foundation/EventBus';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
 import { type RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import { getEntityManager } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import { editorWarn } from '../EditorLogger';
+import type { PixelSnapshot } from '../commands/EditorEntityTransactions';
+
+export interface TextureStrokeInfo {
+  mesh: THREE.Mesh;
+  before: PixelSnapshot;
+  after: PixelSnapshot;
+}
 
 export type GroundTextureKind = 'dirt' | 'grass' | 'brick' | 'concrete' | 'wood';
 
@@ -68,12 +76,12 @@ export function emitGroundTexturePaintConfig(config: GroundTextureConfig): void 
  * tool instance lives, so strokes survive tool switches within a session as
  * long as the same scene mesh remains active.
  *
- * SCOPE (honest, unlike the previous docblock): the painted canvas is NOT
- * serialized. It lives in `canvases`/`overlays` plus the by-reference
- * `mesh.userData.texturePaintCanvas`, which no save path reads; large
- * procedural terrain is rebuilt from code on every load. Persisting paint
- * (canvas data URL keyed by surface id) is a separate serialization task — do
- * not claim round-trips here until a writer and a reader both exist.
+ * SCOPE: brushed paint persists as a PNG data URL on the entity's render
+ * component (`texturePaintDataUrl`, written in `commitTexture`, restored in
+ * `ensureCanvas`), so it round-trips through SaveLoad like terrain
+ * `heightData`. It does not survive unless the mesh resolves to an entity
+ * with a render component — static level geometry rebuilt from code on
+ * load has nowhere to store it, same limit as TerrainPenTool.
  */
 export class TexturePaintTool implements RoutedInputHandler {
   private readonly scene: THREE.Scene;
@@ -113,6 +121,8 @@ export class TexturePaintTool implements RoutedInputHandler {
   private indicator: THREE.LineLoop | null = null;
   private painting = false;
   private strokeEntityId: string | null = null;
+  private readonly strokeBefore = new Map<THREE.Mesh, PixelSnapshot>();
+  private onStrokeCompleted: ((stroke: TextureStrokeInfo) => void) | null = null;
   private readonly unsubscribeConfig: () => void;
 
   constructor(scene: THREE.Scene, camera: THREE.Camera, canPaint: (() => boolean) | null = null) {
@@ -134,12 +144,34 @@ export class TexturePaintTool implements RoutedInputHandler {
     return { ...this.config };
   }
 
+  setOnStrokeCompleted(callback: ((stroke: TextureStrokeInfo) => void) | null): void {
+    this.onStrokeCompleted = callback;
+  }
+
+  /** Undo/redo entry point: restore canvas pixels and re-upload the overlay. */
+  public applyTextureSnapshot(mesh: THREE.Mesh, snapshot: PixelSnapshot): void {
+    const canvas = this.canvases.get(mesh) ?? this.ensureCanvas(mesh);
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const imageData = new ImageData(new Uint8ClampedArray(snapshot.data), snapshot.width, snapshot.height);
+    context.putImageData(imageData, 0, 0);
+    this.commitTexture(mesh, canvas);
+  }
+
+  private snapshotCanvas(canvas: HTMLCanvasElement): PixelSnapshot | null {
+    const context = canvas.getContext('2d');
+    if (!context || typeof context.getImageData !== 'function') return null;
+    const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+    return { width: canvas.width, height: canvas.height, data: new Uint8ClampedArray(imageData.data) };
+  }
+
   handlePointerDown(event: MouseEvent): boolean {
     if (this.canPaint && !this.canPaint()) return false;
     if (this.config.selectedTexture === null || event.button !== 0) return false;
     const hit = this.pickGround(event, true);
     if (!hit) return false;
     this.painting = true;
+    this.strokeBefore.clear();
     this.setOverlaysVisible(true);
     this.lastPaintCanvasX = -1;
     this.lastPaintCanvasY = -1;
@@ -210,6 +242,16 @@ export class TexturePaintTool implements RoutedInputHandler {
       activeIndicator.visible = false;
     }
     this.flushTextureUploads();
+    // One undo step per painted mesh (E4): before = stroke-start pixels.
+    for (const [mesh, before] of this.strokeBefore) {
+      const canvas = this.canvases.get(mesh);
+      if (!canvas) continue;
+      const after = this.snapshotCanvas(canvas);
+      if (!after) continue;
+      const changed = before.data.some((value, index) => value !== after.data[index]);
+      if (changed) this.onStrokeCompleted?.({ mesh, before, after });
+    }
+    this.strokeBefore.clear();
     if (this.lastPaintTexture) {
       const point = this.lastPaintPoint;
       editorTexturePaintBus.emit('strokeCompleted', {
@@ -363,6 +405,10 @@ export class TexturePaintTool implements RoutedInputHandler {
     const canvas = this.ensureCanvas(mesh);
     const context = canvas.getContext('2d');
     if (!context) return;
+    if (this.painting && !this.strokeBefore.has(mesh)) {
+      const before = this.snapshotCanvas(canvas);
+      if (before) this.strokeBefore.set(mesh, before);
+    }
     // A box geometry maps the SAME 0..1 UV range onto each of its 6 faces, and
     // this tool keeps ONE canvas per mesh, so a stroke on one face is visible on
     // all of them. Worse, the UVs of two different faces are unrelated, so
@@ -531,6 +577,20 @@ export class TexturePaintTool implements RoutedInputHandler {
       } else {
         context.clearRect(0, 0, canvas.width, canvas.height);
       }
+      // Restore persisted brushed paint (round-trips through render data).
+      const storedDataUrl = this.getStoredTexturePaintDataUrl(mesh);
+      if (storedDataUrl) {
+        try {
+          const image = new Image();
+          image.onload = () => {
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            this.commitTexture(mesh, canvas);
+          };
+          image.src = storedDataUrl;
+        } catch {
+          // No image decoding in this environment: base fill stands.
+        }
+      }
     }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -567,6 +627,52 @@ export class TexturePaintTool implements RoutedInputHandler {
       if (map) map.needsUpdate = true;
     }
     mesh.userData.texturePaintCanvas = canvas;
+    this.persistTexturePaint(mesh, canvas);
+  }
+
+  /**
+   * Brushed paint persistence (E4 follow-up): the canvas PNG lives on the
+   * entity's render component (`texturePaintDataUrl`, same pattern as
+   * terrain `heightData`), so SaveLoad round-trips it. Previously the
+   * canvas was session-only state that no save path read.
+   */
+  private persistTexturePaint(mesh: THREE.Mesh, canvas: HTMLCanvasElement): void {
+    const entity = this.resolveRenderEntity(mesh);
+    if (!entity) return;
+    let dataUrl: string;
+    try {
+      dataUrl = canvas.toDataURL('image/png');
+    } catch {
+      return;
+    }
+    const renderData = entity.getComponent('render')!.data as Record<string, unknown>;
+    if (renderData.texturePaintDataUrl === dataUrl) return;
+    renderData.texturePaintDataUrl = dataUrl;
+    if (typeof entity.touch === 'function') entity.touch();
+  }
+
+  private getStoredTexturePaintDataUrl(mesh: THREE.Mesh): string | null {
+    const entity = this.resolveRenderEntity(mesh);
+    if (!entity) return null;
+    const value = (entity.getComponent('render')!.data as Record<string, unknown>).texturePaintDataUrl;
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  }
+
+  private resolveRenderEntity(mesh: THREE.Mesh) {
+    let current: THREE.Object3D | null = mesh;
+    let entityId: string | null = null;
+    while (current) {
+      const candidate = current.userData?.entityId;
+      if (typeof candidate === 'string' && candidate.length > 0) {
+        entityId = candidate;
+        break;
+      }
+      current = current.parent;
+    }
+    if (!entityId) return null;
+    const entityManager = getEntityManager();
+    const entity = entityManager?.getEntity?.(entityId);
+    return entity && entity.hasComponent('render') ? entity : null;
   }
 
   private scheduleTextureUpload(mesh: THREE.Mesh, canvas: HTMLCanvasElement): void {

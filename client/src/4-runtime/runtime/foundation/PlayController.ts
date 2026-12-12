@@ -1187,6 +1187,12 @@ export class PlayController {
     // the editor after the player rebound the toggle — two owners of one
     // mapping, and the store-routed router handler is the other one.
     if (isActionBindingActive(e, 'editor_toggle')) {
+      // Same text-entry guard as the other two P dispatchers (InputRouter
+      // global handler, UICompositionCoordinator capture handler): typing
+      // the toggle key into a field must never flip edit/play.
+      if (isTextEntryTarget(e.target as Element | null)) {
+        return false;
+      }
       e.preventDefault();
       if (!e.repeat) {
         window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));

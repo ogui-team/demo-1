@@ -158,3 +158,6 @@ server/data/worlds/lobby_*.json
 # capability audit; tracked copies went stale the moment they were written).
 /SDK_DOCTOR_REPORT.json
 /engine/reports/ENGINE_CAPABILITY_LATEST.json
+# Ephemeral editor-audit sprint map (delete before merge).
+/EDITOR_AUDIT_MAP.md
+/.editor-repro.mjs

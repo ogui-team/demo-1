@@ -1,6 +1,7 @@
 // Barrel file for editor/tools domain
-export { TransformGizmo, type GizmoMode } from './TransformGizmo';
-export { GizmoSystem } from './GizmoSystem';
+// (Dead duplicate TransformGizmo removed 2026-12-12: GizmoSystem is the only
+// live gizmo; its GizmoMode union replaces the deleted file's.)
+export { GizmoSystem, type GizmoMode } from './GizmoSystem';
 export { EditorPointerPicker, type EditorPick, type EditorPickKind, type EditorPickTargets } from './EditorPointerPicker';
 export { SelectionSystem } from './SelectionSystem';
 export { ViewportRaycastManager } from './ViewportRaycastManager';

@@ -155,7 +155,12 @@ describe('snapshotAuthoredSceneRoot', () => {
     expect(copy.position.toArray()).toEqual([1, 2, 3]);
     expect(copy.children.map((child) => child.name)).toEqual(['player-statue']);
     expect(copy.children[0].parent).toBe(copy);
-    expect((copy.children[0] as THREE.Mesh).geometry).toBe(mesh.geometry);
+    // Geometry is CLONED per snapshot (E5 follow-up): disposing the copy's
+    // geometry can no longer deallocate the live mesh's. Same vertex data,
+    // different object — identity was the old sharing contract.
+    const copyGeometry = (copy.children[0] as THREE.Mesh).geometry;
+    expect(copyGeometry).not.toBe(mesh.geometry);
+    expect(copyGeometry.attributes.position.array).toEqual(mesh.geometry.attributes.position.array);
     expect(container.children).toHaveLength(3);
     expect(mesh.parent).toBe(container);
     expect(disposeGeometry).not.toHaveBeenCalled();

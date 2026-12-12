@@ -49,6 +49,7 @@
  */
 
 import * as THREE from 'three';
+import { clone as cloneSkeletonModel } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { createInstance as createProceduralInstance } from './AssetRegistry';
 import * as AssetLoader from './AssetLoader';
 import {
@@ -75,12 +76,21 @@ export interface GltfModelReport {
   readonly detail?: string;
 }
 
+export interface GltfModelBounds {
+  readonly min: { x: number; y: number; z: number };
+  readonly max: { x: number; y: number; z: number };
+  readonly size: { x: number; y: number; z: number };
+  readonly center: { x: number; y: number; z: number };
+}
+
 interface CacheEntry {
   /** Origin-normalised template. Never handed out directly — always cloned. */
   readonly prototype: THREE.Object3D;
   readonly meshCount: number;
   readonly armPivotsResolved: boolean;
   readonly originNormalized: boolean;
+  /** World-aligned bounds of the NORMALISED prototype (bottom-center at origin). */
+  readonly bounds: GltfModelBounds;
   /**
    * The authored animation clips that came with the file.
    *
@@ -480,21 +490,109 @@ async function fetchModelBytes(key: string): Promise<ModelBytes> {
  * Returns whether anything moved — a model already authored on its base plane
  * is left alone, so the wrapper is skipped entirely in the common good case.
  */
-function normalizeToFeet(source: THREE.Object3D): { model: THREE.Object3D; normalized: boolean } {
-  const bounds = new THREE.Box3().setFromObject(source);
-  if (bounds.isEmpty()) return { model: source, normalized: false };
+/**
+ * Bounds snapshot in the normalised frame: bottom-center at (0,0,0).
+ * Exported logic is exercised by tests via `normalizeToBottomCenter`.
+ */
+export function computeModelBounds(box: THREE.Box3): GltfModelBounds {
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  return {
+    min: { x: box.min.x, y: box.min.y, z: box.min.z },
+    max: { x: box.max.x, y: box.max.y, z: box.max.z },
+    size: { x: size.x, y: size.y, z: size.z },
+    center: { x: center.x, y: center.y, z: center.z },
+  };
+}
 
-  const minY = bounds.min.y;
+function normalizeToBottomCenter(source: THREE.Object3D): { model: THREE.Object3D; normalized: boolean; bounds: GltfModelBounds } {
+  const bounds = new THREE.Box3().setFromObject(source);
+  if (bounds.isEmpty()) {
+    return {
+      model: source,
+      normalized: false,
+      bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 }, size: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 } },
+    };
+  }
+
+  const center = new THREE.Vector3();
+  bounds.getCenter(center);
+  // Bottom-center pivot: min.y -> 0, center.x/z -> 0. Y-only shifting (the old
+  // contract) left XZ-off-origin models spawning offset from their collider
+  // and from the editor gizmo.
+  const offset = { x: -center.x, y: -bounds.min.y, z: -center.z };
   // Sub-millimetre tolerance: float32 vertex data and exporters both produce
   // tiny non-zero values for a model authored exactly on the ground plane, and
   // re-wrapping those would add a pointless node to every instance.
-  if (Math.abs(minY) < 1e-4) return { model: source, normalized: false };
+  const shifted = Math.abs(offset.x) >= 1e-4 || Math.abs(offset.y) >= 1e-4 || Math.abs(offset.z) >= 1e-4;
+  const normalizedBounds: GltfModelBounds = shifted
+    ? {
+        min: { x: bounds.min.x + offset.x, y: 0, z: bounds.min.z + offset.z },
+        max: { x: bounds.max.x + offset.x, y: bounds.max.y + offset.y, z: bounds.max.z + offset.z },
+        size: computeModelBounds(bounds).size,
+        center: { x: 0, y: computeModelBounds(bounds).center.y + offset.y, z: 0 },
+      }
+    : computeModelBounds(bounds);
+  if (!shifted) return { model: source, normalized: false, bounds: normalizedBounds };
 
   const wrapper = new THREE.Group();
   wrapper.name = `${source.name || 'model'}_feet`;
-  wrapper.position.y = -minY;
+  wrapper.position.set(offset.x, offset.y, offset.z);
   wrapper.add(source);
-  return { model: wrapper, normalized: true };
+  return { model: wrapper, normalized: true, bounds: normalizedBounds };
+}
+
+/** Back-compat name: feet == bottom-center for callers/tests that used it. */
+export const normalizeToFeet = normalizeToBottomCenter;
+
+/** Force fresh geometry bounds so frustum culling never hides a scaled model. */
+export function ensureGeometryBounds(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.geometry?.computeBoundingBox();
+    object.geometry?.computeBoundingSphere();
+  });
+}
+
+function containsSkinnedMesh(root: THREE.Object3D): boolean {
+  let found = false;
+  root.traverse((object) => {
+    if (object instanceof THREE.SkinnedMesh) found = true;
+  });
+  return found;
+}
+
+/**
+ * Deep-clone a model template for ONE instance. Plain `Object3D.clone(true)`
+ * shares the `Skeleton` between instances (all rigs animate one skeleton);
+ * `SkeletonUtils.clone` rebinds bones per instance. Static models use the
+ * cheap clone. The cached template itself is NEVER added to the scene.
+ */
+export function cloneModelInstance<T extends THREE.Object3D>(source: T): T {
+  return (containsSkinnedMesh(source) ? cloneSkeletonModel(source) : source.clone(true)) as T;
+}
+
+/**
+ * Visible fallback for a missing/corrupt asset in the EDITOR pipeline:
+ * a 1x1x1 magenta wireframe cube sitting on y=0. Never an invisible empty
+ * Group — placement/selection still work and the missing asset is obvious.
+ */
+export function createGltfErrorProxy(assetKey: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = `error_proxy_${assetKey}`;
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xff00ff, wireframe: true }),
+  );
+  mesh.position.y = 0.5;
+  mesh.name = 'error_proxy_cube';
+  group.add(mesh);
+  group.userData.isErrorProxy = true;
+  group.userData.assetKey = assetKey;
+  mesh.userData.isErrorProxy = true;
+  return group;
 }
 
 /**
@@ -566,7 +664,7 @@ function countMeshes(root: THREE.Object3D): number {
  * per mob.
  */
 function instantiate(entry: CacheEntry, key: string): THREE.Object3D | null {
-  const instance = entry.prototype.clone(true);
+  const instance = cloneModelInstance(entry.prototype);
   instance.userData.assetRegistryKey = key;
   // Matches `AssetRegistry.cloneWithMarkers`. The renderer's disposal path
   // skips anything so marked, which is correct here: geometry and materials are
@@ -644,7 +742,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
           reports.set(key, { key, status: 'missing', meshCount: 0, armPivotsResolved: false, originNormalized: false, detail: `Key ${key} not found in packed all_models.glb.` });
           return null;
         }
-        scene = found.clone(true) as THREE.Object3D;
+        scene = cloneModelInstance(found) as THREE.Object3D;
        // Keep only the clips whose tracks touch this subgraph's nodes.
        const packedClips = parsed.animations ?? [];
        if (found) {
@@ -670,7 +768,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
           reports.set(key, { key, status: 'missing', meshCount: 0, armPivotsResolved: false, originNormalized: false, detail: `Key ${key} not found in packed all_models.glb.` });
           return null;
         }
-        scene = found.clone(true) as THREE.Object3D;
+        scene = cloneModelInstance(found) as THREE.Object3D;
        const packedClips = parsed.animations ?? [];
        if (found) {
          const names = new Set<string>();
@@ -722,7 +820,8 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
     }
   });
 
-  const { model, normalized } = normalizeToFeet(scene);
+  ensureGeometryBounds(scene);
+  const { model, normalized, bounds } = normalizeToBottomCenter(scene);
   const armPivotsResolved = resolveArmPivots(model);
   const meshCount = countMeshes(model);
 
@@ -748,7 +847,7 @@ async function buildPrototype(key: string): Promise<CacheEntry | null> {
     });
   }
 
-  return { prototype: model, meshCount, armPivotsResolved, originNormalized: normalized, clips };
+  return { prototype: model, meshCount, armPivotsResolved, originNormalized: normalized, bounds, clips };
 }
 
 /**
@@ -791,6 +890,11 @@ export function loadGltfModel(key: string): Promise<CacheEntry | null> {
 /** True once a `.glb` for this key has loaded and is ready to instantiate. */
 export function hasLoadedGltfModel(key: string): boolean {
   return cache.has(key);
+}
+
+/** Cached normalised bounds for a loaded key (bottom-center origin frame). */
+export function getGltfModelBounds(key: string): GltfModelBounds | null {
+  return cache.get(key)?.bounds ?? null;
 }
 
 /**

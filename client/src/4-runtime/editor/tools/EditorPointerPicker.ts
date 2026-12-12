@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ViewportRaycastManager } from './ViewportRaycastManager';
+import { resolveEditorEntityId, subtreeContainsInstancedMesh } from './EditorPickingService';
 
 /**
  * The ONE viewport pick.
@@ -132,8 +133,10 @@ export class EditorPointerPicker {
     }
     if (kind === 'none') kind = 'entity';
     if (!entityId) {
-      entityId =
-        (first.object.userData as { entityId?: string } | undefined)?.entityId ?? null;
+      // Root-resolving fallback (E3-T1): an unstamped composite child must
+      // still resolve via its `entity_<id>` root instead of reading as a
+      // deselect. `resolveEditorEntityId` walks editorEntityId/entityId/name.
+      entityId = resolveEditorEntityId(first.object);
     }
 
     return {
@@ -154,6 +157,11 @@ export class EditorPointerPicker {
    * this is a matrix transform and a dot product per candidate.
    */
   private worldSphereContains(ray: THREE.Ray, object: THREE.Object3D): boolean {
+    // InstancedMesh bounds live in instanceMatrix; three's geometry sphere and
+    // Box3.setFromObject both ignore it, so the precheck would whole-subtree
+    // reject clicks on distant instances. Conservative: keep the candidate
+    // and let the real cast decide.
+    if (subtreeContainsInstancedMesh(object)) return true;
     object.updateWorldMatrix(true, false);
     const meshLike = object as THREE.Mesh;
     const geometry = meshLike.geometry as THREE.BufferGeometry | undefined;

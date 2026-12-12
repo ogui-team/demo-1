@@ -33,7 +33,8 @@ import { GizmoSystem } from '@engine/4-runtime/editor/tools/GizmoSystem';
 import { ComponentInspector } from '@engine/4-runtime/editor/ComponentInspector';
 import { EditorEventRouter } from '@engine/4-runtime/editor/EditorEventRouter';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import type { RoutedInputHandler, UndoRedoSystem } from '@engine/1-kernel/core/public-api';
+import { TerrainStrokeCommand, TextureStrokeCommand } from '@engine/4-runtime/editor/commands/EditorEntityTransactions';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 export interface GameplayEditorStack {
@@ -45,6 +46,8 @@ export interface GameplayEditorStack {
 export interface BootstrapEditorStackOptions {
   canvas: HTMLCanvasElement;
   teardown: { register: (callback: () => void) => void };
+  /** Live editor history; terrain strokes record TerrainStrokeCommands here. */
+  undoRedoSystem?: UndoRedoSystem | null;
   modeManager?: {
     registerListener(listener: {
       onEnterPlay?(): void;
@@ -216,6 +219,9 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
     })
     : null;
 
+  // Holder so the stroke callback (fired long after construction) can reach
+  // the tool instance without a self-referential initializer.
+  const terrainPenRef: { current: TerrainPenTool | null } = { current: null };
   const terrainPenTool = camera
     ? new TerrainPenTool({
       scene,
@@ -224,11 +230,30 @@ export async function bootstrapEditorDraftingStack(options: BootstrapEditorStack
       brushStrength: 0.08,
       enabled: true,
       canPaint: () => editorToolCoordinator.getActiveTool() === 'TERRAIN',
+      onStrokeCompleted: ({ mesh, beforeY, afterY }) => {
+        const history = options.undoRedoSystem;
+        if (!history) return;
+        history.pushCompletedAction(new TerrainStrokeCommand(
+          beforeY,
+          afterY,
+          (heights) => terrainPenRef.current?.applyHeightData(mesh, heights),
+        ));
+      },
     })
     : null;
+  terrainPenRef.current = terrainPenTool;
   const texturePaintTool = camera
     ? new TexturePaintTool(scene, camera, () => editorToolCoordinator.getActiveTool() === 'TEXTURE')
     : null;
+  texturePaintTool?.setOnStrokeCompleted(({ mesh, before, after }) => {
+    const history = options.undoRedoSystem;
+    if (!history) return;
+    history.pushCompletedAction(new TextureStrokeCommand(
+      before,
+      after,
+      (snapshot) => texturePaintTool.applyTextureSnapshot(mesh, snapshot),
+    ));
+  });
 
   const triggerVolumeTool = entityManager && entityRenderer && prefabPlacementSystem
     ? new TriggerVolumeTool({

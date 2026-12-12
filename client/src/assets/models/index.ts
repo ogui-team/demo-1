@@ -668,7 +668,9 @@ export function registerBuiltinModelAssets(): void {
   // `registerAuthoredModelAsset` (first-wins); the guarded `registerModelTemplate`
   // above is what prevents that for the blockout keys a CC0 body overrides.
   for (const key of Object.keys(CC0_PROP_REGISTRY)) {
-    registerAuthoredModelAsset(key, `/assets/models/${key}.glb`);
+    // Files live under cc0/ (cc0_manifest.json `file` field, disk-verified);
+    // the old `/assets/models/${key}.glb` path 404'd for every CC0 prop.
+    registerAuthoredModelAsset(key, `/assets/models/cc0/${key}.glb`);
   }
 
   // ── Generic imported packs (avramania, and any future pack) ─────────

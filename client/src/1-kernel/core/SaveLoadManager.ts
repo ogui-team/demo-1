@@ -17,6 +17,12 @@ import { SceneGraph } from './SceneGraph';
 import { gameBus } from './EventBus';
 import { FOG_DEFAULTS } from '@engine/0-foundation/foundation/fogAtmosphereDefaults';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
+import {
+  editorDocumentFromEntities,
+  entitySourceFromEditorRecord,
+  validateEditorDocument,
+  type EditorDocument,
+} from './editor/EditorDocument';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 interface SaveLoadEntityManagerAdapter {
@@ -426,6 +432,34 @@ export class SaveLoadManager {
       });
       throw error;
     }
+  }
+
+  /**
+   * EditorDocument adapter (E2): the document is the serializable editor
+   * truth; this stays the on-disk `SavedWorldState` v2.0. Runtime entities
+   * are ALWAYS excluded here — a document must never carry a live player,
+   * whatever the `serializeWorld` default says.
+   */
+  serializeEditorDocument(options: { levelId?: string; name?: string; spawnPoint?: [number, number, number]; environment?: Record<string, unknown> } = {}): EditorDocument {
+    const saved = this.serializeWorld({ includeRuntimeEntities: false });
+    return editorDocumentFromEntities(saved.entities, options);
+  }
+
+  deserializeEditorDocument(doc: EditorDocument): { entitiesCreated: number; settingsApplied: number } {
+    const errors = validateEditorDocument(doc);
+    if (errors.length > 0) {
+      throw new Error(`Cannot deserialize invalid EditorDocument: ${errors.join('; ')}`);
+    }
+    // Settings/engineState defaults stay owned by serializeWorld's filled
+    // defaults; the document replaces only the entity set.
+    const base = this.serializeWorld({ includeRuntimeEntities: false });
+    const saved: SavedWorldState = {
+      ...base,
+      timestamp: Engine.time.now(),
+      entities: doc.entities.map((record) => entitySourceFromEditorRecord(record)) as SavedEntity[],
+      hierarchy: undefined,
+    };
+    return this.deserializeWorld(saved);
   }
 
   registerSystemDataHandler(key: string, provider: () => unknown, consumer: (data: unknown) => void): void {

@@ -217,6 +217,14 @@ export { diffSnapshots, applyPatch } from './editor/SnapshotDiff';
 export type { JsonPatchOp } from './editor/SnapshotDiff';
 export { runCommand, runTransaction, rollback } from './editor/TransactionRunner';
 export type { TransactionResult } from './editor/TransactionRunner';
+export {
+  createEmptyEditorDocument, editorDocumentFromEntities, editorEntityRecordFromSource,
+  entitySourceFromEditorRecord, validateEditorDocument, serializeEditorDocument,
+  deserializeEditorDocument, cloneEditorDocument,
+} from './editor/EditorDocument';
+export type {
+  EditorDocument, EditorEntityRecord, EditorEntitySource, EditorVec3, EditorDocumentTerrain,
+} from './editor/EditorDocument';
 
 // ─── Editor architectural contracts (M1–M24 authority of truth) ──────────────
 export type {

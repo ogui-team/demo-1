@@ -56,11 +56,14 @@ export class SpreadFireGame implements Minigame {
       }
     };
 
-    loader('/assets/models/vehicles/sci_fi_hoverbike.glb', -8, -4, 1.2);
-    loader('/assets/models/props/arcade_cabinet_01.glb', 8, -4, 1.0);
+    // Keys, not URLs: the packed runtime resolves node names in
+    // all_models.glb. Full `/assets/models/...` strings never matched a node
+    // (and those subdirs do not exist), so these always missed silently.
+    loader('sci_fi_hoverbike', -8, -4, 1.2);
+    loader('arcade_cabinet_01', 8, -4, 1.0);
 
     // Recreate cursor as a high-quality model
-    const inst = createBestAvailableInstance('/assets/models/props/chess_bishop_white.glb');
+    const inst = createBestAvailableInstance('chess_bishop_white');
     if (inst) {
       this.cursor = inst;
       this.cursor.position.set(0, 0.8, 4);

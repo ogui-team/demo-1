@@ -1,4 +1,4 @@
-import type { Entity, EntityData, Vector3 } from '@engine/1-kernel/core/public-api';
+import type { Entity, EntityData, UndoRedoSystem, Vector3 } from '@engine/1-kernel/core/public-api';
 
 export interface EditorCommandAction {
   readonly label: string;
@@ -177,6 +177,114 @@ export class DeleteEntityCommand implements EditorCommandAction {
     removeEntityData(this.data.id, this.services);
     this.services.selection?.setSelectedIds([]);
   }
+}
+
+/**
+ * One terrain stroke = one undo step. The tool snapshots vertex-Y heights at
+ * stroke start; `applyHeights` writes a heightfield back into the geometry
+ * (and recomputes normals/bounds + persists). Before the pen had NO undo:
+ * pointer-up only reset flags while vertices stayed sculpted.
+ */
+export class TerrainStrokeCommand implements EditorCommandAction {
+  readonly label: string;
+  private readonly before: readonly number[];
+  private readonly after: readonly number[];
+  private readonly applyHeights: (heights: readonly number[]) => void;
+
+  constructor(
+    before: readonly number[],
+    after: readonly number[],
+    applyHeights: (heights: readonly number[]) => void,
+    label = 'Terrain stroke',
+  ) {
+    this.label = label;
+    this.before = [...before];
+    this.after = [...after];
+    this.applyHeights = applyHeights;
+  }
+
+  undo(): void { this.applyHeights(this.before); }
+  redo(): void { this.applyHeights(this.after); }
+
+  isEmpty(): boolean {
+    return this.before.length === this.after.length
+      && this.before.every((value, index) => Math.abs(value - this.after[index]) <= 1e-6);
+  }
+}
+
+export interface PixelSnapshot {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+/** One texture-paint stroke (canvas pixels before/after) as one undo step. */
+export class TextureStrokeCommand implements EditorCommandAction {
+  readonly label: string;
+  private readonly before: PixelSnapshot;
+  private readonly after: PixelSnapshot;
+  private readonly applySnapshot: (snapshot: PixelSnapshot) => void;
+
+  constructor(
+    before: PixelSnapshot,
+    after: PixelSnapshot,
+    applySnapshot: (snapshot: PixelSnapshot) => void,
+    label = 'Texture stroke',
+  ) {
+    this.label = label;
+    this.before = { width: before.width, height: before.height, data: new Uint8ClampedArray(before.data) };
+    this.after = { width: after.width, height: after.height, data: new Uint8ClampedArray(after.data) };
+    this.applySnapshot = applySnapshot;
+  }
+
+  undo(): void { this.applySnapshot(this.before); }
+  redo(): void { this.applySnapshot(this.after); }
+}
+
+/** Environment/sky/lighting preset change as a reversible command. */
+export class UpdateEnvironmentCommand implements EditorCommandAction {
+  readonly label: string;
+  private readonly before: Record<string, unknown>;
+  private readonly after: Record<string, unknown>;
+  private readonly applyEnvironment: (environment: Record<string, unknown>) => void;
+
+  constructor(
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+    applyEnvironment: (environment: Record<string, unknown>) => void,
+    label = 'Update environment',
+  ) {
+    this.label = label;
+    this.before = { ...before };
+    this.after = { ...after };
+    this.applyEnvironment = applyEnvironment;
+  }
+
+  undo(): void { this.applyEnvironment({ ...this.before }); }
+  redo(): void { this.applyEnvironment({ ...this.after }); }
+}
+
+/**
+ * The editor's single command entry point over the existing
+ * `EditorCommandHistory`/`UndoRedoSystem` stack (no parallel history).
+ * `commit` applies-then-records (doc-first commands); `recordCompleted` is
+ * for effects already applied live during a drag/stroke (gizmo, terrain pen).
+ */
+export class EditorCommandBus {
+  constructor(private readonly history: UndoRedoSystem) {}
+
+  commit(action: EditorCommandAction): void {
+    this.history.execute(action);
+  }
+
+  recordCompleted(action: EditorCommandAction): void {
+    this.history.pushCompletedAction(action);
+  }
+
+  undo(): boolean { return this.history.undo(); }
+  redo(): boolean { return this.history.redo(); }
+  canUndo(): boolean { return this.history.snapshot().undoDepth > 0; }
+  canRedo(): boolean { return this.history.snapshot().redoDepth > 0; }
 }
 
 export class SpawnEntityCommand implements EditorCommandAction {

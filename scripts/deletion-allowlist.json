@@ -22,6 +22,8 @@
     "client/src/3-network/network/VisualDriftCompensation.ts": "B8 (netcode backlog): a dead compensation path. Visual drift compensation is a client-side correction of a problem the server never had, and keeping it was how the next one drifted.",
     "test/network/DeterminismValidator.test.ts": "B8 (netcode backlog): the test for the deleted DeterminismValidator. The behaviour that survives is covered by test/client/SnapshotHashValidation.test.ts.",
     "test/network/SnapshotVisibilityDebugger.test.ts": "B8 (netcode backlog): the test for the deleted SnapshotVisibilityDebugger.",
-    "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.settlements.ts": "Stabilization marathon finish: a 964-line duplicate camp/settlement builder with zero call sites and zero importers - the live frontier builder (AureliaFrontierWorldBuilder.ts) builds the Sunwell camp and towns itself. Dead code that read as a second owner of the settlement layout."
+    "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.settlements.ts": "Stabilization marathon finish: a 964-line duplicate camp/settlement builder with zero call sites and zero importers - the live frontier builder (AureliaFrontierWorldBuilder.ts) builds the Sunwell camp and towns itself. Dead code that read as a second owner of the settlement layout.",
+    "client/src/4-runtime/editor/tools/TransformGizmo.ts": "Editor marathon E5 follow-up: dead duplicate of the live GizmoSystem (zero constructions in client/src, barrel-only) with compounding rotate/scale and a dead move handler. GizmoSystem is the only gizmo; its GizmoMode replaces this file's in the barrel.",
+    "test/client/engine/editor/tools/TransformGizmo.test.ts": "Editor marathon: test for the deleted dead TransformGizmo. Live gizmo behaviour is covered by GizmoSystem.test.ts, GizmoSystem.dragOrigin.test.ts, GizmoSystem.rotationDoctrine.test.ts and test/client/editor/EditorPicking.test.ts."
   }
 }

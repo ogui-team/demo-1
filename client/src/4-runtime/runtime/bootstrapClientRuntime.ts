@@ -725,6 +725,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     bootstrapEditorDraftingStack({
       canvas: gameplayCanvas,
       teardown: runtimeTeardownRegistry,
+      undoRedoSystem,
       modeManager: modeManager as unknown as Parameters<typeof bootstrapEditorDraftingStack>[0]['modeManager'],
     });
   }

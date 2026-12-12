@@ -89,6 +89,10 @@ export class SelectionSystem {
   private readonly meshToLocal = new THREE.Matrix4();
   /** Per-part matrix into that space; scratch, reused by every part. */
   private readonly partToLocal = new THREE.Matrix4();
+  /** Per-instance matrix scratch for InstancedMesh bounds. */
+  private readonly instanceMatrix = new THREE.Matrix4();
+  /** Base (part) matrix kept intact while per-instance products reuse partToLocal. */
+  private readonly instanceBase = new THREE.Matrix4();
   // Gizmo/TransformSystem event integrations
   private gizmoTransformChangeDisposer: (() => void) | null = null;
 
@@ -739,8 +743,25 @@ private updateOutlineForEntity(entityId: string): void {
           const matrix = toLocal
             ? this.partToLocal.multiplyMatrices(toLocal, current.matrixWorld)
             : current.matrixWorld;
-          this.transformedBounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
-          target.union(this.transformedBounds);
+          // InstancedMesh: instances live in instanceMatrix, NOT in the
+          // shared unit geometry — union every instance or the outline hugs
+          // the unit primitive at the origin. The base matrix is copied into
+          // instanceBase first: per-instance products write partToLocal, which
+          // IS `matrix` when toLocal is set, so reusing it would corrupt
+          // instance 2+ with instance 1's product.
+          const instanced = current as THREE.InstancedMesh;
+          if (instanced.isInstancedMesh) {
+            this.instanceBase.copy(matrix);
+            for (let instanceIndex = 0; instanceIndex < instanced.count; instanceIndex += 1) {
+              instanced.getMatrixAt(instanceIndex, this.instanceMatrix);
+              this.transformedBounds.copy(mesh.geometry.boundingBox)
+                .applyMatrix4(this.partToLocal.multiplyMatrices(this.instanceBase, this.instanceMatrix));
+              target.union(this.transformedBounds);
+            }
+          } else {
+            this.transformedBounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
+            target.union(this.transformedBounds);
+          }
         }
       }
       for (const child of current.children) visit(child);
@@ -875,6 +896,17 @@ private updateOutlineForEntity(entityId: string): void {
     while (this.lifecycleDisposers.length > 0) {
       this.lifecycleDisposers.pop()?.();
     }
+    // The outline helpers are scene-level GPU resources the renderer never
+    // reaches through entity disposal — remove and dispose them here or
+    // every rebuild leaks a BoxHelper + line material.
+    for (const helper of this.outlineHelpers.values()) {
+      helper.geometry?.dispose();
+      const materials = Array.isArray(helper.material) ? helper.material : [helper.material];
+      for (const material of materials) material?.dispose();
+    }
+    this.outlineHelpers.clear();
+    this.outlineGroup.parent?.remove(this.outlineGroup);
+    this.outlineGroup.clear();
     this.subscribers = [];
     this.selectableEntities.clear();
   }

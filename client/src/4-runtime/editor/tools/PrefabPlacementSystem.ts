@@ -1138,7 +1138,10 @@ public selectPlacedEntity(entity: Entity): void {
         // when no camera is set — 22 errors from one fallback cast during
         // map-sync deserialize. Filtering hits afterwards could not prevent
         // the log; the cast itself must not test sprites.
-        if ((object as THREE.Mesh).isMesh && matchesRaycastLayers(object, ['world'])) {
+        if ((object as THREE.Mesh).isMesh && matchesRaycastLayers(object, ['world'])
+          && object.userData?.isGizmo !== true
+          && object.userData?.isEditorHelper !== true
+          && object.userData?.isEditorPreview !== true) {
           objects.push(object);
         }
       });
