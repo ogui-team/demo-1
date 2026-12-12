@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "dev:contracts": "npm --prefix packages/shared-contracts run build",
-  "dev:client": "npm run dev:contracts && npm --prefix client run dev",
+    "dev:client": "npm run dev:contracts && npm --prefix client run dev",
     "dev": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "dev:both": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "debug:driftbomb": "node scripts/debug-driftbomb.mjs",
@@ -72,7 +72,6 @@
     "coverage:all": "vitest run --config test/vitest.config.ts --coverage",
     "test:watch": "vitest --config test/vitest.config.ts",
     "test:frontier-server": "vitest run --config test/vitest.config.ts test/server/FrontierPackRuntime.test.ts test/server/FrontierQuestRuntime.test.ts test/server/GoldBalance.test.ts test/server/ItemCatalog.test.ts test/server/InventoryManager.test.ts test/server/AureliaNpcProximity.test.ts test/client/QuestSystem.test.ts test/client/AureliaEconomyGold.test.ts",
-    "audit:engine": "ts-node --transpile-only --compiler-options \"{\\\"module\\\":\\\"commonjs\\\",\\\"moduleResolution\\\":\\\"node\\\"}\" engine/audit/runEngineAudit.ts",
     "audit:cycles": "node scripts/audit-import-cycles.mjs",
     "audio:import": "node scripts/convert-combat-audio.mjs",
     "rosters": "node scripts/export-id-rosters.mjs --write",

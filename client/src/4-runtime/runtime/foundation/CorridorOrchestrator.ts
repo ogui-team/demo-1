@@ -380,8 +380,8 @@ export function runEngineAuditPlaceholder(options: AuditPlaceholderOptions = {})
     return;
   }
 
-  const command = options.command ?? 'npm --prefix client run audit:engine';
-  const reportPath = options.reportPath ?? 'engine/reports/ENGINE_CAPABILITY_LATEST.json';
+  const command = options.command ?? 'npm run validate:hardening';
+  const reportPath = options.reportPath ?? 'scripts/run-engine-capability-audit.cjs';
   console.info(
     `[CorridorOrchestrator] Audit placeholder: run "${command}" and inspect "${reportPath}" for the latest capability snapshot.`,
   );

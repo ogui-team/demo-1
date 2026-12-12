@@ -154,3 +154,7 @@ server/data/worlds/lobby_*.json
 /tmp-suite.txt
 # Stabilization-marathon baseline diagnostic capture (S0-T3). Regenerated per run.
 /DIAGNOSE.txt
+# Generated reports (regenerated on demand by scripts/doctor.js and the
+# capability audit; tracked copies went stale the moment they were written).
+/SDK_DOCTOR_REPORT.json
+/engine/reports/ENGINE_CAPABILITY_LATEST.json
