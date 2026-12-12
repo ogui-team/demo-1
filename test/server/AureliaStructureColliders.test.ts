@@ -651,10 +651,10 @@ describe('layout drift against the client', () => {
 
   it('does NOT list the Verdant Hollow fort, which the client no longer builds', () => {
     // The fort used to be here and these assertions used to demand it. Then the
-    // client builder dropped it (`buildVerdantHollow` still exists in
-    // AureliaFrontierWorldBuilder.settlements.ts, but `buildSettlements` has no
-    // call site), and the server table has to match the CLIENT's declared set
-    // box-for-box or the handshake refuses with ERR_COLLIDER_SCHEMA_MISMATCH.
+    // client builder dropped it (the old `AureliaFrontierWorldBuilder.settlements.ts`
+    // module that carried `buildVerdantHollow` had no call site and was deleted in
+    // the stabilization marathon), and the server table has to match the CLIENT's
+    // declared set box-for-box or the handshake refuses with ERR_COLLIDER_SCHEMA_MISMATCH.
     // `FrontierBuilderGeometryGuard` is the suite that proves the two sets agree;
     // this one records which way the agreement points.
     expect(BOXES.some((entry) => entry.id.startsWith('verdant_'))).toBe(false);
