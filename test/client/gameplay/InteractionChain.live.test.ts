@@ -594,72 +594,53 @@ describe('the crosshair is a tie-break, not a target', () => {
   })
 })
 
-describe('world-space "press E" label', () => {
-  /** The one sprite the system adds to the scene, if any. */
-  const promptSprite = (scene: THREE.Scene) =>
-    scene.children.find((c): c is THREE.Sprite => c instanceof THREE.Sprite)
-
+describe('world-space press-E billboard — REMOVED (asserts the removal)', () => {
   /**
-   * A wired stack with the proximity target actually resolved.
-   *
-   * The tick is required here for the same reason it is the subject of the tests
-   * above: the prompt can only describe a target the interaction manager has
-   * found, and a target is a per-frame answer.
+   * The world-anchored floating-text billboard was removed 2026-12-11 at
+   * the user's direction ("remove all the floating text in the map"):
+   * `PickupSystem.WORLD_PROMPT_ENABLED` is false and `_syncWorldPrompt`
+   * creates no sprite. These cases therefore assert the ABSENCE of the
+   * capability — per the repo rule that a removed capability's test must
+   * prove it is gone, not keep asserting a sprite that will never exist.
+   * The screen-space HUD prompt is unaffected.
    */
+  const spriteCount = (scene: THREE.Scene) =>
+    scene.children.filter((c) => c instanceof THREE.Sprite).length;
+
   const wireTicked = () => {
     const w = wireUp()
     for (let i = 0; i < 10; i++) w.manager.update(0.05)
     return w
   }
 
-  it('adds a billboard above the target while one is in range', () => {
+  it('creates no billboard while a target is in range', () => {
     const w = wireTicked()
+    // The proximity target DOES resolve (the chain is live) — only the
+    // floating billboard is gone.
+    expect(w.manager.getProximityTarget()).not.toBeNull()
     w.pickup.update(0.016)
-
-    const sprite = promptSprite(w.scene)
-    expect(sprite).toBeDefined()
-    expect(sprite!.visible).toBe(true)
-    // Above the box top (0.375) plus the clearance, never inside the crate.
-    expect(sprite!.position.y).toBeGreaterThan(0.375)
-    // Horizontally centred on the item.
-    expect(sprite!.position.x).toBeCloseTo(0, 5)
-    expect(sprite!.position.z).toBeCloseTo(1.2, 5)
+    w.pickup.update(0.016)
+    expect(spriteCount(w.scene)).toBe(0)
   })
 
-  it('follows the target while it is still settling', () => {
-    // The label is positioned per frame, not on show. A drop arcs out of the
-    // player's hand and lands (`FrontierGroundDropSystem.stepSpills`), so a
-    // position captured once leaves the label hanging where the item used to be.
+  it('creates no billboard as the target moves', () => {
     const w = wireTicked()
     w.pickup.update(0.016)
-    const before = promptSprite(w.scene)!.position.z
-
     w.mesh.position.z = 1.9
     w.mesh.updateMatrixWorld(true)
     w.pickup.update(0.016)
-
-    expect(promptSprite(w.scene)!.position.z).toBeCloseTo(1.9, 5)
-    expect(promptSprite(w.scene)!.position.z).not.toBeCloseTo(before, 3)
+    expect(spriteCount(w.scene)).toBe(0)
   })
 
-  it('takes the label off the scene when the system is disabled', () => {
-    // `disable()` runs on every exit from play, and a label left parented to the
-    // scene keeps rendering in the editor view of the same world with no system
-    // driving it.
+  it('creates no billboard when the system is disabled', () => {
     const w = wireTicked()
     w.pickup.update(0.016)
-    expect(promptSprite(w.scene)!.visible).toBe(true)
-
     w.pickup.disable()
     w.pickup.update(0.016)
-
-    expect(promptSprite(w.scene)!.visible).toBe(false)
+    expect(spriteCount(w.scene)).toBe(0)
   })
 
-  it('hides the label when the camera goes away', () => {
-    // The P-editor swaps in an orthographic camera. There is no perspective
-    // frustum to place a billboard against, and leaving it visible would draw the
-    // prompt into the editor view.
+  it('creates no billboard when the camera goes away, and detection goes with it', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 200)
     camera.position.set(0, 1.6, 0)
@@ -687,41 +668,33 @@ describe('world-space "press E" label', () => {
 
     for (let i = 0; i < 10; i++) manager.update(0.05)
     pickup.update(0.016)
-    expect(promptSprite(scene)!.visible).toBe(true)
+    expect(spriteCount(scene)).toBe(0)
 
     live = false
     manager.update(0.05)
     pickup.update(0.016)
 
-    expect(promptSprite(scene)!.visible).toBe(false)
+    expect(spriteCount(scene)).toBe(0)
     // The detection target goes too, so E cannot collect through a camera that
     // is not rendering anything.
     expect(manager.getProximityTarget()).toBeNull()
   })
 
-  it('releases the sprite and its texture on destroy', () => {
-    // `__reloadPhase` runs teardown; a sprite left parented to the scene and a
-    // CanvasTexture left undisposed accumulate one of each per cycle.
+  it('leaves no sprite behind on destroy', () => {
     const w = wireTicked()
     w.pickup.update(0.016)
-    expect(promptSprite(w.scene)).toBeDefined()
-
+    expect(spriteCount(w.scene)).toBe(0)
     w.pickup.destroy()
-
-    expect(promptSprite(w.scene)).toBeUndefined()
-    expect(w.scene.children.filter((c) => c instanceof THREE.Sprite)).toHaveLength(0)
+    expect(spriteCount(w.scene)).toBe(0)
   })
 
-  it('rebuilds one sprite across many targets rather than one per target', () => {
-    // A `CanvasTexture` is a real GPU upload. Creating a sprite per target change
-    // would churn one per item picked up and leak the previous material each time.
+  it('creates no sprite across many target moves', () => {
     const w = wireTicked()
     for (let i = 0; i < 25; i++) {
       w.mesh.position.x = i * 0.01
       w.mesh.updateMatrixWorld(true)
       w.pickup.update(0.016)
     }
-
-    expect(w.scene.children.filter((c) => c instanceof THREE.Sprite)).toHaveLength(1)
+    expect(spriteCount(w.scene)).toBe(0)
   })
 })
