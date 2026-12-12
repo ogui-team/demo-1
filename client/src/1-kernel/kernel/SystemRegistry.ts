@@ -41,7 +41,7 @@
 
 import { System } from '../core/types';
 import { SystemContractStore } from '../core/SystemContract';
-import type { RegistryPort, RegistryAdminPort } from '../core/RegistryPort';
+import type { RegistryAdminPort } from '../core/RegistryPort';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Public types ───────────────────────────────────────────────────────────
@@ -89,7 +89,7 @@ export interface SystemRegistryLogger {
 
 export interface SystemRegistryOptions {
   /** Deterministic clock for `registeredAt` timestamps. Default: Date.now(). */
-  now?: () => number;
+  now?: (() => number) | undefined;
   /** Injectable logger. Default: console, gated on globalThis.DEBUG_SYSTEMS. */
   logger?: SystemRegistryLogger;
   /**

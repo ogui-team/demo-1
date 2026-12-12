@@ -76,7 +76,7 @@ class SystemRegistry {
   private readonly fallbackStorage: KernelSystemRegistry;
   private readonly envelope = new Map<string, RegisteredSystem>();
 
-  constructor(options: { now?: () => number; logger?: SystemRegistryLogger } = {}) {
+  constructor(options: { now?: (() => number) | undefined; logger?: SystemRegistryLogger } = {}) {
     this.fallbackStorage = new KernelSystemRegistry({
       now: options.now,
       logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },

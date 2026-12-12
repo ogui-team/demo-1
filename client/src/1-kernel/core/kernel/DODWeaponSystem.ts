@@ -26,8 +26,6 @@ export class DODWeaponSystem implements IKernelSystem {
   private kernel: SimulationKernel | null = null;
 
   // Reuse scratch Vector3 objects to avoid allocations (DOD principle)
-  private readonly scratchOrigin = { x: 0, y: 0, z: 0 };
-  private readonly scratchDistance = { x: 0, y: 0, z: 0 };
 
   constructor() {
     // Minimal constructor - all state is external (no instance data)
@@ -45,7 +43,7 @@ export class DODWeaponSystem implements IKernelSystem {
    * IKernelSystem: execute() called each frame by kernel.tickOnce().
    * Currently a placeholder - FIRE_CMD processing happens via consumeFireCommand().
    */
-  execute(dt: number): void {
+  execute(_dt: number): void {
     if (!this.kernel) return;
 
     // Sprint-A: Actual FIRE_CMD processing is triggered by kernel's command dispatcher.
@@ -55,7 +53,7 @@ export class DODWeaponSystem implements IKernelSystem {
   /**
    * Optional: Notify system of active entity count for optimization.
    */
-  setActiveCount?(count: number): void {
+  setActiveCount?(_count: number): void {
     // Could preallocate raycast result buffers based on active count
   }
 

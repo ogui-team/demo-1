@@ -14,7 +14,6 @@
 //  - Migration is a pure function: old raw object → new raw object, never
 //    mutates the input.
 
-import { Vec3 } from '@engine/1-kernel/core/runtime';
 
 export type Vec3Like = { x: number; y: number; z: number };
 
@@ -55,71 +54,9 @@ export interface SchemaVersion {
   readonly version: number;
   readonly fields: ReadonlyMap<string, SchemaField>;
   /** Migrate this version's raw object to version + 1. Undefined = no migration. */
-  readonly migrateToNext?: (raw: Record<string, unknown>) => Record<string, unknown>;
+  readonly migrateToNext?: ((raw: Record<string, unknown>) => Record<string, unknown>) | undefined;
 }
 
-type ReadFn = (view: DataView, offset: number) => { value: unknown; nextOffset: number };
-type WriteFn = (view: DataView, offset: number, value: unknown) => number;
-
-function readUInt8(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getUint8(offset), nextOffset: offset + 1 };
-}
-function readUInt16(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getUint16(offset, true), nextOffset: offset + 2 };
-}
-function readUInt32(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getUint32(offset, true), nextOffset: offset + 4 };
-}
-function readInt32(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getInt32(offset, true), nextOffset: offset + 4 };
-}
-function readFloat32(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getFloat32(offset, true), nextOffset: offset + 4 };
-}
-function readFloat64(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getFloat64(offset, true), nextOffset: offset + 8 };
-}
-function readBool(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  return { value: view.getUint8(offset) !== 0, nextOffset: offset + 1 };
-}
-
-const SIZE_BY_TYPE: ReadonlyMap<SchemaFieldType, number> = new Map([
-  ['uint8', 1],
-  ['uint16', 2],
-  ['uint32', 4],
-  ['int32', 4],
-  ['float32', 4],
-  ['float64', 8],
-  ['bool', 1],
-]);
-
-function readString(view: DataView, offset: number, maxLength: number): { value: unknown; nextOffset: number } {
-  const len = view.getUint16(offset, true);
-  offset += 2;
-  if (len > maxLength) {
-    throw new RangeError(`SaveSchemaValidator: string length ${len} exceeds max ${maxLength}.`);
-  }
-  const bytes = new Uint8Array(view.buffer, view.byteOffset + offset, len);
-  const value = new TextDecoder().decode(bytes);
-  return { value, nextOffset: offset + len };
-}
-
-function readBytes(view: DataView, offset: number, maxLength: number): { value: unknown; nextOffset: number } {
-  const len = view.getUint32(offset, true);
-  offset += 4;
-  if (len > maxLength) {
-    throw new RangeError(`SaveSchemaValidator: bytes length ${len} exceeds max ${maxLength}.`);
-  }
-  const value = new Uint8Array(view.buffer, view.byteOffset + offset, len);
-  return { value, nextOffset: offset + len };
-}
-
-function readVec3(view: DataView, offset: number): { value: unknown; nextOffset: number } {
-  const x = view.getFloat32(offset, true);
-  const y = view.getFloat32(offset + 4, true);
-  const z = view.getFloat32(offset + 8, true);
-  return { value: { x, y, z }, nextOffset: offset + 12 };
-}
 
 // ─── Validator ──────────────────────────────────────────────────────────────
 
@@ -140,7 +77,7 @@ export interface ValidationResult {
 export class SaveSchema {
   readonly version: number;
   private readonly fields: Map<string, SchemaField>;
-  readonly migrateToNext?: (raw: Record<string, unknown>) => Record<string, unknown>;
+  readonly migrateToNext?: ((raw: Record<string, unknown>) => Record<string, unknown>) | undefined;
   private _frozen = false;
 
   constructor(spec: SchemaVersion) {

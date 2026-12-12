@@ -52,7 +52,6 @@ export interface BumpArrayAllocatorOptions {
  */
 export class BumpArrayAllocator {
   private buffer: ArrayBuffer;
-  private view: DataView;
   private offset = 0;
   private readonly alignment: number;
   private readonly maxGrowthBytes: number;
@@ -73,7 +72,6 @@ export class BumpArrayAllocator {
     this.alignment = alignment;
     this.maxGrowthBytes = options.maxGrowthBytes ?? 0;
     this.buffer = new ArrayBuffer(capacityBytes);
-    this.view = new DataView(this.buffer);
   }
 
   /** Aktueller belegter Byte-Offset (genutzt von alloc). */
@@ -234,7 +232,6 @@ export class BumpArrayAllocator {
     const old = new Uint8Array(this.buffer);
     this.buffer = new ArrayBuffer(this.buffer.byteLength + growBy);
     new Uint8Array(this.buffer).set(old);
-    this.view = new DataView(this.buffer);
   }
 }
 

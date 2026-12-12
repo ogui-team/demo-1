@@ -27,9 +27,9 @@ export class ObjectPool<T> {
   private readonly available: T[] = [];
   private readonly active = new Set<T>();
   private readonly factory: () => T;
-  private readonly onAcquire?: (value: T) => void;
-  private readonly onRelease?: (value: T) => void;
-  private readonly resetValue?: (value: T) => void;
+  private readonly onAcquire?: ((value: T) => void) | undefined;
+  private readonly onRelease?: ((value: T) => void) | undefined;
+  private readonly resetValue?: ((value: T) => void) | undefined;
 
   constructor(factory: () => T, options: ObjectPoolOptions<T> = {}) {
     this.factory = factory;

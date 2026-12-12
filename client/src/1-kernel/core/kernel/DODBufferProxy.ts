@@ -14,9 +14,7 @@
  * In RELEASE: Assertions stripped, zero overhead
  */
 
-import type { EntityHandle } from './types';
 import type { EntityRegistry } from './EntityRegistry';
-import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface DODBufferProxyConfig {
   /**
@@ -34,12 +32,6 @@ export interface DODBufferProxyConfig {
  * Internal: Soft assertion that logs but doesn't throw.
  * Used for warnings in production-safe scenarios.
  */
-function softAssert(condition: boolean, message: string): void {
-  if (!condition) {
-    getEngineLogger().warn('DODBufferProxy', message);
-  }
-}
-
 /**
  * Internal: Hard assertion that throws.
  * Used only in DEV build (assertions stripped in RELEASE).
@@ -56,18 +48,16 @@ function hardAssert(condition: boolean, message: string): void {
 export class Float32BufferProxy {
   readonly buffer: Float32Array;
   readonly shadowBuffer: Float32Array | null;
-  private readonly entityRegistry: EntityRegistry;
   private readonly config: DODBufferProxyConfig;
   private readonly name: string;
 
   constructor(
     buffer: Float32Array,
-    entityRegistry: EntityRegistry,
+    _entityRegistry: EntityRegistry,
     config: DODBufferProxyConfig,
     name: string,
   ) {
     this.buffer = buffer;
-    this.entityRegistry = entityRegistry;
     this.config = config;
     this.name = name;
 
@@ -194,20 +184,18 @@ export class Float32BufferProxy {
 export class Int32BufferProxy {
   readonly buffer: Int32Array;
   readonly shadowBuffer: Int32Array | null;
-  private readonly entityRegistry: EntityRegistry;
   private readonly config: DODBufferProxyConfig;
   private readonly name: string;
   private readonly stride: number;
 
   constructor(
     buffer: Int32Array,
-    entityRegistry: EntityRegistry,
+    _entityRegistry: EntityRegistry,
     config: DODBufferProxyConfig,
     name: string,
     stride: number = 1,
   ) {
     this.buffer = buffer;
-    this.entityRegistry = entityRegistry;
     this.config = config;
     this.name = name;
     this.stride = stride;

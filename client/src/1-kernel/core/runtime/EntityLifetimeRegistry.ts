@@ -7,7 +7,7 @@ export type EntityOwnershipType = 'local' | 'remote' | 'server' | 'system' | 'un
 
 export interface EntityLifecycleMetadata {
   entityId: string;
-  handle?: EntityHandle;
+  handle?: EntityHandle | undefined;
   isActive: boolean;
   createdAt: number;
   lastTouchedAt: number;

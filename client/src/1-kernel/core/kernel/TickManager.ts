@@ -84,10 +84,8 @@ export interface FixedStepAdvance {
 /** The body of one fixed step. Receives the fixed step, in seconds. */
 export type FixedStepRunner = (fixedDeltaSeconds: number) => void;
 
-import type { TickPort } from './TickPort'; // Sprint 1: breaks TickManager cycle
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export class TickManager {
-  private tickRate: number;           // Ticks per second (60)
   private msPerTick: number;          // Milliseconds per tick (16.67)
   private lastTickTimestamp: number;  // performance.now() at last tick
   private currentTick: number;        // Tick counter
@@ -109,7 +107,6 @@ export class TickManager {
   private renderAlpha = 0;
 
   constructor(tickRate: number = DEFAULT_TICK_RATE_HZ, maxStepsPerFrame: number = MAX_FIXED_STEPS_PER_FRAME) {
-    this.tickRate = tickRate;
     this.msPerTick = 1000 / tickRate;
     this.currentTick = 0;
     this.fixedDt = 1 / tickRate;

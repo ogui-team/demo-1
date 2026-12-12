@@ -369,7 +369,7 @@ class RadiusIterator extends BaseGridIterator {
     super(grid, grid.cellKeys(min, max));
   }
 
-  next(): boolean {
+  override next(): boolean {
     while (true) {
       if (!this.bucketIter) {
         this._loadNextCell();
@@ -394,7 +394,7 @@ class AABBIterator extends BaseGridIterator {
     super(grid, grid.cellKeys(min, max));
   }
 
-  next(): boolean {
+  override next(): boolean {
     while (true) {
       if (!this.bucketIter) {
         this._loadNextCell();

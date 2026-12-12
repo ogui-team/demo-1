@@ -1,13 +1,11 @@
 ﻿export class FrameArena {
   private buffer: ArrayBuffer
-  private view: Uint8Array
   private offset = 0
   private readonly capacity: number
 
   constructor(capacityBytes = 64 * 1024 * 1024) {
     this.capacity = capacityBytes
     this.buffer = new ArrayBuffer(capacityBytes)
-    this.view = new Uint8Array(this.buffer)
   }
 
   alloc(size: number, align = 4): number {

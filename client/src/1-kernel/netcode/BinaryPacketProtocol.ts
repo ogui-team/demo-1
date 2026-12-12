@@ -18,10 +18,6 @@ import { Vec3 } from '@engine/1-kernel/core/runtime';
 
 export type Vec3Like = { x: number; y: number; z: number };
 
-function toVec3(v: Vec3Like): Vec3 {
-  return new Vec3(v.x, v.y, v.z);
-}
-
 // ─── Protocol constants ─────────────────────────────────────────────────────
 
 /** Packet magic: 'OGUI' (0x4F475549), first 4 bytes of every packet. */
@@ -374,7 +370,7 @@ export interface SnapshotDiffPacket {
 /** Client ↔ server ping/pong. */
 export interface PingPongPacket {
   readonly ts: number; // client clock reading (echoed back in pong)
-  readonly rttMs?: number; // client-measured RTT from previous pong (ping only)
+  readonly rttMs?: number | undefined; // client-measured RTT from previous pong (ping only)
 }
 
 // ─── Serializers ────────────────────────────────────────────────────────────
@@ -446,7 +442,7 @@ export function decodePacket(data: Uint8Array | ArrayBuffer):
   | { tag: typeof PacketTag.SNAPSHOT_DIFF; packet: SnapshotDiffPacket }
   | { tag: typeof PacketTag.PING | typeof PacketTag.PONG; packet: PingPongPacket } {
   const r = new BinaryPacketReader(data);
-  const version = r.readHeader();
+  r.readHeader();
   const tag = r.readTag();
 
   switch (tag) {

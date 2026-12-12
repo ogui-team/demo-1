@@ -19,7 +19,7 @@
 
 import { Entity, Vector3, Transform } from './Entity';
 type StateManager = any;
-import { getPosition, setPosition, getRotation, setRotation, getScale, setScale } from './Transform';
+import { setPosition, setRotation, setScale } from './Transform';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 export interface SceneNode {
   entityId: string;
-  parentId?: string;
+  parentId?: string | undefined;
   children: string[];
 }
 
@@ -36,7 +36,7 @@ export interface SceneNode {
 export interface HierarchyChangedEvent {
   type: 'parented' | 'unparented' | 'registered' | 'unregistered';
   entityId: string;
-  parentId?: string;
+  parentId?: string | undefined;
 }
 
 /** Subscriber signature for hierarchy events. */

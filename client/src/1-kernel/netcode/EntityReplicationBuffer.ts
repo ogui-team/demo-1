@@ -19,10 +19,6 @@ import { Vec3 } from '@engine/1-kernel/core/runtime';
 
 export type Vec3Like = { x: number; y: number; z: number };
 
-function toVec3(v: Vec3Like): Vec3 {
-  return new Vec3(v.x, v.y, v.z);
-}
-
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }

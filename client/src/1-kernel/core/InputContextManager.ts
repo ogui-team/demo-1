@@ -19,12 +19,6 @@ function debugInputContextManager(...args: unknown[]): void {
     getEngineLogger().debug('InputContextManager', args[0] as string, args.length > 1 ? args.slice(1) : undefined);
   }
 }
-function infoInputContextManager(...args: unknown[]): void {
-  if (INPUT_CONTEXT_MANAGER_DEBUG) {
-    getEngineLogger().info('InputContextManager', args[0] as string, args.length > 1 ? args.slice(1) : undefined);
-  }
-}
-
 export type InputContext = 'editor' | 'game' | 'ui' | 'loading';
 export type InputFsmState = 'UNFOCUSED' | 'MENU' | 'IN_GAME_LOCKED' | 'IN_GAME_PENDING_CLICK' | 'MODAL';
 
@@ -90,7 +84,7 @@ export class InputContextManager {
       });
 
       // User click fallback when pending user interaction
-      window.addEventListener('click', (e) => {
+      window.addEventListener('click', (_e) => {
         if (this.fsmState === 'IN_GAME_PENDING_CLICK' && this.getActiveContext() === 'game' && this.attachedCanvas) {
           this.requestPointerLock(this.attachedCanvas);
         }

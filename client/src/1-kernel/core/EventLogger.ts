@@ -2,7 +2,7 @@ export interface LoggedEvent {
   timestamp: number;
   type: string;
   message: string;
-  details?: Record<string, unknown>;
+  details?: Record<string, unknown> | undefined;
 }
 
 const MAX_EVENTS = 100;

@@ -103,7 +103,6 @@ export class TransactionalKernelMode {
 
   // State history for rollback
   private lastValidStateHash: KernelHashReference | null = null;
-  private lastValidTick: number = -1;
 
   constructor(
     entityRegistry: EntityRegistry,
@@ -160,7 +159,7 @@ export class TransactionalKernelMode {
     let commandsFailed = 0;
 
     // Drain command queue, validating each command
-    this.commandQueue.drain((seq, queueTick, timestamp, source, type, playerId, payload) => {
+    this.commandQueue.drain((seq, _queueTick, timestamp, _source, type, _playerId, payload) => {
       const traceId = `${tick}:${this.sequenceCounter++}`;
 
       try {
@@ -215,7 +214,6 @@ export class TransactionalKernelMode {
 
     // Update last valid state
     this.lastValidStateHash = { tick, stateHash, timestamp: Engine.time.now() };
-    this.lastValidTick = tick;
 
     return {
       commandsProcessed,

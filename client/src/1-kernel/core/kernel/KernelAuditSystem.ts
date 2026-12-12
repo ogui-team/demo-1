@@ -12,7 +12,7 @@
 
 import type { DODBufferProxyConfig } from './DODBufferProxy';
 import { Float32BufferProxy, Int32BufferProxy } from './DODBufferProxy';
-import { KernelStateHash, type KernelHashReference } from './KernelStateHash';
+import type { KernelHashReference } from './KernelStateHash';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
@@ -24,7 +24,7 @@ export interface KernelAuditResult {
   stateHash: number;
   bufferAudits: Map<string, BufferAuditResult>;
   errorMessage?: string;
-  lastValidHash?: KernelHashReference;
+  lastValidHash?: KernelHashReference | undefined;
 }
 
 interface BufferAuditResult {
@@ -37,13 +37,14 @@ interface BufferAuditResult {
  * Core audit system: validates buffer integrity post-tick.
  */
 export class KernelAuditSystem {
-  private readonly config: DODBufferProxyConfig;
   private readonly bufferProxies: Map<string, Float32BufferProxy | Int32BufferProxy> = new Map();
   private lastValidHash: KernelHashReference | null = null;
   private lastValidHashStack: string = '';
 
-  constructor(config: DODBufferProxyConfig) {
-    this.config = config;
+  constructor(_config: DODBufferProxyConfig) {
+    // Config accepted for construction symmetry; the audit walks the
+    // registered proxies and never reads it (field removed in the
+    // strict-world cleanup — it was written, never read).
   }
 
   /**

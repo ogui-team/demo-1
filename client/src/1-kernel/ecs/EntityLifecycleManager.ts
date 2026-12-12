@@ -64,7 +64,6 @@ export class EntityLifecycleManager {
   private aliveCount = 0;
 
   /** Id of the most recently created entity, or 0 when none. */
-  private lastId: EntityId = 0;
 
   constructor(options: EntityLifecycleManagerOptions = {}) {
     this.capacity = options.maxEntities ?? 65536;
@@ -137,7 +136,6 @@ export class EntityLifecycleManager {
     this.allocated[index] = 1;
     this.aliveCount += 1;
     const id = packId(index, this.generations[index]);
-    this.lastId = id;
     return id;
   }
 
@@ -196,7 +194,6 @@ export class EntityLifecycleManager {
     this.destructionQueue.length = 0;
     this.nextIndex = 0;
     this.aliveCount = 0;
-    this.lastId = 0;
   }
 }
 

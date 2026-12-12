@@ -98,8 +98,6 @@ export function sweptAABB(
   let tEnter = 0;
   let tExit = maxDistance;
   let normal = IDENTITY_NORMAL.clone();
-  let hitAxis = -1;
-  let hitSign = 1;
 
   // X axis slab.
   if (Math.abs(mx) < 1e-9) {
@@ -109,7 +107,7 @@ export function sweptAABB(
     let t1 = (eMinX - movingCenterX) * inv;
     let t2 = (eMaxX - movingCenterX) * inv;
     if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(mx > 0 ? -1 : 1, 0, 0); hitAxis = 0; hitSign = mx > 0 ? -1 : 1; }
+    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(mx > 0 ? -1 : 1, 0, 0); }
     if (t2 < tExit) tExit = t2;
   }
 
@@ -121,7 +119,7 @@ export function sweptAABB(
     let t1 = (eMinY - movingCenterY) * inv;
     let t2 = (eMaxY - movingCenterY) * inv;
     if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(0, my > 0 ? -1 : 1, 0); hitAxis = 1; hitSign = my > 0 ? -1 : 1; }
+    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(0, my > 0 ? -1 : 1, 0); }
     if (t2 < tExit) tExit = t2;
   }
 
@@ -133,7 +131,7 @@ export function sweptAABB(
     let t1 = (eMinZ - movingCenterZ) * inv;
     let t2 = (eMaxZ - movingCenterZ) * inv;
     if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(0, 0, mz > 0 ? -1 : 1); hitAxis = 2; hitSign = mz > 0 ? -1 : 1; }
+    if (t1 > tEnter) { tEnter = t1; normal = new Vec3(0, 0, mz > 0 ? -1 : 1); }
     if (t2 < tExit) tExit = t2;
   }
 
@@ -288,13 +286,10 @@ export function capsuleAABB(
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
   // Find closest point on box to capsule start and end.
-  const pA = new Vec3(clamp(a.x, box.min.x, box.max.x), clamp(a.y, box.min.y, box.max.y), clamp(a.z, box.min.z, box.max.z));
-  const pB = new Vec3(clamp(b.x, box.min.x, box.max.x), clamp(b.y, box.min.y, box.max.y), clamp(b.z, box.min.z, box.max.z));
 
   // The closest point on the capsule segment to the box, and vice-versa.
   // We compute the closest point on the box to the segment line.
   let bestT = 0.5;
-  let bestDistSq = Number.POSITIVE_INFINITY;
   if (abLenSq > 1e-12) {
     // Project box center onto the segment.
     const center = new Vec3((box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5);

@@ -26,7 +26,6 @@ export const COLLISION_LAYER: {
 } = { World: 0, Player: 1, Monster: 2, Trigger: 3, Drop: 4, Projectile: 5 };
 
 const LAYER_COUNT = 6;
-const MAX_LAYERS = 32;
 
 function bit(layer: CollisionLayer): number {
   return 1 << layer;

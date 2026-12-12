@@ -451,7 +451,7 @@ export class SpatialAudioEngineCore {
   }
 
   /** Advance time: remove non-looping voices older than maxAgeSeconds. */
-  tick(nowSeconds: number): number {
+  tick(_nowSeconds: number): number {
     // We don't store maxAge per voice; skip here. Callers manage age via
     // stopEvent when their sound finishes. Kept for future expansion.
     return 0;

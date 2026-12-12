@@ -18,10 +18,6 @@ import { Vec3 } from '@engine/1-kernel/core/runtime';
 
 export type Vec3Like = { x: number; y: number; z: number };
 
-function toVec3(v: Vec3Like): Vec3 {
-  return new Vec3(v.x, v.y, v.z);
-}
-
 // ─── Magic / format constants ───────────────────────────────────────────────
 
 /** Format magic: "OGUI" (0x4F475549). Every serialized world blob starts with
@@ -113,12 +109,6 @@ export class BinaryWorldWriter {
     this.ensure(4);
     this.view.setFloat32(this.offset, value, true);
     this.offset += 4;
-  }
-
-  private writeFloat64(value: number): void {
-    this.ensure(8);
-    this.view.setFloat64(this.offset, value, true);
-    this.offset += 8;
   }
 
   private writeBytes(src: Uint8Array): void {
@@ -265,13 +255,6 @@ export class BinaryWorldReader {
     this.check(4);
     const v = this.view.getFloat32(this.offset, true);
     this.offset += 4;
-    return v;
-  }
-
-  private readFloat64(): number {
-    this.check(8);
-    const v = this.view.getFloat64(this.offset, true);
-    this.offset += 8;
     return v;
   }
 

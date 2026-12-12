@@ -31,7 +31,6 @@
 // ─── App state ───────────────────────────────────────────────────────────────
 
 import { setInputContext, disableSystem, markSystemError, markSystemUpdated, registerSystem, logEvent, gameBus } from './ControlRuntime';
-import { getRuntimePerformanceMode, RuntimePerformanceMode } from './RuntimePerformanceMode';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
 
 import { getCameraAuthority, setCameraAuthority as applyCameraAuthority, type CameraAuthority } from './CameraState';

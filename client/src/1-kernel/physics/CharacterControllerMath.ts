@@ -18,7 +18,6 @@ function toVec3(v: Vec3Like): Vec3 {
   return new Vec3(v.x, v.y, v.z);
 }
 
-const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 const EPS = 1e-6;
 
@@ -149,12 +148,11 @@ export function stepUp(
  * @returns Adjusted position resting on the ground.
  */
 export function snapToGround(
-  position: Vec3Like,
+  _position: Vec3Like,
   hitPoint: Vec3Like,
   hitNormal: Vec3Like,
   skinWidth = 0.01,
 ): Vec3 {
-  const p = toVec3(position);
   const hp = toVec3(hitPoint);
   const n = toVec3(hitNormal).normalize();
   return hp.add(n.scale(skinWidth));

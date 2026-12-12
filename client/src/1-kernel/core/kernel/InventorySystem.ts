@@ -18,8 +18,8 @@ interface InventorySystemConfig {
 }
 
 interface InventorySnapshotData {
-  ammo?: number;
-  itemId?: number;
+  ammo?: number | undefined;
+  itemId?: number | undefined;
   source?: string;
   timestamp?: number;
 }
@@ -33,11 +33,10 @@ export class InventorySystem implements BufferSystem {
 
   private readonly entityRegistry: EntityRegistry;
   private readonly inventoryStorage: InventoryStorage;
-  private readonly resolveHandleByPlayerId?: (playerId: string) => EntityHandle | null;
-  private readonly isReady?: () => boolean;
+  private readonly resolveHandleByPlayerId?: ((playerId: string) => EntityHandle | null) | undefined;
+  private readonly isReady?: (() => boolean) | undefined;
   private readonly pendingInventoryMap = new Map<string, InventorySnapshotData[]>();
   private readonly latestHudAmmoByPlayerId = new Map<string, number>();
-  private activeCount = 0;
   private isPlayActive = true;
 
   // Tracked unsub functions so the listener graph can be torn down
@@ -209,8 +208,9 @@ export class InventorySystem implements BufferSystem {
     }
   };
 
-  setActiveCount(count: number): void {
-    this.activeCount = count;
+  setActiveCount(_count: number): void {
+    // Retained for the HUD-sync interface; the count itself is derived
+    // from storage on read (the mirrored field was write-only).
   }
 
   forceUpdateBuffer(playerId: string): void {

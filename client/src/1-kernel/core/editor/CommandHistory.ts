@@ -40,7 +40,7 @@ export class CommandHistory<TContext = unknown, TUndoData = unknown> {
 
   private readonly maxBytes: number;
   private readonly maxDepth: number;
-  private readonly coalesce?: CoalescePolicy<TContext, TUndoData>;
+  private readonly coalesce?: CoalescePolicy<TContext, TUndoData> | undefined;
   private readonly coalesceWindowMs: number;
 
   constructor(options: CommandHistoryOptions<TContext, TUndoData> = {}) {

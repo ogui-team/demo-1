@@ -134,9 +134,9 @@ export interface KeyCombo {
    * Modifiers that must ALSO be held. Only these three are modelled; a combo
    * requiring any other combination is a key nobody can find again.
    */
-  shift?: boolean;
-  ctrl?: boolean;
-  meta?: boolean;
+  shift?: boolean | undefined;
+  ctrl?: boolean | undefined;
+  meta?: boolean | undefined;
 }
 
 export interface KeybindingAction {

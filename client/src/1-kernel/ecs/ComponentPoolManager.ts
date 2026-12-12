@@ -17,7 +17,7 @@
 //  - Entity ids are SMI integers; pools are capacity-bounded and grow on
 //    demand.
 
-import { assertSmi, SMI_MAX } from '@engine/0-foundation/foundation/SmiNumbers';
+import { assertSmi } from '@engine/0-foundation/foundation/SmiNumbers';
 
 export type ComponentTypeId = number;
 export type EntityId = number;
@@ -111,7 +111,6 @@ class SparseSet {
 
   grow(newCapacity: number, newMaxEntityId: number): void {
     const oldDense = this.dense;
-    const oldSparse = this.sparse;
     this.dense = new Uint32Array(newCapacity);
     this.dense.set(oldDense.subarray(0, this.count));
     this.sparse = new Int32Array(newMaxEntityId + 1);
@@ -337,7 +336,7 @@ export class ComponentPoolManager {
   setMaxEntityId(maxEntityId: number): void {
     assertSmi(maxEntityId, 'ComponentPoolManager.setMaxEntityId');
     this.maxEntityId = maxEntityId;
-    for (const pool of this.pools.values()) {
+    for (const _pool of this.pools.values()) {
       // Pools grow lazily; just record the bound.
     }
   }

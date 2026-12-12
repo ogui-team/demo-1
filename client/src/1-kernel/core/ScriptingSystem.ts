@@ -60,7 +60,7 @@ export interface ScriptHostAPI {
   spawnObject(def: SpawnDef): string;
   getTransform(objectId: string): { position: ScriptVec3 } | undefined;
   sendEvent(targetObjectId: string, event: ScriptEventType | string, data?: unknown): void;
-  playAudio?(key: string, volume?: number): void;
+  playAudio?: ((key: string, volume?: number) => void) | undefined;
 
   getPosition?(objectId: string): ScriptVec3 | undefined;
   setPosition?(objectId: string, x: number, y: number, z: number): void;
@@ -94,7 +94,7 @@ export interface ScriptAPI {
   /** Destroy the owning object. */
   destroySelf(): void;
   /** Play an audio cue by key (no-op if audio engine not available). */
-  playAudio?(key: string, volume?: number): void;
+  playAudio?: ((key: string, volume?: number) => void) | undefined;
 
   // ── The owning object's transform ─────────────────────────────────────
   //
@@ -156,7 +156,7 @@ export interface Script {
    */
   params?: Record<string, unknown>;
   /** Optional unique id for this script template (for serialisation). */
-  scriptId?: string;
+  scriptId?: string | undefined;
 }
 
 import { gameBus } from './EventBus';

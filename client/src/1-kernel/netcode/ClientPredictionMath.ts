@@ -26,14 +26,6 @@ function toVec3(v: Vec3Like): Vec3 {
   return new Vec3(v.x, v.y, v.z);
 }
 
-function vec3Equals(a: Vec3, b: Vec3, epsilon = 1e-4): boolean {
-  return (
-    Math.abs(a.x - b.x) <= epsilon &&
-    Math.abs(a.y - b.y) <= epsilon &&
-    Math.abs(a.z - b.z) <= epsilon
-  );
-}
-
 function vec3Distance(a: Vec3, b: Vec3): number {
   const dx = a.x - b.x;
   const dy = a.y - b.y;

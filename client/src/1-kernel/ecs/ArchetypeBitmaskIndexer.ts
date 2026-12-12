@@ -75,10 +75,6 @@ export class ArchetypeBitmaskIndexer {
     return this.entityMask.get(entityId) ?? 0;
   }
 
-  private _entitiesFor(mask: number): Set<EntityId> | undefined {
-    return this.entitiesByMask.get(mask);
-  }
-
   private _addToMask(entityId: EntityId, mask: number): void {
     let set = this.entitiesByMask.get(mask);
     if (!set) {

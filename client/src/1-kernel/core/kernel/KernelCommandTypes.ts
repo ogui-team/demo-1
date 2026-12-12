@@ -53,8 +53,8 @@ export interface KernelCommand<T extends KernelCommandType = KernelCommandType> 
 export interface ApplyDamageCommand extends KernelCommand<KernelCommandType.APPLY_DAMAGE> {
   entityHandle: number;
   damage: number;
-  damageType?: string;
-  instigator?: number; // Entity handle of attacker
+  damageType?: string | undefined;
+  instigator?: number | undefined; // Entity handle of attacker
 }
 
 export interface ApplyHealingCommand extends KernelCommand<KernelCommandType.APPLY_HEALING> {

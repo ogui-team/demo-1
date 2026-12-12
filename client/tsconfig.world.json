@@ -52,6 +52,7 @@
     "noPropertyAccessFromIndexSignature": false
   },
   "include": [
+    "src/global.d.ts",
     "src/1-kernel/core/world/**/*.ts",
     "src/2-systems/render/world/ProjectionPolicy.ts",
     "src/2-systems/render/world/RenderOriginShift.ts",

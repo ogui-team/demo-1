@@ -20,8 +20,8 @@ import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 export interface EntityManagerConfig {
   enableLogging?: boolean;
   maxEntities?: number;
-  transformSystem?: TransformSystem; // Optional transform system integration
-  sceneGraph?: SceneGraph; // Optional scene graph integration
+  transformSystem?: TransformSystem | undefined; // Optional transform system integration
+  sceneGraph?: SceneGraph | undefined; // Optional scene graph integration
 }
 
 export interface EntityQueryOptions {
@@ -91,8 +91,8 @@ export class EntityManager {
   private createdCount = 0;
   private destroyedCount = 0;
   private config: Required<Omit<EntityManagerConfig, 'transformSystem' | 'sceneGraph'>> & {
-    transformSystem?: TransformSystem;
-    sceneGraph?: SceneGraph;
+    transformSystem?: TransformSystem | undefined;
+    sceneGraph?: SceneGraph | undefined;
   };
 
   // Listeners for entity changes (for UI, multiplayer, etc.)

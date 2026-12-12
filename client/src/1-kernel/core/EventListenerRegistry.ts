@@ -27,7 +27,7 @@ interface ListenerRecord {
   target: EventTarget | EventBus<any>;
   eventType: string;
   handler: Function;
-  options?: AddEventListenerOptions | boolean;
+  options?: AddEventListenerOptions | boolean | undefined;
 }
 
 export class EventListenerRegistry {

@@ -97,19 +97,19 @@ export interface InputRouterConfig {
 
 export class InputRouter {
   private canvas: HTMLCanvasElement;
-  private editorTool?: RoutedInputHandler;
-  private editorSelection?: RoutedInputHandler;
-  private editorGizmo?: RoutedInputHandler;
-  private editorController?: RoutedInputHandler;
-  private playController?: RoutedInputHandler & PointerLockHandler;
-  private combatSystem?: RoutedInputHandler;
-  private physGun?: RoutedInputHandler;
-  private interactionSystem?: RoutedInputHandler;
-  private toolbarSystem?: RoutedInputHandler;
-  private uiManager?: RoutedInputHandler;
-  private gameModeHandler?: RoutedInputHandler;
-  private globalMapHandler?: RoutedInputHandler;
-  private triggerSink?: TriggerSink;
+  private editorTool?: RoutedInputHandler | undefined;
+  private editorSelection?: RoutedInputHandler | undefined;
+  private editorGizmo?: RoutedInputHandler | undefined;
+  private editorController?: RoutedInputHandler | undefined;
+  private playController?: (RoutedInputHandler & PointerLockHandler) | undefined;
+  private combatSystem?: RoutedInputHandler | undefined;
+  private physGun?: RoutedInputHandler | undefined;
+  private interactionSystem?: RoutedInputHandler | undefined;
+  private toolbarSystem?: RoutedInputHandler | undefined;
+  private uiManager?: RoutedInputHandler | undefined;
+  private gameModeHandler?: RoutedInputHandler | undefined;
+  private globalMapHandler?: RoutedInputHandler | undefined;
+  private triggerSink?: TriggerSink | undefined;
   private currentContext: InputContext;
   private activeRaycastLayers: RaycastLayer[];
   private overlayEl: HTMLDivElement | null = null;

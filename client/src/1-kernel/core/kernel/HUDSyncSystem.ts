@@ -65,7 +65,7 @@ export class HUDSyncSystem implements IKernelSystem {
    * IKernelSystem: execute() - Placeholder (no active simulation).
    * Real work happens in gameBus event handlers.
    */
-  execute(dt: number): void {
+  execute(_dt: number): void {
     // HUDSync is purely event-driven, not time-driven.
     // FIRE_CMD and ammo mutations trigger UI updates via gameBus listeners.
   }
@@ -73,7 +73,7 @@ export class HUDSyncSystem implements IKernelSystem {
   /**
    * Optional: Notify system of active entity count.
    */
-  setActiveCount?(count: number): void {
+  setActiveCount?(_count: number): void {
     // No batching optimization needed for UI sync
   }
 

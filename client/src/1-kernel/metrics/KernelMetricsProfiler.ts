@@ -97,8 +97,6 @@ export class KernelMetricsProfiler {
   // Frame-Level
   private _frame = 0;
   private _frameStart = 0;
-  private _frameTickTimeMs = 0;
-  private _frameAllocBytes = 0;
   private _lastFrameTime = 0;
   private readonly frameHistory: FrameStats[] = [];
   private readonly maxFrameHistory: number = 120;
@@ -191,8 +189,6 @@ export class KernelMetricsProfiler {
     this._record('frame.alloc_bytes', allocBytes);
     this._record('frame.alloc_rate_bytes_per_sec', allocRate);
 
-    this._frameAllocBytes = allocBytes;
-    this._frameTickTimeMs = tickTimeMs;
     this._frame += 1;
 
     this.frameHistory.push(stats);
@@ -226,8 +222,6 @@ export class KernelMetricsProfiler {
     this._frame = 0;
     this._frameStart = this.timeSource();
     this._lastFrameTime = this._frameStart;
-    this._frameTickTimeMs = 0;
-    this._frameAllocBytes = 0;
   }
 
   /** Bereinigt beendete Spans, die nie ge-endet wurden (Verlust-Sicherung). */

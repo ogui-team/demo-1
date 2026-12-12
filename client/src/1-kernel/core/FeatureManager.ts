@@ -43,7 +43,6 @@ export type ChangeCallback = (enabled: boolean, key: FeatureKey) => void;
 
 import { gameBus } from './EventBus';
 import type { SystemCapabilities, SystemContext } from './SystemContract';
-import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 // ─── Default state ────────────────────────────────────────────────────────────
 

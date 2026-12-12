@@ -51,7 +51,7 @@ export interface SavedWorldState {
   timestamp: number;
   entities: SavedEntity[];
   engineState?: Record<string, any>;
-  hierarchy?: Record<string, { parentId: string | null; children: string[] }>;
+  hierarchy?: Record<string, { parentId: string | null; children: string[] }> | undefined;
   systemData?: Record<string, unknown>;
   settings: {
     fog: {

@@ -32,8 +32,7 @@ export class MovementIntegrateSystem implements BufferSystem {
 
   private readonly entityRegistry: EntityRegistry;
   private readonly velocityStorage: VelocityStorage;
-  private readonly resolveHandleByPlayerId?: (playerId: string) => EntityHandle | null;
-  private readonly isReconciling: () => boolean;
+  private readonly resolveHandleByPlayerId?: ((playerId: string) => EntityHandle | null) | undefined;
   private readonly defaultSpeed: number;
   private applyGravity: boolean;
   private activeCount = 0;
@@ -42,7 +41,6 @@ export class MovementIntegrateSystem implements BufferSystem {
     this.entityRegistry = config.entityRegistry;
     this.velocityStorage = config.velocityStorage;
     this.resolveHandleByPlayerId = config.resolveHandleByPlayerId;
-    this.isReconciling = config.isReconciling ?? (() => false);
     this.defaultSpeed = config.defaultSpeed ?? 6;
     this.applyGravity = config.applyGravity ?? true;
   }

@@ -39,7 +39,7 @@ export class FrameProfiler {
     this.stack.push(node);
   }
 
-  end(name: string): void {
+  end(_name: string): void {
     const node = this.stack.pop();
     if (!node) return;
     node.lastDuration = this.now() - node.start;

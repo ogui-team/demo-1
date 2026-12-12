@@ -18,7 +18,7 @@
 export type WorkerId = number;
 export type TaskId = number;
 
-export interface Task<Input, Output> {
+export interface Task<Input, _Output> {
   readonly id: TaskId;
   readonly kind: string; // 'terrain_mesh' | 'pathfinding' | 'wavelets' | …
   readonly input: Input;
@@ -73,7 +73,7 @@ export class WorkerThreadPoolDispatcher<Input, Output> {
     resolve: (value: TaskResult<Output>) => void;
     reject: (reason: unknown) => void;
     enqueuedAtMs: number;
-    maxAgeMs?: number;
+    maxAgeMs?: number | undefined;
     workerId: WorkerId | null;
   }>();
 
@@ -347,7 +347,7 @@ export class WorkerThreadPoolDispatcher<Input, Output> {
 
   private _tickHeartbeat(): void {
     const now = Date.now();
-    for (const [id, stats] of this.workerStats) {
+    for (const [_id, stats] of this.workerStats) {
       if (
         stats.lastHeartbeatMs === null ||
         now - stats.lastHeartbeatMs > this.heartbeatIntervalMs * 3

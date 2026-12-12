@@ -12,7 +12,7 @@
 
 import { SimulationKernel, type SimulationKernelConfig } from './SimulationKernel';
 import { TransactionalKernelMode } from './TransactionalKernelMode';
-import { KernelAuditSystem, createAuditSystemForKernel } from './KernelAuditSystem';
+import { createAuditSystemForKernel } from './KernelAuditSystem';
 import { Float32BufferProxy, Int32BufferProxy, type DODBufferProxyConfig } from './DODBufferProxy';
 
 /**

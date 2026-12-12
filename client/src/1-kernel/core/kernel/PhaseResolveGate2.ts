@@ -58,7 +58,6 @@ export class PhaseResolveGate2 {
   ): void {
     const activeCount = entities.activeCount;
     const deathStateBuffer = animations.getDeathStateBuffer();
-    const deathTimerBuffer = animations.getDeathTimerBuffer();
     const healthBuffer = health.getHealthBuffer();
 
     // O(N) linear pass over active entities
@@ -106,7 +105,7 @@ export class PhaseResolveGate2 {
     entities: EntityRegistry,
     inventory: InventoryStorage,
     commands: InventoryCommand[],
-    health: HealthStorage,
+    _health: HealthStorage,
     animations: AnimationEffectStorage
   ): Array<{ playerHandle: number; itemId: number; slotIndex: number }> {
     const droppedItems: Array<{ playerHandle: number; itemId: number; slotIndex: number }> = [];

@@ -13,7 +13,7 @@
  */
 
 import { SimulationKernel } from './SimulationKernel';
-import type { IKernelSystem, SystemCategory } from './types';
+import type { IKernelSystem } from './types';
 import { SystemCategory as SC } from './types';
 import { KernelCommandType } from './KernelCommandTypes';
 
@@ -126,16 +126,6 @@ export class CombatSystemDOD implements IKernelSystem {
    * Calculate effective damage after armor mitigation
    * O(1) pure function - no state mutation
    */
-  private calculateDamage(baseDamage: number, armor: number): number {
-    // Simple armor formula: each point of armor = 1% reduction
-    const armorReduction = Math.min(0.9, armor * 0.01);
-    const mitigated = baseDamage * (1 - armorReduction);
-
-    // Apply variance (prevents all damage being identical)
-    const variance = 1 + (Engine.random.next() - 0.5) * 2 * this.config.damageRollVariance;
-    return Math.max(1, mitigated * variance);
-  }
-
   /**
    * Debug/inspection state
    */
