@@ -192,6 +192,9 @@ export class HUDSystem {
   private satchelBarEl:     HTMLDivElement | null = null;
   private satchelFillEl:    HTMLDivElement | null = null;
   private satchelTextEl:    HTMLDivElement | null = null;
+  /** Last `count/capacity` written to the satchel HUD (write-on-change). */
+  private satchelHudKey = '';
+  private satchelHudShown: boolean | null = null;
   private debugEl:          HTMLDivElement | null = null;
   private crosshairEl:      HTMLDivElement | null = null;
   /** The four ticks, in creation order: top, bottom, left, right. */
@@ -1431,14 +1434,24 @@ export class HUDSystem {
     const fraction = capacity > 0 ? Math.min(1, Math.max(0, this.satchel.getFillFraction())) : 0;
 
     const show = capacity > 0;
-    this.satchelLabelEl.style.display = show ? '' : 'none';
-    this.satchelBarEl.style.display = show ? '' : 'none';
-    this.satchelTextEl.style.display = show ? '' : 'none';
+    if (show !== this.satchelHudShown) {
+      this.satchelHudShown = show;
+      this.satchelLabelEl.style.display = show ? '' : 'none';
+      this.satchelBarEl.style.display = show ? '' : 'none';
+      this.satchelTextEl.style.display = show ? '' : 'none';
+    }
 
     if (!show) return;
 
-    this.satchelFillEl.style.width = `${fraction * 100}%`;
-    this.satchelTextEl.textContent = `${count} / ${capacity}`;
+    // Write-on-change: `_updateSatchel` runs on the 10 Hz HUD sync, but the
+    // fill/text only change when count or capacity does — identical writes
+    // still cost a DOM mutation + layout pass each (f17 churn budget).
+    const key = `${count}/${capacity}`;
+    if (key !== this.satchelHudKey) {
+      this.satchelHudKey = key;
+      this.satchelFillEl.style.width = `${fraction * 100}%`;
+      this.satchelTextEl.textContent = `${count} / ${capacity}`;
+    }
   }
 
   // ── Mana bar ─────────────────────────────────────────────────────────────

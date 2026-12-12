@@ -225,6 +225,8 @@ export class ToolbarSystem implements RoutedInputHandler {
   private _satchelLastPercent = -1;
   /** Last opacity written to the satchel bar, for change detection. */
   private _satchelLastOpacity = '';
+  /** Last count/capacity text written to the satchel bar, for change detection. */
+  private _satchelLastText = '';
   /**
    * Whether the bar is ON SCREEN. Separate from `enabled` because they answer
    * different questions: `enabled` is "does this toolbar exist and own a
@@ -1488,7 +1490,14 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       bar.style.opacity = opacity;
     }
 
-    text.textContent = `${state.count} / ${state.capacity}`;
+    // Same write-on-change discipline as fill/opacity above: this runs per
+    // frame, and an identical textContent assignment still replaces the
+    // text node (a DOM mutation + layout pass) every frame.
+    const countText = `${state.count} / ${state.capacity}`;
+    if (countText !== this._satchelLastText) {
+      this._satchelLastText = countText;
+      text.textContent = countText;
+    }
   }
 
   /**

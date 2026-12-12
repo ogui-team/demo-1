@@ -237,7 +237,33 @@ const CONTROL_RAF_PROBE = (sampleMs) => new Promise((resolve) => {
 // not synthetic timing) — two snapshots of fps+frameIndex are compared.
 async function sampleFps(page, sampleMs) {
   const before = await page.evaluate(LOOP_PROBE);
+  // HUD DOM-churn counter (M-T3): per-frame HUD text/style writes are layout
+  // work the frame budget feels but the CPU sampler may not attribute.
+  // Count every body mutation during the same window; f17 gates gross churn.
+  await page.evaluate(() => {
+    window.__hudMutationCount = 0;
+    window.__hudObserver?.disconnect();
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      // Dev overlays (DOD inspector, editor dock) rebuild their DOM per
+      // frame by design and are not gameplay HUD; f17 gates the HUD the
+      // player actually reads, so their subtrees are excluded here and
+      // called out rather than silently counted or silently ignored.
+      const EXCLUDED = '#dod-inspector-overlay, [class*="editor-dock"], [class*="studio-"]';
+      window.__hudObserver = new MutationObserver((records) => {
+        for (const r of records) {
+          const el = r.target instanceof Element ? r.target : r.target.parentElement;
+          if (el?.closest?.(EXCLUDED)) continue;
+          window.__hudMutationCount += 1;
+        }
+      });
+      window.__hudObserver.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    }
+  }).catch(() => {});
   await page.waitForTimeout(sampleMs);
+  const domMutations = await page.evaluate(() => {
+    window.__hudObserver?.disconnect();
+    return window.__hudMutationCount ?? null;
+  }).catch(() => null);
   const after = await page.evaluate(LOOP_PROBE);
 
   const beforeLoop = before.gameLoop;
@@ -279,6 +305,7 @@ async function sampleFps(page, sampleMs) {
     droppedFrameCount: afterLoop?.droppedFrameCount ?? null,
     lastFrameMs: afterLoop?.lastFrameMs ?? null,
     deltaTime: afterLoop?.deltaTime ?? null,
+    domMutations,
   };
 }
 
@@ -415,6 +442,25 @@ function evaluateGameStages(gameStateProbe, gameFpsSample, metricsProbe, classif
     add('f16_hub_invariant_checks', 'Diagnostics hub invariant checks all green in gameplay',
       'fail', { results: null, note: 'window.__diagnosticsHub never mounted — hub API unavailable' });
   }
+
+  // HUD DOM churn (M-T3): HUD surfaces must write on change or at most at
+  // human cadence (the 10 Hz sync the HUD itself uses), never rebuild DOM
+  // per frame. Budget encodes exactly that rule: ~10 states/sec over the
+  // handful of synced HUD elements (≈6) plus a constant for genuine
+  // events (toasts, roster changes) — a per-frame rewrite of those same
+  // elements at 25–60 fps blows through it immediately. Sampled over the
+  // fps window; framesAdvanced converts to seconds at the measured rate.
+  const domMutations = gameFpsSample.domMutations ?? null;
+  const framesAdvanced = gameFpsSample.framesAdvanced ?? null;
+  const sampleSeconds = domMutations !== null && framesAdvanced !== null && gameFpsSample.measuredFps
+    ? framesAdvanced / gameFpsSample.measuredFps
+    : null;
+  const mutationBudget = sampleSeconds !== null
+    ? Math.ceil(150 + sampleSeconds * 70)
+    : null;
+  add('f17_hud_dom_churn', 'HUD DOM mutations within per-frame budget during gameplay',
+    mutationBudget !== null && domMutations <= mutationBudget ? 'pass' : 'fail',
+    { domMutations, mutationBudget, framesAdvanced });
 
   return stages;
 }

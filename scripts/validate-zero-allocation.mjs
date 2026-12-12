@@ -128,6 +128,20 @@ async function main() {
   }
   // scan default roots
   const all = []
+  // Hot paths that are not `*System.ts` by naming but tick per frame:
+  // the frontier world builder (per-update staging), the weather system
+  // (already System-named, listed for discoverability), and the HUD
+  // surfaces whose `update()` runs every frame. Added in the stabilization
+  // marathon (M-T3) after each was verified clean file-by-file.
+  const HOT_PATH_FILES = [
+    'client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts',
+    'client/src/2-systems/render/weather/WeatherSystem.ts',
+    'client/src/4-runtime/ui/AureliaCompassHUD.ts',
+    'client/src/4-runtime/ui/AureliaMinimapHUD.ts',
+    'client/src/4-runtime/ui/AureliaVendorHUD.ts',
+    'client/src/4-runtime/ui/FrontierJobHUD.ts',
+    'client/src/4-runtime/ui/DebugOverlay.ts',
+  ]
   function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name)
@@ -139,6 +153,11 @@ async function main() {
     }
   }
   for (const r of sourceRoots) if (fs.existsSync(r)) walk(r)
+  for (const hotPath of HOT_PATH_FILES) {
+    if (!fs.existsSync(hotPath)) continue
+    const c = fs.readFileSync(hotPath, 'utf8')
+    all.push(...collectZeroAllocationFindings(normalizePath(path.relative(process.cwd(), hotPath)), c))
+  }
   if (all.length) {
     for (const f of all) console.error(`${f.filePath}:${f.line}: [${f.rule}] ${f.detail}`)
     process.exit(1)
