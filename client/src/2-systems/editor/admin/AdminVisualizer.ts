@@ -169,10 +169,24 @@ export class AdminVisualizer {
     return next;
   }
 
-  /** Rebuild any helper whose underlying data changed. Called once per frame. */
+  /**
+   * Rebuild any helper whose underlying data changed. Called once per frame.
+   *
+   * The world-data rebuilds (collision boxes, navmesh, spatial grid) are
+   * throttled to ~4 Hz: each sync disposes and recreates its tracked
+   * geometries/materials, and at 60 Hz that is continuous GPU alloc/free
+   * churn for data that is static between entity spawns. ≤250 ms of
+   * staleness in a DEBUG overlay is the right trade (the same cadence
+   * DebugOverlay uses). The player capsule is not rebuilt at all — it is
+   * created once and mutated in place (see its field comment).
+   */
+  private rebuildFrameCounter = 0;
+
   update(): void {
-    if (this.enabled.has('collision')) this.syncCollision(true);
     if (this.enabled.has('playerHitbox')) this.updatePlayerHitbox();
+    this.rebuildFrameCounter += 1;
+    if (this.rebuildFrameCounter % 15 !== 0) return;
+    if (this.enabled.has('collision')) this.syncCollision(true);
     if (this.enabled.has('navmesh')) this.syncNavMesh(true);
     if (this.enabled.has('spatialGrid')) this.syncSpatialGrid(true);
   }
@@ -636,13 +650,20 @@ export class AdminVisualizer {
     const camera = this.deps.getCamera();
     if (!root || !camera) return;
 
-    this.disposeGroup(this.frustumHelper);
-    this.frustumHelper = null;
+    // Created ONCE and reused (the player-capsule pattern above): the
+    // geometry is two fixed points — only the matrix moves, per frame, in
+    // `updateCameraFrustum`. The previous version disposed and recreated
+    // geometry+material on EVERY sync call (and, being untracked, leaked
+    // the GPU buffers besides).
+    if (this.frustumHelper) {
+      if (this.frustumHelper.parent !== root) root.add(this.frustumHelper);
+      return;
+    }
 
-    const geometry = new THREE.BufferGeometry().setFromPoints([
+    const geometry = this.track(new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1),
-    ]);
-    const material = new THREE.LineBasicMaterial({ color: 0x7fdfff, depthTest: false });
+    ]));
+    const material = this.trackMaterial(new THREE.LineBasicMaterial({ color: 0x7fdfff, depthTest: false }));
     const helper = new THREE.LineSegments(geometry, material);
     helper.userData.isAdminVisualizer = true;
     helper.frustumCulled = false;

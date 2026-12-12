@@ -96,6 +96,7 @@ let lastCameraLeanAt = 0;
 
 /** Debug: world-space line marking the local camera's current view ray. */
 let cameraDebugLine: THREE.Line | null = null;
+let cameraDebugLineTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Draw a world-space debug line from `origin` along `direction` for `maxDistance`.
@@ -108,29 +109,38 @@ export function drawCameraDebugLine(origin: THREE.Vector3, direction: THREE.Vect
     const scene = Engine.getEngineScene();
     if (!scene) return;
 
-    const previous = cameraDebugLine;
-    if (previous) {
-      scene.remove(previous);
-      previous.geometry.dispose();
-      const previousMaterial = Array.isArray(previous.material) ? previous.material[0] : previous.material;
-      previousMaterial.dispose();
-      cameraDebugLine = null;
+    // ONE reused line, updated in place. This is called every frame from
+    // camera sync; the previous version disposed the old geometry/material
+    // and allocated fresh ones (plus a setTimeout) per call — continuous
+    // GPU alloc/free churn in the shipped play path for a debug aid.
+    if (!cameraDebugLine) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute(
+        'position',
+        new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(THREE.DynamicDrawUsage),
+      );
+      const material = new THREE.LineBasicMaterial({ color: 0x00ff00, depthTest: false });
+      cameraDebugLine = new THREE.Line(geometry, material);
+      cameraDebugLine.name = '__debugCameraLos__';
+      cameraDebugLine.frustumCulled = false;
     }
+    const line = cameraDebugLine;
+    if (line.parent !== scene) scene.add(line);
 
-    const end = origin.clone().addScaledVector(direction, maxDistance);
-    const geometry = new THREE.BufferGeometry().setFromPoints([origin.clone(), end]);
-    const material = new THREE.LineBasicMaterial({ color: 0x00ff00, depthTest: false });
-    const line = new THREE.Line(geometry, material);
-    line.name = '__debugCameraLos__';
-    scene.add(line);
-    cameraDebugLine = line;
+    const positions = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    positions.setXYZ(0, origin.x, origin.y, origin.z);
+    positions.setXYZ(1,
+      origin.x + direction.x * maxDistance,
+      origin.y + direction.y * maxDistance,
+      origin.z + direction.z * maxDistance);
+    positions.needsUpdate = true;
 
-    setTimeout(() => {
+    // Single re-armed expiry timer (was one uncleared setTimeout per call).
+    if (cameraDebugLineTimer !== null) clearTimeout(cameraDebugLineTimer);
+    cameraDebugLineTimer = setTimeout(() => {
       if (cameraDebugLine === line) {
-        scene.remove(line);
-        line.geometry.dispose();
-        line.material.dispose();
-        cameraDebugLine = null;
+        line.removeFromParent();
+        cameraDebugLineTimer = null;
       }
     }, 1000);
   } catch {
