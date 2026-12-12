@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1154,
+  "total": 1147,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 26,
@@ -75,7 +75,6 @@
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.lighting.ts": 5,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.paths.ts": 6,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.props.ts": 28,
-    "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.settlements.ts": 7,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.shared.ts": 1,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.systems.ts": 25,
     "client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.terrain.ts": 10,
