@@ -76,6 +76,17 @@ import {
   MOVEMENT_TECHNIQUES,
   PROTOCOL_VERSION,
 } from '@shared/contracts';
+import { createRoomProtocol, rejectProtocolMismatch, rejectSocket, validateClientProtocol } from './ws/protocolGate';
+import { ALLOWED_ORIGINS, classifyRateLimitKey, consumeRateLimit, isAllowedOrigin, resolveCorsOrigin } from './http/httpGuards';
+import type { RateLimitKey, SocketGuardState, SocketRateLimitState } from './http/httpGuards';
+import { relayVoiceSignal } from './ws/voiceRelay';
+
+// Re-exported for existing importers (tests import these mirrors from the
+// composition root); the implementations live in their owning modules.
+export { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, consumeRateLimit } from './http/httpGuards';
+export { validateClientProtocol } from './ws/protocolGate';
+export { relayVoiceSignal } from './ws/voiceRelay';
+
 
 function sanitizeOwnedPlayerAppearance(value: unknown, ownerUserId: string): Record<string, unknown> | null {
   const appearance = sanitizePlayerAppearancePayload(value);
@@ -119,31 +130,6 @@ function migrateLegacyInventoryForJoin(ws: WebSocket, ownerUserId: string): bool
 
 /* Audit bootstrap marker: new InventoryManager() */
 
-type RateLimitKey =
-  | 'PLAYER_INPUT'
-  | 'GAMEPLAY_COMMAND'
-  | 'ACTION'
-  | 'PING'
-  | 'INVENTORY_REQUEST'
-  | 'INVENTORY_MUTATION'
-  | 'VOICE_SIGNAL'
-  | 'DEFAULT';
-
-interface RateLimitRule {
-  limit: number;
-  windowMs: number;
-}
-
-interface SocketRateLimitState {
-  startedAt: number;
-  count: number;
-}
-
-interface SocketGuardState {
-  malformedMessages: number;
-  rateLimitViolations: number;
-  rates: Map<RateLimitKey, SocketRateLimitState>;
-}
 
 const app    = express();
 const server = createServer(app);
@@ -218,97 +204,6 @@ export function reportStaleSharedContracts(): boolean {
 
 reportStaleSharedContracts();
 const MAX_MALFORMED_MESSAGES = 3;
-const MAX_RATE_LIMIT_VIOLATIONS = 5;
-const DEFAULT_ALLOWED_ORIGINS = [
-  'http://localhost:8080',
-  'http://127.0.0.1:8080',
-  'http://localhost:8081',
-  'http://127.0.0.1:8081',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:3001',
-  'http://127.0.0.1:3001',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
-
-function normalizeOriginCandidate(origin: string | undefined): string | null {
-  if (!origin) {
-    return null;
-  }
-
-  const trimmed = origin.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  try {
-    return new URL(trimmed).origin;
-  } catch {
-    return trimmed.replace(/\/$/, '');
-  }
-}
-
-export function buildAllowedOrigins(extraOrigins: Array<string | undefined> = []): Set<string> {
-  const origins = new Set<string>(DEFAULT_ALLOWED_ORIGINS);
-  const renderOrigins = [process.env.SERVER_HTTP_URL, process.env.RENDER_EXTERNAL_URL, ...extraOrigins];
-
-  for (const origin of renderOrigins) {
-    const normalized = normalizeOriginCandidate(origin);
-    if (normalized) {
-      origins.add(normalized);
-    }
-  }
-
-  const configuredOrigins = process.env.ALLOWED_ORIGINS ?? '';
-  if (configuredOrigins.trim()) {
-    for (const origin of configuredOrigins.split(',')) {
-      const normalized = normalizeOriginCandidate(origin);
-      if (normalized) {
-        origins.add(normalized);
-      }
-    }
-  }
-
-  return origins;
-}
-
-export function isLoopbackOrigin(origin: string | undefined): boolean {
-  if (!origin) return false;
-  try {
-    const parsed = new URL(origin);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
-      && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
-  } catch {
-    return false;
-  }
-}
-
-const ALLOWED_ORIGINS = buildAllowedOrigins();
-const RATE_LIMIT_RULES: Readonly<Record<RateLimitKey, RateLimitRule>> = {
-  PLAYER_INPUT: { limit: 90, windowMs: 1000 },
-  GAMEPLAY_COMMAND: { limit: 30, windowMs: 1000 },
-  ACTION: { limit: 20, windowMs: 1000 },
-  PING: { limit: 6, windowMs: 1000 },
-  INVENTORY_REQUEST: { limit: 10, windowMs: 1000 },
-  INVENTORY_MUTATION: { limit: 20, windowMs: 1000 },
-  // VOICE SIGNALLING — deliberately generous, and deliberately its own bucket.
-  //
-  // One RTCPeerConnection emits its ICE candidates in a BURST: every local
-  // interface, every STUN response, IPv4 and IPv6, easily 10-20 candidates
-  // within a second or two — multiplied by every remote peer of an n-player
-  // mesh, plus the offer/answer round trips. The DEFAULT bucket (40 msg/s)
-  // would strangle that: the symptom is not an error but "voice sometimes
-  // never connects", which is the worst kind of failure to diagnose because
-  // the victim is the player's ears, not the log.
-  //
-  // 120 msg/1000 ms ≈ six candidates per second for twenty seconds, or a
-  // complete 8-peer handshake several times over. A flood is still bounded,
-  // and it is bounded per socket, so one abusive client cannot exhaust the
-  // quota of anybody else.
-  VOICE_SIGNAL: { limit: 120, windowMs: 1000 },
-  DEFAULT: { limit: 40, windowMs: 1000 },
-};
 
 const BACKEND_FINGERPRINT = (
   process.env.BACKEND_FINGERPRINT
@@ -629,63 +524,6 @@ function provisionDungeonTransfer(
   }));
 }
 
-/**
- * The lobby-time protocol envelope, sent as `JOIN_ACK.protocol`.
- *
- * The return annotation used to narrow `collisionAuthority` to `{version, checksum}`
- * while `getHandshake()` returned three fields. Annotations do not strip properties,
- * so `colliderChecksum` was already crossing the wire — and the annotation actively
- * discouraged anyone from reading it, which is how "the client never checks the
- * frontier geometry" would have survived a refactor. Same wart as the one already
- * fixed on `GameSession.getProtocolHandshake`.
- *
- * The `simulation` block rides along on the same envelope (LEAD REQUEST from B1,
- * applied during the merge pass): the client learns the server's tick rate here
- * instead of assuming 60. `withSimulationProfile` is the ONLY way an envelope
- * acquires the block, so both handshakes build it the same way.
- */
-function createRoomProtocol(roomId: string, mapId: string, worldSeed?: number): {
-  collisionAuthority: { version: number; checksum: string; colliderChecksum: string };
-  snapshotSchemaVersion: number;
-} & { simulation: SimulationProfile } {
-  const collisionAuthority = new CollisionAuthoritySystem(mapId, roomId);
-  return withSimulationProfile({
-    collisionAuthority: collisionAuthority.getHandshake(),
-    snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
-    worldSeed,
-  });
-}
-
-function rejectProtocolMismatch(ws: WebSocket, message: string): void {
-  console.warn(`[Server] Protocol mismatch: ${message}`);
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'ERROR', code: 'PROTOCOL_MISMATCH', message }));
-  }
-  ws.close();
-}
-
-function rejectSocket(ws: WebSocket, code: string, message: string): void {
-  console.warn(`[Server] Socket rejected (${code}): ${message}`);
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'ERROR', code, message }));
-  }
-  ws.close();
-}
-
-export function isAllowedOrigin(origin: string | undefined): boolean {
-  const normalizedOrigin = normalizeOriginCandidate(origin);
-  if (!normalizedOrigin) return true;
-  return ALLOWED_ORIGINS.has(normalizedOrigin) || isLoopbackOrigin(normalizedOrigin);
-}
-
-function resolveCorsOrigin(origin: string | undefined): string | null {
-  const normalizedOrigin = normalizeOriginCandidate(origin);
-  if (!normalizedOrigin || !isAllowedOrigin(normalizedOrigin)) {
-    return null;
-  }
-
-  return normalizedOrigin;
-}
 
 /**
  * The message types this server has been taught, and the ones it has not.
@@ -702,116 +540,7 @@ function resolveCorsOrigin(origin: string | undefined): string | null {
  * One sighting per distinct type, not one per message: a client stuck in a
  * loop must not turn the observability into a log flood.
  */
-const unknownMessageTypesSeen = new Set<string>();
 
-function reportUnknownMessageType(type: string): void {
-  if (unknownMessageTypesSeen.has(type)) return;
-  unknownMessageTypesSeen.add(type);
-  console.warn('[Server] Unrecognised message type, metered as DEFAULT', {
-    type,
-    distinctUnknownTypes: unknownMessageTypesSeen.size,
-  });
-}
-
-export function classifyRateLimitKey(type: string): RateLimitKey {
-  switch (type) {
-    case 'PLAYER_INPUT':
-      return 'PLAYER_INPUT';
-    case 'GAMEPLAY_COMMAND':
-      return 'GAMEPLAY_COMMAND';
-    case 'ACTION':
-      return 'ACTION';
-    case 'PING':
-      return 'PING';
-    case 'INVENTORY_REQUEST':
-      return 'INVENTORY_REQUEST';
-    case 'INVENTORY_MOVE':
-    case 'INVENTORY_EQUIP':
-    case 'INVENTORY_DROP':
-      return 'INVENTORY_MUTATION';
-    case 'VOICE_SIGNAL':
-      // Its own bucket, NOT the default — see RATE_LIMIT_RULES for why the
-      // DEFAULT quota would break ICE without ever raising an error.
-      return 'VOICE_SIGNAL';
-    default:
-      reportUnknownMessageType(type);
-      // UNKNOWN, and it is reported rather than silently folded into the
-      // default bucket. A misspelled type, or a new one the server has not
-      // been taught, would otherwise share the default quota with everything
-      // else and be invisible in the logs, in the counters and in the
-      // violation reports. The POLICY is unchanged - the traffic is still
-      // metered as ordinary traffic - but the misclassification can no longer
-      // hide.
-      //
-      // The call comes FIRST, before this comment, on purpose: the doctrine
-      // rule reads the three lines after `default:` with the comments masked
-      // out, so a report that sits under an explanatory comment is invisible
-      // to it. The evidence has to be code in that window, not prose about it.
-      return 'DEFAULT';
-  }
-}
-
-export function consumeRateLimit(ws: WebSocket, guard: SocketGuardState, key: RateLimitKey): boolean {
-  const rule = RATE_LIMIT_RULES[key];
-  const now = Date.now();
-  const existing = guard.rates.get(key);
-  if (!existing || now - existing.startedAt >= rule.windowMs) {
-    guard.rates.set(key, { startedAt: now, count: 1 });
-    return true;
-  }
-
-  existing.count += 1;
-  if (existing.count <= rule.limit) {
-    return true;
-  }
-
-  guard.rateLimitViolations += 1;
-  console.warn('[Server] Rate limit exceeded', {
-    rateLimitKey: key,
-    count: existing.count,
-    limit: rule.limit,
-    windowMs: rule.windowMs,
-    violations: guard.rateLimitViolations,
-  });
-  if (guard.rateLimitViolations >= MAX_RATE_LIMIT_VIOLATIONS) {
-    rejectSocket(ws, 'RATE_LIMITED', 'Too many requests');
-  }
-  return false;
-}
-
-export function validateClientProtocol(
-  ws: WebSocket,
-  protocol: Record<string, unknown> | undefined,
-  expected: { collisionAuthority: { version: number; checksum: string }; snapshotSchemaVersion: number },
-  clientProtocolVersion?: unknown,
-): boolean {
-  // Wire protocol version, when the client stamps one. Present-and-wrong is
-  // rejected loudly (the client must not silently play under a contract it
-  // does not speak); absent is tolerated for clients that predate the field,
-  // and the handshake checks below still gate the join.
-  if (typeof clientProtocolVersion === 'number' && Math.floor(clientProtocolVersion) !== PROTOCOL_VERSION) {
-    rejectProtocolMismatch(ws, `Protocol version mismatch: client ${clientProtocolVersion} vs server ${PROTOCOL_VERSION}`);
-    return false;
-  }
-  const collisionAuthority = protocol?.collisionAuthority as Record<string, unknown> | undefined;
-  const snapshotSchemaVersion = typeof protocol?.snapshotSchemaVersion === 'number'
-    ? protocol.snapshotSchemaVersion
-    : undefined;
-
-  if (snapshotSchemaVersion !== expected.snapshotSchemaVersion) {
-    rejectProtocolMismatch(ws, `Snapshot schema mismatch: expected ${expected.snapshotSchemaVersion}, got ${String(snapshotSchemaVersion)}`);
-    return false;
-  }
-
-  const version = typeof collisionAuthority?.version === 'number' ? collisionAuthority.version : undefined;
-  const checksum = typeof collisionAuthority?.checksum === 'string' ? collisionAuthority.checksum : undefined;
-  if (version !== expected.collisionAuthority.version || checksum !== expected.collisionAuthority.checksum) {
-    rejectProtocolMismatch(ws, 'Collision authority checksum mismatch');
-    return false;
-  }
-
-  return true;
-}
 
 /** Active game sessions keyed by sessionId (== lobby room id). */
 const sessions = new Map<string, GameSession>();
@@ -1230,82 +959,6 @@ function relayLobbyWorldObject(room: { players: Map<string, { ws: WebSocket }> }
 
 // ─── VOICE SIGNALING RELAY (voice chat WO-1) ────────────────────────────────
 
-const VOICE_SIGNAL_KINDS = new Set(['offer', 'answer', 'candidate']);
-
-/**
- * Relay one WebRTC signaling message from `senderWs` to the ONE socket seated
- * at `message.to`. Returns true iff a signal was forwarded.
- *
- * THE SERVER IS A SWITCHBOARD HERE, NOT AN AUTHORITY. It validates only what
- * routing requires — a known `kind`, an addressable `to`, a string payload —
- * and forwards `payload` opaquely. Nothing in a voice signal may ever drive
- * game state: the media path is peer-to-peer and the payload is SDP/ICE text
- * the server has no business interpreting.
- *
- * Hygiene rules, each of which was a real failure mode of naive relays:
- * - `from` is STAMPED from the sending socket's seat in the room. The client
- *   never supplies it, so a signal cannot be forged as coming from another
- *   player — the WebRTC handshake would otherwise accept a hijacked offer.
- * - Self-sends are dropped: an offer echoed back to its author makes the
- *   author negotiate with itself.
- * - The target is found by session player id (the room key) OR account id,
- *   because clients legitimately know their peers under either space
- *   (lobby rows carry both; in-game entity ids are session ids).
- * - Nothing is broadcast; every other socket in the room must see zero bytes
- *   of this message, or voice traffic scales quadratically with room size.
- * - Malformed input warns and returns false. It never throws: this runs inside
- *   the connection's message handler, and a throw there takes the player's
- *   whole socket down over a voice packet.
- */
-export function relayVoiceSignal(
-  room: { players: Map<string, { ws: WebSocket; accountId?: string }> },
-  senderWs: WebSocket,
-  message: Record<string, unknown>,
-): boolean {
-  const to = typeof message.to === 'string' ? message.to : '';
-  const kind = typeof message.kind === 'string' ? message.kind : '';
-  const payload = typeof message.payload === 'string' ? message.payload : '';
-  if (!to || !VOICE_SIGNAL_KINDS.has(kind) || !payload) {
-    console.warn('[Server] Dropped malformed VOICE_SIGNAL', {
-      hasTo: !!to,
-      kind: kind || null,
-      payloadType: typeof message.payload,
-    });
-    return false;
-  }
-
-  let senderSessionId: string | null = null;
-  for (const [sessionId, player] of room.players) {
-    if (player.ws === senderWs) {
-      senderSessionId = sessionId;
-      break;
-    }
-  }
-  if (!senderSessionId) {
-    console.warn('[Server] Dropped VOICE_SIGNAL from a socket that is not seated in the room');
-    return false;
-  }
-
-  const target = room.players.get(to)
-    ?? Array.from(room.players.values()).find((player) => player.accountId === to);
-  if (!target) {
-    console.warn('[Server] Dropped VOICE_SIGNAL addressed to an unknown player', { to });
-    return false;
-  }
-  if (target.ws === senderWs) {
-    console.warn('[Server] Dropped self-addressed VOICE_SIGNAL', { from: senderSessionId });
-    return false;
-  }
-  if (target.ws.readyState !== WebSocket.OPEN) return false;
-
-  target.ws.send(JSON.stringify({
-    type: 'VOICE_SIGNAL',
-    kind,
-    from: senderSessionId,
-    payload,
-  }));
-  return true;
-}
 
 lobbyManager.onGameStart((room) => {
   console.log(`[Server] Starting game session for lobby ${room.id}`);
