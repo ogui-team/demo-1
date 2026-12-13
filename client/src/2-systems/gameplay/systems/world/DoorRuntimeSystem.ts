@@ -249,13 +249,15 @@ export class DoorRuntimeSystem {
       }
 
       if (resolvedNames !== record.resolvedPanelNames || (!record.panel && !record.leftPanel && !record.rightPanel)) {
-        // Config/targeting changed: rebind panels and snap to current open state to avoid
-        // capturing mid-animation transforms as new rest bases.
+        // Config/targeting changed: rebind panels and snap to current open state. Bases are
+        // only recaptured when the panel object itself changed (see attachPanels), so a
+        // config tweak mid-swing re-poses from the original rest bases instead of
+        // capturing the animated pose as a new rest.
         record.resolvedPanelNames = resolvedNames;
         record.progress = record.target;
-        this.attachPanels(record, cfg, entityId, true);
+        this.attachPanels(record, cfg, entityId);
       } else {
-        this.attachPanels(record, cfg, entityId, false);
+        this.attachPanels(record, cfg, entityId);
       }
 
       this.syncCollision(entity, record.open, cfg.toggleCollision, record);
@@ -352,7 +354,7 @@ export class DoorRuntimeSystem {
       record.openElapsedMs = record.openElapsedMs ?? 0;
     }
 
-    this.attachPanels(record, cfg, entity.id, true);
+    this.attachPanels(record, cfg, entity.id);
     this.ensureFrame(entity, record, cfg);
     this.syncCollision(entity, cfg.open, cfg.toggleCollision, record);
     this.apply(record);
@@ -408,7 +410,18 @@ export class DoorRuntimeSystem {
     root.userData.doorFrameBuilt = true;
   }
 
-  private attachPanels(record: DoorRuntimeRecord, cfg: ReturnType<typeof readDoorConfig>, entityId: string, force: boolean): void {
+  /**
+   * Resolve panel objects and capture their REST bases.
+   *
+   * Bases are captured ONLY when the panel object identity changes (first
+   * bind, or a rebuilt mesh after an async model swap). The previous
+   * `force` recapture ran from `bindEntity` on every `onEntityUpdated` —
+   * i.e. mid-swing — so each physics/transform sync rebased the swing on
+   * the panel's current animated pose and the angle accumulated without
+   * bound: doors spun forever instead of opening once. Rest bases are a
+   * property of the panel object, not of the moment we happen to bind.
+   */
+  private attachPanels(record: DoorRuntimeRecord, cfg: ReturnType<typeof readDoorConfig>, entityId: string): void {
     const root = this.entityRenderer.getMeshForEntity?.(entityId) ?? null;
     if (!root) return;
 
@@ -428,12 +441,12 @@ export class DoorRuntimeSystem {
     if (cfg.mode === 'double_swing') {
       const left = findNamed(root, cfg.leftPanelName) ?? findNamed(root, 'door_left') ?? findNamed(root, 'left_panel');
       const right = findNamed(root, cfg.rightPanelName) ?? findNamed(root, 'door_right') ?? findNamed(root, 'right_panel');
-      if (left && (force || !record.leftPanel || record.leftPanel !== left)) {
+      if (left && (record.leftPanel !== left || !record.baseLeftPos || !record.baseLeftQuat)) {
         record.leftPanel = left;
         record.baseLeftPos = left.position.clone();
         record.baseLeftQuat = left.quaternion.clone();
       }
-      if (right && (force || !record.rightPanel || record.rightPanel !== right)) {
+      if (right && (record.rightPanel !== right || !record.baseRightPos || !record.baseRightQuat)) {
         record.rightPanel = right;
         record.baseRightPos = right.position.clone();
         record.baseRightQuat = right.quaternion.clone();
@@ -444,7 +457,7 @@ export class DoorRuntimeSystem {
     }
 
     const panel = findNamed(root, cfg.panelName) ?? findNamed(root, 'door_panel') ?? findNamed(root, 'panel') ?? root;
-    if (panel && (force || !record.panel || record.panel !== panel)) {
+    if (panel && (record.panel !== panel || !record.basePanelPos || !record.basePanelQuat)) {
       record.panel = panel;
       record.basePanelPos = panel.position.clone();
       record.basePanelQuat = panel.quaternion.clone();
