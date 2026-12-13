@@ -91,13 +91,12 @@ describe('the quality tier controller', () => {
       expect(profile.label.length).toBeGreaterThan(0);
       expect(profile.foliageDensityMultiplier).toBeGreaterThan(0);
       expect(profile.particleCapacityMultiplier).toBeGreaterThan(0);
-      expect(['low', 'medium', 'high']).toContain(profile.shadowQuality);
     }
     // The tiers are ordered: a higher tier never costs less.
     expect(QUALITY_TIER_PROFILES.low.foliageDensityMultiplier)
       .toBeLessThan(QUALITY_TIER_PROFILES.high.foliageDensityMultiplier);
-    expect(QUALITY_TIER_PROFILES.low.maxActiveVFX)
-      .toBeLessThan(QUALITY_TIER_PROFILES.high.maxActiveVFX);
+    expect(QUALITY_TIER_PROFILES.low.particleCapacityMultiplier)
+      .toBeLessThan(QUALITY_TIER_PROFILES.high.particleCapacityMultiplier);
   });
 
   it('reads the live tier through the module-level helpers', () => {

@@ -33,6 +33,7 @@ import type { WorldMapLedger } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { appEventBus } from '@engine/0-foundation/foundation/AppEventBus';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
@@ -2948,12 +2949,18 @@ switch (msg.type) {
           availableAt: (typeof msg.availableAt === 'number' ? msg.availableAt : null),
         });
         break;
-      case 'QUEST_STATE':
+      case 'QUEST_STATE': {
+        const quests = (msg.quests as QuestView[]) ?? [];
         this.emit('quest_state', {
-          quests: (msg.quests as QuestView[]) ?? [],
+          quests,
           millisUntilDailyReset: (typeof msg.millisUntilDailyReset === 'number' ? msg.millisUntilDailyReset : 0),
         });
+        // Cross-phase mirror on the AppEventBus: a HUD badge can subscribe to
+        // 'quest:updated' without importing the network client. The typed
+        // `quest_state` event above remains the payload-carrying channel.
+        appEventBus.emit('quest:updated', { questCount: quests.length });
         break;
+      }
       case 'QUEST_REFUSED':
         this.emit('quest_refused', {
           questId: (msg.questId as string) ?? '',
@@ -2963,6 +2970,26 @@ switch (msg.type) {
         break;
       case 'QUEST_NOTIFY':
         this.emit('quest_notify', {
+          message: (msg.message as string) ?? '',
+        });
+        break;
+      // Party replies. The EventMap declared these four events and the server
+      // has always sent the messages, but nothing dispatched them — so
+      // PartyClient (which subscribes through bootstrap wiring) could never
+      // observe a roster, an invite, or a refusal. Field names are the
+      // PartyServerMessage union's in shared-contracts.
+      case 'PARTY_STATE':
+        this.emit('party_state', { party: (msg.party as PartyState | null) ?? null });
+        break;
+      case 'PARTY_INVITE':
+        this.emit('party_invite', { invite: msg.invite as PartyInviteState });
+        break;
+      case 'PARTY_EVENT':
+        this.emit('party_event', { message: (msg.message as string) ?? '' });
+        break;
+      case 'PARTY_ERROR':
+        this.emit('party_error', {
+          reason: (msg.reason as string) ?? 'unknown',
           message: (msg.message as string) ?? '',
         });
         break;

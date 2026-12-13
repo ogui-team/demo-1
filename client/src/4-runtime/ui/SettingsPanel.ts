@@ -21,6 +21,15 @@
  *    nothing reads as a working preference, which is worse than no switch.
  *    What remains in the video tab is what the render pipeline really reads:
  *    the visual style and its pixel/colour/dither tuning.
+ * 4. (2026-12-12) `renderPipelineMode` ("Render style") was deleted by the
+ *    same rule: it mapped to a `debugLevel` written into the
+ *    `window.__debugGraphicsConfig` blob, which NOTHING assigns in the main
+ *    client — the DebugMenu owns its own copy of that blob. The four styles
+ *    duplicated `graphicsLook` (the row that actually drives
+ *    `setGraphicsLook`), i.e. two owners of one decision. The pixel/colour/
+ *    dither sliders now enable only under the Crunchy LOOK — the look whose
+ *    material declares those uniforms — and apply through
+ *    `applyActiveCrunchySettings` instead of only mutating the blob.
  */
 
 import { OGUI, UI_SCALE_MAX, UI_SCALE_MIN, type ColorVisionMode } from '@engine/2-systems/render/ui/OGUITheme';
@@ -36,14 +45,15 @@ import {
   setUiScale,
   type MotionPreference,
 } from '@engine/2-systems/render/ui/AccessibilityPreferences';
-import { QualityTier, QUALITY_TIER_PROFILES, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
+import { QualityTier, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
 import {
   getActiveAdaptiveQualityState,
   setActiveAdaptiveQualityEnabled,
   setActiveManualResolutionScale,
 } from '@engine/2-systems/render/PS1RenderingPipeline';
 import { RENDER_PERFORMANCE_BUDGETS } from '@engine/1-kernel/core/PerformanceBudgets';
-import { setGraphicsLook } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { setGraphicsLook, applyActiveCrunchySettings } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { appEventBus } from '@engine/0-foundation/foundation/AppEventBus';
 import {
   KEYBINDING_ACTIONS,
   describeBinding,
@@ -55,7 +65,6 @@ import {
 } from '@engine/0-foundation/foundation/KeybindingStore';
 
 export type JoystickStyle = 'Fixed' | 'Dynamic';
-export type RenderPipelineMode = 'Raw' | 'Passthrough' | 'Pixelated' | 'Crunchy';
 
 export interface SettingsState {
   // ── Mouse & camera ──
@@ -76,7 +85,6 @@ export interface SettingsState {
   touchSensitivity: number;
   joystickStyle: JoystickStyle;
   // ── Visual style ──
-  renderPipelineMode: RenderPipelineMode;
   pixelSize: number;
   colorBits: number;
   ditherEnabled: boolean;
@@ -91,8 +99,6 @@ export interface SettingsState {
 
 const STORAGE_KEY = 'nexus-settings-v1';
 
-const DEFAULT_RENDER_PIPELINE_MODE: RenderPipelineMode = 'Crunchy';
-
 export const DEFAULT_SETTINGS: SettingsState = {
   mouseSensitivity: 1,
   invertMouseY: false,
@@ -102,7 +108,6 @@ export const DEFAULT_SETTINGS: SettingsState = {
   invertTouchYAxis: false,
   touchSensitivity: 1.0,
   joystickStyle: 'Fixed',
-  renderPipelineMode: DEFAULT_RENDER_PIPELINE_MODE,
   pixelSize: 4.0,
   colorBits: 5.0,
   ditherEnabled: true,
@@ -165,9 +170,6 @@ export function loadSettingsState(): SettingsState {
   state.sfxVolume = clampNumber(state.sfxVolume, 0, 1, 0.75);
   state.musicVolume = clampNumber(state.musicVolume, 0, 1, 0.65);
   state.joystickStyle = state.joystickStyle === 'Dynamic' ? 'Dynamic' : 'Fixed';
-  if (!isRenderPipelineMode(state.renderPipelineMode)) {
-    state.renderPipelineMode = DEFAULT_RENDER_PIPELINE_MODE;
-  }
   if (!isQualityTier(state.qualityTier)) {
     state.qualityTier = 'medium' as QualityTier;
   }
@@ -188,10 +190,6 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
   return Math.min(max, Math.max(min, value));
 }
 
-function isRenderPipelineMode(value: unknown): value is RenderPipelineMode {
-  return value === 'Raw' || value === 'Passthrough' || value === 'Pixelated' || value === 'Crunchy';
-}
-
 function isQualityTier(value: unknown): value is QualityTier {
   return value === 'low' || value === 'medium' || value === 'high';
 }
@@ -210,38 +208,49 @@ export function calculateTouchInputDelta(deltaY: number, invertYAxis: boolean): 
   return invertYAxis ? -deltaY : deltaY;
 }
 
-export function getGraphicsDebugLevel(mode: RenderPipelineMode): number {
-  if (mode === 'Raw') return 1;
-  if (mode === 'Passthrough') return 2;
-  if (mode === 'Pixelated') return 3;
-  return 4;
-}
-
+/**
+ * Apply the panel's graphics state to every live consumer.
+ *
+ * The pixel/colour/dither tuning now goes to the ACTIVE pipeline's crunchy
+ * look through `applyActiveCrunchySettings` — the same setter the AdminPanel
+ * drives — instead of only mutating the `window.__graphicsSettings` blob
+ * (which the pipeline never read, so the sliders changed nothing outside the
+ * DebugMenu). The blob writes stay for the DebugMenu, which owns that object
+ * and reads the fields back into its own rows.
+ */
 export function applyDebugGraphicsSettings(state: SettingsState): void {
+  applyActiveCrunchySettings({
+    pixelSize: state.pixelSize,
+    colorBits: state.colorBits,
+    ditherStrength: state.ditherEnabled ? 1 : 0,
+  });
+  // Announced AFTER the tuning is applied: subscribers observe applied
+  // state, never intent. (No live subscriber today — the apply above is the
+  // mechanism; this seam is for consumers that must react without importing
+  // the panel, e.g. a HUD quality readout.)
+  appEventBus.emit('graphics:settingsChanged', {
+    qualityTier: state.qualityTier,
+    graphicsLook: state.graphicsLook,
+    pixelSize: state.pixelSize,
+    colorBits: state.colorBits,
+    ditherEnabled: state.ditherEnabled,
+  });
+
   if (typeof window === 'undefined') return;
 
-  const debugLevel = getGraphicsDebugLevel(state.renderPipelineMode);
   const settings = (window as any).__graphicsSettings;
   if (settings && typeof settings === 'object') {
-    settings.debugLevel = debugLevel;
     settings.pixelSize = state.pixelSize;
     settings.colorBits = state.colorBits;
     settings.ditherEnabled = state.ditherEnabled;
     settings.qualityTier = state.qualityTier;
-    settings.shadowQuality = QUALITY_TIER_PROFILES[state.qualityTier].shadowQuality;
     settings.graphicsLook = state.graphicsLook;
   } else {
     (window as any).__graphicsSettings = {
-      debugLevel,
       pixelSize: state.pixelSize,
       colorBits: state.colorBits,
       ditherEnabled: state.ditherEnabled,
     };
-  }
-
-  const debugConfig = (window as any).__debugGraphicsConfig;
-  if (debugConfig && typeof debugConfig.setDebugLevel === 'function') {
-    debugConfig.setDebugLevel(debugLevel);
   }
 
   const debugMenuUpdate = (window as any).__debugMenuUpdateContent;
@@ -502,14 +511,6 @@ export class SettingsPanel {
     } else if (this.activeTab === 'video') {
       panel.appendChild(this.createSectionHeader('Visual style', 'How the finished frame is processed before it reaches the screen.'));
       panel.appendChild(this.createCycleRow(
-        'Render style',
-        (s) => s.renderPipelineMode,
-        ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'] as RenderPipelineMode[],
-        this.describeRenderStyle(this.state.renderPipelineMode),
-        (value) => this.updateState({ renderPipelineMode: value }),
-        (value) => this.describeRenderStyle(value),
-      ));
-      panel.appendChild(this.createCycleRow(
         'Graphics look',
         (s) => s.graphicsLook,
         ['ps1', 'crunchy', 'modern', 'ps2'] as const,
@@ -524,7 +525,7 @@ export class SettingsPanel {
         'Quality tier',
         (s) => s.qualityTier,
         ['low', 'medium', 'high'] as QualityTier[],
-        'Low cuts foliage, particles and shadows; High keeps everything.',
+        'Low cuts foliage density and weather particles; High keeps everything.',
         (value) => {
           this.updateState({ qualityTier: value });
           qualityTierController.setTier(value);
@@ -558,10 +559,10 @@ export class SettingsPanel {
         1,
         10,
         0.5,
-        'Size of the chunky pixels. Used by the Crunchy style.',
+        'Size of the chunky pixels. Used by the Crunchy look.',
         (value) => this.updateState({ pixelSize: value }),
         false,
-        (s) => this.styleUsesPixels(s.renderPipelineMode),
+        (s) => s.graphicsLook === 'crunchy',
       ));
       panel.appendChild(this.createSliderRow(
         'Colour bits',
@@ -569,17 +570,17 @@ export class SettingsPanel {
         1,
         8,
         0.5,
-        'How many bits per colour channel — lower is more banded. Used by the Crunchy style.',
+        'How many bits per colour channel — lower is more banded. Used by the Crunchy look.',
         (value) => this.updateState({ colorBits: value }),
         false,
-        (s) => this.styleUsesPixels(s.renderPipelineMode),
+        (s) => s.graphicsLook === 'crunchy',
       ));
       panel.appendChild(this.createToggleRow(
         'Dithering',
         (s) => s.ditherEnabled,
-        'Softens the banding that colour quantisation creates. Only used by the Crunchy style.',
+        'Softens the banding that colour quantisation creates. Only used by the Crunchy look.',
         (value) => this.updateState({ ditherEnabled: value }),
-        (s) => this.styleUsesPixels(s.renderPipelineMode),
+        (s) => s.graphicsLook === 'crunchy',
       ));
     } else if (this.activeTab === 'audio') {
       panel.appendChild(this.createSectionHeader('Volume', 'Independent mixer channels.'));
@@ -1099,35 +1100,6 @@ export class SettingsPanel {
   private setManualResolutionScale(scale: number): void {
     setActiveManualResolutionScale(scale);
     this.refreshVisibleControls();
-  }
-
-  /**
-   * True when the selected style actually READS the pixel/colour/dither
-   * tuning.
-   *
-   * Only `Crunchy`. The `Pixelated` stage of the render pipeline
-   * (`CrunchyModernPipeline.level3_Pixelation`) hardcodes its own pixel size
-   * and has no colour-bits or dither uniforms — only `level4_CrunchyModern`
-   * reads any of them. Enabling the rows under `Pixelated` was the exact
-   * "control that reads nothing" defect this panel was rebuilt to remove,
-   * wearing a different style name.
-   */
-  private styleUsesPixels(mode: RenderPipelineMode): boolean {
-    return mode === 'Crunchy';
-  }
-
-  /**
-   * What the current render style does, in one sentence.
-   *
-   * The old panel described the four styles as "legacy, pixelation, and
-   * crunchy shader modes" — a sentence that names the code paths, not the
-   * picture. Each option here says what the player will SEE.
-   */
-  private describeRenderStyle(mode: RenderPipelineMode): string {
-    if (mode === 'Raw') return 'Raw — the unprocessed engine frame. No post-processing at all; the reference for everything else.';
-    if (mode === 'Passthrough') return 'Passthrough — full-resolution clean image, exactly as the renderer draws it.';
-    if (mode === 'Pixelated') return 'Pixelated — chunky low-resolution pixels upscaled, for a retro-arcade look.';
-    return 'Crunchy — pixelated plus colour quantisation and dithering, for a grainy PS1-era look. Tune with the options below.';
   }
 
   // ─── Row factories ────────────────────────────────────────────────

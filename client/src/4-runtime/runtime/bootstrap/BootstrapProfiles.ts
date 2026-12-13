@@ -26,7 +26,12 @@
  * every frame; the constructors in question are lightweight holders.
  */
 
-const FRONTIER_MAP_OR_MODE_ID = 'aurelia_frontier';
+// The frontier/hub recognizer is contracts' own `isAureliaFrontierMap` —
+// substring-based ON PURPOSE there (the frontier is addressed by several
+// historical ids: the bare name, the frontier mode, the hub launch mode),
+// so this module needs no id literals of its own and cannot drift from the
+// server's answer to the same question.
+import { isAureliaFrontierMap } from '@shared/contracts';
 
 export type BootstrapProfileId = 'full' | 'hub' | 'editor' | 'voxel-slice';
 
@@ -60,7 +65,7 @@ export interface BootstrapProfileHints {
 export function resolveBootstrapProfile(hints: BootstrapProfileHints): BootstrapProfileId {
   if (hints.editor) return 'editor';
   if (hints.voxelSlice) return 'voxel-slice';
-  if (hints.mapId === FRONTIER_MAP_OR_MODE_ID || hints.modeName === FRONTIER_MAP_OR_MODE_ID) return 'hub';
+  if (isAureliaFrontierMap(hints.mapId) || isAureliaFrontierMap(hints.modeName)) return 'hub';
   return 'full';
 }
 

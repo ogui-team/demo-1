@@ -22,7 +22,7 @@
  *      old `throttledWarn` already provided, generalized to every level.
  *   3. A RING BUFFER. The last `ringCapacity` emitted entries are kept and
  *      surfaced through `getRecentLogs()`; the bootloader's crash dump
- *      (`bootloader.ts` → `POST /api/diagnostics/crash`) includes them, so
+ *      (`bootloader.menu.ts` → `POST /api/diagnostics/crash`) includes them, so
  *      a crash report carries the words the engine said right before it
  *      died — not just the stack.
  *

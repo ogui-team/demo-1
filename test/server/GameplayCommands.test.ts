@@ -53,6 +53,45 @@ describe('GameplayCommands', () => {
     expect(mapLegacyGameplayAction('UNKNOWN_ACTION')).toBeNull()
   })
 
+  it('routes quest_reach_zone to the reachZone port with the actor id, never a client-named one', () => {
+    const options = createDefaultOptions()
+    options.command = 'quest_reach_zone'
+    options.data = { zoneId: 'willowmere', playerId: 'someone-else' }
+    options.reachZone = vi.fn()
+
+    executeGameplayCommand(options)
+
+    // The port receives the ACTOR's id (from the authenticated session), so a
+    // client cannot credit a reach-zone objective to another player by naming
+    // them in the payload.
+    expect(options.reachZone).toHaveBeenCalledWith('player-1', 'willowmere')
+  })
+
+  it('drops quest_reach_zone with a blank or non-string zone id', () => {
+    const options = createDefaultOptions()
+    options.command = 'quest_reach_zone'
+    options.reachZone = vi.fn()
+
+    options.data = { zoneId: '   ' }
+    executeGameplayCommand(options)
+    options.data = { zoneId: 42 }
+    executeGameplayCommand(options)
+
+    expect(options.reachZone).not.toHaveBeenCalled()
+  })
+
+  it('still routes quest_reach_zone for a dead actor (the arrival already happened)', () => {
+    const options = createDefaultOptions()
+    options.command = 'quest_reach_zone'
+    options.data = { zoneId: 'willowmere' }
+    ;(options.actor as any).dead = true
+    options.reachZone = vi.fn()
+
+    executeGameplayCommand(options)
+
+    expect(options.reachZone).toHaveBeenCalledWith('player-1', 'willowmere')
+  })
+
   it('equips a new weapon and emits a gameplay event', () => {
     const options = createDefaultOptions()
     options.command = 'weapon_equip'

@@ -6,7 +6,7 @@
  * The analytics subsystem was fully built and permanently switched off:
  * `AnalyticsService._enabled` was `false` and nothing ever called `enable()`,
  * so all six production `track()` calls were no-ops. The consent UX was
- * already real (`bootloader.ts` renders a labelled opt-in checkbox). A
+ * already real (`bootloader.menu.ts` renders a labelled opt-in checkbox). A
  * fully-built subsystem switched off is indistinguishable from a working
  * feature — the same shape as the dead settings fields in AGENT_DOCTRINE §1.
  *

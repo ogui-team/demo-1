@@ -5,7 +5,7 @@ import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 // the two modes cannot drift. The shapes are types only; the runtime and the quest
 // table are VALUES and must be imported as such, or they are `undefined` at runtime
 // and every quest call silently does nothing.
-import type { QuestView } from '@shared/contracts';
+import type { QuestView, PartyState, PartyInviteState } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import { sampleDayNight } from '@engine/2-systems/render/DayNightCycle';
@@ -24,6 +24,8 @@ import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
+import { PartyClient } from '../../3-network/network/PartyClient';
+import { appEventBus } from '@engine/0-foundation/foundation/AppEventBus';
 import { AureliaQuestLog } from '../ui/AureliaQuestLog';
 import { showLoadingScreen } from '../ui/AureliaLoadingScreen';
 import { GameModeManager } from '../../2-systems/gameplay/game/GameModeManager';
@@ -2224,17 +2226,50 @@ void (async () => {
 
   // ── F5: Persistent Chat & LFG ─────────────────────────────────────────────
   // Wire ChatIntegration (ChatSystem + ChatWindow + pointer-lock trap) into the
-  // live runtime. Needs mpClient (for CHAT_SEND commands), the play controller
+  // live runtime. Needs mpClient (for chat_send commands), the play controller
   // (for input gating), and the renderer canvas (for pointer lock).
   const rendererCanvas = Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | undefined;
   const playCtrl = Engine.getPlayController();
   // Global chat is an in-game F5 feature; the editor has its own spawn/library
   // UI and should not show the global chat panel or trap pointer lock for chat.
   if (!modeManager?.isEditorMode?.() && rendererCanvas && playCtrl && mpClient) {
+    // PartyClient: the server owns the roster (PartyService) and answers
+    // PARTY_COMMAND with PARTY_STATE/INVITE/EVENT/ERROR, which
+    // MultiplayerClient now dispatches onto its own event map. Constructed
+    // HERE, beside its only consumer, so ChatIntegration's `/invite`,
+    // `/party leave` and `/party kick` slash commands reach the party service
+    // instead of falling through to ordinary chat (the port was optional
+    // precisely because nothing constructed this). `on` returns void, so
+    // each subscription names its handler to hand back to `off`.
+    const partyClient = new PartyClient({
+      send: (command) => mpClient.sendPartyCommand(command),
+      subscribeState: (cb) => {
+        const handler = ({ party }: { party: PartyState | null }) => cb(party);
+        mpClient.on('party_state', handler);
+        return () => mpClient.off('party_state', handler);
+      },
+      subscribeInvite: (cb) => {
+        const handler = ({ invite }: { invite: PartyInviteState }) => cb(invite);
+        mpClient.on('party_invite', handler);
+        return () => mpClient.off('party_invite', handler);
+      },
+      subscribeEvent: (cb) => {
+        const handler = ({ message }: { message: string }) => cb(message);
+        mpClient.on('party_event', handler);
+        return () => mpClient.off('party_event', handler);
+      },
+      subscribeError: (cb) => {
+        const handler = ({ reason, message }: { reason: string; message: string }) => cb(reason, message);
+        mpClient.on('party_error', handler);
+        return () => mpClient.off('party_error', handler);
+      },
+    });
+    Engine.registerRuntimeSystem('partyClient', partyClient, 'runtime', true);
     const chatIntegration = createChatIntegration({
       inputRouter: playCtrl as unknown as InputRouter,
       multiplayerClient: mpClient,
       canvas: rendererCanvas,
+      party: partyClient,
     });
     Engine.registerRuntimeSystem('chatIntegration', chatIntegration, 'runtime', true);
     (window as any).__chatIntegration = chatIntegration;
@@ -2400,7 +2435,7 @@ void (async () => {
     runtimeMetricsReporterRef: () => runtimeMetricsReporter,
     worldObjectAuthorityDiagnostics: () => worldRuntime.getWorldObjectAuthorityDiagnostics(),
     spriteSystems: {
-      spriteAtlasSystem: { update: () => spriteAtlasSystem.update() },
+      spriteAtlasSystem: gateUpdatable(spriteAtlasSystem, () => getActiveBootstrapProfile().tick2DStack),
       // 2D-stack ticks are profile-gated (S5-T2): constructed always (the
       // editor/inspector reach for them), ticked only where the active
       // bootstrap profile allows — a hub/frontier session is a 3D
@@ -2422,9 +2457,11 @@ void (async () => {
   // listeners in this bootstrap.
   gameBus.on('gameModeStarted', ({ modeName }: { modeName?: string }) => {
     setActiveBootstrapProfile(profileForGameMode(modeName));
+    appEventBus.emit('mode:changed', { modeName: modeName ?? null, profile: getActiveBootstrapProfile().id });
   });
   gameBus.on('gameModeEnded', () => {
     setActiveBootstrapProfile('full');
+    appEventBus.emit('mode:changed', { modeName: null, profile: getActiveBootstrapProfile().id });
   });
   // ── Phase 5: the quest log panel ───────────────────────────────────────
   //
@@ -2686,8 +2723,8 @@ void (async () => {
     questReachZone: (_playerId, zoneId) => {
       if (mpClient.connected && mpClient.inGame) {
         // Multiplayer: the server adjudicates whether the player really
-        // entered the zone. `sendQuestReachZone` is the deliberate next
-        // server endpoint; until it lands, the report is a verified client intent.
+        // entered the zone, re-testing their server-known position against
+        // the shared zone table (`quest_reach_zone` in GameplayCommands).
         mpClient.sendQuestReachZone?.(zoneId);
         return;
       }

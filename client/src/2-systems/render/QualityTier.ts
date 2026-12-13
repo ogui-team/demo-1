@@ -2,9 +2,20 @@
  * QualityTier — runtime render quality tier that actually does something.
  *
  * Every tier maps to a profile that scales the costs the player can feel:
- * foliage/prop density, particle capacity, shadow cost, and the crunchy
- * post-process pixel size. A tier is not a dead setting: consumers register
- * callbacks and are notified whenever the tier changes.
+ * foliage/prop density and weather particle capacity. A tier is not a dead
+ * setting: consumers register callbacks and are notified whenever the tier
+ * changes.
+ *
+ * DELETED PROFILE FIELDS (2026-12-12 super-fix audit)
+ * ---------------------------------------------------
+ * `shadowQuality`, `pixelSize`, `colorBits` and `maxActiveVFX` were removed
+ * from the profile because nothing read them: shadow sizes are authored per
+ * light builder, the crunchy pixel tuning is owned by the settings panel's
+ * sliders (which now call `applyActiveCrunchySettings` directly), and the
+ * ambient VFX cap lives in WeatherVFXController's own table. The fields
+ * survived only as writes into the `window.__graphicsSettings` debug blob —
+ * a field that lies about a cost nobody pays. `particleCapacityMultiplier`
+ * stayed because WeatherSystem now reads it in `setWeatherPreset`.
  *
  * THE TIER IS THE PLAYER'S CHOICE, AND NOTHING MOVES IT BEHIND THEIR BACK
  * ---------------------------------------------------------------------
@@ -32,16 +43,8 @@ export interface QualityTierProfile {
   readonly label: string;
   /** Multiplier applied to foliage / prop instance counts. */
   readonly foliageDensityMultiplier: number;
-  /** Multiplier applied to VFX / weather emitter capacities. */
+  /** Multiplier applied to weather precipitation intensity (WeatherSystem). */
   readonly particleCapacityMultiplier: number;
-  /** Shadow map quality hint consumed by the light setup. */
-  readonly shadowQuality: 'low' | 'medium' | 'high';
-  /** Crunchy pixel size override (0 means "use settings value"). */
-  readonly pixelSize: number;
-  /** Colour bits override (0 means "use settings value"). */
-  readonly colorBits: number;
-  /** Maximum concurrent VFX emitters before ambient ones are culled. */
-  readonly maxActiveVFX: number;
 }
 
 export const QUALITY_TIER_PROFILES: Record<QualityTier, QualityTierProfile> = {
@@ -49,28 +52,16 @@ export const QUALITY_TIER_PROFILES: Record<QualityTier, QualityTierProfile> = {
     label: 'Low',
     foliageDensityMultiplier: 0.35,
     particleCapacityMultiplier: 0.4,
-    shadowQuality: 'low',
-    pixelSize: 6,
-    colorBits: 4,
-    maxActiveVFX: 6,
   },
   medium: {
     label: 'Medium',
     foliageDensityMultiplier: 0.7,
     particleCapacityMultiplier: 0.75,
-    shadowQuality: 'medium',
-    pixelSize: 4,
-    colorBits: 5,
-    maxActiveVFX: 12,
   },
   high: {
     label: 'High',
     foliageDensityMultiplier: 1.0,
     particleCapacityMultiplier: 1.0,
-    shadowQuality: 'high',
-    pixelSize: 2,
-    colorBits: 6,
-    maxActiveVFX: 24,
   },
 } as const;
 
@@ -107,27 +98,20 @@ export class QualityTierController {
     if (tier === this.tier) return;
     this.tier = tier;
     const profile = this.getProfile();
-    this.persistToGraphicsSettings(profile);
+    this.persistToGraphicsSettings();
     for (const fn of this.consumers) {
       fn(tier, profile);
     }
   }
 
-  private persistToGraphicsSettings(profile: QualityTierProfile): void {
+  private persistToGraphicsSettings(): void {
     if (typeof window === 'undefined') return;
     const settings = (window as any).__graphicsSettings;
     if (settings && typeof settings === 'object') {
       settings.qualityTier = this.tier;
-      settings.shadowQuality = profile.shadowQuality;
-      if (profile.pixelSize > 0) settings.pixelSize = profile.pixelSize;
-      if (profile.colorBits > 0) settings.colorBits = profile.colorBits;
     } else {
       (window as any).__graphicsSettings = {
         qualityTier: this.tier,
-        shadowQuality: profile.shadowQuality,
-        pixelSize: profile.pixelSize,
-        colorBits: profile.colorBits,
-        ditherEnabled: true,
       };
     }
   }

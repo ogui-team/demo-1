@@ -2,7 +2,8 @@
 //
 // The consent gate is the whole point of the analytics feature, and it is
 // proven HERE, on the real boot path: the real consent control from
-// `bootloader.ts`, the real consent owner, the real gateway, and the real
+// `bootloader.menu.ts` (the production entry; `bootloader.ts` was deleted in
+// the 2026-12-12 consolidation), the real consent owner, the real gateway,
 // outbound.
 //
 // The environment is happy-dom because the consent control is a DOM control
@@ -15,7 +16,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { installMemoryStorage } from './analyticsTestHarness';
 
-const BOOTLOADER_PATH = resolve(__dirname, '../../../client/src/bootloader.ts');
+const BOOTLOADER_PATH = resolve(__dirname, '../../../client/src/bootloader.menu.ts');
 
 function readBootloaderSource(): string {
   return readFileSync(BOOTLOADER_PATH, 'utf8');
@@ -41,7 +42,7 @@ interface BootedAnalytics {
 async function bootAnalytics(): Promise<BootedAnalytics> {
   vi.resetModules();
 
-  const bootloader = await import('../../../client/src/bootloader');
+  const bootloader = await import('../../../client/src/bootloader.menu');
   const gateway = await import('@engine/4-runtime/analytics/AnalyticsGateway');
   const service = await import('@engine/2-systems/gameplay/systems/AnalyticsService');
 
@@ -219,8 +220,11 @@ describe('the boot path — the consent gate is real before any byte leaves', ()
 
     // The scan has to have matched something: a guard that reads an empty
     // region passes on any input, including the defect it exists to catch.
+    // On the menu-first boot the "runtime is up" point is the minimal-kernel
+    // bootstrap (the extended runtime lazy-loads on Play, long after the
+    // gateway must be armed behind consent).
     const startIndex = source.indexOf('startAnalyticsGateway(');
-    const runtimeIndex = source.indexOf('await bootstrapRuntimeOnce(runtimeModule);');
+    const runtimeIndex = source.indexOf('await bootstrapMinimalRuntime(canvas);');
     expect(startIndex).toBeGreaterThan(-1);
     expect(runtimeIndex).toBeGreaterThan(-1);
 

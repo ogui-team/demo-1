@@ -63,6 +63,17 @@ export type GameplayCommand =
    */
   | 'quest_visit'
   /**
+   * The player reports arriving inside a zone, advancing a `reach-zone` objective.
+   *
+   * An INTENT, like `quest_visit`. The client sends the zone id from its
+   * discovery boundary; the session re-tests the player's own position against
+   * the same zone table (`isInsideZoneDiscoveryRadius` in shared-contracts)
+   * before crediting, so a forged report from across the map credits nothing.
+   * Until this command existed the client sent it into `default: break` and
+   * online reach-zone objectives could never complete.
+   */
+  | 'quest_reach_zone'
+  /**
    * Phase 6: the player activates a waypoint (discovers it).
    *
    * An INTENT. The client reports the waypoint id; the session validates the
@@ -243,6 +254,14 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * forged `quest_visit` from a player standing in a field credits nothing.
    */
   visitNpc?: (playerId: string, npcId: string) => void;
+  /**
+   * The player reports arriving in a zone.
+   *
+   * Same trust shape as `visitNpc`: the id comes from the wire, the player id
+   * from `actor`, and the session is NOT expected to trust the report — it
+   * re-tests the player's position against the shared zone table first.
+   */
+  reachZone?: (playerId: string, zoneId: string) => void;
   /**
    * Phase 6: discover a waypoint.
    *
@@ -680,6 +699,14 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const npcId = sanitizeQuestId(data.npcId);
       if (!npcId) break;
       options.visitNpc?.(actor.id, npcId);
+      break;
+    }
+    case 'quest_reach_zone': {
+      // NOT gated on `actor.dead`, same reasoning as `quest_visit`: the arrival
+      // already happened; dying on the way into the zone does not un-arrive it.
+      const zoneId = typeof data.zoneId === 'string' ? data.zoneId.trim() : '';
+      if (!zoneId) break;
+      options.reachZone?.(actor.id, zoneId);
       break;
     }
     case 'waypoint_discover': {

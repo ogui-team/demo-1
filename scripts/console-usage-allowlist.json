@@ -150,7 +150,6 @@
   "client/src/4-runtime/ui/prefab-generator/PrefabGeneratorPanel.ts",
   "client/src/assets/audio/cheetahmen-stage-music.ts",
   "client/src/bootloader.menu.ts",
-  "client/src/bootloader.ts",
   "client/src/engine/audio/SafeAudioContext.ts",
   "client/src/games/minecraft_slice/MinecraftSliceRuntime.ts",
   "client/src/games/minigames/MinigameHarness.ts",

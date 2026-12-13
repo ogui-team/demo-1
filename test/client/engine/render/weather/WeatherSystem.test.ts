@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { WeatherSystem } from '@engine/render/weather/WeatherSystem'
+import { qualityTierController } from '@engine/2-systems/render/QualityTier'
 
 function makeSceneCamera() {
   const scene = new THREE.Scene()
@@ -188,6 +189,30 @@ describe('WeatherSystem', () => {
     expect(state.region).toBe('rain')
     expect(typeof state.mode).toBe('string')
     sys.dispose()
+  })
+
+  it('skaliert die Preset-Intensität mit dem Quality-Tier-Partikelmultiplikator', () => {
+    // setWeatherPreset liest particleCapacityMultiplier zur Apply-Zeit:
+    // storm_front ist Basis-Intensität 1, also 0.4 auf Low und 1.0 auf High.
+    // Entfernt man den Multiplikator, schlägt der Low-Fall fehl (1 statt 0.4).
+    const { scene, camera } = makeSceneCamera()
+    const sys = weatherSystem(scene, camera, () => null, () => 0)
+    try {
+      qualityTierController.setTier('low')
+      sys.setWeatherPreset('storm_front')
+      expect(sys.getState().intensity).toBeCloseTo(0.4, 6)
+
+      qualityTierController.setTier('high')
+      sys.setWeatherPreset('storm_front')
+      expect(sys.getState().intensity).toBeCloseTo(1, 6)
+
+      // setIntensity bleibt absolut (direkte Aufrufer/Tests umgehen das Tier).
+      sys.setIntensity(0.5)
+      expect(sys.getState().intensity).toBe(0.5)
+    } finally {
+      qualityTierController.setTier('low')
+      sys.dispose()
+    }
   })
 
   it('ohne Spielerposition ist die Region null und es zeichnet nichts', () => {

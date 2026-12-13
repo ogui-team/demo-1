@@ -30,7 +30,10 @@ vi.mock('../../../../client/src/4-runtime/runtime/foundation/Engine', async (imp
   return { ...actual, saveMap: saveMapMock }
 })
 
-import { bootloader } from '../../../../client/src/bootloader'
+// The menu entry IS the production bootloader (webpack entry
+// `bootloader.menu.ts`); the former `bootloader.ts` duplicate was deleted in
+// the 2026-12-12 consolidation and its crash semantics ported here.
+import { bootloader } from '../../../../client/src/bootloader.menu'
 import { getErrorBoundary } from '../../../../client/src/4-runtime/runtime/foundation/ErrorBoundary'
 import { getEngineTimeScale, setEngineTimeScale } from '../../../../client/src/4-runtime/runtime/foundation/GameLoop'
 import { ERROR_PANEL_ID } from '../../../../client/src/4-runtime/ui/ErrorPanel'

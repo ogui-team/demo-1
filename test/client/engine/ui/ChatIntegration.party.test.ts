@@ -70,7 +70,10 @@ describe('ChatIntegration party commands', () => {
 
     harness.integration.getChatSystem().send('global', 'hello world')
 
-    expect(harness.sendGameplayCommand).toHaveBeenCalledWith('CHAT_SEND', {
+    // 'chat_send' is the server's declared wire name (GameplayCommands.ts);
+    // this assertion used to pin 'CHAT_SEND', which the server's exact-match
+    // switch dropped — a test that guarded the bug as if it were the contract.
+    expect(harness.sendGameplayCommand).toHaveBeenCalledWith('chat_send', {
       channel: 'global',
       text: 'hello world',
     })

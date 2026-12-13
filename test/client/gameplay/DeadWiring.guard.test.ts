@@ -231,11 +231,20 @@ describe('crit reaches classify (design Nr. 21)', () => {
   it('passes it to classify instead of a literal false', () => {
     const phase3 = read(PHASE3)
     expect(phase3.length, 'phase3-gameplay.ts read as empty').toBeGreaterThan(10000)
+    // The sink now publishes the raw hit on the AppEventBus and the feel
+    // adapter classifies from the payload — the crit flag must survive BOTH
+    // hops (sink emit carries isCrit; adapter forwards hit.isCrit), or
+    // ImpactKind.Crit stays unreachable and bullet time stays dead.
     expect(
       phase3,
       'classify is still called with a literal false — ImpactKind.Crit stays unreachable and bullet time stays dead',
-    ).toContain('classify(effective, isCrit, isKill)')
+    ).toContain('classify(hit.damage, hit.isCrit, hit.isKill)')
+    expect(phase3, 'a literal false still reaches classify somewhere').not.toContain('classify(hit.damage, false')
     expect(phase3, 'a literal false still reaches classify somewhere').not.toContain('classify(effective, false')
+    expect(
+      phase3,
+      "the combat:hit emit dropped the crit flag — the adapter cannot classify what the payload does not carry",
+    ).toContain("appEventBus.emit('combat:hit'")
   })
 
   it('behaviour: a crit classifies as Crit at any damage', () => {

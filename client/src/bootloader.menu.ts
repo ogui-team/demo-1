@@ -36,6 +36,9 @@ import {
 } from './4-runtime/analytics/AnalyticsConsent';
 import { startAnalyticsGateway } from './4-runtime/analytics/AnalyticsGateway';
 import { startEditorBootProfiler, markEditorBootPhase, finishEditorBoot } from '@engine/4-runtime/editor/EditorBootProfiler';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
+import { setCorridorLogger } from '@engine/1-kernel/core/public-api';
+import { registerHmrBoundary } from './4-runtime/runtime/hmr/HmrBoundary';
 import { showLoadingScreen, setLoadingProgress, hideLoadingScreenAfterDelay, yieldToFrame } from '@engine/4-runtime/ui/AureliaLoadingScreen';
 
 // EDITOR-BOOT DIAGNOSTIC: log any main-thread task longer than 100ms with its
@@ -524,6 +527,18 @@ export async function bootloader() {
       console.warn('[Bootloader] Cached crash dump delivery failed:', error);
     });
 
+    // The corridor logger is wired HERE, at boot entry, before any phase can
+    // log. Ported from the deleted bootloader.ts, which was the only call
+    // site — without it kernel systems log into the void on the menu path.
+    setCorridorLogger({
+      debug: (message) => getEngineLogger().debug('Core', message),
+      info: (message) => getEngineLogger().info('Core', message),
+      warn: (message) => getEngineLogger().warn('Core', message),
+      error: (message, error) => getEngineLogger().error('Core', message, error),
+      group: (label) => getEngineLogger().group('Core', label),
+      groupEnd: () => getEngineLogger().groupEnd(),
+    });
+
     // Phase 1: Find canvas
     const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
     if (!canvas) {
@@ -801,6 +816,15 @@ export async function bootloader() {
       console.warn('[Bootloader] Telemetry transport did not start:', error);
     }
 
+    // Dev HMR boundary: registered once the menu is up (the extended runtime
+    // registers __reloadPhase when it boots; the boundary reads it lazily).
+    // Ported from the deleted bootloader.ts, its only importer.
+    try {
+      registerHmrBoundary();
+    } catch (error) {
+      console.warn('[Bootloader] HMR boundary registration failed:', error);
+    }
+
     console.log('[Titan Boot] Main menu ready.');
 
   } catch (error) {
@@ -814,14 +838,27 @@ export async function bootloader() {
       ui = createBootloaderUI();
       document.body.appendChild(ui);
     }
+
+    // The boundary shows the crash UI, saves the state, pauses the simulation
+    // and RE-THROWS — the contract the deleted bootloader.ts carried and this
+    // menu path had lost: swallowing the failure here meant no crash report,
+    // no modal, and a dead boot indistinguishable from an early stop. The
+    // re-throw is caught by the retry button's handler (the crash has already
+    // been reported); the production auto-boot's rejection reaches the global
+    // handler, which dedups against the panel this already showed.
+    errorBoundary.handle(bootloaderState.error);
   }
 }
 
-// Auto-boot when the DOM is ready.
-if (typeof document !== 'undefined' && document.readyState === 'loading') {
+// Auto-boot when the DOM is ready — but never under test: importing this
+// module must not boot the engine as a side effect. (Ported guard from the
+// deleted bootloader.ts; the menu path lacked it, so any test importing the
+// entry fired a real boot attempt.)
+const shouldAutoStartBootloader = typeof process === 'undefined' || (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true');
+if (shouldAutoStartBootloader && typeof document !== 'undefined' && document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
     void bootloader();
   });
-} else if (typeof document !== 'undefined') {
+} else if (shouldAutoStartBootloader && typeof document !== 'undefined') {
   void bootloader();
 }

@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import type { WeatherPresetId } from '../sky/AtmosphericSkyContract';
+import { getQualityTierProfile } from '../QualityTier';
 
 export type WeatherMode = 'off' | 'rain' | 'snow' | 'auto';
 
@@ -157,13 +158,21 @@ export class WeatherSystem {
     this.refreshVisibility();
   }
 
-  /** Map a sky weather preset to a weather mode. `null` disables precipitation. */
+  /**
+   * Map a sky weather preset to a weather mode. `null` disables precipitation.
+   *
+   * Precipitation intensity is scaled by the quality tier's
+   * `particleCapacityMultiplier` — read HERE, at preset-apply time, so a tier
+   * change takes effect on the next preset change rather than rebuilding
+   * emitters mid-storm. `setIntensity` stays absolute for direct callers/tests.
+   */
   setWeatherPreset(preset: WeatherPresetId | null): void {
     if (!preset) {
       this.setMode('off');
       this.setIntensity(0);
       return;
     }
+    const tierMultiplier = getQualityTierProfile().particleCapacityMultiplier;
     switch (preset) {
       case 'clear_day':
         this.setMode('off');
@@ -175,11 +184,11 @@ export class WeatherSystem {
         break;
       case 'overcast_mist':
         this.setMode('rain');
-        this.setIntensity(0.35);
+        this.setIntensity(0.35 * tierMultiplier);
         break;
       case 'storm_front':
         this.setMode('rain');
-        this.setIntensity(1);
+        this.setIntensity(1 * tierMultiplier);
         break;
       case 'lunar_eclipse':
         this.setMode('off');

@@ -6,7 +6,7 @@
  * `AnalyticsService` (2-systems) was 271 lines of real code that nothing ever
  * turned on: `_enabled` was `false` and there was no call site for `enable()`.
  * All six production `track()` calls were therefore no-ops, while the consent
- * UX was already real — `bootloader.ts` renders a labelled opt-in checkbox that
+ * UX was already real — `bootloader.menu.ts` renders a labelled opt-in checkbox that
  * writes `engine_analytics_optin` into `localStorage`.
  *
  * That is the same shape as the dead settings fields (AGENT_DOCTRINE §1, "The

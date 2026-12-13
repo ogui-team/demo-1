@@ -37,8 +37,10 @@ interface ChatIntegrationPorts {
   /**
    * Optional party client. When present, `/invite`, `/party leave` and
    * `/party kick` are consumed here and never sent to the server as chat.
-   * Optional because the composition root does not yet construct a
-   * `PartyClient`; without one the commands fall through to ordinary chat.
+   * Optional so a composition without networking (tests, offline shells)
+   * still gets plain chat; without a port the commands fall through to
+   * ordinary chat text. The live composition root constructs a `PartyClient`
+   * and passes it (bootstrapClientRuntime chat block).
    */
   party?: PartyCommandPort;
 }
@@ -63,7 +65,11 @@ export class ChatIntegration {
       {
         sendChat: (channel, text) => {
           if (this.routePartyCommand(text)) return;
-          this.multiplayerClient.sendGameplayCommand('CHAT_SEND', { channel, text });
+          // 'chat_send' is the wire name the server's command union declares
+          // (GameplayCommands.ts) and its switch matches exactly — the old
+          // 'CHAT_SEND' casing fell into `default: break` and no chat message
+          // ever reached the server.
+          this.multiplayerClient.sendGameplayCommand('chat_send', { channel, text });
         },
       },
       {

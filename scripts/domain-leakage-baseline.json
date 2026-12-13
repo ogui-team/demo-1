@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1147,
+  "total": 1146,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 26,
@@ -58,7 +58,6 @@
     "client/src/4-runtime/editor/EditorOverlayVisibility.ts": 12,
     "client/src/4-runtime/runtime/AuthPlugin.ts": 1,
     "client/src/4-runtime/runtime/bootstrap/bootstrapInputStack.ts": 1,
-    "client/src/4-runtime/runtime/bootstrap/BootstrapProfiles.ts": 1,
     "client/src/4-runtime/runtime/bootstrap/createGameLaunchCoordinator.ts": 4,
     "client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts": 5,
     "client/src/4-runtime/runtime/bootstrap/gameModeContextSetup.ts": 5,

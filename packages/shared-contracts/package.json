@@ -6,6 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "dev": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --watch --preserveWatchOutput",
     "type-check": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

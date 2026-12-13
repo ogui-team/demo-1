@@ -75,6 +75,16 @@ function getBootstrapGlobals(): BootstrapWindowGlobals {
   return window as unknown as BootstrapWindowGlobals;
 }
 
+/**
+ * Phase 6 is NOT callback spaghetti to be bus-ified (2026-12-12 audit): its
+ * three jobs are (1) window debug/HMR globals, (2) `bindCombatPosture` — a
+ * LATE BIND of kernel storage (hitstop/poise) onto whichever FeelCoordinator
+ * phase 3 built, which is a storage hand-off, not an event — and (3)
+ * `wireRuntimeAssemblies`. Frame-path notifications that ARE events
+ * (combat:hit, mode:changed, graphics:settingsChanged, quest:updated) travel
+ * on the typed AppEventBus (0-foundation) with unsubscribe-on-teardown;
+ * phase6 keeps the binds that must happen exactly once, in boot order.
+ */
 export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiringOptions): void {
   // C2: explicit corridor lifecycle flag — replaces the corridor's global
   // __bootstrapState sniffing. Set AFTER all coordinator wiring below so

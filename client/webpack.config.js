@@ -227,7 +227,6 @@ module.exports = (_env, argv = {}) => {
     },
     entry: {
       bootloader: './src/bootloader.menu.ts',
-      'bootloader.game': './src/bootloader.game.ts',
       // The curious-agent experiment lives OUTSIDE client/src (so no layer is
       // widened and validate:architecture never sees it) and talks to the engine
       // only through window.__Engine. It is a separate bundle, loaded by
@@ -550,9 +549,12 @@ module.exports = (_env, argv = {}) => {
           // find it. That is the same rule `PerformanceBudgets.ts` follows.
           hints: 'error',
           maxAssetSize: 3500000,
-          // maxEntrypointSize covers both entrypoints. bootloader.game is
-          // lazy-loaded via dynamic import on "Play" click, so it does not
-          // affect time-to-main-menu. The menu entrypoint is 3.56 MiB.
+          // maxEntrypointSize covers the entrypoints. The game runtime is
+          // lazy-loaded via dynamic import on "Play" click (webpackChunkName
+          // "game-runtime" in bootloader.menu.ts), so it does not affect
+          // time-to-main-menu. The menu entrypoint is 3.56 MiB. (The former
+          // separate `bootloader.game` entry was built but never loaded —
+          // deleted 2026-12-12.)
           maxEntrypointSize: 6300000,
           // Media content copied from `public/` + `src/assets/audio` by
           // CopyPublicAssetsPlugin is NOT bundle JS: `all_models.glb` alone

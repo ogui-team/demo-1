@@ -39,6 +39,28 @@ export interface AureliaZoneSpawnRoll {
   packRole?: number | undefined;
 }
 
+/**
+ * The discovery-radius membership test, as a pure function.
+ *
+ * `discoverNear` below is STATEFUL (it marks zones discovered), which makes it
+ * the wrong tool for a server that only needs "is this player's reported
+ * position inside this zone's discovery disc" — and a fresh registry would
+ * skip initially-discovered zones entirely. This is the same test extracted:
+ * the disc is `discoveryRadius` when authored, else the spawn `radius`.
+ * Two consumers (client discovery, server `quest_reach_zone` adjudication)
+ * must agree on what "inside" means, so the rule lives here once.
+ */
+export function isInsideZoneDiscoveryRadius(
+  zone: AureliaSpawnZone,
+  playerX: number,
+  playerZ: number,
+): boolean {
+  const radius = zone.discoveryRadius > 0 ? zone.discoveryRadius : zone.radius;
+  const dx = playerX - zone.x;
+  const dz = playerZ - zone.z;
+  return dx * dx + dz * dz <= radius * radius;
+}
+
 export class AureliaZoneRegistry {
   private readonly states = new Map<AureliaZoneId, AureliaZoneState>();
   /** Per-zone spawn cooldown in seconds. */
@@ -118,10 +140,7 @@ export class AureliaZoneRegistry {
       if (!state || state.discovered) continue;
       // A zone with no discovery radius is open from the start; `locked`
       // already covered that, so a zero radius here means "arriving is enough".
-      const radius = zone.discoveryRadius > 0 ? zone.discoveryRadius : zone.radius;
-      const dx = playerX - zone.x;
-      const dz = playerZ - zone.z;
-      if (dx * dx + dz * dz > radius * radius) continue;
+      if (!isInsideZoneDiscoveryRadius(zone, playerX, playerZ)) continue;
       state.discovered = true;
       newlyDiscovered.push(zone.id);
     }

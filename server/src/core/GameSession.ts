@@ -16,6 +16,11 @@ import { FRONTIER_QUESTS } from '@shared/contracts';
 // reports "I walked into this ring" and this side decides whether that is true,
 // and two sides computing one ring from one table cannot disagree.
 import { getAureliaNpc, isInsideNpcRange } from '@shared/contracts';
+// The zone discovery disc, as the same pure test the client's registry runs.
+// `quest_reach_zone` adjudication must agree with client-side discovery about
+// what "inside this zone" means, and the stateful `discoverNear` cannot answer
+// that question without side effects — hence the extracted predicate.
+import { isInsideZoneDiscoveryRadius } from '@shared/contracts';
 // Phase 6: waypoint discovery and teleport. Server-side rules so the server validates
 // the same logic the client reads.
 import {
@@ -1187,6 +1192,7 @@ export class GameSession {
       acceptQuest: (playerId, questId) => this._handleQuestAccept(playerId, questId),
       claimQuest: (playerId, questId) => this._handleQuestClaim(playerId, questId),
       visitNpc: (playerId, npcId) => this._handleNpcVisit(playerId, npcId),
+      reachZone: (playerId, zoneId) => this._handleZoneReach(playerId, zoneId),
       // Phase 6: waypoint discovery and teleport. Same fail-closed gating.
       discoverWaypoint: (playerId, waypointId, playerX, playerZ) => this._handleWaypointDiscover(playerId, waypointId, playerX, playerZ),
       teleportToWaypoint: (playerId, targetWaypointId, playerX, playerZ) => this._handleWaypointTeleport(playerId, targetWaypointId, playerX, playerZ),
@@ -2424,6 +2430,37 @@ export class GameSession {
     if (!isInsideNpcRange(npc, player.position.x, player.position.z)) return;
 
     this.questRuntime.recordVisit(playerId, npcId);
+    this._pushQuestState(playerId);
+  }
+
+  /**
+   * `quest_reach_zone` — the player says they arrived inside a zone.
+   *
+   * Mirrors `_handleNpcVisit` exactly: the report is an intent, and the
+   * adjudication is geometric against the player's server-known position and
+   * the shared zone table. A forged report naming a zone the player is not
+   * standing in credits nothing.
+   *
+   * The membership test is `isInsideZoneDiscoveryRadius` — the same predicate
+   * the client registry's `discoverNear` now delegates to — rather than
+   * `discoverNear` itself, which is stateful (it marks zones discovered and
+   * skips initially-discovered ones, so it cannot answer "is the player in
+   * zone X" for a zone that started discovered).
+   *
+   * NO STATE IS CHANGED unless the player is inside, for the same reason as
+   * `_handleNpcVisit`: a duplicated message costs one disc test and nothing else.
+   */
+  private _handleZoneReach(playerId: string, zoneId: string): void {
+    if (!this.isAureliaFrontierSession()) return;
+
+    const zone = AURELIA_SPAWN_ZONES.find((candidate) => candidate.id === zoneId);
+    if (!zone) return;
+
+    const player = this.players.get(playerId);
+    if (!player) return;
+    if (!isInsideZoneDiscoveryRadius(zone, player.position.x, player.position.z)) return;
+
+    this.questRuntime.recordReachZone(playerId, zoneId);
     this._pushQuestState(playerId);
   }
 

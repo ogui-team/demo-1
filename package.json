@@ -14,8 +14,8 @@
   "scripts": {
     "dev:contracts": "npm --prefix packages/shared-contracts run build",
     "dev:client": "npm run dev:contracts && npm --prefix client run dev",
-    "dev": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "dev:both": "npm run dev:contracts && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev": "npm run dev:contracts && concurrently -n contracts,server,client -c yellow,blue,green \"npm --prefix packages/shared-contracts run dev\" \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev:both": "npm run dev:contracts && concurrently -n contracts,server,client -c yellow,blue,green \"npm --prefix packages/shared-contracts run dev\" \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "debug:driftbomb": "node scripts/debug-driftbomb.mjs",
     "build": "npm --prefix packages/shared-contracts run build && npm --prefix server run build && npm --prefix client run build",
     "build:prod": "npm --prefix packages/shared-contracts run build && npm --prefix server run build:prod && npm --prefix client run build",

@@ -372,6 +372,42 @@ describe('MultiplayerClient', () => {
     expect(mockGameBusEmit).toHaveBeenCalledWith('HORDE_START_CONFIRMED', { playerId: 'player-123', timestamp: 777 })
   })
 
+  it('dispatches PARTY_STATE / PARTY_INVITE / PARTY_EVENT / PARTY_ERROR onto the party event map', () => {
+    // The EventMap declared party_state/party_invite/party_event/party_error
+    // and the server has always sent the messages, but nothing dispatched
+    // them — PartyClient's subscriptions could never fire. Mutation guard:
+    // deleting any case below fails this test.
+    const stateFn = vi.fn()
+    const inviteFn = vi.fn()
+    const eventFn = vi.fn()
+    const errorFn = vi.fn()
+    client.on('party_state', stateFn)
+    client.on('party_invite', inviteFn)
+    client.on('party_event', eventFn)
+    client.on('party_error', errorFn)
+
+    const party = {
+      partyId: 'party-1',
+      leaderId: 'p1',
+      maxSize: 5,
+      members: [{ playerId: 'p1', name: 'Ada', accountId: 'a1', characterId: null, isLeader: true, joinedAtMs: 1 }],
+    }
+    ;(client as any)._handleMessage(JSON.stringify({ type: 'PARTY_STATE', party }))
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'PARTY_INVITE',
+      invite: { partyId: 'party-1', inviterPlayerId: 'p1', inviterName: 'Ada', expiresAtMs: 9999 },
+    }))
+    ;(client as any)._handleMessage(JSON.stringify({ type: 'PARTY_EVENT', message: 'Ada invited you' }))
+    ;(client as any)._handleMessage(JSON.stringify({ type: 'PARTY_ERROR', reason: 'party_full', message: 'Party is full' }))
+
+    expect(stateFn).toHaveBeenCalledWith({ party })
+    expect(inviteFn).toHaveBeenCalledWith({
+      invite: { partyId: 'party-1', inviterPlayerId: 'p1', inviterName: 'Ada', expiresAtMs: 9999 },
+    })
+    expect(eventFn).toHaveBeenCalledWith({ message: 'Ada invited you' })
+    expect(errorFn).toHaveBeenCalledWith({ reason: 'party_full', message: 'Party is full' })
+  })
+
   it('sends inventory and ability state sync actions', () => {
     const ws = new FakeWebSocket('wss://example.com') as any
     client['ws'] = ws

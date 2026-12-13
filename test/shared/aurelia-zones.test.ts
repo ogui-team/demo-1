@@ -24,6 +24,7 @@ import {
   isAureliaOceanAt,
 } from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
 import { MAX_FRONTIER_PACK_ACTORS } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
+import { AureliaZoneRegistry, isInsideZoneDiscoveryRadius } from '../../packages/shared-contracts/src/world/aurelia-zone-registry'
 
 describe('AURELIA_SPAWN_ZONES', () => {
   it('has unique zone ids', () => {
@@ -189,6 +190,35 @@ describe('pickZoneEnemy', () => {
   it('is deterministic', () => {
     const zone = AURELIA_SPAWN_ZONES[0]
     expect(pickZoneEnemy(zone, 0.31)).toEqual(pickZoneEnemy(zone, 0.31))
+  })
+})
+
+describe('isInsideZoneDiscoveryRadius (the quest_reach_zone adjudication test)', () => {
+  it('is true at the zone centre and false a kilometre away', () => {
+    const zone = AURELIA_SPAWN_ZONES.find((candidate) => candidate.locked) ?? AURELIA_SPAWN_ZONES[0]
+    expect(isInsideZoneDiscoveryRadius(zone, zone.x, zone.z)).toBe(true)
+    expect(isInsideZoneDiscoveryRadius(zone, zone.x + 5000, zone.z + 5000)).toBe(false)
+  })
+
+  it('falls back to the spawn radius when discoveryRadius is 0', () => {
+    const zone = AURELIA_SPAWN_ZONES.find((candidate) => candidate.discoveryRadius === 0)
+    if (!zone) return
+    expect(isInsideZoneDiscoveryRadius(zone, zone.x + zone.radius - 1, zone.z)).toBe(true)
+    expect(isInsideZoneDiscoveryRadius(zone, zone.x + zone.radius + 1, zone.z)).toBe(false)
+  })
+
+  it('agrees with the stateful registry discovery it was extracted from', () => {
+    // A locked zone, a fresh registry, a player at its centre: discoverNear
+    // must newly-discover exactly the zones the pure predicate admits.
+    const zone = AURELIA_SPAWN_ZONES.find((candidate) => candidate.locked) ?? AURELIA_SPAWN_ZONES[0]
+    const registry = new AureliaZoneRegistry()
+    const discovered = registry.discoverNear(zone.x, zone.z)
+    expect(discovered).toContain(zone.id)
+    for (const id of discovered) {
+      const found = AURELIA_SPAWN_ZONES.find((candidate) => candidate.id === id)
+      expect(found).toBeDefined()
+      expect(isInsideZoneDiscoveryRadius(found!, zone.x, zone.z)).toBe(true)
+    }
   })
 })
 

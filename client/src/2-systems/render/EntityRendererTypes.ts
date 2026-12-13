@@ -73,6 +73,8 @@ export interface RenderComponentData {
     widthSegments?: number;
     heightSegments?: number;
     heightData?: number[];
+    /** Local axis `heightData` displaces (TerrainPenTool records it; default 'y'). */
+    heightAxis?: 'x' | 'y' | 'z';
     assetKey?: string;
   };
   texture?: {

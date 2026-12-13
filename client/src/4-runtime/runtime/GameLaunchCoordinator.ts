@@ -31,6 +31,8 @@ import {
 } from './verdant/VerdantHubAtmosphere';
 import { setVerdantPerformanceMode } from '@engine/2-systems/render/world/VerdantWorldStyle';
 import { RENDER_PERFORMANCE_BUDGETS, setRenderBudgetOverride } from '@engine/1-kernel/core/PerformanceBudgets';
+// Bootstrap profile selection for the hub launch (see the call site below).
+import { resolveBootstrapProfile, setActiveBootstrapProfile } from './bootstrap/BootstrapProfiles';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
@@ -1524,6 +1526,15 @@ export class GameLaunchCoordinator {
       // non-combat mode instead: the director stays inactive, no packs spawn,
       // and the player keeps their regular loadout.
       this.config.activateGameMode('ffa');
+      // The hub profile (no 2D-stack tick) must be selected by MAP/MODE, not by
+      // the mode name above: 'ffa' resolves to 'full' in BootstrapProfiles, so
+      // the gameModeStarted handler that just ran left the 2D stack ticking
+      // for a session that has no 2D entities. This launch IS the hub (its
+      // launch-mode id, on the frontier map), which resolves to 'hub'. Set
+      // AFTER activateGameMode because the emit is synchronous and its
+      // handler would otherwise overwrite this. gameModeEnded resets to
+      // 'full', so leaving the hub restores the stack.
+      setActiveBootstrapProfile(resolveBootstrapProfile({ mapId: launchOptions?.mapId, modeName: launchMode }));
       await this.initializeInventoryForLaunch(playerId, launchMode);
       this.config.setHudMode('play');
       this.applyPhysGunModePolicy(launchMode);

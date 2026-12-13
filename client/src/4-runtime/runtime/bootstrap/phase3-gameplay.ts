@@ -42,6 +42,7 @@ import { FrontierPackSystem } from '../../../2-systems/gameplay/systems/frontier
 import { MountSystem } from '../../../2-systems/gameplay/systems/frontier/MountSystem';
 import { isInsideFrontierSafeZone } from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { FeelCoordinator } from '../../../2-systems/gameplay/systems/feel/FeelCoordinator';
+import { appEventBus } from '@engine/0-foundation/foundation/AppEventBus';
 import {
   AnimationSystem,
   type FootstepSink,
@@ -461,16 +462,40 @@ export function Phase3_GameplayRuntime(
     const from = toVec(sourceId);
     const to = toVec(targetId);
 
-    feelCoordinator.publishImpact(
-      FeelCoordinator.classify(effective, isCrit, isKill),
-      sourceId ?? '',
+    // Published on the AppEventBus instead of calling the FeelCoordinator
+    // directly: the feel layer subscribes below and owns classification, so
+    // this sink carries only the raw hit facts. Positions are copied into
+    // plain objects — `getPosition()` may hand back a live vector, and an
+    // event payload must be a snapshot, not a window into the entity.
+    appEventBus.emit('combat:hit', {
+      attackerId: sourceId ?? '',
       targetId,
-      '',
-      from.x, from.y, from.z,
-      to.x, to.y, to.z,
-      effective,
+      weaponId: '',
+      attackerPos: { x: from.x, y: from.y, z: from.z },
+      targetPos: { x: to.x, y: to.y, z: to.z },
+      damage: effective,
       isCrit,
       isKill,
+    });
+  });
+
+  // The feel adapter: bus -> coordinator. Classification stays here-adjacent
+  // (it is FeelCoordinator knowledge) while transport is the bus, so the feel
+  // layer has no dependency on HealthSystem or the network client — it only
+  // ever sees CombatHitEvent facts. Unsubscribed in dispose below, beside
+  // `unsubscribeFeel`, and the sink is cleared there too: a disposed phase
+  // must not keep emitting into a destroyed coordinator.
+  const unsubscribeCombatHit = appEventBus.on('combat:hit', (hit) => {
+    feelCoordinator.publishImpact(
+      FeelCoordinator.classify(hit.damage, hit.isCrit, hit.isKill),
+      hit.attackerId,
+      hit.targetId,
+      hit.weaponId,
+      hit.attackerPos.x, hit.attackerPos.y, hit.attackerPos.z,
+      hit.targetPos.x, hit.targetPos.y, hit.targetPos.z,
+      hit.damage,
+      hit.isCrit,
+      hit.isKill,
     );
   });
 
@@ -555,6 +580,13 @@ export function Phase3_GameplayRuntime(
       // Unsubscribed first, so the loop cannot tick a destroyed coordinator
       // between this line and the end of the function.
       unsubscribeFeel();
+      // The combat:hit bus subscription and the health sink feeding it are
+      // released before destroy for the same reason: the sink used to keep
+      // calling into the coordinator after teardown (nothing cleared it),
+      // which only stayed harmless because the whole phase was disposed in
+      // the same pass. Clearing both makes the teardown order-independent.
+      unsubscribeCombatHit();
+      healthSystem.setImpactSink(null);
       feelCoordinator.destroy();
       // StatusTagGasBridge: tear down EffectSystem → StatusTagSystem subscriptions
       // before the systems below are disposed.

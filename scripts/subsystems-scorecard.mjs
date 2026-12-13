@@ -132,18 +132,22 @@ const GAME_PHASE_PROBE = () => {
     toolbarSystem: toolbarSystem.value == null
       ? { exists: false }
       : { exists: true, activeSlot: safe(() => toolbarSystem.value?.getActiveSlot?.() ?? null) },
-    // DOD inspector: registered in the KERNEL public registry (corridor manifest
-    // id 'dodInspectorPlugin'); Engine.getSystemRegistry() is a different,
-    // phase-scoped registry. Query the kernel bridge on the facade.
+    // DOD inspector: since the corridor-manifest removal (see
+    // systemRegistration.ts), the plugin's ONLY lifecycle owner is the
+    // PluginRegistry in bootstrapClientRuntime — there is intentionally no
+    // 'dodInspectorPlugin' kernel-registry entry to query, and this probe's
+    // old kernel lookup therefore reported a healthy plugin as missing.
+    // Probe the plugin's real surface instead: its overlay DOM (mounted at
+    // init, visibility toggled by F4, system rows rendered into the list
+    // pane). systemListTextLength discriminates "rows rendered" (hundreds of
+    // chars of system names) from "empty chrome" (title text only, ~35).
     dodInspector: (() => {
-      const pluginValue = safe(() => Engine?.getKernelRegisteredSystem?.('dodInspectorPlugin') ?? null);
-      const value = pluginValue.value;
-      const debug = safe(() => value?.getDebugState?.() ?? null);
+      const overlay = document.getElementById('dod-inspector-overlay');
       return {
         registryExposed: true,
-        pluginExists: value != null,
-        visible: debug.ok ? (debug.value?.visible ?? false) : false,
-        systemCount: debug.ok ? (debug.value?.systemCount ?? 0) : 0,
+        pluginExists: overlay != null,
+        visible: overlay ? overlay.style.display !== 'none' : false,
+        systemListTextLength: overlay ? (overlay.textContent ?? '').length : 0,
       };
     })(),
     dodInspectorDom: {
@@ -275,10 +279,10 @@ function evaluateGameStages(before, after, classified) {
     s(domMountedAfter ? 'pass' : 'fail'),
     fatal ? { note: skipNote } : { dodInspectorDom: after.dodInspectorDom });
 
-  const systemListPopulated = (after.dodInspector?.systemCount ?? 0) > 0;
+  const systemListPopulated = (after.dodInspector?.systemListTextLength ?? 0) > 200;
   add('g8_dod_inspector_systems', 'DOD inspector lists registered systems (count > 0)',
     s(systemListPopulated ? 'pass' : 'fail'),
-    fatal ? { note: skipNote } : { systemCount: after.dodInspector?.systemCount });
+    fatal ? { note: skipNote } : { systemListTextLength: after.dodInspector?.systemListTextLength });
 
   return stages;
 }

@@ -87,7 +87,7 @@ describe('SettingsPanel — structure', () => {
     panel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       if (button.textContent === 'Visual style') button.click()
     })
-    expect(panel.element.textContent).toContain('Render style')
+    expect(panel.element.textContent).toContain('Graphics look')
     expect(panel.element.textContent).toContain('Visual style')
 
     panel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
@@ -103,25 +103,23 @@ describe('SettingsPanel — structure', () => {
     expect(chipFor('reload').textContent).toBe('R')
   })
 
-  it('names what every render style actually does', () => {
-    // The complaint was that the styles were unclear. Each option now carries
-    // a sentence about what the player will SEE, and it updates live.
+  it('has no Render style row — the dead duplicate of Graphics look is gone', () => {
+    // renderPipelineMode mapped to a debugLevel blob nothing assigned, and
+    // duplicated graphicsLook's decision. Asserting the capability is GONE
+    // (not merely unused) is what keeps it from quietly coming back: the
+    // Graphics look row is the one owner and says what the player will SEE.
     panel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       if (button.textContent === 'Visual style') button.click()
     })
-    const before = panel.element.textContent ?? ''
-    // Default is Crunchy.
-    expect(before).toContain('Crunchy — pixelated plus colour quantisation and dithering')
-
-    // Click the cycle until Raw, then check the description followed it.
-    for (let i = 0; i < 4; i += 1) {
-      const raw = panel.element.textContent ?? ''
-      if (raw.includes('Raw — the unprocessed engine frame')) break
-      panel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
-        if (button.textContent && ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'].includes(button.textContent)) button.click()
-      })
-    }
-    expect(panel.element.textContent).toContain('Raw — the unprocessed engine frame')
+    expect(panel.element.textContent).not.toContain('Render style')
+    expect(panel.element.textContent).toContain('Graphics look')
+    // The surviving row is the live one: its cycle button announces the look
+    // options (the long description is replaced by the current value's name).
+    const lookButton = Array.from(panel.element.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.getAttribute('aria-label')?.startsWith('Graphics look:'),
+    )
+    expect(lookButton).toBeDefined()
+    expect(lookButton!.getAttribute('aria-label')).toContain('ps1, crunchy, modern, ps2')
   })
 })
 
@@ -359,7 +357,7 @@ describe('SettingsPanel — honest video controls', () => {
     resetAllBindings()
     invalidateSettingsCache()
     invalidateKeybindingCache()
-    panel = new SettingsPanel({ ...DEFAULT_SETTINGS, renderPipelineMode: 'Raw' })
+    panel = new SettingsPanel({ ...DEFAULT_SETTINGS, graphicsLook: 'ps2' })
     document.body.appendChild(panel.element)
     panel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       if (button.textContent === 'Visual style') button.click()
@@ -391,10 +389,13 @@ describe('SettingsPanel — honest video controls', () => {
     return slider
   }
 
-  it('disables the pixel tuning the style does not read', () => {
+  it('disables the pixel tuning the look does not read', () => {
     // A control that visibly changes nothing is worse than no control. Only
-    // the Crunchy stage of the pipeline reads the pixel/colour/dither values,
-    // so the rows are dim and inert under every other style.
+    // the Crunchy LOOK's material declares the pixel/colour/dither uniforms,
+    // so the rows are dim and inert under every other look. (The enable
+    // condition used to key off the deleted renderPipelineMode 'Crunchy'
+    // style — a second owner of the same decision that the pipeline never
+    // read; graphicsLook is the look that actually switches the material.)
     //
     // The PIXEL tuning sliders, by their rows. Scoped on purpose: the panel
     // has other range sliders now (the adaptive-resolution scale), and they
@@ -406,32 +407,28 @@ describe('SettingsPanel — honest video controls', () => {
     expect(pixelTuningSlider('Colour bits').disabled).toBe(true)
   })
 
-  it('keeps them disabled under Pixelated, whose pipeline stage hardcodes its own pixel size', () => {
-    const findCycle = () => Array.from(panel.element.querySelectorAll<HTMLButtonElement>('button')).find(
-      (button) => ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'].includes(button.textContent ?? ''),
-    )
-    // Raw -> Passthrough ignores the tuning; Pixelated is the style that used
-    // to enable it while reading none of it.
-    findCycle()!.click()
-    findCycle()!.click()
-    expect(panel.element.textContent).toContain('Pixelated')
-    expect(pixelTuningSlider('Pixel size').disabled).toBe(true)
-    expect(pixelTuningSlider('Colour bits').disabled).toBe(true)
-  })
-
-  it('enables the same tuning once the Crunchy style is chosen', () => {
-    const findCycle = () => Array.from(panel.element.querySelectorAll<HTMLButtonElement>('button')).find(
-      (button) => ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'].includes(button.textContent ?? ''),
-    )
-    // Three clicks: Raw -> Passthrough -> Pixelated -> Crunchy, the first
-    // style that reads all three values.
-    findCycle()!.click()
-    findCycle()!.click()
-    findCycle()!.click()
-    expect(panel.element.textContent).toContain('Crunchy')
-
-    expect(pixelTuningSlider('Pixel size').disabled).toBe(false)
-    expect(pixelTuningSlider('Colour bits').disabled).toBe(false)
+  it('enables the same tuning under the Crunchy look, the one that reads the uniforms', () => {
+    const crunchyPanel = new SettingsPanel({ ...DEFAULT_SETTINGS, graphicsLook: 'crunchy' })
+    document.body.appendChild(crunchyPanel.element)
+    try {
+      crunchyPanel.element.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+        if (button.textContent === 'Visual style') button.click()
+      })
+      const sliderIn = (label: string): HTMLInputElement => {
+        const row = Array.from(crunchyPanel.element.querySelectorAll<HTMLElement>('div')).find((candidate) => {
+          const wrapper = candidate.firstElementChild as HTMLElement | null
+          const labelEl = wrapper?.firstElementChild as HTMLElement | null
+          return labelEl?.textContent === label
+        })
+        const slider = row?.querySelector<HTMLInputElement>('input[type="range"]')
+        if (!slider) throw new Error(`no range slider in row "${label}"`)
+        return slider
+      }
+      expect(sliderIn('Pixel size').disabled).toBe(false)
+      expect(sliderIn('Colour bits').disabled).toBe(false)
+    } finally {
+      crunchyPanel.element.remove()
+    }
   })
 })
 describe('SettingsPanel — returning player migration', () => {
@@ -469,9 +466,12 @@ describe('SettingsPanel — returning player migration', () => {
     expect(state.joystickStyle).toBe('Dynamic')
     expect(state.touchSensitivity).toBeCloseTo(1.5, 6)
     expect(state.masterVolume).toBeCloseTo(0.4, 6)
-    expect(state.renderPipelineMode).toBe('Pixelated')
     // Removed fields are inert: absent from the state, not defaulted from it.
+    // renderPipelineMode joined them in the 2026-12-12 super-fix (dead blob
+    // write, duplicated graphicsLook) — a pre-deletion blob must not
+    // resurrect it either.
     const raw = state as unknown as Record<string, unknown>
+    expect(raw.renderPipelineMode).toBeUndefined()
     expect(raw.graphicsQuality).toBeUndefined()
     expect(raw.frameRateLimit).toBeUndefined()
     expect(raw.motionBlur).toBeUndefined()
