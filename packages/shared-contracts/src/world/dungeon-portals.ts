@@ -178,18 +178,215 @@ export const FOREST_ARENA_RETURN_PORTAL: DungeonPortalDefinition = {
   targetMap: 'aurelia_frontier',
 };
 
+/**
+ * Landmark gates (CM-5): every windmill, the Verdant Temple, both
+ * necropolises and the fortress gate their matching DungeonPack.
+ *
+ * Placement is measured against the landmark footprints in
+ * `aurelia-landmarks.ts`: each gate stands just outside its landmark —
+ * 12 m east of a windmill tower (footprint half ~5 m), 32 m east of the
+ * temple centre (pillar ring at 24 m), 54/63 m east of the necropolis
+ * centres (grave rings at 45/55 m), and in the fortress gate itself
+ * (`gateX/gateZ` are the site centre). The portal FRAME colliders are
+ * generated from this table on both sides (`aurelia-structures.ts`
+ * pushPortals + the client builder loop), so a row here is the whole
+ * wiring: frame, colliders, proximity, transport.
+ */
+export const LANDMARK_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
+  {
+    id: 'windmill_bone_portal',
+    label: 'Windmill Crypt Gate',
+    x: -58,
+    yOffset: 0.15,
+    z: -1120,
+    interactRadius: 3.5,
+    dungeonId: 'windmill_crypt',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 2,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'windmill_pilgrims_portal',
+    label: 'Windmill Crypt Gate',
+    x: 112,
+    yOffset: 0.15,
+    z: -2790,
+    interactRadius: 3.5,
+    dungeonId: 'windmill_crypt',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 2,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'windmill_golgotha_portal',
+    label: 'Windmill Crypt Gate',
+    x: -28,
+    yOffset: 0.15,
+    z: -3560,
+    interactRadius: 3.5,
+    dungeonId: 'windmill_crypt',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 2,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'windmill_resin_portal',
+    label: 'Windmill Crypt Gate',
+    x: -158,
+    yOffset: 0.15,
+    z: 1145,
+    interactRadius: 3.5,
+    dungeonId: 'windmill_crypt',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 2,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'windmill_wrack_portal',
+    label: 'Windmill Crypt Gate',
+    x: -2008,
+    yOffset: 0.15,
+    z: 150,
+    interactRadius: 3.5,
+    dungeonId: 'windmill_crypt',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 2,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'verdant_temple_portal',
+    label: 'Temple Catacombs Gate',
+    x: 882,
+    yOffset: 0.15,
+    z: 600,
+    interactRadius: 3.5,
+    dungeonId: 'temple_catacombs',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 4,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'sickerwasser_portal',
+    label: 'Ruin Vault Gate',
+    x: 1254,
+    yOffset: 0.15,
+    z: 1000,
+    interactRadius: 3.5,
+    dungeonId: 'ruin_vault',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 6,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'geisterstadt_portal',
+    label: 'Ruin Vault Gate',
+    x: -3137,
+    yOffset: 0.15,
+    z: -200,
+    interactRadius: 3.5,
+    dungeonId: 'ruin_vault',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 6,
+    topology: 'separate_instance_via_portal',
+  },
+  {
+    id: 'nelken_portal',
+    label: 'Ruin Vault Gate',
+    x: -300,
+    yOffset: 0.15,
+    z: -600,
+    interactRadius: 3.5,
+    dungeonId: 'ruin_vault',
+    instanceKind: 'instanced_dungeon',
+    maxPlayers: 5,
+    recommendedLevel: 6,
+    topology: 'separate_instance_via_portal',
+  },
+]);
+
 /** Overworld entry portals placed in the persistent Aurelia frontier. */
 export const AURELIA_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
   SUNWELL_DUNGEON_PORTAL,
   HUB_TEST_PORTAL,
+  ...LANDMARK_DUNGEON_PORTALS,
 ]);
+
+/**
+ * Return gates for the CM-5 starter packs. Each x/z IS its pack's
+ * `exitPortal.position` (`dungeon-pack.ts`) and each interactRadius matches
+ * the pack's — the portal table and the pack must not be two transcriptions
+ * of one fact, so the test suite asserts they agree rather than trusting
+ * this comment.
+ */
+export const WINDMILL_CRYPT_RETURN_PORTAL: DungeonPortalDefinition = {
+  id: 'windmill_crypt_return',
+  label: 'Return to Aurelia Frontier',
+  x: -8,
+  yOffset: 0.03,
+  z: -6,
+  interactRadius: 4.0,
+  dungeonId: 'aurelia_frontier',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 16,
+  recommendedLevel: 2,
+  topology: 'return_to_persistent_overworld',
+  sourceMap: 'windmill_crypt',
+  targetKind: 'persistent_overworld',
+  targetMap: 'aurelia_frontier',
+};
+
+export const TEMPLE_CATACOMBS_RETURN_PORTAL: DungeonPortalDefinition = {
+  id: 'temple_catacombs_return',
+  label: 'Return to Aurelia Frontier',
+  x: -11,
+  yOffset: 0.03,
+  z: -7,
+  interactRadius: 4.0,
+  dungeonId: 'aurelia_frontier',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 16,
+  recommendedLevel: 4,
+  topology: 'return_to_persistent_overworld',
+  sourceMap: 'temple_catacombs',
+  targetKind: 'persistent_overworld',
+  targetMap: 'aurelia_frontier',
+};
+
+export const RUIN_VAULT_RETURN_PORTAL: DungeonPortalDefinition = {
+  id: 'ruin_vault_return',
+  label: 'Return to Aurelia Frontier',
+  x: 9,
+  yOffset: 0.03,
+  z: -7,
+  interactRadius: 4.0,
+  dungeonId: 'aurelia_frontier',
+  instanceKind: 'instanced_dungeon',
+  maxPlayers: 16,
+  recommendedLevel: 6,
+  topology: 'return_to_persistent_overworld',
+  sourceMap: 'ruin_vault',
+  targetKind: 'persistent_overworld',
+  targetMap: 'aurelia_frontier',
+};
 
 /** All known portal definitions (overworld entries + dungeon/interior return portals). */
 export const ALL_DUNGEON_PORTALS: readonly DungeonPortalDefinition[] = Object.freeze([
   SUNWELL_DUNGEON_PORTAL,
   HUB_TEST_PORTAL,
+  ...LANDMARK_DUNGEON_PORTALS,
   SUNWELL_CATACOMBS_RETURN_PORTAL,
   FOREST_ARENA_RETURN_PORTAL,
+  WINDMILL_CRYPT_RETURN_PORTAL,
+  TEMPLE_CATACOMBS_RETURN_PORTAL,
+  RUIN_VAULT_RETURN_PORTAL,
 ]);
 
 export function findDungeonPortalById(id: string): DungeonPortalDefinition | null {

@@ -94,3 +94,8 @@ export * from './world/flight-paths';
 // time-of-day: per-hour lighting lookup.
 export * from './world/time-of-day';
 export * from './world/dungeon-portals';
+// The playable-dungeon data format + starter packs (CM-4/CM-5). Consumers:
+// server pack arming + collision layouts (both sides derive from
+// `buildDungeonPackCollisionBoxes`), the client dungeon builder, and the
+// editor exporter that produces packs from an EditorDocument.
+export * from './world/dungeon-pack';
