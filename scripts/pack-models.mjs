@@ -16,11 +16,28 @@
  * loads `all_models.glb` for every authored key, so dropping biome would break
  * the 106 biome props), and each `--manifest` file's props are merged in. Pass
  * the flag more than once, or comma-separate, to merge several packs.
+ *
+ * The merged pack is meshopt-compressed (EXT_meshopt_compression) before
+ * writing — see the compression step at the end of main(). Both runtime
+ * loaders wire MeshoptDecoder; do not ship a compressed pack to an unwired
+ * loader.
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NodeIO } from '@gltf-transform/core';
+import {
+  EXTMeshGPUInstancing,
+  EXTMeshoptCompression,
+  KHRMaterialsEmissiveStrength,
+  KHRMaterialsIOR,
+  KHRMaterialsSpecular,
+  KHRMaterialsUnlit,
+  KHRTextureTransform,
+} from '@gltf-transform/extensions';
+import { reorder } from '@gltf-transform/functions';
+import { MeshoptEncoder } from 'meshoptimizer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -420,11 +437,50 @@ async function main() {
   const combinedBin = Buffer.concat(allBuffers.map(b => Buffer.from(b)));
   combinedGltf.buffers[0].byteLength = combinedBin.length;
 
-  const glbBytes = writeGlb(combinedGltf, [combinedBin]);
+  const uncompressedBytes = writeGlb(combinedGltf, [combinedBin]);
+
+  // Meshopt-compress the merged pack LOSSLESSLY. The concat merge above is
+  // byte-naive by design (index offsets only); compression needs a
+  // Document-aware pass, so it runs here on the merged GLB via
+  // gltf-transform: reorder (lossless vertex/index permutation) +
+  // EXT_meshopt_compression directly. Deliberately NOT the meshopt()
+  // wrapper: it quantizes positions (14-bit — models are authored at final
+  // size, and feet-grounding is measured from exact minY) and its cleanup
+  // dedups materials 625 -> 111, breaking the per-model material-index
+  // invariant PackModels.roundtrip.test.ts pins. Measured on the full pack
+  // (legacy-core audit M4): 35.0 MB -> 20.7 MB bit-exact, counts preserved
+  // (materials 625, skins 11, nodes 2786), smaller than the quantized
+  // wrapper's 26.5 MB.
+  //
+  // Both runtime loaders wire MeshoptDecoder (GltfModelCache.getLoader,
+  // AssetLoader.getGLTFLoader) — a compressed pack reaching an unwired
+  // loader fails parse loudly, which is why the two wirings landed in the
+  // same change.
+  await MeshoptEncoder.ready;
+  // Register every extension the sources declare, or NodeIO drops them on
+  // write ("Missing optional extension ... will not be written") — dropping
+  // KHR_materials_* is the exact bug the extensionsUsed union above exists
+  // to prevent at the GLTFLoader material path.
+  const io = new NodeIO()
+    .registerExtensions([
+      EXTMeshGPUInstancing,
+      EXTMeshoptCompression,
+      KHRMaterialsEmissiveStrength,
+      KHRMaterialsIOR,
+      KHRMaterialsSpecular,
+      KHRMaterialsUnlit,
+      KHRTextureTransform,
+    ])
+    .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
+  const doc = await io.readBinary(new Uint8Array(uncompressedBytes));
+  await doc.transform(reorder({ encoder: MeshoptEncoder }));
+  doc.createExtension(EXTMeshoptCompression).setRequired(true);
+  const glbBytes = Buffer.from(await io.writeBinary(doc));
   fs.writeFileSync(OUTPUT_PATH, glbBytes);
 
   const mb = (glbBytes.length / (1024 * 1024)).toFixed(2);
-  console.log(`\nPacked ${allNodes.length} nodes into ${OUTPUT_PATH} (${mb} MB)`);
+  const rawMb = (uncompressedBytes.length / (1024 * 1024)).toFixed(2);
+  console.log(`\nPacked ${allNodes.length} nodes into ${OUTPUT_PATH} (${mb} MB, meshopt-compressed from ${rawMb} MB)`);
   console.log(`Scene roots: ${sceneNodes.length}`);
   console.log(`Individual files: ${props.length}`);
   console.log(`Packed file: 1`);

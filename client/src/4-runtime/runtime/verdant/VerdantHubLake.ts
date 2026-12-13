@@ -65,7 +65,7 @@ const CAUSTIC_FRAGMENT = `
     vec3 color = uColor * c * 1.4;
     gl_FragColor = vec4(color, c * (1.0 - fade * 0.7));
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -99,7 +99,7 @@ const BUBBLE_FRAGMENT = `
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(uColor, alpha);
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -132,7 +132,7 @@ const MANTA_FRAGMENT = `
     color += vec3(0.25, 0.45, 0.55) * rim * 0.35;
     gl_FragColor = vec4(color, 1.0);
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -190,7 +190,7 @@ function buildKelpGeometry(): THREE.BufferGeometry {
 }
 
 function applyKelpSway(material: THREE.MeshLambertMaterial, time: { value: number }): void {
-  material.onBeforeCompile = (shader: THREE.Shader) => {
+  material.onBeforeCompile = (shader) => {
     shader.uniforms.uKelpTime = time;
     shader.vertexShader = `uniform float uKelpTime;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(

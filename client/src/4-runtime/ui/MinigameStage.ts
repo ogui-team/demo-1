@@ -456,7 +456,10 @@ export class MinigameStage {
     // set of unlit silhouettes. POINT lights on purpose: the day/night tandem
     // adopts Directional/Ambient/Hemisphere lights and re-aims them at the sun,
     // and a lamp is the one kind it leaves alone.
-    const key = new THREE.PointLight(KEY_COLOR, KEY_INTENSITY, 0);
+    // Decay pinned to 1: physical lights (three r155+) default decay to 2,
+    // which at these lamp distances would dim the authored 1.0/0.5 by ~100x.
+    // decay=1 keeps the legacy 1/d falloff the intensities were tuned for.
+    const key = new THREE.PointLight(KEY_COLOR, KEY_INTENSITY, 0, 1);
     key.name = 'minigame_stage_key';
     key.position.set(
       _CENTRE.x + distance * 0.6,
@@ -465,7 +468,7 @@ export class MinigameStage {
     );
     this.addOwned(key);
 
-    const fill = new THREE.PointLight(FILL_COLOR, FILL_INTENSITY, 0);
+    const fill = new THREE.PointLight(FILL_COLOR, FILL_INTENSITY, 0, 1);
     fill.name = 'minigame_stage_fill';
     fill.position.set(
       _CENTRE.x - distance * 0.9,

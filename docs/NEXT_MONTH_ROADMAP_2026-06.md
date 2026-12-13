@@ -7,7 +7,7 @@ Last updated: May 20, 2026 (status snapshot; see note below)
 ## Current Snapshot
 
 - Build and type diagnostics are currently clean.
-- SDK doctor status is green in [SDK_DOCTOR_REPORT.json](../SDK_DOCTOR_REPORT.json).
+- SDK doctor retired (2026-12 legacy-core audit): `scripts/doctor.js` and `SDK_DOCTOR_REPORT.json` deleted; gate status is `npm run validate:hardening`.
 - The repository is not release-clean: the working tree currently contains a large active change set across gameplay, editor, UI, runtime bootstrap, and prefab registration.
 - Documentation is partly stale: [00_START_HERE/CURRENT_OVERVIEW.md](00_START_HERE/CURRENT_OVERVIEW.md) still reports April 17, 2026 and v0.1.4-era status, while [INDEX.md](INDEX.md) is already tracking a May 8, 2026 v0.3.1 candidate state.
 - Test coverage remains narrow: [../test/coverage-report.md](../test/coverage-report.md) says only 12 test files and 62 tests are currently executed.

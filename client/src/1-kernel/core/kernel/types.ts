@@ -39,14 +39,15 @@ export interface KernelSystem {
  * System Classification for Domain-Driven Migration.
  * Determines where a system executes in the architecture.
  */
-export enum SystemCategory {
+export const SystemCategory = {
   /** Deterministic DOD system executing on TypedArray buffers within kernel ticks. */
-  KERNEL = 'kernel',
+  KERNEL: 'kernel',
   /** Event-driven system reacting to game events; reads snapshots but doesn't mutate buffers directly. */
-  BRIDGE = 'bridge',
+  BRIDGE: 'bridge',
   /** Legacy system; maintained for now, reads buffers but independent of kernel ticks. */
-  LEGACY_ADAPTER = 'legacy_adapter',
-}
+  LEGACY_ADAPTER: 'legacy_adapter',
+} as const;
+export type SystemCategory = (typeof SystemCategory)[keyof typeof SystemCategory];
 
 /**
  * Interface for systems that execute within the kernel tick loop.
@@ -54,7 +55,7 @@ export enum SystemCategory {
  */
 export interface IKernelSystem {
   readonly id: string;
-  readonly category: SystemCategory.KERNEL;
+  readonly category: (typeof SystemCategory)['KERNEL'];
   /** Called once per kernel tick. dt is fixed frame delta. */
   execute(dt: number): void;
   /** Notify system of active entity count for buffer iteration bounds. */

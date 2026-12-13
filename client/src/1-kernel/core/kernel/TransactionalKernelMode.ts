@@ -329,8 +329,10 @@ export class TransactionalKernelMode {
 /**
  * Enum for command types supported by transactional kernel.
  */
-export enum TransactionalCommandType {
-  APPLY_DAMAGE = 'APPLY_DAMAGE',
-  HEAL = 'HEAL',
-  SET_VELOCITY = 'SET_VELOCITY',
-}
+export const TransactionalCommandType = {
+  APPLY_DAMAGE: 'APPLY_DAMAGE',
+  HEAL: 'HEAL',
+  SET_VELOCITY: 'SET_VELOCITY',
+} as const;
+export type TransactionalCommandType =
+  (typeof TransactionalCommandType)[keyof typeof TransactionalCommandType];

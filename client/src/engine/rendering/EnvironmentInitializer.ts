@@ -125,7 +125,7 @@ export interface EnvironmentOptions {
 /** Captured previous environment values, for restore on dispose. */
 interface CapturedEnvironment {
   background: THREE.Color | THREE.Texture | null;
-  fog: THREE.FogBase | null;
+  fog: THREE.Fog | THREE.FogExp2 | null;
   ambientLight: THREE.AmbientLight | null;
   directionalLight: THREE.DirectionalLight | null;
   skyMesh: THREE.Mesh | null;

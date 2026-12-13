@@ -718,7 +718,7 @@ npm run type-check                        # server + client
 npm run validate:architecture             # includes the doctrine gate
 npm run validate:authority                # authority enforcement rules
 npx vitest run --config test/vitest.config.ts test/path/to/File.test.ts
-npm run audit:engine                      # engine capability audit
+npm run validate:hardening                # full gate incl. capability audit (scripts/run-engine-capability-audit.cjs)
 npm run dev:client                        # webpack dev server for live checks
 ```
 

@@ -47,7 +47,9 @@ export class LightingEffects {
   }
 
   private createMovingLight(color: THREE.Color, intensity: number): void {
-    this.movingLight = new THREE.PointLight(color, intensity, 50);
+    // Decay pinned to 1: authored intensities assume legacy 1/d falloff;
+    // the physical-lights default (2, three r155+) would dim this ~25x at 5 m.
+    this.movingLight = new THREE.PointLight(color, intensity, 50, 1);
     this.movingLight.position.set(0, 8, 0);
     this.scene.add(this.movingLight);
   }

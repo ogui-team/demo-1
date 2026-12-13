@@ -168,8 +168,16 @@ async function getGLTFLoader(): Promise<{
   setPath: (base: string) => unknown;
 }> {
   if (!_gltfLoaderPromise) {
-    _gltfLoaderPromise = import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
+    // MeshoptDecoder wired for parity with GltfModelCache.getLoader: the
+    // packed authored models ship meshopt-compressed, and a compressed file
+    // reaching an unwired loader fails parse outright. One decoder decision,
+    // both loaders (legacy-core audit M4).
+    _gltfLoaderPromise = Promise.all([
+      import('three/examples/jsm/loaders/GLTFLoader.js'),
+      import('three/examples/jsm/libs/meshopt_decoder.module.js'),
+    ]).then(([{ GLTFLoader }, { MeshoptDecoder }]) => {
       const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
       if (_baseUrl) {
         loader.setPath(_baseUrl);
       }

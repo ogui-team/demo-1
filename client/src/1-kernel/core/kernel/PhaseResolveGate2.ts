@@ -17,10 +17,11 @@ import type { InventoryStorage } from './InventoryStorage';
 import type { PositionStorage } from './PositionStorage';
 import { DeathState } from './AnimationEffectStorage';
 
-export enum CommandType {
-  PICKUP = 1,
-  DROP = 2,
-}
+export const CommandType = {
+  PICKUP: 1,
+  DROP: 2,
+} as const;
+export type CommandType = (typeof CommandType)[keyof typeof CommandType];
 
 export interface InventoryCommand {
   type: CommandType;

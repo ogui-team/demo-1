@@ -19,11 +19,11 @@
     "@dimforge/rapier3d-compat": "^0.19.3",
     "happy-dom": "20.9.0",
     "mqtt": "^5.16.1",
-    "three": "^0.152.0",
+    "three": "^0.187.0",
     "@shared/contracts": "file:../packages/shared-contracts"
   },
   "devDependencies": {
-    "@types/three": "^0.152.0",
+    "@types/three": "^0.187.0",
     "html-webpack-plugin": "^5.5.3",
     "speed-measure-webpack-plugin": "^1.6.0",
     "ts-loader": "^9.5.0",

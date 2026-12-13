@@ -45,7 +45,9 @@ export class EditorLightingSetup {
     this.previousEnvironment = this.scene.environment;
     this.previousToneMapping = this.renderer.toneMapping;
     this.previousExposure = this.renderer.toneMappingExposure;
-    this.previousOutputColorSpace = this.renderer.outputColorSpace;
+    // @types/three widens outputColorSpace to string; the renderer only ever
+    // holds ColorSpace constants, so narrow at this capture boundary.
+    this.previousOutputColorSpace = this.renderer.outputColorSpace as THREE.ColorSpace;
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();

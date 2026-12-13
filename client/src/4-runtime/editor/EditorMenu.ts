@@ -1504,7 +1504,7 @@ export class EditorMenu {
       renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
       renderer.setClearColor(0x090909, 1);
       renderer.setSize(canvas.width, canvas.height, false);
-      renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio ?? 1));
     } catch (err) {
       // No WebGL context — headless test environment, blocked GPU, browser
       // policy. 3D previews are decoration on a DOM panel: failing to build

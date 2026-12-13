@@ -51,7 +51,7 @@ export interface CombatState {
  */
 export class CombatSystemDOD implements IKernelSystem {
   readonly id = 'combat_system_dod';
-  readonly category = SC.KERNEL as const;
+  readonly category = SC.KERNEL;
   readonly priority = 100; // Execution order
 
   private kernel: SimulationKernel | null = null;

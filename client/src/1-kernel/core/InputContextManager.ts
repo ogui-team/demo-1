@@ -46,6 +46,50 @@ export class InputContextManager {
   private readonly CONTEXT_WAIT_TIMEOUT_MS = 5000; // Max wait time for context
   private contextWaitQueue: ContextWaitPromise[] = [];
   private attachedCanvas: HTMLCanvasElement | null = null;
+  private unsubscribeGlobalContext: (() => void) | null = null;
+
+  // Named handler fields, not constructor closures: dispose() must be able
+  // to remove exactly what the constructor registered. An anonymous
+  // listener can never be unregistered, and this manager is rebuilt per
+  // PlayController, so anonymous registration stacked permanently.
+  private readonly onPointerLockChange = (): void => {
+    this.currentLockState = document.pointerLockElement !== null;
+    if (this.currentLockState) {
+      if (this.getActiveContext() === 'game') {
+        this.setFsmState('IN_GAME_LOCKED');
+      }
+    } else {
+      if (this.fsmState === 'IN_GAME_LOCKED') {
+        this.setFsmState('IN_GAME_PENDING_CLICK');
+      }
+    }
+    debugInputContextManager('[InputContextManager] Pointer lock changed', {
+      newLockState: this.currentLockState,
+      fsmState: this.fsmState,
+      timestamp: Date.now(),
+      activeContext: this.getActiveContext(),
+    });
+  };
+
+  private readonly onPointerLockError = (): void => {
+    if (this.getActiveContext() === 'game' && this.fsmState !== 'IN_GAME_LOCKED') {
+      this.setFsmState('IN_GAME_PENDING_CLICK');
+    }
+  };
+
+  private readonly onWindowClick = (_event: MouseEvent): void => {
+    if (this.fsmState === 'IN_GAME_PENDING_CLICK' && this.getActiveContext() === 'game' && this.attachedCanvas) {
+      this.requestPointerLock(this.attachedCanvas);
+    }
+  };
+
+  private readonly onGlobalContextChange = (next: InputContext): void => {
+    debugInputContextManager('[InputContextManager] Global context changed', {
+      nextContext: next,
+      wasActiveContext: this.getActiveContext(),
+    });
+    this.setActiveContext(next);
+  };
 
   constructor() {
     // ─ INITIAL STACK: Default contexts in priority order
@@ -58,47 +102,15 @@ export class InputContextManager {
 
     // ─ LOCK STATE MONITOR: Track actual pointer lock state changes
     if (typeof document !== 'undefined') {
-      document.addEventListener('pointerlockchange', () => {
-        this.currentLockState = document.pointerLockElement !== null;
-        if (this.currentLockState) {
-          if (this.getActiveContext() === 'game') {
-            this.setFsmState('IN_GAME_LOCKED');
-          }
-        } else {
-          if (this.fsmState === 'IN_GAME_LOCKED') {
-            this.setFsmState('IN_GAME_PENDING_CLICK');
-          }
-        }
-        debugInputContextManager('[InputContextManager] Pointer lock changed', {
-          newLockState: this.currentLockState,
-          fsmState: this.fsmState,
-          timestamp: Date.now(),
-          activeContext: this.getActiveContext(),
-        });
-      });
-
-      document.addEventListener('pointerlockerror', () => {
-        if (this.getActiveContext() === 'game' && this.fsmState !== 'IN_GAME_LOCKED') {
-          this.setFsmState('IN_GAME_PENDING_CLICK');
-        }
-      });
+      document.addEventListener('pointerlockchange', this.onPointerLockChange);
+      document.addEventListener('pointerlockerror', this.onPointerLockError);
 
       // User click fallback when pending user interaction
-      window.addEventListener('click', (_e) => {
-        if (this.fsmState === 'IN_GAME_PENDING_CLICK' && this.getActiveContext() === 'game' && this.attachedCanvas) {
-          this.requestPointerLock(this.attachedCanvas);
-        }
-      }, true);
+      window.addEventListener('click', this.onWindowClick, true);
     }
 
     // ─ GLOBAL CONTEXT SYNC: Keep in sync with global InputContext
-    onContextChange((next) => {
-      debugInputContextManager('[InputContextManager] Global context changed', {
-        nextContext: next,
-        wasActiveContext: this.getActiveContext(),
-      });
-      this.setActiveContext(next);
-    });
+    this.unsubscribeGlobalContext = onContextChange(this.onGlobalContextChange);
   }
 
   private getLockTimestamp(): number {
@@ -506,6 +518,25 @@ export class InputContextManager {
       minLockChangeInterval: this.MIN_LOCK_CHANGE_INTERVAL_MS,
       pendingContextWaits: this.contextWaitQueue.length,
     };
+  }
+
+  /**
+   * Teardown: remove every listener registered in the constructor and reject
+   * pending context waits. Without this a rebuilt manager (new
+   * PlayController per level cycle) stacks another permanent set of
+   * document/window handlers — anonymous closures could never be removed.
+   * Idempotent: removeEventListener on an absent handler is a no-op.
+   */
+  dispose(): void {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+      document.removeEventListener('pointerlockerror', this.onPointerLockError);
+      window.removeEventListener('click', this.onWindowClick, true);
+    }
+    this.unsubscribeGlobalContext?.();
+    this.unsubscribeGlobalContext = null;
+    this.attachedCanvas = null;
+    this.cleanup();
   }
 
   /**

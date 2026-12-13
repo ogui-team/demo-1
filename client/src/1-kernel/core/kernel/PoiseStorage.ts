@@ -57,16 +57,17 @@
  * entity in a hard stumble is not "in" a micro flinch — which is why the values
  * are small integers rather than flags.
  */
-export enum FlinchTier {
+export const FlinchTier = {
   /** The poise budget absorbed the hit. No interruption at all. */
-  None = 0,
+  None: 0,
   /** Geometry wobble only. The attack animation continues uninterrupted. */
-  MicroFlinch = 1,
+  MicroFlinch: 1,
   /** The mob is knocked back and its action is cancelled. */
-  HardStumble = 2,
+  HardStumble: 2,
   /** Fully downed. The long, obvious punish window. */
-  Knockdown = 3,
-}
+  Knockdown: 3,
+} as const;
+export type FlinchTier = (typeof FlinchTier)[keyof typeof FlinchTier];
 
 /** Ceiling on max poise, from the 8-bit field. Also the default a mob spawns with. */
 export const MAX_POISE = 255;

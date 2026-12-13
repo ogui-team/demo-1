@@ -45,28 +45,28 @@
  */
 
 /**
- * Plain `enum`, not `const enum`: this codebase convention is a plain enum
- * (`AnimationEffectStorage.DeathState`) and `isolatedModules` builds cannot
- * inline a const enum across files, so `const enum` is a type error in every
- * consumer that does not read the source directly.
+ * `as const` object + union type (legacy-core audit M5 conversion from TS
+ * `enum`): unlike `const enum` it is a real value that `isolatedModules`
+ * builds can import across files, and it tree-shakes to the literal.
  */
-export enum FrameFlag {
-  NONE = 0,
+export const FrameFlag = {
+  NONE: 0,
   /** Frame runs, but no hitbox is live yet. */
-  STARTUP = 1 << 0,
+  STARTUP: 1 << 0,
   /** Hitbox is sharp. */
-  ACTIVE = 1 << 1,
+  ACTIVE: 1 << 1,
   /** Swing is over and the entity is actionable. */
-  RECOVERY = 1 << 2,
+  RECOVERY: 1 << 2,
   /** This frame may be interrupted by a roll or a dash. */
-  CAN_CANCEL = 1 << 3,
+  CAN_CANCEL: 1 << 3,
   /** i-frames: incoming damage is ignored. */
-  INVULNERABLE = 1 << 4,
+  INVULNERABLE: 1 << 4,
   /** Damage lands but does not interrupt the action. */
-  SUPER_ARMOR = 1 << 5,
+  SUPER_ARMOR: 1 << 5,
   /** Entity is visually frozen. Set by hitstop, never by frame data. */
-  HITSTOP_SUSPENDED = 1 << 6,
-}
+  HITSTOP_SUSPENDED: 1 << 6,
+} as const;
+export type FrameFlag = (typeof FrameFlag)[keyof typeof FrameFlag];
 
 /** Flags that persist for the whole action rather than coming from the table. */
 export const PERSISTENT_FLAGS_MASK =
@@ -76,13 +76,14 @@ export const PERSISTENT_FLAGS_MASK =
 export const FRAMES_PER_ACTION = 256;
 
 /** Bit layout of the per-entity scratch flags field. */
-export enum EntityActionFlag {
-  NONE = 0,
+export const EntityActionFlag = {
+  NONE: 0,
   /** An action is playing at all. Distinguishes "idle" from "frame 0". */
-  PLAYING = 1 << 0,
+  PLAYING: 1 << 0,
   /** The action has reached its final frame. */
-  FINISHED = 1 << 1,
-}
+  FINISHED: 1 << 1,
+} as const;
+export type EntityActionFlag = (typeof EntityActionFlag)[keyof typeof EntityActionFlag];
 
 export class ActionStateStorage {
   private readonly capacity: number;
@@ -269,7 +270,7 @@ export class ActionStateStorage {
     // one's freeze and skip a tick it never asked to skip.
     this.honouredHitstopFrame[index] = -1;
 
-    let frame0 = FrameFlag.NONE;
+    let frame0: number = FrameFlag.NONE;
     if (frameDataTable) {
       const offset = action * FRAMES_PER_ACTION;
       if (offset < frameDataTable.length) frame0 = frameDataTable[offset];

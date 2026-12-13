@@ -393,7 +393,7 @@ function applyWind(
   strength: number,
 ): void {
   const key = `verdant-wind-${strength.toFixed(3)}`;
-  material.onBeforeCompile = (shader: THREE.Shader) => {
+  material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = timeUniform;
     shader.vertexShader = `uniform float uWindTime;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(
@@ -421,7 +421,7 @@ function applyWind(
  * not bob out of it — one material, one behaviour.
  */
 function applyRockBob(material: THREE.MeshLambertMaterial, timeUniform: { value: number }): void {
-  material.onBeforeCompile = (shader: THREE.Shader) => {
+  material.onBeforeCompile = (shader) => {
     shader.uniforms.uRockTime = timeUniform;
     shader.vertexShader = `uniform float uRockTime;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(
@@ -452,7 +452,7 @@ function applyWingFlap(
   flapSpeed: number,
   key: string,
 ): void {
-  material.onBeforeCompile = (shader: THREE.Shader) => {
+  material.onBeforeCompile = (shader) => {
     shader.uniforms.uWingTime = timeUniform;
     shader.vertexShader = `uniform float uWingTime;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(
@@ -544,7 +544,7 @@ void main() {
   color = mix(color, uFogColor, clamp(fog, 0.0, 1.0));
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>
-  #include <encodings_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -582,7 +582,7 @@ void main() {
   if (alpha < 0.002) discard;
   gl_FragColor = vec4(uColor, alpha);
   #include <tonemapping_fragment>
-  #include <encodings_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -620,7 +620,7 @@ void main() {
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(uColor, alpha);
   #include <tonemapping_fragment>
-  #include <encodings_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -647,7 +647,7 @@ void main() {
   color += uSunColor * sun * 0.55;
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>
-  #include <encodings_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -1008,7 +1008,7 @@ export function buildVerdantHollowWorld(options: VerdantWorldOptions = {}): Verd
         if (alpha < 0.004) discard;
         gl_FragColor = vec4(vColor, alpha);
         #include <tonemapping_fragment>
-        #include <encodings_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -1049,7 +1049,7 @@ export function buildVerdantHollowWorld(options: VerdantWorldOptions = {}): Verd
         vec3 tint = mix(vec3(1.0, 0.9, 0.62), vec3(0.62, 1.0, 0.9), 0.5 + 0.5 * sin(vPhase * 2.3));
         gl_FragColor = vec4(tint, (halo * 0.15 + core * 0.3) * vAlpha);
         #include <tonemapping_fragment>
-        #include <encodings_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,

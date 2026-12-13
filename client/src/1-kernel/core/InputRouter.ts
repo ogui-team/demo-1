@@ -371,7 +371,7 @@ export class InputRouter {
       context: this.currentContext,
       inputEnabled: this.inputEnabled,
       inputGateUntil: this.inputGateUntil,
-      inputGateRemainingMs: Math.max(0, this.inputGateUntil - Date.now()),
+      inputGateRemainingMs: Math.max(0, this.inputGateUntil - this.gateNowMs()),
       pointerLocked: this.isPointerLocked(),
       hasPlayController: !!this.playController,
     };
@@ -717,9 +717,18 @@ export class InputRouter {
     return context === 'editor' || context === 'game';
   }
 
+  /** Monotonic clock for gate durations. Wall-clock (Date.now) jumps with
+   *  NTP/clock changes and would wedge or skip the gate; durations must be
+   *  measured in one monotonic domain — arm, check and diagnostics alike. */
+  private gateNowMs(): number {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
   private armInputGate(durationMs = 300): void {
     this.inputEnabled = false;
-    this.inputGateUntil = Date.now() + durationMs;
+    this.inputGateUntil = this.gateNowMs() + durationMs;
     if (this.inputGateTimer !== null) {
       window.clearTimeout(this.inputGateTimer);
     }
@@ -731,7 +740,7 @@ export class InputRouter {
   }
 
   private isInputBlocked(event: Event): boolean {
-    if (this.inputEnabled || Date.now() >= this.inputGateUntil) {
+    if (this.inputEnabled || this.gateNowMs() >= this.inputGateUntil) {
       this.inputEnabled = true;
       return false;
     }
@@ -972,7 +981,7 @@ export class InputRouter {
       `context: ${this.currentContext}`,
       `layers: ${this.activeRaycastLayers.length > 0 ? this.activeRaycastLayers.join(', ') : 'none'}`,
       `pointer lock: ${this.isPointerLocked() ? 'locked' : 'unlocked'}`,
-      `input gate: ${this.inputEnabled ? 'open' : `${Math.max(0, this.inputGateUntil - Date.now())}ms`}`,
+      `input gate: ${this.inputEnabled ? 'open' : `${Math.max(0, this.inputGateUntil - this.gateNowMs())}ms`}`,
     ].join('<br>');
   }
 }

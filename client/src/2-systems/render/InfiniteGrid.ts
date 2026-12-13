@@ -72,7 +72,6 @@ export class InfiniteGrid {
       fragmentShader: FRAGMENT,
       transparent: true,
       depthWrite: false,
-      extensions: { derivatives: true },
       uniforms: {
         uCameraPos: { value: new THREE.Vector3() },
         uMinor: { value: this.minorSpacing },

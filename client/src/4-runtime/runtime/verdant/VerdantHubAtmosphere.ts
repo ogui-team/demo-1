@@ -197,7 +197,7 @@ const SHAFT_FRAGMENT = `
     if (alpha < 0.002) discard;
     gl_FragColor = vec4(uColor, alpha);
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -229,7 +229,7 @@ const PARTICLE_FRAGMENT = `
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(uColor, alpha);
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -264,12 +264,12 @@ const SURFACE_FRAGMENT = `
     c = mix(c, vec3(0.02, 0.16, 0.2), clamp(fog, 0.0, 1.0));
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
-    #include <encodings_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
 interface SavedAtmosphere {
-  fog: THREE.FogBase | null;
+  fog: THREE.Fog | THREE.FogExp2 | null;
   background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
   ambientColor: number;
   ambientIntensity: number;

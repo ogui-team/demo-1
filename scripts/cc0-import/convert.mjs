@@ -6,8 +6,11 @@
  *
  *   filename == key == node[0].name   -> the caller names the output `<key>.glb`
  *                                        and the packer renames node[0] to the key.
- *   uncompressed (no Draco/Meshopt)   -> we never enable --compress; the loader
- *                                        has no decoder wired (README; BiomeAssetPack).
+ *   uncompressed (no Draco/Meshopt)   -> we never enable --compress here;
+ *                                        compression is applied at pack time
+ *                                        (scripts/pack-models.mjs). Both loaders
+ *                                        wire MeshoptDecoder (GltfModelCache,
+ *                                        AssetLoader); Draco/KTX2 stay unwired.
  *   origin at the feet (y = 0 base)   -> NOT done here. `GltfModelCache.normalizeToFeet`
  *                                        owns the shift; we only MEASURE minY and
  *                                        record it as `groundOffsetY` provenance.

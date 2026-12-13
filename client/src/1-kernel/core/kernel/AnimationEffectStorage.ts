@@ -17,11 +17,12 @@
  * Total: 16,384 bytes per 2,048 entity capacity
  */
 
-export enum DeathState {
-  ALIVE = 0,
-  DEAD = 1,
-  RESPAWNING = 2,
-}
+export const DeathState = {
+  ALIVE: 0,
+  DEAD: 1,
+  RESPAWNING: 2,
+} as const;
+export type DeathState = (typeof DeathState)[keyof typeof DeathState];
 
 export class AnimationEffectStorage {
   private readonly capacity: number;
@@ -76,11 +77,13 @@ export class AnimationEffectStorage {
   /**
    * Get entity death state (bit-flag unpack)
    * @param denseIndex - entity's dense index
-   * @returns DeathState enum value
+   * @returns DeathState value unpacked from the buffer
    */
   getDeathState(denseIndex: number): DeathState {
     const packed = this.deathStateBuffer[denseIndex];
-    return (packed >> this.DEATH_STATE_SHIFT) & this.DEATH_STATE_MASK;
+    // Buffer only ever holds DeathState values (setDeathState masks on
+    // write); the unpack widens to number, so narrow back at the boundary.
+    return ((packed >> this.DEATH_STATE_SHIFT) & this.DEATH_STATE_MASK) as DeathState;
   }
 
   /**

@@ -178,7 +178,7 @@ function buildSaplingGeometry(): THREE.BufferGeometry {
 }
 
 function applyGrassWind(material: THREE.MeshLambertMaterial, time: { value: number }): void {
-  material.onBeforeCompile = (shader: THREE.Shader) => {
+  material.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTime = time;
     shader.vertexShader = `uniform float uGrassTime;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(

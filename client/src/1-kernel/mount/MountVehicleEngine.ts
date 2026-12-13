@@ -73,6 +73,14 @@ export interface PetLootResult {
   readonly reason?: string;
 }
 
+/** Monotonic ms for duration maths. Injected `nowMs` stamps must be in this
+ *  same domain (performance.now) or the duration getters mix clocks. */
+function monotonicNowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 export class MountVehicleEngine {
   private readonly eventBus: EventBus<Record<string, unknown>>;
   private readonly opts: Required<MountVehicleOptions>;
@@ -275,6 +283,7 @@ export class MountVehicleEngine {
   checkAutoLoot(
     petPosition: { x: number; y: number; z: number },
     nearbyItems: ReadonlyArray<{ readonly itemId: string; readonly x: number; readonly y: number; readonly z: number }>,
+    nowMs: number = monotonicNowMs(),
   ): PetLootResult[] {
     const results: PetLootResult[] = [];
     if (!this.activePet || !this.activePet.autoLootEnabled || this.petState !== 'following') {
@@ -291,7 +300,7 @@ export class MountVehicleEngine {
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq <= radiusSq) {
         this.petState = 'auto_looting';
-        this.petStateSince = Date.now();
+        this.petStateSince = nowMs;
         this.emit('pet_loot_pickup', { petId: this.activePet.petId, itemId: item.itemId, at: Date.now() });
         results.push({ looted: true, itemId: item.itemId });
       }
@@ -311,14 +320,14 @@ export class MountVehicleEngine {
     this.emit('pet_state_changed', { state, at: nowMs });
   }
 
-  /** Mount state duration ms. */
+  /** Mount state duration ms (monotonic domain; see monotonicNowMs). */
   get mountStateDurationMs(): number {
-    return this.mountStateSince >= 0 ? Date.now() - this.mountStateSince : 0;
+    return this.mountStateSince >= 0 ? monotonicNowMs() - this.mountStateSince : 0;
   }
 
-  /** Pet state duration ms. */
+  /** Pet state duration ms (monotonic domain; see monotonicNowMs). */
   get petStateDurationMs(): number {
-    return this.petStateSince >= 0 ? Date.now() - this.petStateSince : 0;
+    return this.petStateSince >= 0 ? monotonicNowMs() - this.petStateSince : 0;
   }
 
   /** Clear everything. */

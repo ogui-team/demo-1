@@ -8,6 +8,7 @@ import {
   offsetEntityRootForRenderWindow,
   restoreEntityRootAfterRenderWindow,
 } from './world/EntityRootOriginOffset';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Renderer module
@@ -19,6 +20,22 @@ let scene: THREE.Scene | null = null;
 let camera: THREE.Camera | null = null;
 /** Floating-origin shifter for {@link render}. Null = origin-rebase disabled. */
 let renderOrigin: RenderOriginShift | null = null;
+/** Canvas owning the context-loss listeners; removed in disposeRenderer. */
+let contextCanvas: HTMLCanvasElement | null = null;
+
+function onRendererContextLost(event: Event): void {
+  // preventDefault is what permits the browser (and three.js's internal
+  // restore path) to reinstate the context; without it the loss is final.
+  event.preventDefault();
+  getEngineLogger().error(
+    'Renderer',
+    'WebGL context lost — rendering is halted until the context is restored (GPU reset or context exhaustion).',
+  );
+}
+
+function onRendererContextRestored(): void {
+  getEngineLogger().warn('Renderer', 'WebGL context restored — three.js reinitialises GL resources on restore.');
+}
 
 export function initRenderer(
   canvasElement: HTMLCanvasElement,
@@ -42,6 +59,19 @@ export function initRenderer(
     logarithmicDepthBuffer: projection.logarithmicDepthBuffer,
   });
   canvasElement.dataset.engineCanvas = 'true';
+
+  // Context-loss observability: three.js registers its own internal
+  // lost/restored handling, but without an app-level listener a GPU reset
+  // fails silently into a black canvas. Handlers are module-level named
+  // functions so disposeRenderer removes exactly these registrations —
+  // BEFORE forceContextLoss(), which fires webglcontextlost on purpose.
+  if (contextCanvas !== null && contextCanvas !== canvasElement) {
+    contextCanvas.removeEventListener('webglcontextlost', onRendererContextLost);
+    contextCanvas.removeEventListener('webglcontextrestored', onRendererContextRestored);
+  }
+  canvasElement.addEventListener('webglcontextlost', onRendererContextLost);
+  canvasElement.addEventListener('webglcontextrestored', onRendererContextRestored);
+  contextCanvas = canvasElement;
 
   // Bind the GPU timer here rather than lazily on first read, so the very first
   // frame already has an instrument on it. A diagnostic that only exists after
@@ -148,6 +178,11 @@ export function setRenderOrigin(origin: RenderOriginShift | null): void {
  * Idempotent: a second call is a no-op because `renderer` is null.
  */
 export function disposeRenderer(): void {
+  if (contextCanvas !== null) {
+    contextCanvas.removeEventListener('webglcontextlost', onRendererContextLost);
+    contextCanvas.removeEventListener('webglcontextrestored', onRendererContextRestored);
+    contextCanvas = null;
+  }
   if (renderer) {
     renderer.dispose();
     renderer.forceContextLoss();

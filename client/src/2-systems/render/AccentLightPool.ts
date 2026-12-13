@@ -26,6 +26,8 @@ export interface AccentLightCandidate {
   id: string;
   position: THREE.Vector3;
   color: number;
+  /** Legacy-domain intensity (decay=1 falloff); the pool pins decay=1 so
+   *  authored values keep their meaning under physical lights (r155+). */
   intensity: number;
   distance?: number;
 }
@@ -101,7 +103,7 @@ export class AccentLightPool {
         if (item.c.distance) existing.distance = item.c.distance;
         continue;
       }
-      const light = new THREE.PointLight(item.c.color, item.c.intensity, item.c.distance ?? 0);
+      const light = new THREE.PointLight(item.c.color, item.c.intensity, item.c.distance ?? 0, 1);
       light.position.copy(item.c.position);
       this.scene.add(light);
       this.lights.set(item.c.id, light);
