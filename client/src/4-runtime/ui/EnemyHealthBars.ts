@@ -97,8 +97,18 @@ export interface EnemyHealthBarsConfig {
   additionalMobHeight?: (target: EnemyHealthBarTarget) => number;
   /** Height of a 1x mob's body; bars sit this far above it. */
   mobHeight: (target: EnemyHealthBarTarget) => number;
-  /** Beyond this distance no bar is drawn. */
+  /** Beyond this distance no bar is drawn. Default 25 m (CM-1). */
   maxDistance?: number;
+  /**
+   * Minimum seconds between placement walks (CM-1: <= 10 Hz). The walk —
+   * source iteration plus every slot position/scale/colour write — runs at
+   * most this often when the caller supplies a frame delta to `update(dt)`.
+   * Bars are sprites in world space, so between walks they ride their last
+   * placement for up to one interval: at 10 Hz that is a 100 ms lag on a
+   * readout nobody reads to frame precision. `0` disables the throttle.
+   * Default 0.1.
+   */
+  updateIntervalSeconds?: number;
   /**
    * The bar is shown only while the mob's ratio is BELOW this (i.e. once it
    * has taken damage); at/above it the mob is pristine and draws no bar and
@@ -200,7 +210,15 @@ function levelTexture(level: number): THREE.CanvasTexture {
   LEVEL_TEXTURE_CACHE.set(level, texture);
   return texture;
 }
-const DEFAULT_MAX_DISTANCE = 60;
+/**
+ * CM-1: bars only within 25 m. Further out a bar is illegible anyway (the
+ * distance scale already shrinks it), and every pooled slot claimed beyond
+ * melee-plus-a-step is per-frame sprite writes for a fight the player has
+ * not joined. Was 60 m.
+ */
+const DEFAULT_MAX_DISTANCE = 25;
+/** CM-1: placement walks at most 10 Hz (see `updateIntervalSeconds`). */
+const DEFAULT_UPDATE_INTERVAL_SECONDS = 0.1;
 const DEFAULT_SHOW_BELOW = 1;
 /**
  * Ceiling on pooled bars, Phase 3.
@@ -232,6 +250,11 @@ export class EnemyHealthBars {
   private additionalMobHeight: NonNullable<EnemyHealthBarsConfig['additionalMobHeight']>;
   private readonly mobHeight: EnemyHealthBarsConfig['mobHeight'];
   private readonly maxDistanceSq: number;
+  private readonly updateIntervalSeconds: number;
+  /** Seconds accumulated toward the next placement walk (CM-1 throttle). */
+  private throttleAccumulator = Number.POSITIVE_INFINITY;
+  /** update() calls skipped by the throttle. Diagnostics only. */
+  private throttledFrames = 0;
   private readonly showBelowRatio: number;
   private readonly log: boolean;
 
@@ -287,6 +310,7 @@ export class EnemyHealthBars {
     this.mobHeight = config.mobHeight;
     const maxDistance = config.maxDistance ?? DEFAULT_MAX_DISTANCE;
     this.maxDistanceSq = maxDistance * maxDistance;
+    this.updateIntervalSeconds = Math.max(0, config.updateIntervalSeconds ?? DEFAULT_UPDATE_INTERVAL_SECONDS);
     this.showBelowRatio = config.showBelowRatio ?? DEFAULT_SHOW_BELOW;
     this.log = config.enableLogging ?? false;
   }
@@ -436,17 +460,37 @@ export class EnemyHealthBars {
    * Positions and fills every bar for this frame.
    *
    * Walks the live mob set, so a mob that despawned loses its bar on the very
-   * next frame — the pool slot is released rather than left pointing at a dead
+   * next WALK — the pool slot is released rather than left pointing at a dead
    * entity, which is what would otherwise accumulate a permanent row of
-   * full-health bars frozen at their last position.
+   * full-health bars frozen at their last position. (CM-1: walks are
+   * throttled to 10 Hz when the caller supplies dt, so "next frame" above
+   * means next walk, at most 100 ms later.)
    */
-  update(): void {
+  update(dtSeconds?: number): void {
+    // CM-1 throttle, FIRST — before ensureGroup, so a skipped call costs
+    // nothing at all. The accumulator starts at +Infinity so the first call
+    // always walks (a bar appearing one interval late after a fight joins
+    // would read as the overlay being broken). A caller that supplies no dt
+    // (tests, one-shot refreshes) always walks: the throttle is a frame-rate
+    // budget for the per-frame caller, not a licence to skip work nobody
+    // asked to skip. `updateFrames` still counts throttled calls, so
+    // "update ran" diagnostics keep their meaning.
+    this.updateFrames += 1;
+    if (dtSeconds !== undefined && this.updateIntervalSeconds > 0) {
+      this.throttleAccumulator += dtSeconds;
+      if (this.throttleAccumulator < this.updateIntervalSeconds) {
+        this.throttledFrames += 1;
+        return;
+      }
+      this.throttleAccumulator = 0;
+    }
     const group = this.ensureGroup();
     // Recorded BEFORE the early return, because "the update ran but the scene
     // accessor returned null" and "the update never ran" have to be told apart,
     // and `groupAttached` reads false for both.
     this.sceneResolvedLastFrame = group !== null;
-    this.updateFrames += 1;
+    // (`updateFrames` was incremented at the top, before the throttle gate,
+    // so throttled calls still count as calls.)
     if (group === null) return;
     const camera = this.getCamera();
     this.cameraResolvedLastFrame = camera !== null;
@@ -705,6 +749,8 @@ export class EnemyHealthBars {
     skippedDeadRatio: number;
     skippedTooFar: number;
     skippedNoSlot: number;
+    /** CM-1: update(dt) calls skipped by the 10 Hz throttle. */
+    throttledFrames: number;
   } {
     return {
       pooled: this.slots.length,
@@ -721,6 +767,7 @@ export class EnemyHealthBars {
       skippedDeadRatio: this.tally.deadRatio,
       skippedTooFar: this.tally.tooFar,
       skippedNoSlot: this.tally.noSlot,
+      throttledFrames: this.throttledFrames,
     };
   }
 }

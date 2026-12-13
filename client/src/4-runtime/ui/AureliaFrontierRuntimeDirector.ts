@@ -2263,7 +2263,10 @@ export class AureliaFrontierRuntimeDirector {
     // it measures, and a mob that despawned this frame would still own a bar for one
     // frame more.
     if (this.active || Engine.isEngineInPlayMode()) {
-      this.healthBars.update();
+      // CM-1: the overlay throttles its placement walk to 10 Hz internally
+      // (dt supplied); calling it per frame keeps bars appearing the same
+      // frame a fight joins, at one sixth of the walk cost.
+      this.healthBars.update(FRAME_DELTA);
     }
     // Proximity/discovery checks are 10 Hz: interaction radii are metres-wide and
     // a 100 ms response is imperceptible, while the per-frame position scans add

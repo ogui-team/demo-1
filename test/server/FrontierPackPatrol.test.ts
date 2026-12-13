@@ -79,13 +79,20 @@ function makeRandom(seed: number): () => number {
   }
 }
 
+// CM-1 interest witness: 100 m east of the zone centre. Inside the 150 m AI
+// interest radius (so the zone is awake and spawns), but far beyond every
+// archetype's detection range (the herd roams an annulus at most ~32 m from
+// the centre, so the closest a member ever gets is ~68 m) — nothing can
+// aggro, and the population stays on 'wander' for as long as a test needs it
+// there. Before the interest gate this fixture ran with zero players; with
+// the gate, zero players means a permanently dormant zone.
+const WITNESS = { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false }
+
 function makeRuntime(random: () => number = makeRandom(12345)): FrontierPackRuntime {
   const ports: FrontierPackRuntimePorts = {
     sessionId: 'session-patrol',
     random,
-    // No players: nothing can aggro, so the population stays on 'wander' for
-    // as long as a test needs it there.
-    getPlayers: () => [],
+    getPlayers: () => [WITNESS],
     isPositionUsable: () => true,
     getWalkableSurfaceHeightAt: () => 0,
     applyDamageToPlayer: () => {},

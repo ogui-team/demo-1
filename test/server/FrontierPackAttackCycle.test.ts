@@ -65,7 +65,11 @@ import {
 const TICK = 1 / 60
 
 function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
-  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = []
+  // CM-1 interest witness at (100, 0): keeps the zone awake so it spawns,
+  // >= 60 m from every spawn point — beyond detection range, never a target.
+  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [
+    { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false },
+  ]
   const damages: Array<{ playerId: string; amount: number; sourceId: string }> = []
 
   const ports: FrontierPackRuntimePorts = {
@@ -204,7 +208,8 @@ describe('pack mob attack cycle', () => {
     // it measured `decideState` dropping a target the mob cannot see, and left
     // the branch this test exists for unexercised. (The server runtime has no
     // leash; the 30 m one belongs to the client's `FrontierPackSystem`.)
-    players[0].position = { x: mob.position.x + 10, y: 0, z: mob.position.z }
+    // By id, not index: players[0] is the CM-1 interest witness.
+    players.find((p) => p.id === 'player_1')!.position = { x: mob.position.x + 10, y: 0, z: mob.position.z }
     runtime.tick(TICK)
     expect(mob.state).toBe('chase')
     expect(damages).toHaveLength(0)

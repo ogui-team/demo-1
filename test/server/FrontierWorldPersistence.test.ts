@@ -57,7 +57,11 @@ const ZONE = {
  * a partially-specified runtime is a different bug wearing the same symptom.
  */
 function makePorts(): FrontierPackRuntimePorts {
-  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = []
+  // CM-1 interest witness at (100, 0): the zone (radius 64 at the origin)
+  // stays awake and spawns; 36 m+ from every spawn point, beyond detection.
+  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [
+    { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false },
+  ]
   return {
     sessionId: 'session-persist',
     random: () => 0.5,

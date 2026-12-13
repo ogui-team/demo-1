@@ -32,7 +32,11 @@ import {
 const TICK = 1 / 60
 
 function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
-  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = []
+  // CM-1 interest witness at (100, 0): keeps the zone awake so it spawns,
+  // >= 60 m from every spawn point — beyond detection range, never a target.
+  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [
+    { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false },
+  ]
   const damages: Array<{ playerId: string; amount: number; sourceId: string }> = []
   const ports: FrontierPackRuntimePorts = {
     sessionId: 'session-1',

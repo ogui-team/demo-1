@@ -3396,7 +3396,10 @@ const report = {
   const frontierPackPresenter = new FrontierPackPresenter({
     scene: engineScene,
     entityRoot: entityRoot,
-    drawDistance: 180,
+    // No drawDistance override (CM-1): the presenter's 120 m default matches
+    // the server snapshot AOI. The previous 180 m override drew mobs past
+    // the radius the server replicates them at — range that could never
+    // contain a mob, billed every frame.
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by

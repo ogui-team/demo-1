@@ -37,7 +37,13 @@ import {
 const TICK = 1 / 60
 
 function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
-  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = []
+  // CM-1 interest witness at (100, 0): keeps the zone awake (interest radius
+  // 150 m + zone radius) so it spawns, but sits >= 60 m from every spawn
+  // point in the 40 m disc — beyond the 28 m maximum detection range, so it
+  // can never aggro or steal a target from the player a test stages.
+  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [
+    { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false },
+  ]
   const damages: Array<{ playerId: string; amount: number; sourceId: string }> = []
 
   const ports: FrontierPackRuntimePorts = {
@@ -256,8 +262,12 @@ describe('FrontierPackRuntime combat', () => {
     runtime.tick(1 / 60)
     expect(mob.state).toBe('chase')
 
-    // The player leaves the map entirely.
-    players.length = 0
+    // The player leaves. Only player_1 is removed: the CM-1 witness stays
+    // (interest-active but far beyond detection), so the mob loses its
+    // target and walks back — clearing EVERYONE would freeze it in 'chase'
+    // under the interest gate, which is a different behaviour than the one
+    // this test names.
+    players.splice(players.findIndex((p) => p.id === 'player_1'), 1)
     runtime.tick(1 / 60)
     expect(mob.state).toBe('return')
   })
@@ -348,11 +358,14 @@ describe('FrontierPackRuntime damage and loot', () => {
     // and "near the centre" was asserting the spawn rule rather than the drop
     // rule — with `random: () => 0.5` it put the mob 3.5 m out and a drop at
     // (0,0,0) would still have been "near enough" to pass a loose check.
-    const { ports } = makePorts({
+    const { ports, players } = makePorts({
       rollLoot: (_archetype, position) => [
         { itemId: 'gold_small', quantity: 1, position: { ...position }, worldObjectId: 'drop_1' },
       ],
     })
+    // This test's zone sits at (300, -200), outside the makePorts witness's
+    // interest reach — move the witness onto the zone so it spawns at all.
+    players[0].position = { x: 300, y: 0, z: -200 }
     const runtime = new FrontierPackRuntime(ports)
     runtime.setZones([{ ...ZONE, center: { x: 300, y: 0, z: -200 }, radius: 5 }])
     runtime.tick(1 / 60)

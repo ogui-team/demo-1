@@ -317,8 +317,23 @@ export interface FrontierPackPresenterOptions {
    * Default 120 m. Beyond that a 1 m box is a couple of pixels, and drawing it
    * costs a draw call for nothing. This is a presentation cut, not a
    * simulation one — the server still simulates and replicates everything.
+   *
+   * CM-1: 120 m is also the server snapshot AOI radius, so past this cut the
+   * client is not SENT the mob at all — hiding at exactly the broadcast
+   * radius means no mob vanishes from view while still being replicated,
+   * and no replicated mob is drawn beyond the cut. (Production previously
+   * overrode this to 180 m, drawing mobs the server never sent past 120 m
+   * from the PLAYER — dead range from a camera that can be offset.)
    */
   drawDistance?: number;
+  /**
+   * Distance beyond which a mob's ANIMATION pauses (CM-1): procedural motion
+   * and walk cycle are not driven, and the body stops casting shadows. The
+   * mob stays visible and interpolated — position/facing/tint still update —
+   * it just stops spending pose work and shadow-map entries at a range where
+   * a limb swing is a few pixels. Default 60 m.
+   */
+  animDistance?: number;
   /**
    * Fraction of max HP below which a mob's colour shifts toward red.
    *
@@ -433,6 +448,13 @@ interface MobVisual {
    * Accumulated walk phase for the leg animation.
    */
   walkPhase?: number;
+  /**
+   * The castShadow state last applied to `parts` (CM-1 tiers). Tracked so
+   * the tier crossing writes once instead of traversing every part every
+   * frame. Starts true: bodies are built shadow-casting, and within the
+   * animation distance nothing needs writing.
+   */
+  shadowCasting: boolean;
 }
 
 /**
@@ -612,6 +634,8 @@ export class FrontierPackPresenter {
   private readonly baseColor: number;
   private readonly drawDistance: number;
   private readonly drawDistanceSq: number;
+  private readonly animDistance: number;
+  private readonly animDistanceSq: number;
   private readonly damageTintThreshold: number;
 
   private readonly interpolator = new PackSnapshotInterpolator();
@@ -689,8 +713,13 @@ export class FrontierPackPresenter {
     this.scene = options.scene;
     this.entityRoot = options.entityRoot ?? this.scene;
     this.baseColor = options.baseColor ?? 0x8b3a3a;
-    this.drawDistance = options.drawDistance ?? 160;
+    // 120, matching the docblock above and the server AOI. This read 160
+    // while the option docblock said 120 — a field that lies, in the exact
+    // shape this repo's doctrine names.
+    this.drawDistance = options.drawDistance ?? 120;
     this.drawDistanceSq = this.drawDistance * this.drawDistance;
+    this.animDistance = options.animDistance ?? 60;
+    this.animDistanceSq = this.animDistance * this.animDistance;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
     this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);
 
@@ -846,27 +875,42 @@ export class FrontierPackPresenter {
       // than culled by the engine's frustum test, because a mob at 200 m still
       // belongs to the simulation and must be drawn again the moment the
       // player turns around.
-      visual.mesh.visible = camera.position.distanceToSquared(visual.mesh.position) <= this.drawDistanceSq;
+      const distanceSq = camera.position.distanceToSquared(visual.mesh.position);
+      visual.mesh.visible = distanceSq <= this.drawDistanceSq;
+
+      // CM-1 mid tier (60 m): still drawn and interpolated, but the pose is
+      // frozen and the body stops casting shadows. `castShadow` is read by
+      // the shadow pass against the LIGHT's frustum, so a far mob otherwise
+      // pays a shadow-map submission for pixels nobody can resolve.
+      const animate = distanceSq <= this.animDistanceSq;
+      if (visual.shadowCasting !== animate) {
+        visual.shadowCasting = animate;
+        for (const part of visual.parts) part.castShadow = animate;
+      }
 
       // AFTER the distance check, so a mob beyond the draw distance costs
       // nothing. It is `visible = false`, not absent, so the first frame it comes
       // back on has to be able to animate from wherever the clock is now —
       // driving it while hidden would leave it frozen at a stale phase for a
-      // frame on re-entry.
+      // frame on re-entry. The same applies inside the pause tier:
+      // lastPosition/lastTime keep advancing while the pose is frozen, so
+      // re-entry speed is measured over one frame, not over the whole pause.
       if (visual.mesh.visible) {
-        applyMotion(visual.motionParts, now);
+        if (animate) {
+          applyMotion(visual.motionParts, now);
 
-        // Walk cycle animation for leg parts
-        const lastPos = visual.lastPosition;
-        if (lastPos) {
-          const dx = mob.position.x - lastPos.x;
-          const dz = mob.position.z - lastPos.z;
-          const dist = Math.hypot(dx, dz);
-          const dt = now / 1000 - (visual.lastTime ?? now / 1000);
-          const speed = dt > 0 ? dist / dt : 0;
-          const maxSpeed = 6; // Approximate max mob speed in m/s
-          visual.walkPhase = (visual.walkPhase ?? 0) + dt * Math.max(0.1, speed / maxSpeed) * 4.5;
-          applyWalkAnimation(visual.legParts, visual.walkPhase, speed, maxSpeed);
+          // Walk cycle animation for leg parts
+          const lastPos = visual.lastPosition;
+          if (lastPos) {
+            const dx = mob.position.x - lastPos.x;
+            const dz = mob.position.z - lastPos.z;
+            const dist = Math.hypot(dx, dz);
+            const dt = now / 1000 - (visual.lastTime ?? now / 1000);
+            const speed = dt > 0 ? dist / dt : 0;
+            const maxSpeed = 6; // Approximate max mob speed in m/s
+            visual.walkPhase = (visual.walkPhase ?? 0) + dt * Math.max(0.1, speed / maxSpeed) * 4.5;
+            applyWalkAnimation(visual.legParts, visual.walkPhase, speed, maxSpeed);
+          }
         }
         visual.lastPosition = { x: mob.position.x, z: mob.position.z };
         visual.lastTime = now / 1000;
@@ -1054,6 +1098,7 @@ export class FrontierPackPresenter {
       lastPosition: undefined,
       lastTime: undefined,
       walkPhase: undefined,
+      shadowCasting: true,
     };
     this.visuals.set(mob.index, visual);
     this.buildVisual(visual, mob, archetype);
@@ -1391,6 +1436,7 @@ private captureTintBases(visual: MobVisual): void {
       totalSpawned: this.totalSpawned,
       totalReaped: this.totalReaped,
       drawDistance: this.drawDistance,
+      animDistance: this.animDistance,
       // The number to watch: if it climbs without `totalSpawned` climbing too,
       // something is leaking a mesh per frame.
       visualReapBalance: this.totalSpawned - this.totalReaped,

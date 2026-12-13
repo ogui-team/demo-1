@@ -43,6 +43,7 @@ import {
   getPackArchetypeForVariantBand,
   PACK_ATTACK_WINDUP_SECONDS,
   PACK_ATTACK_COOLDOWN_SECONDS,
+  PACK_AI_INTEREST_RADIUS_METRES,
   getPackMobSkill,
   getPackSkillForArchetype,
   type EnemyVariantId,
@@ -183,6 +184,13 @@ export interface FrontierPackRuntimePorts {
    * (archetype, rng) and can be tested without a world.
    */
   rollLoot: (archetype: PackMobArchetype, position: Vec3, roll: () => number) => FrontierLootDrop[];
+  /**
+   * AI interest radius override (CM-1). Omit in production: the shared
+   * `PACK_AI_INTEREST_RADIUS_METRES` (150 m) applies. Exists so a test can
+   * state its radius explicitly instead of placing witness players — a
+   * fixture that relies on the default proves nothing about the gate.
+   */
+  aiInterestRadiusMetres?: number;
 }
 
 /** GAS affix on a loot drop (shared shape). */
@@ -431,6 +439,9 @@ export class FrontierPackRuntime {
 
   private lastTickSpawned = 0;
   private lastTickRemoved = 0;
+  /** CM-1 interest gate, last tick: zones/mobs skipped as dormant. */
+  private lastTickActiveZones = 0;
+  private lastTickDormantMobs = 0;
   private lastTickDamageEvents = 0;
   private lastDropsSpawned = 0;
   private spawnPlacementFailures = 0;
@@ -598,9 +609,12 @@ export class FrontierPackRuntime {
    * Counting the zone first and then deciding is the only order in which
    * "everyone is here" is a statement about the zone at all.
    */
-  private advanceHerds(dtSeconds: number): void {
+  private advanceHerds(dtSeconds: number, activeZones: ReadonlySet<string>): void {
     const arrivalSq = PATROL_ARRIVAL_RADIUS_METERS * PATROL_ARRIVAL_RADIUS_METERS;
     for (const zone of this.zones) {
+      // Dormant zone (CM-1): the herd point does not move and no RNG is
+      // spent picking a new one nobody is walking to.
+      if (!activeZones.has(zone.id)) continue;
       const herd = this.zonePatrol.get(zone.id);
       if (!herd) continue;
 
@@ -680,21 +694,67 @@ export class FrontierPackRuntime {
       return;
     }
 
-    const spawned = this.reconcilePopulation();
+    // CM-1 interest gate, computed FIRST. Dormant mobs (no player within
+    // `PACK_AI_INTEREST_RADIUS_METRES`, and not engaged) freeze in place:
+    // no state decision, no integration, no separation, and their zone does
+    // not reconcile population or advance its herd. They stay in `listMobs()`
+    // and re-enter through the snapshot router's membership-`full` mechanism,
+    // so waking needs no wire change and no catch-up leap (dt is not
+    // accumulated while frozen). Before this gate the broadcast was filtered
+    // per player but the SIMULATION ran the whole 10 km population every
+    // tick — the asymmetry this fixes. A zone is active when a player is
+    // within interest-radius PLUS zone radius of its centre, so a zone can
+    // spawn as a player approaches: mob-level gating alone would never
+    // spawn anything, because no mob exists near the player yet.
     const players = this.ports.getPlayers();
+    const interestRadius = this.ports.aiInterestRadiusMetres ?? PACK_AI_INTEREST_RADIUS_METRES;
+    const interestRadiusSq = interestRadius * interestRadius;
+    const isNearAnyPlayer = (x: number, z: number, radiusSq: number): boolean => {
+      for (const player of players) {
+        if (player.dead) continue;
+        const dx = player.position.x - x;
+        const dz = player.position.z - z;
+        if (dx * dx + dz * dz <= radiusSq) return true;
+      }
+      return false;
+    };
+    const activeZones = new Set<string>();
+    for (const zone of this.zones) {
+      const zoneReach = interestRadius + zone.radius;
+      if (isNearAnyPlayer(zone.center.x, zone.center.z, zoneReach * zoneReach)) {
+        activeZones.add(zone.id);
+      }
+    }
 
+    const spawned = this.reconcilePopulation(activeZones);
+
+    // Built AFTER reconcile, so this tick's spawns are judged too. An
+    // engaged mob is active regardless of distance: its target is by
+    // construction inside detection range, and a lured mob must keep
+    // chasing (and stay leashed by `decideState`) even if the player
+    // kites past the interest edge for a tick.
+    const activeMobs = new Set<FrontierPackMob>();
     for (const mob of this.mobs.values()) {
+      if (
+        mob.targetPlayerId !== null ||
+        isNearAnyPlayer(mob.position.x, mob.position.z, interestRadiusSq)
+      ) {
+        activeMobs.add(mob);
+      }
+    }
+
+    for (const mob of activeMobs) {
       this.decideState(mob, players, dt);
     }
 
     // After `decideState`, so it counts the members that are actually
     // wandering this tick, and before integration, so the point a member
     // walks to this tick is the one just decided on.
-    this.advanceHerds(dt);
+    this.advanceHerds(dt, activeZones);
 
-    this.resolveSeparation();
+    this.resolveSeparation(activeMobs);
 
-    for (const mob of this.mobs.values()) {
+    for (const mob of activeMobs) {
       this.integrate(mob, dt);
       this.snapToWalkableSurface(mob);
     }
@@ -702,6 +762,8 @@ export class FrontierPackRuntime {
     this.resolveMelee(players);
 
     this.lastTickSpawned = spawned;
+    this.lastTickActiveZones = activeZones.size;
+    this.lastTickDormantMobs = this.mobs.size - activeMobs.size;
   }
 
   /**
@@ -712,10 +774,14 @@ export class FrontierPackRuntime {
    * therefore refills itself, and a zone whose target drops despawns, without
    * anything having to remember to call a cleanup.
    */
-  private reconcilePopulation(): number {
+  private reconcilePopulation(activeZones: ReadonlySet<string>): number {
     let spawned = 0;
 
     for (const zone of this.zones) {
+      // Dormant zone (CM-1): no spawn, no stray reclaim, no despawn. The
+      // population is frozen exactly as it was when the last player left
+      // the interest radius, and resumes reconciling on re-entry.
+      if (!activeZones.has(zone.id)) continue;
       const target = Math.max(0, Math.min(zone.populationTarget, MAX_FRONTIER_PACK_ACTORS));
       const live = this.mobsInZone(zone);
 
@@ -1157,7 +1223,7 @@ export class FrontierPackRuntime {
    * resolve that against a wall it never saw. Capping the nudge makes the
    * movement legible and the collision response boring.
    */
-  private resolveSeparation(): void {
+  private resolveSeparation(activeMobs: ReadonlySet<FrontierPackMob>): void {
     const list = [...this.mobs.values()];
     const MAX_NUDGE_METERS = 0.35;
     //
@@ -1177,6 +1243,10 @@ export class FrontierPackRuntime {
       for (let j = i + 1; j < list.length; j += 1) {
         const right = list[j];
         if (left.zoneId !== right.zoneId) continue;
+        // Dormant mobs (CM-1) are frozen scenery: a pair touching one does
+        // not move either side. Mixed pairs only occur at the interest
+        // fringe, and the active side re-evaluates next tick.
+        if (!activeMobs.has(left) || !activeMobs.has(right)) continue;
 
         const dx = right.position.x - left.position.x;
         const dz = right.position.z - left.position.z;
@@ -1892,6 +1962,12 @@ export class FrontierPackRuntime {
       ),
       lastTickSpawned: this.lastTickSpawned,
       lastTickRemoved: this.lastTickRemoved,
+      // CM-1 interest gate: how much of the population actually simulated
+      // last tick. `dormantMobs` near the cap with nobody dying is the
+      // healthy idle state, not a leak.
+      aiInterestRadiusMetres: this.ports.aiInterestRadiusMetres ?? PACK_AI_INTEREST_RADIUS_METRES,
+      activeZones: this.lastTickActiveZones,
+      dormantMobs: this.lastTickDormantMobs,
       lastTickDamageEvents: this.lastTickDamageEvents,
       lastDropsSpawned: this.lastDropsSpawned,
       // The measurement the plan asked for instead of an assumption: how many

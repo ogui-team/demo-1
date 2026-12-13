@@ -453,6 +453,17 @@ const now = monotonicNowMs() / 1000;
     for (const dummy of dummies) {
       if (dummy.isDead || !dummy.visualEntity) continue;
 
+      // CM-1: a dormant dummy is parked AND hidden (spatial tiering in
+      // DummyEnemySystem sets the mesh invisible past the dormant cut), so
+      // posing its arms/legs every frame was pure cost for pixels nobody
+      // draws. Skip the whole per-mob body — but register the lean key
+      // exactly like the hitstop hold below does, so `pruneLeanBank` does
+      // not forget the spring and snap it to zero on wake.
+      if (dummy.spatialTier === 'dormant') {
+        if (dummy.visualEntityId) this.leanSeen.add(dummy.visualEntityId);
+        continue;
+      }
+
       try {
         const denseIndex = this.kernel.entities.getDenseIndex(dummy.handle);
         if (denseIndex < 0) continue;

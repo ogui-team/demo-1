@@ -383,3 +383,40 @@ describe('hitstop gate', () => {
     expect(isFrozen).toHaveBeenCalledWith(0)
   })
 })
+
+/**
+ * CM-1 dormant skip: a dummy past the dormant spatial cut is parked and its
+ * mesh hidden by DummyEnemySystem, so posing it every frame was cost for
+ * pixels nobody draws. The sync must not advance its transform, sample its
+ * speed, or pose its limbs while dormant — and must resume the very frame
+ * the tier flips back, or waking mobs would stand frozen in plain sight.
+ */
+describe('CM-1 dormant skip', () => {
+  it('does not advance, sample or pose a dormant dummy, and resumes on wake', () => {
+    const { sync, dummy, position } = makeHarness()
+    const record = dummy as unknown as { spatialTier?: string; planarSpeed?: number }
+
+    // Control: active, the sync snaps the transform to the kernel buffer.
+    tick(); sync.sync([dummy], null)
+    expect(position.x).toBe(KERNEL_FROZEN.x)
+    const heldLeanDt = (dummy as unknown as { lastLeanDt?: number }).lastLeanDt
+
+    record.spatialTier = 'dormant'
+    authority(position, 400, 0.5)
+    const heldX = position.x
+    tick(); sync.sync([dummy], null)
+    tick(); sync.sync([dummy], null)
+
+    // Untouched: not snapped to the kernel, and the per-frame speed/lean
+    // sampling fields (lastLeanDt is written only inside the pose pass)
+    // keep their control values exactly.
+    expect(position.x).toBe(heldX)
+    expect((dummy as unknown as { lastLeanDt?: number }).lastLeanDt).toBe(heldLeanDt)
+
+    // Wake: the very next sync advances again and sampling resumes.
+    record.spatialTier = 'active'
+    tick(); sync.sync([dummy], null)
+    expect(position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as unknown as { lastLeanDt?: number }).lastLeanDt).not.toBe(heldLeanDt)
+  })
+})

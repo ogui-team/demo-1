@@ -1539,3 +1539,17 @@ export interface FrontierPackPlayerView {
 
 /** Default snapshot cadence, in Hz. Exposed so both sides interpolate alike. */
 export const DEFAULT_PACK_SNAPSHOT_HZ = 20;
+
+/**
+ * Server AI interest radius, in metres (CM-1).
+ *
+ * A mob farther than this (XZ) from every player is DORMANT: the server skips
+ * its state decision, integration, separation and herd advance, and its zone
+ * does not reconcile population. The broadcast AOI (`120` m, server-side
+ * `PerPlayerPackSnapshotRouter`) is deliberately SMALLER: AI must already be
+ * awake before a mob enters broadcast range, or it would pop in frozen.
+ * A zone counts as active when a player is within this radius PLUS the zone
+ * radius of its centre, so a zone can spawn its population as a player
+ * approaches instead of never spawning because no mob is near yet.
+ */
+export const PACK_AI_INTEREST_RADIUS_METRES = 150;

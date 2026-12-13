@@ -77,7 +77,11 @@ const TICK = 1 / 60;
 const PACK_ATTACK_SWING_WINDOW = 1.5;
 
 function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
-  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [];
+  // CM-1 interest witness at (100, 0): keeps the zone awake so it spawns,
+  // >= 60 m from every spawn point — beyond detection range, never a target.
+  const players: Array<{ id: string; position: { x: number; y: number; z: number }; dead: boolean }> = [
+    { id: 'witness', position: { x: 100, y: 0, z: 0 }, dead: false },
+  ];
   const damages: Array<{ playerId: string; amount: number; sourceId: string }> = [];
 
   const ports: FrontierPackRuntimePorts = {
@@ -200,7 +204,7 @@ describe('the support skill — a healer that heals and never swings', () => {
     const { runtime, mob, players } = engagedFamily('bog-witch');
     tickFor(runtime, 3);
 
-    const player = players[0];
+    const player = players.find((p) => p.id === 'player_1')!;
     const distance = Math.hypot(mob.position.x - player.position.x, mob.position.z - player.position.z);
     // It either held station or backed off. Standing still would also pass the
     // damage case above, so the distance is what proves the guard.
@@ -220,7 +224,10 @@ describe('the support skill — a healer that heals and never swings', () => {
     runtime.damageMob(victim.index, 30, 'player_test');
     const wounded = victim.health;
 
-    expect(players).toHaveLength(0);
+    // Nobody engaged: the only player present is the CM-1 interest witness,
+    // 100 m away and far beyond detection — present so the zone simulates
+    // at all, but "around to fight" is false for every mob.
+    expect(players.filter((p) => p.id !== 'witness')).toHaveLength(0);
     tickFor(runtime, 4);
 
     expect(victim.health).toBe(wounded);
@@ -334,7 +341,7 @@ describe('the charge skill — a telegraphed lunge that lands once', () => {
     expect(mob.state).toBe('casting');
 
     // The target walks far beyond the lunge's reach mid-windup.
-    players[0].position = { x: 400, y: 0, z: 400 };
+    players.find((p) => p.id === 'player_1')!.position = { x: 400, y: 0, z: 400 };
     tickFor(runtime, PACK_MOB_SKILLS.charge.telegraphSec + 0.3);
 
     expect(damages).toHaveLength(0);
@@ -355,7 +362,8 @@ describe('the frenzy skill — wounded and measurably faster', () => {
     players.push({ id: 'player_1', position: { x: mob.position.x + 12, y: mob.position.y, z: mob.position.z }, dead: false });
 
     tickFor(runtime, 1);
-    const distance = Math.hypot(players[0].position.x - mob.position.x, players[0].position.z - mob.position.z);
+    const staged = players.find((p) => p.id === 'player_1')!;
+    const distance = Math.hypot(staged.position.x - mob.position.x, staged.position.z - mob.position.z);
     return 12 - distance;
   }
 
