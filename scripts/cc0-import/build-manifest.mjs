@@ -145,6 +145,11 @@ export function buildManifest({ records, overrides = [], packMeta = {} }) {
       contentHash: record.contentHash,
       groundOffsetY: record.groundOffsetY,
       measured: record.measured,
+      // CM-2 rigged-mode fields (optional; additive props have none).
+      rigged: !!record.rigged,
+      skinCount: record.skins ?? 0,
+      animationCount: record.animationCount ?? 0,
+      animationNames: record.animations ?? [],
     });
   }
 
@@ -200,6 +205,11 @@ export interface Cc0PropDefinition {
   sourceUrl: string;
   license: string;
   aiGenerated: boolean;
+  // CM-2 rigged-mode fields (optional; additive props have none).
+  rigged?: boolean;
+  skinCount?: number;
+  animationCount?: number;
+  animationNames?: string[];
 }
 
 export const CC0_PROP_REGISTRY: Record<string, Cc0PropDefinition> = {

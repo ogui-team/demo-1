@@ -1,3 +1,6 @@
+// @ts-nocheck — import/convert script; plain JS kept as .mts so bundler
+// resolution pairs it from extensionless imports. Types are intentionally
+// unchecked here; the rigged path is verified by test/scripts/cc0-import.
 /**
  * convert.mjs — raw CC0 download -> one engine-budget `.glb`.
  *
@@ -163,11 +166,16 @@ function imageSize(bytes) {
  * @param {string} opts.key           output key; also node[0].name after packing
  * @param {number} opts.defaultHeight metres the tallest point should reach
  * @param {number} opts.maxTris       triangle ceiling for LOD0
+ * @param {boolean} [opts.rigged]     rigged/animated mode: preserve skeletal
+ *                                    armatures and AnimationClips instead of
+ *                                    decimating to the prop budget; skips
+ *                                    decimation so skin binds are not damaged,
+ *                                    and requires output animations > 0.
  * @param {string} opts.outPath       where to write `<key>.glb`
  * @param {(msg: string) => void} [opts.log]
  * @returns {Promise<object>} stats + provenance for the manifest
  */
-export async function convertModel({ inputBuffer, filename, key, defaultHeight, maxTris, outPath, log = console.log }) {
+export async function convertModel({ inputBuffer, filename, key, defaultHeight, maxTris, rigged = false, outPath, log = console.log }) {
   await MeshoptSimplifier.ready;
 
   const { buffer, name } = extractGlb(inputBuffer, filename);
@@ -176,11 +184,14 @@ export async function convertModel({ inputBuffer, filename, key, defaultHeight, 
   fitMaterials(doc);
   await resizeTextures(doc, 256, log);
 
-  // Weld first so simplify has shared vertices to collapse.
+  // Weld first so any simplify has shared vertices to collapse.
   await doc.transform(weld());
 
   let measured = measureDocument(doc);
-  if (measured.triangles > maxTris) {
+  if (measured.triangles > maxTris && !rigged) {
+    // Props may be decimated; rigged models may NOT — simplify changes vertex
+    // counts and would corrupt skin binds (JOINTS/WEIGHTS are per-vertex
+    // attributes), silently destroying the rig.
     const ratio = Math.max(0.05, (maxTris / measured.triangles) * 0.9);
     await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.001 }));
     await doc.transform(prune(), dedup());
@@ -212,6 +223,25 @@ export async function convertModel({ inputBuffer, filename, key, defaultHeight, 
   const height = after.max[1] - after.min[1];
   const minY = after.min[1];
 
+  // Rigged-mode verification: a rigged import without skins or clips is a
+  // static prop wearing an armature — observable failure, not a silent skip.
+  const root = doc.getRoot();
+  const skins = root.listSkins?.() ?? [];
+  const animations = root.listAnimations?.() ?? [];
+  const animationNames = animations.map((a) => a.getName?.() ?? `clip_${animations.indexOf(a)}`).filter(Boolean);
+  if (rigged) {
+    if (skins.length === 0) {
+      const reason = `${key}: rigged import has 0 skins — not an armature`;
+      log(`  SKIP ${reason}`);
+      return { skipped: true, reason, stats: measured };
+    }
+    if (animationNames.length === 0) {
+      const reason = `${key}: rigged import has 0 AnimationClips — static mesh`;
+      log(`  SKIP ${reason}`);
+      return { skipped: true, reason, stats: measured };
+    }
+  }
+
   // filename == key == node[0].name: name the first root node after the key so
   // the per-file body honours the contract on its own, not only after packing.
   const roots = doc.getRoot().listScenes()[0]?.listChildren() ?? [];
@@ -225,7 +255,7 @@ export async function convertModel({ inputBuffer, filename, key, defaultHeight, 
   const { width, depth } = { width: after.max[0] - after.min[0], depth: after.max[2] - after.min[2] };
   const footprintRadius = Math.max(width, depth) / 2;
 
-  log(`  OK ${key} -> ${path.basename(outPath)} (${measured.triangles} tris, ${measured.materials} mat, ${height.toFixed(2)} m, scale ${scaleFactor.toFixed(3)})`);
+  log(`  OK ${key} -> ${path.basename(outPath)} (${measured.triangles} tris, ${measured.materials} mat, ${height.toFixed(2)} m, scale ${scaleFactor.toFixed(3)}${rigged ? `, ${skins.length} skin(s), ${animationNames.length} clip(s)` : ''})`);
 
   return {
     skipped: false,
@@ -240,5 +270,9 @@ export async function convertModel({ inputBuffer, filename, key, defaultHeight, 
     collision: { width: Number(width.toFixed(4)), height: Number(height.toFixed(4)), depth: Number(depth.toFixed(4)) },
     contentHash,
     materialMode: 'authored',
+    rigged,
+    skins: skins.length,
+    animations: animationNames,
+    animationCount: animationNames.length,
   };
 }

@@ -97,10 +97,11 @@ import {
 } from '../../../render/CompositeMeshBuilder';
 import { BUILTIN_PREFABS } from '../../../../assets/prefabs';
 import { registerBuiltinModelAssets } from '../../../../assets/models';
-import { createBestAvailableInstance, isAuthoredModelBody } from '../assets/GltfModelCache';
+import { createBestAvailableInstance, createGltfInstance, isAuthoredModelBody } from '../assets/GltfModelCache';
 import { resolvePrefabVisualSource } from '../assets/PrefabVisualSource';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
+import { AnimatedMobRenderer, type MobAnimationState } from './AnimatedMobRenderer';
 
 /**
  * The composite parts of a prefab, or null if the name does not resolve.
@@ -426,6 +427,8 @@ interface MobVisual {
   archetypeId: string;
   assetKey?: string;
   isModelFallback: boolean;
+  /** True when the body is an authored skinned model driven by the mob renderer. */
+  animated: boolean;
   lastHealth: number;
   /**
    * The mob's level, read from the snapshot's `lv` and carried for as long as
@@ -619,6 +622,23 @@ function slotKey(index: number, generation: number): number {
 }
 
 /**
+ * Map the server's wire mob state to an animation clip state. States the
+ * authored clips may not contain (e.g. `casting`) fall back to `idle`; a mob
+ * with no clip at all renders its bind pose, which is honest.
+ */
+function mobStateToAnimation(state: string): MobAnimationState {
+  switch (state) {
+    case 'idle': return 'idle';
+    case 'wander':
+    case 'chase':
+    case 'return': return 'walk';
+    case 'attack': return 'attack';
+    case 'dead': return 'dead';
+    default: return 'idle';
+  }
+}
+
+/**
  * Owns the presentation of the server-authoritative mob population.
  *
  * Deliberately not an engine system: it has no `update(dt)` contract with the
@@ -684,6 +704,10 @@ export class FrontierPackPresenter {
    */
   private lastHitGeneration = 0;
   private lastHitAt = 0;
+  /** Drives skeletal animation for authored-model mobs (CM-3). */
+  private readonly mobRenderer: AnimatedMobRenderer;
+  /** Last present clock (seconds), used to delta-step the mob mixers. */
+  private lastPresentNow = 0;
   /**
    * Archetype ids this session has already reported as unknown.
    *
@@ -722,6 +746,10 @@ export class FrontierPackPresenter {
     this.animDistanceSq = this.animDistance * this.animDistance;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
     this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);
+    this.mobRenderer = new AnimatedMobRenderer({
+      host: this.entityRoot,
+      createInstance: createGltfInstance,
+    });
 
     // The model registry, populated before the first body is built.
     //
@@ -864,7 +892,11 @@ export class FrontierPackPresenter {
       // unreachable for every mob after the first frame. Removing this call was a
       // silent regression — the mob simply stopped taking damage colour, and the
       // test that should have caught it compared full health against full health.
-      this.applyDamageTint(visual, mob, archetype);
+      // Authored skinned mobs share their material with every mob of the same
+      // archetype, so the per-part damage tint (which mutates material.color)
+      // would cross-talk between them. Composite and primitive bodies own their
+      // materials, so they keep the tint; animated mobs render in authored colours.
+      if (!visual.animated) this.applyDamageTint(visual, mob, archetype);
       visual.lastHealth = mob.health;
       // Beside the health, not instead of a separate lookup: the level is a
       // property of the same frame's record, and the interpolator has already
@@ -896,7 +928,11 @@ export class FrontierPackPresenter {
       // lastPosition/lastTime keep advancing while the pose is frozen, so
       // re-entry speed is measured over one frame, not over the whole pause.
       if (visual.mesh.visible) {
-        if (animate) {
+        if (visual.animated) {
+          // Authored skinned mobs are driven by the renderer's mixer, not by
+          // procedural per-part motion. Map the wire state to an animation clip.
+          this.mobRenderer.setState(mob.index, mobStateToAnimation(mob.state), now / 1000);
+        } else if (animate) {
           applyMotion(visual.motionParts, now);
 
           // Walk cycle animation for leg parts
@@ -916,6 +952,13 @@ export class FrontierPackPresenter {
         visual.lastTime = now / 1000;
       }
     }
+
+    // Step every animated mob's mixer one frame. `lastPresentNow` guards the
+    // first frame (no delta yet) and gaps between presents.
+    const nowSec = now / 1000;
+    const dt = this.lastPresentNow > 0 ? nowSec - this.lastPresentNow : 0;
+    if (dt > 0) this.mobRenderer.update(dt);
+    this.lastPresentNow = nowSec;
 
     // Keyed on the interpolator's LIVE SET, never on the frame just sampled.
     //
@@ -1089,6 +1132,7 @@ export class FrontierPackPresenter {
       archetypeId: mob.archetypeId,
       assetKey: undefined,
       isModelFallback: false,
+      animated: false,
       lastHealth: mob.health,
       level: mob.level,
       // Zero until `buildVisual` measures it. `getPackMobHeight` treats a
@@ -1115,6 +1159,12 @@ export class FrontierPackPresenter {
     // this a slot recycled across archetypes grows a body per occupant, and a
     // frontier session recycles slots constantly.
     this.releaseBody(visual);
+    if (visual.animated) {
+      // A recycled slot is a different mob now; release the old mixer so it is
+      // not left driving a body that is about to be replaced.
+      this.mobRenderer.despawn(mob.index);
+      visual.animated = false;
+    }
 
     const prefabName = archetype?.visualPrefab ?? null;
     // The collider height, so the drawn body and the body the server simulates
@@ -1187,6 +1237,14 @@ export class FrontierPackPresenter {
 
     this.entityRoot.add(body);
     visual.mesh = body;
+    // Authored skinned models are driven by the mob renderer's AnimationMixer;
+    // composite and primitive bodies keep their procedural motion. `adopt` takes
+    // over the mixer without touching the scene graph — the presenter owns
+    // placement, visibility and lifetime.
+    if (visual.assetKey && isAuthoredModelBody(visual.assetKey)) {
+      this.mobRenderer.adopt(mob.index, body);
+      visual.animated = true;
+    }
     visual.parts = compositeMeshes(body);
     this.captureTintBases(visual);
     this.captureMotionParts(visual);
@@ -1270,10 +1328,11 @@ private captureTintBases(visual: MobVisual): void {
   private releaseBody(visual: MobVisual): void {
     if (visual.mesh.parent) this.scene.remove(visual.mesh);
     for (const part of visual.parts) {
-      // Materials are per-mob: a shared one would make one mob's damage tint
-      // repaint every other mob of the same archetype on screen. Geometry is NOT
-      // disposed — the shared box must outlive the mobs that used it, and a
-      // prefab's parts own geometry that belongs to nobody else.
+      // Materials authored with the model are cache-owned (sharedAssetInstance)
+      // and outlive every mob that wears them — disposing one repaints every
+      // mob of that archetype. Only per-mob materials (procedural templates,
+      // primitive fallbacks) are this mob's to dispose.
+      if (part.userData.sharedAssetInstance) continue;
       const material = part.material;
       if (Array.isArray(material)) {
         // Not reachable today — no material here is multi-indexed. Handled rather
@@ -1333,6 +1392,7 @@ private captureTintBases(visual: MobVisual): void {
       const index = toDelete[i];
       const visual = this.visuals.get(index);
       if (!visual) continue;
+      this.mobRenderer.despawn(index);
       this.releaseBody(visual);
       this.visuals.delete(index);
       reaped += 1;
@@ -1457,6 +1517,7 @@ private captureTintBases(visual: MobVisual): void {
    * teardown, after the suite has stopped watching.
    */
   dispose(): void {
+    this.mobRenderer.dispose();
     for (const visual of this.visuals.values()) {
       this.releaseBody(visual);
     }

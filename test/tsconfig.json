@@ -25,6 +25,7 @@
   "compilerOptions": {
     "noEmit": true,
     "types": ["vitest/globals", "node"],
+    "allowImportingTsExtensions": true,
     "baseUrl": "..",
     "paths": {
       "@engine/foundation/PlayController": ["client/src/4-runtime/runtime/foundation/PlayController.ts"],

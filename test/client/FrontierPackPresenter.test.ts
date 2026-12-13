@@ -173,15 +173,12 @@ describe('FrontierPackPresenter', () => {
     expect(presenter.visuals.has(1)).toBe(false)
   })
 
-  it('releases the material of a reaped mob', () => {
-    // A material leak here is one per mob death, and a long frontier session
-    // has hundreds. The geometry is shared and must survive.
-    //
-    // Rewritten for composite bodies. It used to spy on `mesh.material`, which
-    // works only because a mob WAS one mesh — `THREE.Group.material` is
-    // `undefined`, and reading `.dispose` off it throws. The old assertion could
-    // not have caught that; this one asserts on every part, which is also what
-    // "the leak is per mob" now means, since a prefab mob owns several materials.
+  it('does not dispose the shared material of a reaped authored-model mob', () => {
+    // Authored-model mobs share their material with every mob of the same
+    // archetype (sharedAssetInstance). Disposing it here would repaint every
+    // mob of that archetype on screen — the bug this guard prevents. Per-mob
+    // materials (composite / primitive bodies) are still disposed; this mob is
+    // authored, so nothing is disposed.
     const { presenter, camera } = makePresenter()
     presenter.pushSnapshot(snapshot(1, 0, [{ i: 0 }]))
     presenter.present(camera, INTERVAL + 1)
@@ -196,8 +193,8 @@ describe('FrontierPackPresenter', () => {
     presenter.present(camera, INTERVAL * 2 + 1)
 
     expect(presenter.visuals.size).toBe(0)
-    // Every part released exactly once — a double dispose is as wrong as none.
-    for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1)
+    // Shared materials survive a reap; per-mob materials would be disposed.
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled()
   })
 
   it('balances spawns against reaps over a long fight', () => {

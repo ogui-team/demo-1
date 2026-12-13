@@ -479,7 +479,12 @@ describe('slot recycling on composite bodies', () => {
     expect(presenter.getVisualCount()).toBe(1);
   });
 
-  it('re-releases the previous body materials on an archetype change', () => {
+  it('does not dispose shared materials when a slot changes archetype', () => {
+    // Both archetypes are authored models, so their materials are cache-owned
+    // (sharedAssetInstance) and outlive the mob. Changing archetype must not
+    // dispose them — that would repaint every mob of the old archetype on
+    // screen. Per-mob materials (composite / primitive) would be disposed, but
+    // neither side of this change is one.
     const { presenter, camera } = makePresenter();
     presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: 0, a: 'pack_common_low', g: 1 }]));
     presenter.present(camera, INTERVAL + 1);
@@ -489,7 +494,8 @@ describe('slot recycling on composite bodies', () => {
     presenter.pushSnapshot(snapshot(2, INTERVAL, [{ i: 0, a: 'pack_elite', g: 2 }]));
     presenter.present(camera, INTERVAL * 2 + 1);
 
-    for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(presenter.visuals.get(MOB_SLOT)!.archetypeId).toBe('pack_elite');
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });
 

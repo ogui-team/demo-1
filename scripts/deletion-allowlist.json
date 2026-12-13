@@ -34,6 +34,7 @@
     "client/src/1-kernel/core/SAVE_LOAD_SYSTEM.md": "Legacy-core audit (2026-12): design doc co-located in source tree; archived verbatim to docs/archive/legacy-core-2026-12/SAVE_LOAD_SYSTEM.md (root keeps one overview, detail goes to docs/).",
     "client/src/1-kernel/core/SCENE_GRAPH_GUIDE.md": "Legacy-core audit (2026-12): design doc co-located in source tree; archived verbatim to docs/archive/legacy-core-2026-12/SCENE_GRAPH_GUIDE.md.",
     "client/src/1-kernel/core/TRANSFORM_SYSTEM.md": "Legacy-core audit (2026-12): design doc co-located in source tree; archived verbatim to docs/archive/legacy-core-2026-12/TRANSFORM_SYSTEM.md.",
-    "client/src/1-kernel/core/kernel/SPRINT_A_INTEGRATION_ARCHITECTURE.md": "Legacy-core audit (2026-12): sprint architecture doc co-located in source tree, cross-referencing the two deleted guide files; archived verbatim to docs/archive/legacy-core-2026-12/SPRINT_A_INTEGRATION_ARCHITECTURE.md."
+    "client/src/1-kernel/core/kernel/SPRINT_A_INTEGRATION_ARCHITECTURE.md": "Legacy-core audit (2026-12): sprint architecture doc co-located in source tree, cross-referencing the two deleted guide files; archived verbatim to docs/archive/legacy-core-2026-12/SPRINT_A_INTEGRATION_ARCHITECTURE.md.",
+    "scripts/cc0-import/convert.mjs": "CM-2 (2026-12-13): renamed to convert.mts so the rigged-convert unit test can import it extensionlessly under bundler resolution and have its types checked; the .mjs could not be given a declaration file the type checker would pair with it. No behaviour changed — the rigged-mode diff lives in the .mts."
   }
 }
