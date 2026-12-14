@@ -229,7 +229,28 @@ export class SystemRegistry implements RegistryAdminPort {
       throw new Error(`Phase-scoped system "${id}" requires a phaseId`);
     }
 
-    const existing = this.systems.get(id);
+    let existing = this.systems.get(id);
+    if (existing?.aliasOf) {
+      // An alias slot NEVER blocks a canonical registration. (Pre-fix, the
+      // duplicate guard below refused corridor registrations whose spelling
+      // a phase-loop alias already occupied — silently keeping the phase
+      // instance where callers expected the corridor one.)
+      if (existing.system === (system as RegistrableSystem)) {
+        // Same instance under another spelling: already resolvable through
+        // the alias. No-op — the canonical door owns initialization, scope
+        // and disposal. (Promoting to a second canonical entry would let
+        // one door's teardown dispose the instance under the other.)
+        this.logger.debug(
+          `${this.messagePrefix} "${id}" already resolves via alias of "${existing.aliasOf}" (same instance)`,
+        );
+        return;
+      }
+      // Different instance: drop the alias (its canonical entry elsewhere
+      // still owns that system) and fall through to normal registration.
+      this.systems.delete(id);
+      this.contracts.remove(id);
+      existing = undefined;
+    }
     if (existing && !force) {
       this.logger.warn(
         `${this.messagePrefix} System "${id}" already registered. ` +

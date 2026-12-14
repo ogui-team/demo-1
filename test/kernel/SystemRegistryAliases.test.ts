@@ -116,16 +116,46 @@ describe('SystemRegistry spelling aliases', () => {
     expect(registry.getSystem('BarSystem')).toBe(second)
   })
 
-  it('never clobbers a canonical entry with another door\'s alias write', () => {
+  it('a canonical registration replaces an alias slot (different instance; each door keeps its spelling)', () => {
     const a = fakeSystem()
     const b = fakeSystem()
     registry.registerSystem('fooSystem', a, { scope: 'kernel' })
-    // 'foo' is now an alias slot -> A. A canonical registration of a DIFFERENT
-    // instance under 'foo' is refused (occupied), so spellings keep resolving
-    // to the first door's instance instead of silently swapping identity.
+    // 'foo' is now an alias slot -> A. Registering a DIFFERENT instance
+    // canonically under 'foo' must succeed — an alias never blocks a door.
+    // (It used to be refused as a duplicate, silently keeping the alias
+    // target where callers then read the corridor instance.)
     registry.registerSystem('foo', b, 'phase3')
-    expect(registry.getSystem('foo')).toBe(a)
+    expect(b.initialize).toHaveBeenCalledTimes(1)
+    expect(registry.getSystem('foo')).toBe(b)
     expect(registry.getSystem('fooSystem')).toBe(a)
+    expect(a.dispose).not.toHaveBeenCalled()
+  })
+
+  it('dual-door registration of different instances: phase teardown drops only the phase instance', () => {
+    const phaseInstance = fakeSystem()
+    const corridorInstance = fakeSystem()
+    registry.registerSystem('health', phaseInstance, 'phase3')
+    registry.registerSystem('healthSystem', corridorInstance, { scope: 'kernel' })
+    expect(registry.getSystem('health')).toBe(phaseInstance)
+    expect(registry.getSystem('healthSystem')).toBe(corridorInstance)
+    registry.removePhase('phase3')
+    expect(phaseInstance.dispose).toHaveBeenCalledTimes(1)
+    expect(corridorInstance.dispose).not.toHaveBeenCalled()
+    expect(registry.getSystem('healthSystem')).toBe(corridorInstance)
+    expect(registry.getSystem('health')).toBeNull()
+  })
+
+  it('dual-door registration of the SAME instance is a no-op at the alias slot (one owner)', () => {
+    const health = fakeSystem()
+    registry.registerSystem('health', health, 'phase3')
+    registry.registerSystem('healthSystem', health, { scope: 'kernel' })
+    // No second initialize, no second canonical: the alias resolves, the
+    // canonical (phase) door owns scope and disposal.
+    expect(health.initialize).toHaveBeenCalledTimes(1)
+    expect(registry.getSystem('healthSystem')).toBe(health)
+    registry.removePhase('phase3')
+    expect(health.dispose).toHaveBeenCalledTimes(1)
+    expect(registry.getSystem('healthSystem')).toBeNull()
   })
 
   it('unregister via an alias spelling leaves the canonical system registered', () => {
