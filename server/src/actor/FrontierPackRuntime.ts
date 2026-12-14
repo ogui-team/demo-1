@@ -44,6 +44,7 @@ import {
   PACK_ATTACK_WINDUP_SECONDS,
   PACK_ATTACK_COOLDOWN_SECONDS,
   PACK_AI_INTEREST_RADIUS_METRES,
+  FROST_SLOW_FACTOR,
   getPackMobSkill,
   getPackSkillForArchetype,
   type EnemyVariantId,
@@ -656,6 +657,24 @@ export class FrontierPackRuntime {
     return this.mobs.size;
   }
 
+  /**
+   * Chill every living mob within `radiusM` of (x,z): slowedUntilMs extends
+   * to `nowMs + durationMs`. Returns how many mobs were chilled.
+   */
+  chillMobsNear(x: number, z: number, radiusM: number, durationMs: number, nowMs: number): number {
+    let chilled = 0;
+    const radiusSq = radiusM * radiusM;
+    for (const mob of this.mobs.values()) {
+      if (mob.health <= 0) continue;
+      const dx = mob.position.x - x;
+      const dz = mob.position.z - z;
+      if (dx * dx + dz * dz > radiusSq) continue;
+      mob.slowedUntilMs = Math.max(mob.slowedUntilMs ?? 0, nowMs + durationMs);
+      chilled += 1;
+    }
+    return chilled;
+  }
+
   getMob(index: number): FrontierPackMob | undefined {
     return this.mobs.get(index);
   }
@@ -681,7 +700,11 @@ export class FrontierPackRuntime {
    * reason, and the fact that both need it is the argument for keeping the two
    * implementations honest about it.
    */
+  /** Wall-clock stamp of the current tick (slow windows compare against it). */
+  private tickNowMs = 0;
+
   tick(dt: number): void {
+    this.tickNowMs = Date.now();
     if (this.zones.length === 0) {
       // A world with no zones has no mobs — but they still have to be RELEASED.
       //
@@ -915,6 +938,7 @@ export class FrontierPackRuntime {
       state: 'wander',
       targetPlayerId: null,
       stateSeconds: 0,
+      slowedUntilMs: 0,
       // Offset from the zone centre, so "wander" has somewhere to wander to.
       // Modulo, not random: reproducible for a given mob index.
       wanderPhase: ((index * 2.399963) % (Math.PI * 2)),
@@ -1470,6 +1494,7 @@ export class FrontierPackRuntime {
     // multipliers on the SAME `moveSpeed` the archetype authored, so "how fast
     // is this mob" stays answerable as one number times one factor.
     let speed = mob.state === 'wander' ? archetype.moveSpeed * 0.5 : archetype.moveSpeed;
+    if ((mob.slowedUntilMs ?? 0) > this.tickNowMs) speed *= FROST_SLOW_FACTOR;
     const skill = getPackMobSkill(mob.skillId);
     if (mob.skillId === 'charge' && mob.skillActionSeconds > 0 && skill.speedMultiplier) {
       speed *= skill.speedMultiplier;
@@ -2003,6 +2028,7 @@ export class FrontierPackRuntime {
         level: mob.level,
         position: { ...mob.position },
         spawnPosition: { ...mob.spawnPosition },
+        slowedUntilMs: mob.slowedUntilMs,
         rotation: { ...mob.rotation },
         health: mob.health,
         state: mob.state,
@@ -2169,6 +2195,8 @@ export interface FrontierPackMob {
   state: PackMobState;
   targetPlayerId: string | null;
   stateSeconds: number;
+  /** Frost-slow deadline (wall-clock ms); absent/0 = not slowed. Server-stamped. */
+  slowedUntilMs?: number;
   wanderPhase: number;
   wanderRadius: number;
   /**

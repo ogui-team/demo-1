@@ -57,6 +57,7 @@ export type {
   PlayerLifeEvent,
   DungeonRunSummaryEvent,
   DungeonRunPlayerSummary,
+  PerkTriggeredEvent,
   PlayerRespawnEvent,
   RoundStartEvent,
   RoundEndEvent,

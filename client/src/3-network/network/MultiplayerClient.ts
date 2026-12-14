@@ -23,6 +23,7 @@ import type {
   PartyCommand,
   PlayerLifeState,
   DungeonRunSummaryEvent,
+  PerkTriggeredEvent,
   PartyInviteState,
   PartyState,
 } from '@shared/contracts';
@@ -478,6 +479,7 @@ type EventMap = {
   player_died: { playerId: string; killedBy: string };
   player_respawn: { playerId: string; position: Vec3 };
   dungeon_run_summary: DungeonRunSummaryEvent;
+  perk_triggered: PerkTriggeredEvent;
   player_life_event: {
     playerId: string;
     lifeState: PlayerLifeState;
@@ -2895,6 +2897,9 @@ switch (msg.type) {
         break;
       case 'DUNGEON_RUN_SUMMARY':
         this.emit('dungeon_run_summary', msg);
+        break;
+      case 'PERK_TRIGGERED':
+        this.emit('perk_triggered', msg);
         break;
       case 'PLAYER_LIFE_EVENT': {
         const entry = {

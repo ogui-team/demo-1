@@ -6,7 +6,7 @@ import { characterStore } from '../auth/character-store';
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, rankForClearTime, selectSeededSpawnSubset, GOLD_ITEM_ID, RISK_MODE_GOLD_MULTIPLIER, type DungeonRunModifier, type LeaderboardEntry } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, rankForClearTime, selectSeededSpawnSubset, GOLD_ITEM_ID, RISK_MODE_GOLD_MULTIPLIER, PERK_ITEM_IDS, CHAIN_LIGHTNING_EVERY_NTH_HIT, CHAIN_LIGHTNING_DAMAGE_FACTOR, CHAIN_LIGHTNING_RANGE_M, FROST_NOVA_RADIUS_M, FROST_SLOW_DURATION_MS, DASH_GRACE_MS, VAMPIRIC_HEAL_FRACTION, type DungeonRunModifier, type LeaderboardEntry, type PerkId } from '@shared/contracts';
 import { isGoldItemId } from '../data/itemCatalog';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
@@ -361,6 +361,10 @@ export class GameSession {
   private runStartedAtMs: number | null = null;
   private runCleared = false;
   private runStats = new Map<string, { kills: number; damageDealt: number; damageTaken: number }>();
+  /** Perk state (G3-T3): chain hit counters + dash-trigger tracking. */
+  private perkHitCounters = new Map<string, number>();
+  private perkPrevPositions = new Map<string, { x: number; z: number }>();
+  private perkDashReadyAt = new Map<string, number>();
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
   private inventoryIdByPlayer: Map<string, string> = new Map();
@@ -1072,6 +1076,9 @@ export class GameSession {
     // ends everyone else's channel on them.
     this._cancelReviveChannel(id);
     this._cancelRevivesTargeting(id);
+    this.perkHitCounters.delete(id);
+    this.perkPrevPositions.delete(id);
+    this.perkDashReadyAt.delete(id);
 
     this.wsToId.delete(ws);
     this.players.delete(id);
@@ -2032,6 +2039,41 @@ export class GameSession {
     });
   }
 
+  /**
+   * Dash-triggered perks (dash boots / frost nova), detected server-side
+   * from per-tick displacement: a dash burst reads as sustained speed far
+   * above the walk-stat envelope. One trigger per 800 ms per player;
+   * positions are tracked every tick regardless, so revives/teleports do
+   * not read as dashes (prev is always last tick's truth).
+   */
+  private _processPerkMovementTriggers(now: number): void {
+    const stepSeconds = 1 / Math.max(1, this.tickRate);
+    for (const player of this.players.values()) {
+      const prev = this.perkPrevPositions.get(player.id);
+      const cur = player.position;
+      this.perkPrevPositions.set(player.id, { x: cur.x, z: cur.z });
+      if (!prev || player.dead) continue;
+      const speed = Math.hypot(cur.x - prev.x, cur.z - prev.z) / stepSeconds;
+      const threshold = Math.max(12, (player.moveSpeed ?? 6) * 1.7);
+      if (speed <= threshold) continue;
+      if (now < (this.perkDashReadyAt.get(player.id) ?? 0)) continue;
+      this.perkDashReadyAt.set(player.id, now + 800);
+
+      if (this._hasPerk(player.id, 'dash_boots')) {
+        player.invulnerableUntilMs = Math.max(player.invulnerableUntilMs ?? 0, now + DASH_GRACE_MS);
+        this._broadcastPerk('dash_boots', player.id, [player.id], cur);
+      }
+      if (this._hasPerk(player.id, 'frost_nova')) {
+        const chilled = this.frontierPackRuntime.chillMobsNear(
+          cur.x, cur.z, FROST_NOVA_RADIUS_M, FROST_SLOW_DURATION_MS, now,
+        );
+        if (chilled > 0) {
+          this._broadcastPerk('frost_nova', player.id, [], cur);
+        }
+      }
+    }
+  }
+
   private _broadcastLifeEvent(player: PlayerState): void {
     this._broadcastAll({
       type: 'PLAYER_LIFE_EVENT',
@@ -2233,6 +2275,7 @@ export class GameSession {
       this._syncPlayerEntity(playerId);
     }
     this._updatePlayerStatusMovementModifiers(now);
+    this._processPerkMovementTriggers(now);
     this._processDownedRevives(now, 1000 / Math.max(1, this.tickRate));
     this._processRespawns();
     if (this.roundState.status === 'active') {
@@ -2590,11 +2633,76 @@ export class GameSession {
     return stats;
   }
 
-  private _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string): void {
+  /** Owned-perk check: the perk item in the player's server inventory is the switch. */
+  private _hasPerk(playerId: string, perkId: PerkId): boolean {
+    const inventory = inventoryManager.get(this.inventoryIdFor(playerId));
+    if (!inventory) return false;
+    const itemId = PERK_ITEM_IDS[perkId];
+    return inventory.items.some((item) => item.itemId === itemId);
+  }
+
+  private _broadcastPerk(
+    perkId: PerkId,
+    sourceId: string,
+    targetIds: string[],
+    point: { x: number; y: number; z: number },
+    point2?: { x: number; y: number; z: number },
+  ): void {
+    this._broadcastAll({
+      type: 'PERK_TRIGGERED',
+      perkId,
+      sourceId,
+      targetIds,
+      x: point.x, y: point.y, z: point.z,
+      x2: point2?.x ?? 0, y2: point2?.y ?? 0, z2: point2?.z ?? 0,
+    });
+  }
+
+  private _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string, chainDepth = 0): void {
     if (this._isDungeonSession() && this.players.has(sourcePlayerId)) {
       this._runStatsFor(sourcePlayerId).damageDealt += amount;
     }
+    const victimBefore = this.frontierPackRuntime.getMob(mobIndex);
+    const victimPos = victimBefore ? { ...victimBefore.position } : null;
+    const victimGeneration = victimBefore?.generation;
     const outcome = this.frontierPackRuntime.damageMob(mobIndex, amount, sourcePlayerId);
+
+    // Chain lightning (primary hits only): every Nth hit by a perk owner
+    // arcs half damage to the nearest other mob near the victim.
+    if (chainDepth === 0 && victimPos && this.players.has(sourcePlayerId)
+      && this._hasPerk(sourcePlayerId, 'chain_lightning')) {
+      const count = (this.perkHitCounters.get(sourcePlayerId) ?? 0) + 1;
+      this.perkHitCounters.set(sourcePlayerId, count % CHAIN_LIGHTNING_EVERY_NTH_HIT);
+      if (count % CHAIN_LIGHTNING_EVERY_NTH_HIT === 0) {
+        let bestIndex = -1;
+        let bestDistSq = CHAIN_LIGHTNING_RANGE_M * CHAIN_LIGHTNING_RANGE_M;
+        let bestPos: { x: number; y: number; z: number } | null = null;
+        const mobCount = this.frontierPackRuntime.getMobCount();
+        for (let i = 0; i < mobCount; i++) {
+          if (i === mobIndex) continue;
+          const candidate = this.frontierPackRuntime.getMob(i);
+          if (!candidate || candidate.health <= 0) continue;
+          if (i === mobIndex && candidate.generation === victimGeneration) continue;
+          const dx = candidate.position.x - victimPos.x;
+          const dy = candidate.position.y - victimPos.y;
+          const dz = candidate.position.z - victimPos.z;
+          const distSq = dx * dx + dy * dy + dz * dz;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            bestIndex = i;
+            bestPos = candidate.position;
+          }
+        }
+        if (bestIndex >= 0 && bestPos) {
+          this._broadcastPerk(
+            'chain_lightning', sourcePlayerId,
+            [String(mobIndex), String(bestIndex)],
+            victimPos, bestPos,
+          );
+          this._damageFrontierMob(bestIndex, amount * CHAIN_LIGHTNING_DAMAGE_FACTOR, sourcePlayerId, 1);
+        }
+      }
+    }
 
     if (!outcome.died) return;
 
@@ -2672,6 +2780,22 @@ export class GameSession {
       death.killedByPlayerId,
       Math.round(mobXpForArchetype(death.archetypeId) * (this.dungeonRunModifier === 'ELITE_SURGE' ? 1.25 : 1)),
     );
+
+    // Vampiric edge: the kill pays the killer back in health, server-side.
+    if (this._hasPerk(death.killedByPlayerId, 'vampiric_edge')) {
+      const killer = this.players.get(death.killedByPlayerId);
+      if (killer && !killer.dead) {
+        const healed = Math.min(
+          killer.maxHealth - killer.health,
+          Math.ceil(killer.maxHealth * VAMPIRIC_HEAL_FRACTION),
+        );
+        if (healed > 0) {
+          killer.health += healed;
+          this._syncPlayerEntity(killer.id);
+          this._broadcastPerk('vampiric_edge', killer.id, [killer.id], killer.position);
+        }
+      }
+    }
 
     // The state is pushed rather than pulled: a kill can complete a quest, and a
     // panel that only refreshed on open would sit at 49/50 until the player

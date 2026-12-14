@@ -146,6 +146,7 @@ function parseMob(raw: unknown): FrontierPackMob | null {
     spawnPosition,
     rotation,
     health,
+    slowedUntilMs: 0,
     state: value.state as FrontierPackMob['state'],
     targetPlayerId: typeof value.targetPlayerId === 'string' ? value.targetPlayerId : null,
     stateSeconds,

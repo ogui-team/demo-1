@@ -26,6 +26,8 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 
 import { GameSession } from '../../server/src/core/GameSession';
 import { LeaderboardStore } from '../../server/src/session/leaderboardStore';
+import { inventoryManager } from '../../server/src/system/InventoryManager';
+import { PERK_ITEM_IDS } from '@shared/contracts';
 
 import {
   dungeonRunModifierFor,
@@ -204,5 +206,140 @@ describe('dungeon run tracker (GameSession)', () => {
     expect(a.damageDealt).toBe(120);
     expect(a.mvp).toBe(true);
     expect(b.damageDealt).toBe(30);
+  });
+});
+
+describe('gear perks (G3-T3)', () => {
+  let session: GameSession;
+  const sent: any[] = [];
+  const grantedInventories: string[] = [];
+
+  const mockWs = () => ({
+    readyState: WebSocket.OPEN,
+    send: vi.fn((raw: string) => { try { sent.push(JSON.parse(raw)); } catch { /* noop */ } }),
+  }) as unknown as WebSocket;
+
+  const grantPerk = (playerId: string, perkId: keyof typeof PERK_ITEM_IDS) => {
+    const inventoryId = (session as unknown as { inventoryIdFor(id: string): string }).inventoryIdFor(playerId);
+    grantedInventories.push(inventoryId);
+    const res = inventoryManager.giveItem(inventoryId, PERK_ITEM_IDS[perkId], 1);
+    expect(res.ok).toBe(true);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(3_000_000);
+    sent.length = 0;
+    session = new GameSession(createRoom(), 60);
+    session.addPlayer(mockWs(), 'player-a', 'Alice');
+    session.addPlayer(mockWs(), 'player-b', 'Bob');
+    // Stub pack runtime: three mobs, mob 1 near mob 0, mob 2 far away.
+    const mobs = [
+      { index: 0, generation: 1, health: 100, position: { x: 0, y: 1, z: 0 } },
+      { index: 1, generation: 1, health: 100, position: { x: 3, y: 1, z: 0 } },
+      { index: 2, generation: 1, health: 100, position: { x: 60, y: 1, z: 0 } },
+    ];
+    (session as unknown as { frontierPackRuntime: unknown }).frontierPackRuntime = {
+      getMob: (i: number) => mobs[i],
+      getMobCount: () => mobs.length,
+      damageMob: vi.fn(() => ({ died: false })),
+      chillMobsNear: vi.fn(() => 2),
+    };
+  });
+
+  afterEach(() => {
+    session.stop();
+    for (const id of grantedInventories.splice(0)) inventoryManager.evict(id);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const createRoom = (overrides: Record<string, unknown> = {}): any => ({
+    id: 'room-perks',
+    name: 'Perk Room',
+    players: new Map(),
+    selectedMap: 'sunwell_catacombs',
+    selectedMode: 'ffa',
+    status: 'in_game',
+    countdown: 0,
+    hostId: 'host-1',
+    maxPlayers: 8,
+    killLimit: 100,
+    roundDurationSec: 1800,
+    persistent: false,
+    spawnPoints: [{ x: 0, y: 1, z: 0 }, { x: 6, y: 1, z: 0 }],
+    stagedWorldObjects: new Map(),
+    botCount: 0,
+    worldSeed: 777,
+    ...overrides,
+  });
+
+  it('chain lightning procs on every 3rd hit to the nearest mob', () => {
+    grantPerk('player-a', 'chain_lightning');
+    const internals = session as unknown as {
+      _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string, chainDepth?: number): void;
+    };
+    const runtime = (session as unknown as { frontierPackRuntime: { damageMob: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
+
+    internals._damageFrontierMob(0, 10, 'player-a');
+    internals._damageFrontierMob(0, 10, 'player-a');
+    expect(runtime.damageMob).toHaveBeenCalledTimes(2);
+
+    internals._damageFrontierMob(0, 10, 'player-a');
+    // Third hit: primary + chained half-damage to mob 1 (nearest in range).
+    expect(runtime.damageMob).toHaveBeenCalledTimes(4);
+    expect(runtime.damageMob).toHaveBeenLastCalledWith(1, 5, 'player-a');
+    const perk = sent.find((m) => m.type === 'PERK_TRIGGERED' && m.perkId === 'chain_lightning');
+    expect(perk).toBeDefined();
+    expect(perk.targetIds).toEqual(['0', '1']);
+  });
+
+  it('no chain without the perk item', () => {
+    const internals = session as unknown as {
+      _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string, chainDepth?: number): void;
+    };
+    const runtime = (session as unknown as { frontierPackRuntime: { damageMob: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
+    // Bob (never granted): Alice's inventory file persists across tests in
+    // this suite, so she is not a clean negative control.
+    for (let i = 0; i < 3; i++) internals._damageFrontierMob(0, 10, 'player-b');
+    expect(runtime.damageMob).toHaveBeenCalledTimes(3);
+    expect(sent.find((m) => m.type === 'PERK_TRIGGERED')).toBeUndefined();
+  });
+
+  it('vampiric edge heals the killer 8% of max health on kill', () => {
+    grantPerk('player-a', 'vampiric_edge');
+    const a = session.getPlayerById('player-a')!;
+    a.health = 10;
+    const internals = session as unknown as { _onFrontierMobKilled(death: unknown): void };
+    internals._onFrontierMobKilled({
+      died: true, archetypeId: 'pack_common_mid', position: { x: 0, y: 1, z: 0 },
+      killedByPlayerId: 'player-a', drops: [],
+    });
+    expect(a.health).toBe(10 + Math.ceil(a.maxHealth * 0.08));
+  });
+
+  it('dash burst triggers dash-boots grace and frost chill once per cooldown', () => {
+    grantPerk('player-a', 'dash_boots');
+    grantPerk('player-a', 'frost_nova');
+    const internals = session as unknown as { _processPerkMovementTriggers(now: number): void };
+    const runtime = (session as unknown as { frontierPackRuntime: { chillMobsNear: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
+    const a = session.getPlayerById('player-a')!;
+
+    // First call seeds the previous-position tracker.
+    internals._processPerkMovementTriggers(Date.now());
+    // Teleport-scale displacement = dash burst at 60 Hz tick.
+    a.position = { x: 5, y: 1, z: 0 };
+    internals._processPerkMovementTriggers(Date.now());
+
+    expect(a.invulnerableUntilMs).toBeGreaterThan(Date.now());
+    expect(runtime.chillMobsNear).toHaveBeenCalledWith(expect.any(Number), 0, expect.any(Number), expect.any(Number), expect.any(Number));
+    const perks = sent.filter((m) => m.type === 'PERK_TRIGGERED');
+    expect(perks.map((p) => p.perkId)).toContain('dash_boots');
+    expect(perks.map((p) => p.perkId)).toContain('frost_nova');
+
+    // Immediate second burst inside the 800 ms cooldown does not retrigger.
+    a.position = { x: 10, y: 1, z: 0 };
+    internals._processPerkMovementTriggers(Date.now());
+    expect(sent.filter((m) => m.type === 'PERK_TRIGGERED')).toHaveLength(perks.length);
   });
 });

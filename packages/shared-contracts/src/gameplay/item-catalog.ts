@@ -1291,6 +1291,32 @@ export const ITEM_CATALOG: CatalogItem[] = [
     stats: { rounds: 30 },
     color: '#101c2a', symbol: 'CEL',
   },
+  // ── Dungeon perks (G3-T3): passive gear. Owned = active; the server
+  // executes the math (chain/frost/dash/vampiric), the client only shows it.
+  {
+    id: 'perk_chain_lightning', label: 'Stormcoil Charm', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'Every 3rd hit chains lightning to a nearby enemy.',
+    color: '#1a2a3a', symbol: '⚡',
+  },
+  {
+    id: 'perk_frost_nova', label: 'Rimeheart Charm', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'Dashing chills nearby enemies, slowing them by half.',
+    color: '#12262e', symbol: '❄',
+  },
+  {
+    id: 'perk_dash_boots', label: 'Swiftrunner Boots', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'Dashes grant a brief dodge window.',
+    color: '#2a1e12', symbol: '»',
+  },
+  {
+    id: 'perk_vampiric_edge', label: 'Thirstbrand Charm', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'Kills restore 8% of your maximum health.',
+    color: '#2e1216', symbol: '♥',
+  },
 
 ];
 

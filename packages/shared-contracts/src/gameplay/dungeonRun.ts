@@ -81,6 +81,26 @@ export function dungeonParClearMs(dungeonId: string): number {
   return DUNGEON_PAR_CLEAR_MS[dungeonId] ?? DEFAULT_DUNGEON_PAR_CLEAR_MS;
 }
 
+/** Perk item ids (catalog `perk_*`). Owned in inventory = active. */
+export const PERK_ITEM_IDS = {
+  chain_lightning: 'perk_chain_lightning',
+  frost_nova: 'perk_frost_nova',
+  dash_boots: 'perk_dash_boots',
+  vampiric_edge: 'perk_vampiric_edge',
+} as const;
+
+export type PerkId = keyof typeof PERK_ITEM_IDS;
+
+/** Perk tuning (server-authoritative values; client mirrors for VFX only). */
+export const CHAIN_LIGHTNING_EVERY_NTH_HIT = 3;
+export const CHAIN_LIGHTNING_DAMAGE_FACTOR = 0.5;
+export const CHAIN_LIGHTNING_RANGE_M = 6;
+export const FROST_NOVA_RADIUS_M = 5;
+export const FROST_SLOW_FACTOR = 0.5;
+export const FROST_SLOW_DURATION_MS = 2500;
+export const DASH_GRACE_MS = 250;
+export const VAMPIRIC_HEAL_FRACTION = 0.08;
+
 /** One persisted leaderboard row (server data store). */
 export interface LeaderboardEntry {
   dungeonId: string;

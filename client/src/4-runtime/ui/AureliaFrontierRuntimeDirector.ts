@@ -120,7 +120,8 @@ import {
 import { FrontierJobHUD } from './FrontierJobHUD';
 import { DownedHUD } from './DownedHUD';
 import { RunSummaryHUD } from './RunSummaryHUD';
-import type { DungeonRunSummaryEvent } from '@shared/contracts';
+import { PerkEffects } from './PerkEffects';
+import type { DungeonRunSummaryEvent, PerkTriggeredEvent } from '@shared/contracts';
 import { AureliaSceneProbe } from './AureliaSceneProbe';
 import type { AureliaZoneRingReportResult } from './AureliaSceneProbe';
 import { EnemyHealthBars } from './EnemyHealthBars';
@@ -601,6 +602,8 @@ export class AureliaFrontierRuntimeDirector {
     },
   });
   private runSummaryHandler: ((payload: DungeonRunSummaryEvent) => void) | null = null;
+  private perkEffects: PerkEffects | null = null;
+  private perkHandler: ((payload: PerkTriggeredEvent) => void) | null = null;
   /**
    * Reused buffer for newly discovered zone ids. discoverNear() returns [] in
    * the common case, and this runs every frame, so it must not allocate.
@@ -991,6 +994,8 @@ export class AureliaFrontierRuntimeDirector {
     off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     on?(event: 'dungeon_run_summary', cb: (payload: DungeonRunSummaryEvent) => void): void;
     off?(event: 'dungeon_run_summary', cb: (payload: DungeonRunSummaryEvent) => void): void;
+    on?(event: 'perk_triggered', cb: (payload: PerkTriggeredEvent) => void): void;
+    off?(event: 'perk_triggered', cb: (payload: PerkTriggeredEvent) => void): void;
     on?(event: 'game_start', cb: (payload: any) => void): void;
     off?(event: 'game_start', cb: (payload: any) => void): void;
   } | null;
@@ -2286,6 +2291,7 @@ export class AureliaFrontierRuntimeDirector {
     // Downed beacons/tilt run at full rate (transform-only writes); the
     // DOM side of the same HUD rides the throttle block above.
     this.downedHud.frameTick();
+    this.perkEffects?.update();
     if (this.active || Engine.isEngineInPlayMode()) {
       this.presentServerPack();
     }
@@ -2922,6 +2928,12 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       this.runSummaryHandler = null;
     }
     this.runSummaryHud.dispose();
+    if (this.perkHandler) {
+      this.config.multiplayerClient?.off?.('perk_triggered', this.perkHandler);
+      this.perkHandler = null;
+    }
+    this.perkEffects?.dispose();
+    this.perkEffects = null;
     this.minimapHud.dispose();
     this.worldMap.dispose();
     this.vendorHud.dispose();
@@ -4142,6 +4154,15 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
       if (this.runSummaryHandler) this.config.multiplayerClient?.off?.('dungeon_run_summary', this.runSummaryHandler);
       this.runSummaryHandler = (payload: DungeonRunSummaryEvent) => this.runSummaryHud.show(payload);
       this.config.multiplayerClient?.on?.('dungeon_run_summary', this.runSummaryHandler);
+      this.perkEffects ??= new PerkEffects(() => Engine.getEngineScene());
+      if (this.perkHandler) this.config.multiplayerClient?.off?.('perk_triggered', this.perkHandler);
+      this.perkHandler = (payload: PerkTriggeredEvent) => {
+        this.perkEffects?.trigger(payload);
+        // FeelLayer/audio hooks listen on the game bus; the VFX pool above
+        // covers the world-space side (arcs/bursts).
+        gameBus.emit('perk_triggered', payload);
+      };
+      this.config.multiplayerClient?.on?.('perk_triggered', this.perkHandler);
     } else {
       if (this.vendorOpenKeyHandler) {
         window.removeEventListener('keydown', this.vendorOpenKeyHandler, true);

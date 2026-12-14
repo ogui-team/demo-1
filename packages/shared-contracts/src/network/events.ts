@@ -1,4 +1,4 @@
-import type { DungeonRunModifier, DungeonRunRank } from '../gameplay/dungeonRun';
+import type { DungeonRunModifier, DungeonRunRank, PerkId } from '../gameplay/dungeonRun';
 import type { PlayerLifeState } from '../gameplay/lifeState';
 import type { RoundState } from '../gameplay/session';
 import type { AuthProvider } from '../sdk/auth-contracts';
@@ -169,6 +169,24 @@ export interface DungeonRunSummaryEvent {
   players: DungeonRunPlayerSummary[];
 }
 
+/**
+ * A perk fired (server-authoritative). `x,y,z` is the primary point
+ * (victim / player); `x2,y2,z2` the secondary point for arcs (chain
+ * target), zero when the perk has none.
+ */
+export interface PerkTriggeredEvent {
+  type: 'PERK_TRIGGERED';
+  perkId: PerkId;
+  sourceId: string;
+  targetIds: string[];
+  x: number;
+  y: number;
+  z: number;
+  x2: number;
+  y2: number;
+  z2: number;
+}
+
 export interface PlayerRespawnEvent {
   type: 'PLAYER_RESPAWN';
   playerId: string;
@@ -300,6 +318,7 @@ export type ServerToClientMessage =
   | PlayerDiedEvent
   | PlayerLifeEvent
   | DungeonRunSummaryEvent
+  | PerkTriggeredEvent
   | PlayerRespawnEvent
   | RoundStartEvent
   | RoundEndEvent

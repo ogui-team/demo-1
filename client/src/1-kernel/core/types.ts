@@ -426,6 +426,9 @@ export interface GameEvents {
     held: boolean;
   };
 
+  /** A server-authoritative perk fired (chain lightning / frost nova / dash boots / vampiric edge). */
+  perk_triggered: import('@shared/contracts').PerkTriggeredEvent;
+
   /** Persistence lifecycle event emitted by save/load/export/import operations. */
   persistenceLifecycle: {
     action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete' | 'download';
