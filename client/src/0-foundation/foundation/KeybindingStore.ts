@@ -262,9 +262,17 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     id: 'interact',
     label: 'Pick up / interact',
     group: 'actions',
-    description: 'Use the highlighted item: pick weapons up, open stations, mount.',
+    description: 'Use the highlighted item: pick weapons up, open stations, mount. Hold to revive a downed teammate.',
     defaults: [{ code: 'KeyE' }],
     hold: false,
+  },
+  {
+    id: 'giveUp',
+    label: 'Give up (while downed)',
+    group: 'actions',
+    description: 'While downed, hold to give up and respawn at the nearest sanctuary instead of waiting for a revive.',
+    defaults: [{ code: 'KeyX' }],
+    hold: true,
   },
   {
     id: 'reload',

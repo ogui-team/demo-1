@@ -21,7 +21,7 @@ import { WaypointUI } from './WaypointUI';
 // Where the quest-givers stand. Shared rather than client-local because a visit
 // objective names an NPC by id and the server has to be able to check the player
 // actually walked to it.
-import { findAureliaNpcsAt } from '@shared/contracts';
+import { findAureliaNpcsAt, type PlayerLifeState } from '@shared/contracts';
 // Soulstone stations — the one-hour upgrade stations.
 import {
   FRONTIER_SOULSTONE_STATIONS,
@@ -118,6 +118,7 @@ import {
   isInsideFrontierSafeZone,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { FrontierJobHUD } from './FrontierJobHUD';
+import { DownedHUD } from './DownedHUD';
 import { AureliaSceneProbe } from './AureliaSceneProbe';
 import type { AureliaZoneRingReportResult } from './AureliaSceneProbe';
 import { EnemyHealthBars } from './EnemyHealthBars';
@@ -587,6 +588,7 @@ export class AureliaFrontierRuntimeDirector {
   private active = false;
   private respawning = false;
   private readonly jobHud: FrontierJobHUD;
+  private readonly downedHud: DownedHUD;
   /**
    * Reused buffer for newly discovered zone ids. discoverNear() returns [] in
    * the common case, and this runs every frame, so it must not allocate.
@@ -964,6 +966,15 @@ export class AureliaFrontierRuntimeDirector {
     sendWorldMapWalkConnection?(connectionId: string): void;
     /** The map of the session this socket is in, or null before any GAME_START. */
     getSessionMap?(): string | null;
+    getLifeStateEntry?(sessionId: string): {
+      lifeState: PlayerLifeState; reviveProgress: number; downedRemainingSec: number;
+      downedUntilMs: number | null; revivedByPlayerId: string | null; invulnerableUntilMs: number | null;
+    } | null;
+    getDownedPlayerIds?(): string[];
+    isLocalPlayerDowned?(): boolean;
+    sendReviveStart?(targetSessionPlayerId: string): void;
+    sendReviveCancel?(): void;
+    sendGiveUpRespawn?(): void;
     on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     on?(event: 'game_start', cb: (payload: any) => void): void;
@@ -1375,6 +1386,35 @@ export class AureliaFrontierRuntimeDirector {
       getCombatSeconds: (playerId) => this.config.frontierCombatLock?.getLockRemaining(playerId) ?? 0,
       getDesertionSeconds: (playerId) => this.config.frontierCombatLock?.getDesertionRemaining(playerId) ?? 0,
       getPlayerId: () => this.config.worldRuntime.getActiveRuntimePlayerId(),
+    });
+    this.downedHud = new DownedHUD({
+      getLifeEntry: (id) => this.config.multiplayerClient?.getLifeStateEntry?.(id) ?? null,
+      getLocalPlayerId: () => this.config.worldRuntime.getActiveRuntimePlayerId?.() ?? null,
+      getPlayerName: (id) => {
+        const entity = Engine.getEntityManager()?.getEntities()?.find((e) => e.id === id);
+        const replicated = entity?.getComponent('replicated')?.data as { name?: unknown } | undefined;
+        return typeof replicated?.name === 'string' ? replicated.name : null;
+      },
+      getPlayerPosition: (id) => {
+        const entity = Engine.getEntityManager()?.getEntities()?.find((e) => e.id === id);
+        if (!entity) return null;
+        const p = entity.getPosition();
+        return Number.isFinite(p.x) && Number.isFinite(p.z) ? { x: p.x, y: p.y, z: p.z } : null;
+      },
+      getLocalPosition: () => {
+        const figure = readLocalFigure();
+        if (!figure) return null;
+        const entities = Engine.getEntityManager()?.getEntities();
+        const player = entities?.find((e) => e.hasComponent('localPlayer'));
+        const p = player?.getPosition();
+        return { x: figure.x, y: p?.y ?? 0, z: figure.z };
+      },
+      listDownedPlayerIds: () => this.config.multiplayerClient?.getDownedPlayerIds?.() ?? [],
+      sendReviveStart: (targetId) => this.config.multiplayerClient?.sendReviveStart?.(targetId),
+      sendReviveCancel: () => this.config.multiplayerClient?.sendReviveCancel?.(),
+      sendGiveUpRespawn: () => this.config.multiplayerClient?.sendGiveUpRespawn?.(),
+      getScene: () => Engine.getEngineScene(),
+      getAvatarRoot: (id) => Engine.getEngineScene()?.getObjectByName(`entity_${id}`) ?? null,
     });
 
     this.loot = new FrontierLootService({
@@ -2210,6 +2250,7 @@ export class AureliaFrontierRuntimeDirector {
     if (this.hudUpdateAccumulator >= HUD_UPDATE_INTERVAL_SECONDS) {
       this.hudUpdateAccumulator = 0;
       this.compass.update();
+      this.downedHud.update();
       this.minimapHud.update();
       // Only redraws while open, so a session that never presses M pays nothing.
       this.worldMap.update();
@@ -2228,6 +2269,9 @@ export class AureliaFrontierRuntimeDirector {
     // `gameModeStarted` bus event, which in multiplayer frontier sessions may
     // not fire before pack snapshots arrive. Without this, `FrontierPackPresenter.present()`
     // is never called, mob meshes are never created, and bots are invisible.
+    // Downed beacons/tilt run at full rate (transform-only writes); the
+    // DOM side of the same HUD rides the throttle block above.
+    this.downedHud.frameTick();
     if (this.active || Engine.isEngineInPlayMode()) {
       this.presentServerPack();
     }
@@ -2858,6 +2902,7 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     this.dungeonPortalInteraction?.dispose();
     this.dungeonPortalInteraction = null;
     this.compass.dispose();
+    this.downedHud.dispose();
     this.minimapHud.dispose();
     this.worldMap.dispose();
     this.vendorHud.dispose();
@@ -5279,6 +5324,18 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
 
   private respawn(playerId: string, safePointId: string, position: { x: number; y: number; z: number }): void {
     this.respawnTimeout = null;
+    // Server-authoritative DOWNED wins over the local death timer: in a
+    // multiplayer frontier session the server downs (not kills) on fatal
+    // damage, and this local path's 700 ms fuse exists only for the
+    // offline/local death. If the life event landed during the fuse,
+    // stand down — DownedHUD owns the screen until revive/bleedout
+    // resolves it server-side. (Prediction can fire `handleDeath` a tick
+    // before the life event arrives; the fuse is the race window.)
+    if (this.config.multiplayerClient?.isLocalPlayerDowned?.()) {
+      if (this.fade) this.fade.style.opacity = '0';
+      this.respawning = false;
+      return;
+    }
     // ORDER MATTERS — full health must be written LAST.
     //
     // `syncHealthChannelsFromGAS` is a blind GAS→Health overwrite: it writes

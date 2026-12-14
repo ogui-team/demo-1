@@ -21,6 +21,7 @@ import type {
   MountActionType,
   // Party membership (server-owned roster).
   PartyCommand,
+  PlayerLifeState,
   PartyInviteState,
   PartyState,
 } from '@shared/contracts';
@@ -237,6 +238,10 @@ export interface WorldEntity {
   isReloading?: boolean;
   isBot?: boolean;
   isPlayerControlled?: boolean;
+  /** Wire life state (binary schema v3+); absent means ALIVE. */
+  lifeState?: PlayerLifeState;
+  reviveProgress?: number;
+  downedRemainingSec?: number;
 }
 
 export interface AuthoritativeGameplayEvent {
@@ -471,6 +476,15 @@ type EventMap = {
   player_leveled_up: { playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number };
   player_died: { playerId: string; killedBy: string };
   player_respawn: { playerId: string; position: Vec3 };
+  player_life_event: {
+    playerId: string;
+    lifeState: PlayerLifeState;
+    reviveProgress: number;
+    downedRemainingSec: number;
+    downedUntilMs: number | null;
+    revivedByPlayerId: string | null;
+    invulnerableUntilMs: number | null;
+  };
   player_shoot: { shooterId: string; origin: Vec3; direction: Vec3; hitId: string | null; weapon: string; shotId?: string };
   player_reload: { playerId: string; weaponId: string };
   player_equip: { playerId: string; weaponId: string; equipment: string[] };
@@ -796,6 +810,20 @@ export class MultiplayerClient {
   private _pendingJoinArchetypeId: TropicalHorrorArchetypeId | null = null;
   private _pendingCharacterId: string | null = null;
   private _identitySnapshot: { userId: string; isGuest: boolean; permissions: string[] } | null = null;
+  /**
+   * Latest authoritative life state per session player id, fed by
+   * PLAYER_LIFE_EVENT transitions and snapshot life fields alike (either
+   * channel alone leaves a late joiner or a lost event blind). Server-owned;
+   * this map is a mirror for rendering/HUD decisions only.
+   */
+  private _lifeStates = new Map<string, {
+    lifeState: PlayerLifeState;
+    reviveProgress: number;
+    downedRemainingSec: number;
+    downedUntilMs: number | null;
+    revivedByPlayerId: string | null;
+    invulnerableUntilMs: number | null;
+  }>();
   /** Set while a `POST /auth/refresh` is outstanding. Guards against a second one. */
   private _jwtRefreshInFlight = false;
   /** Set while a connect is parked behind that refresh, so it happens once. */
@@ -1467,6 +1495,42 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   sendEnterDungeonPortal(portalId: string): void {
     this._send({ type: 'ENTER_DUNGEON_PORTAL', portalId });
+  }
+
+  /** Latest authoritative life state for a session player, or ALIVE if never reported. */
+  getLifeState(sessionPlayerId: string): PlayerLifeState {
+    return this._lifeStates.get(sessionPlayerId)?.lifeState ?? 'ALIVE';
+  }
+
+  getLifeStateEntry(sessionPlayerId: string) {
+    return this._lifeStates.get(sessionPlayerId) ?? null;
+  }
+
+  isLocalPlayerDowned(): boolean {
+    return this._playerId !== '' && this.getLifeState(this._playerId) === 'DOWNED';
+  }
+
+  /** Session ids currently DOWNED (server-reported). */
+  getDownedPlayerIds(): string[] {
+    const out: string[] = [];
+    for (const [id, entry] of this._lifeStates) {
+      if (entry.lifeState === 'DOWNED') out.push(id);
+    }
+    return out;
+  }
+
+  /** Begin holding a revive on a downed teammate (server validates range/state). */
+  sendReviveStart(targetSessionPlayerId: string): void {
+    this._send({ type: 'REVIVE_START', targetSessionPlayerId });
+  }
+
+  sendReviveCancel(): void {
+    this._send({ type: 'REVIVE_CANCEL' });
+  }
+
+  /** Give up while downed: respawn now at the zone respawn point. */
+  sendGiveUpRespawn(): void {
+    this._send({ type: 'GIVE_UP_RESPAWN' });
   }
 
   /** Party membership command. The server answers with `party_state`/`party_error`. */
@@ -2827,6 +2891,19 @@ switch (msg.type) {
       case 'PLAYER_RESPAWN':
         this.emit('player_respawn', { playerId: msg.playerId, position: msg.position });
         break;
+      case 'PLAYER_LIFE_EVENT': {
+        const entry = {
+          lifeState: (msg.lifeState ?? 'ALIVE') as PlayerLifeState,
+          reviveProgress: typeof msg.reviveProgress === 'number' ? msg.reviveProgress : 0,
+          downedRemainingSec: 0,
+          downedUntilMs: typeof msg.downedUntilMs === 'number' ? msg.downedUntilMs : null,
+          revivedByPlayerId: typeof msg.revivedByPlayerId === 'string' ? msg.revivedByPlayerId : null,
+          invulnerableUntilMs: typeof msg.invulnerableUntilMs === 'number' ? msg.invulnerableUntilMs : null,
+        };
+        this._lifeStates.set(String(msg.playerId), entry);
+        this.emit('player_life_event', { playerId: msg.playerId, ...entry });
+        break;
+      }
       case 'PLAYER_SHOOT':
         this.emit('player_shoot', {
           shooterId: msg.shooterId,
@@ -3653,6 +3730,23 @@ switch (msg.type) {
           if (entity.level !== undefined) replicated.level = entity.level;
           if (entity.name !== undefined) replicated.name = entity.name;
           if (entity.dead !== undefined) replicated.dead = entity.dead === true;
+          if (entity.lifeState !== undefined) replicated.lifeState = entity.lifeState;
+          if (entity.reviveProgress !== undefined) replicated.reviveProgress = entity.reviveProgress;
+          if (entity.downedRemainingSec !== undefined) replicated.downedRemainingSec = entity.downedRemainingSec;
+          // Mirror into the life-state map so transitions are visible even
+          // between PLAYER_LIFE_EVENTs (and to late joiners, whose first
+          // snapshot is the only life-state they ever receive).
+          if (entity.lifeState !== undefined || entity.reviveProgress !== undefined || entity.downedRemainingSec !== undefined) {
+            const prev = this._lifeStates.get(entity.id);
+            this._lifeStates.set(entity.id, {
+              lifeState: (entity.lifeState ?? prev?.lifeState ?? 'ALIVE') as PlayerLifeState,
+              reviveProgress: typeof entity.reviveProgress === 'number' ? entity.reviveProgress : (prev?.reviveProgress ?? 0),
+              downedRemainingSec: typeof entity.downedRemainingSec === 'number' ? entity.downedRemainingSec : (prev?.downedRemainingSec ?? 0),
+              downedUntilMs: prev?.downedUntilMs ?? null,
+              revivedByPlayerId: prev?.revivedByPlayerId ?? null,
+              invulnerableUntilMs: prev?.invulnerableUntilMs ?? null,
+            });
+          }
           if (entity.activeWeaponId !== undefined) replicated.activeWeaponId = entity.activeWeaponId;
 
           if (Array.isArray(entity.equipment)) {

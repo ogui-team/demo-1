@@ -38,6 +38,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 
 import { MultiplayerClient } from '../../client/src/3-network/network/MultiplayerClient';
+import { SNAPSHOT_SCHEMA_VERSION } from '@shared/contracts';
 import {
   DEFAULT_SERVER_TICK_RATE_HZ,
   NetworkManager,
@@ -50,12 +51,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 function protocolWithRate(tickRateHz: number): Record<string, unknown> {
   return {
-    snapshotSchemaVersion: 2,
+    snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
     simulation: {
       tickRateHz,
       maxPackActors: 512,
       relevanceRadiusM: 72,
-      snapshotSchemaVersion: 2,
+      snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
     },
   };
 }
@@ -155,7 +156,7 @@ describe('the server tick rate travels in the handshake', () => {
         playerId: 'player-1',
         roomId: 'room-1',
         hosted: true,
-        protocol: { snapshotSchemaVersion: 2 },
+        protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
       }),
     );
 

@@ -1865,6 +1865,7 @@ export class GameSession {
     const target = this.players.get(channel.targetId);
     if (target && target.lifeState === 'DOWNED') {
       target.reviveProgress = 0;
+      if (target.revivedByPlayerId === reviverId) target.revivedByPlayerId = null;
       this._syncPlayerEntity(target.id);
     }
   }
@@ -1900,6 +1901,10 @@ export class GameSession {
 
     this.reviveChannels.set(reviverId, { targetId, progress: 0 });
     target.reviveProgress = 0;
+    // Name the reviver from the first tick: the HUD's "X is reviving you"
+    // line reads revivedByPlayerId, and a channel in flight is exactly
+    // when that line is on screen. Cleared again on cancel.
+    target.revivedByPlayerId = reviverId;
     this._syncPlayerEntity(target.id);
     this._broadcastLifeEvent(target);
     return null;

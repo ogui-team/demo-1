@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MultiplayerClient } from '../../../../client/src/3-network/network/MultiplayerClient'
 import * as EnginePublicApi from '../../../../client/src/1-kernel/core/public-api'
+import { SNAPSHOT_SCHEMA_VERSION } from '@shared/contracts'
 
 const mockGameBusEmit = vi.fn()
 const mockLogEvent = vi.fn()
@@ -47,7 +48,7 @@ describe('MultiplayerClient session map resolution', () => {
   const lateGameStart = (map: string) => {
     ;(client as any)._handleMessage(JSON.stringify({
       type: 'GAME_START',
-      protocol: { snapshotSchemaVersion: 2 },
+      protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
       late: true,
       playerId: 'player-late',
       sessionId: 'session-late',

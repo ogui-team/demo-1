@@ -1,4 +1,4 @@
-import type { TropicalHorrorArchetypeId, Vector3 as Vec3, MountSnapshot, MountActionType } from '@shared/contracts';
+import type { PlayerLifeState, TropicalHorrorArchetypeId, Vector3 as Vec3, MountSnapshot, MountActionType } from '@shared/contracts';
 import type { PlayerRuntimeState, RoundState } from '../../2-systems/gameplay/game/PlayerState';
 import type { StatusMovementModifier } from './MovementModifierContracts';
 
@@ -56,6 +56,10 @@ export interface WorldEntity {
   isReloading?: boolean;
   isBot?: boolean;
   statusMovementModifier?: StatusMovementModifier;
+  /** Wire life state (binary schema v3+); absent means ALIVE. */
+  lifeState?: PlayerLifeState;
+  reviveProgress?: number;
+  downedRemainingSec?: number;
 }
 
 export interface AuthoritativeGameplayEvent {

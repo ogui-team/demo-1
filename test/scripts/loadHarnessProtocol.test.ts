@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { protocol } from './loadHarnessApi';
+import { SNAPSHOT_SCHEMA_VERSION } from '@shared/contracts';
 
 /**
  * THE HANDSHAKE
@@ -27,11 +28,11 @@ describe('load harness protocol handshake', () => {
     it('reads the envelope the server answers with', () => {
       const parsed = protocol.parseHandshake(JSON.stringify({
         collisionAuthority: { version: 1, checksum: '8917b941' },
-        snapshotSchemaVersion: 2,
+        snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
       }));
       expect(parsed.collisionAuthority.version).toBe(1);
       expect(parsed.collisionAuthority.checksum).toBe('8917b941');
-      expect(parsed.snapshotSchemaVersion).toBe(2);
+      expect(parsed.snapshotSchemaVersion).toBe(SNAPSHOT_SCHEMA_VERSION);
     });
 
     it('THROWS on text that is not JSON rather than returning a default', () => {
@@ -46,13 +47,13 @@ describe('load harness protocol handshake', () => {
   describe('compareHandshake', () => {
     const sent = {
       collisionAuthority: { version: 1, checksum: 'abc' },
-      snapshotSchemaVersion: 2,
+      snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
     };
 
     it('agrees when the server answered with the same envelope', () => {
       const result = protocol.compareHandshake(sent, {
         collisionAuthority: { version: 1, checksum: 'abc' },
-        snapshotSchemaVersion: 2,
+        snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
       });
       expect(result.agreed).toBe(true);
       expect(result.differences).toEqual([]);
@@ -61,7 +62,7 @@ describe('load harness protocol handshake', () => {
     it('names the field that differs', () => {
       const result = protocol.compareHandshake(sent, {
         collisionAuthority: { version: 1, checksum: 'DIFFERENT' },
-        snapshotSchemaVersion: 2,
+        snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
       });
       expect(result.agreed).toBe(false);
       expect(result.differences.join(' ')).toContain('checksum');

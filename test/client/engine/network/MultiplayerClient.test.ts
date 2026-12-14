@@ -109,7 +109,7 @@ describe('MultiplayerClient', () => {
       playerId: 'player-123',
       roomId: 'room-123',
       hosted: true,
-      protocol: { snapshotSchemaVersion: 2 },
+      protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
     }))
 
     expect(connectedFn).toHaveBeenCalledWith({ playerId: 'player-123', roomId: 'room-123', hosted: true })
@@ -129,7 +129,7 @@ describe('MultiplayerClient', () => {
       protocolVersion: PROTOCOL_VERSION,
       roomId: 'room-123',
       hosted: true,
-      protocol: { snapshotSchemaVersion: 2 },
+      protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
     }))
 
     expect(connectedFn).toHaveBeenCalledWith({ playerId: 'sess-123', roomId: 'room-123', hosted: true })
@@ -137,6 +137,39 @@ describe('MultiplayerClient', () => {
     // session id owns live routing, the account id survives byte-identical.
     expect(client.playerId).toBe('sess-123')
     expect(client.accountPlayerId).toBe('player-123')
+  })
+
+  it('tracks PLAYER_LIFE_EVENT transitions and snapshot life fields', () => {
+    const lifeFn = vi.fn()
+    client.on('player_life_event', lifeFn)
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'PLAYER_LIFE_EVENT',
+      playerId: 'sess-9',
+      lifeState: 'DOWNED',
+      downedUntilMs: 123456,
+      reviveProgress: 0,
+      revivedByPlayerId: null,
+      invulnerableUntilMs: null,
+    }))
+
+    expect(client.getLifeState('sess-9')).toBe('DOWNED')
+    expect(client.getDownedPlayerIds()).toContain('sess-9')
+    expect(lifeFn).toHaveBeenCalledWith(expect.objectContaining({ playerId: 'sess-9', lifeState: 'DOWNED' }))
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'PLAYER_LIFE_EVENT',
+      playerId: 'sess-9',
+      lifeState: 'ALIVE',
+      downedUntilMs: null,
+      reviveProgress: 0,
+      revivedByPlayerId: 'sess-2',
+      invulnerableUntilMs: 999999,
+    }))
+
+    expect(client.getLifeState('sess-9')).toBe('ALIVE')
+    expect(client.getDownedPlayerIds()).not.toContain('sess-9')
+    expect(client.getLifeStateEntry('sess-9')?.revivedByPlayerId).toBe('sess-2')
   })
 
   it('rejects JOIN_ACK stamped with an incompatible protocol version loudly', () => {
@@ -155,7 +188,7 @@ describe('MultiplayerClient', () => {
       protocolVersion: PROTOCOL_VERSION + 1,
       roomId: 'room-123',
       hosted: true,
-      protocol: { snapshotSchemaVersion: 2 },
+      protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
     }))
 
     expect(connectedFn).not.toHaveBeenCalled()
@@ -306,7 +339,7 @@ describe('MultiplayerClient', () => {
 
     ;(client as any)._handleMessage(JSON.stringify({
       type: 'GAME_START',
-      protocol: { snapshotSchemaVersion: 2 },
+      protocol: { snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION },
       late: true,
       playerId: 'player-456',
       sessionId: 'session-456',
