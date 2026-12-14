@@ -203,6 +203,8 @@ export interface VoiceSignalCommand {
 export interface EnterDungeonPortalCommand {
   type: 'ENTER_DUNGEON_PORTAL';
   portalId: string;
+  /** Risk entry: ×1.75 gold/loot, seeded CURSED_STORM/ELITE_SURGE modifier. */
+  riskMode?: boolean;
 }
 
 /** Start (or restart) reviving a downed teammate. Server validates range/state. */

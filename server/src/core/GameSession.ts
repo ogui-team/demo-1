@@ -6,7 +6,8 @@ import { characterStore } from '../auth/character-store';
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, selectSeededSpawnSubset, RISK_MODE_GOLD_MULTIPLIER, type DungeonRunModifier } from '@shared/contracts';
+import { isGoldItemId } from '../data/itemCatalog';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
 // read ONE definition rather than two that drift. See `quest-contracts.ts` for why
@@ -352,6 +353,10 @@ export class GameSession {
   private players: Map<string, PlayerState> = new Map();
   /** Active revive channels, keyed by the REVIVER's session player id. */
   private reviveChannels = new Map<string, { targetId: string; progress: number }>();
+  /** Dungeon run identity (G3): modifier + seed + activated spawn subset. */
+  private dungeonRunModifier: DungeonRunModifier = 'NORMAL';
+  private dungeonRunSeed = 0;
+  private dungeonSelectedSpawns: number[] | null = null;
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
   private inventoryIdByPlayer: Map<string, string> = new Map();
@@ -437,6 +442,7 @@ export class GameSession {
     hasCosmeticEntitlement: (playerId: string, productId: string) => boolean = () => false,
     private readonly requestDungeonTransfer?: (request: {
       returnAnchor?: WorldReturnAnchor | null;
+      riskMode?: boolean;
       ws: WebSocket;
       playerId: string;
       portalId: string;
@@ -1288,7 +1294,7 @@ export class GameSession {
       walkWorldConnection: (playerId, connectionId) => this._handleWorldMapWalkConnection(playerId, connectionId),
       completeWorldAct: (playerId, actId) => this._handleWorldMapCompleteAct(playerId, actId),
       unlockWorldGate: (playerId, gateId) => this._handleWorldMapUnlockGate(playerId, gateId),
-      enterDungeonPortal: (playerId, portalId) => this._handleEnterDungeonPortal(ws, playerId, portalId),
+      enterDungeonPortal: (playerId, portalId, riskMode) => this._handleEnterDungeonPortal(ws, playerId, portalId, riskMode),
       // Mount handlers. Same fail-closed gating: only wired in frontier sessions.
       summonMount: (playerId, variantId, position) => this._handleMountSummon(playerId, variantId, position),
       dismissMount: (playerId) => this._handleMountDismiss(playerId),
@@ -1919,6 +1925,30 @@ export class GameSession {
       : DOWNED_DURATION_HUB_MS;
   }
 
+  getDungeonRunModifier(): DungeonRunModifier {
+    return this.dungeonRunModifier;
+  }
+
+  /**
+   * Stamp the run identity onto a dungeon session at entry: modifier from
+   * (riskMode, seed), plus the seeded subset of tagged spawn candidates
+   * computed from the dungeon pack (recorded for the pack spawner; the
+   * selection itself is pure — see contracts `selectSeededSpawnSubset`).
+   */
+  setDungeonRunInfo(riskMode: boolean, runSeed: number): void {
+    this.dungeonRunSeed = runSeed >>> 0;
+    this.dungeonRunModifier = dungeonRunModifierFor(riskMode, this.dungeonRunSeed);
+    const pack = getDungeonPack(this.room.selectedMap);
+    if (pack) {
+      const taggedIndices = pack.mobSpawns
+        .map((spawn, index) => (spawn.tags && spawn.tags.length > 0 ? index : -1))
+        .filter((index) => index >= 0);
+      const subset = selectSeededSpawnSubset(taggedIndices.length, this.dungeonRunSeed, 0.5)
+        .map((local) => taggedIndices[local]!);
+      this.dungeonSelectedSpawns = subset;
+    }
+  }
+
   private _broadcastLifeEvent(player: PlayerState): void {
     this._broadcastAll({
       type: 'PLAYER_LIFE_EVENT',
@@ -2474,7 +2504,12 @@ export class GameSession {
     if (!outcome.died) return;
 
     for (const drop of outcome.drops) {
-      this._placeLootDrop(drop);
+      // Risk-mode gold: the multiplier applies at drop creation (server
+      // rolls the quantity, so the prestigious loot is the loot).
+      const quantity = this.dungeonRunModifier !== 'NORMAL' && isGoldItemId(drop.itemId)
+        ? Math.ceil(drop.quantity * RISK_MODE_GOLD_MULTIPLIER)
+        : drop.quantity;
+      this._placeLootDrop(quantity === drop.quantity ? drop : { ...drop, quantity });
     }
 
     // The kill hook. Fires on EVERY death, before the drops are considered and
@@ -2529,7 +2564,10 @@ export class GameSession {
     // see `findSessionCharacter`), mirrored onto the session player state, and broadcast on
     // level-up. The session player keeps its own exp/level for the HUD/snapshot; the character
     // record is the persistent truth both are reconciled against at join.
-    this._awardKillXp(death.killedByPlayerId, mobXpForArchetype(death.archetypeId));
+    this._awardKillXp(
+      death.killedByPlayerId,
+      Math.round(mobXpForArchetype(death.archetypeId) * (this.dungeonRunModifier === 'ELITE_SURGE' ? 1.25 : 1)),
+    );
 
     // The state is pushed rather than pulled: a kill can complete a quest, and a
     // panel that only refreshed on open would sit at 49/50 until the player
@@ -2846,7 +2884,7 @@ export class GameSession {
    * instanced dungeon room/session. Validates the portal and the player's
    * authoritative position; the server runtime provisions/transfers.
    */
-  private async _handleEnterDungeonPortal(ws: WebSocket, playerId: string, portalId: string): Promise<void> {
+  private async _handleEnterDungeonPortal(ws: WebSocket, playerId: string, portalId: string, riskMode = false): Promise<void> {
     const portal = findDungeonPortalById(portalId);
     if (!portal) {
       this._sendTo(ws, {
@@ -2918,6 +2956,7 @@ export class GameSession {
     try {
       await this.requestDungeonTransfer({
         returnAnchor,
+        riskMode,
         ws,
         playerId,
         portalId: portal.id,

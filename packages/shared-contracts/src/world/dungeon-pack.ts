@@ -25,6 +25,7 @@
  * `sunwell_catacombs` entry in `mapColliders.json` carries its floor box.
  */
 
+import { SPAWN_CANDIDATE_TAGS } from '../gameplay/dungeonRun';
 import { ENEMY_VARIANT_IDS, type EnemyVariantId } from '../gameplay/enemy-variants';
 
 export interface DungeonPackVec3 {
@@ -58,6 +59,13 @@ export interface DungeonPackLight {
 export interface DungeonPackMobSpawn {
   variantId: EnemyVariantId;
   position: DungeonPackVec3;
+  /**
+   * Optional candidate markers (`spawn_candidate_mob` / `_elite` / `_chest` /
+   * `_shrine`). Tagged spawns are the seeded-variation pool: a run activates
+   * a deterministic subset (see `selectSeededSpawnSubset`); untagged spawns
+   * always activate. Absent = always active (back-compatible with v1 packs).
+   */
+  tags?: string[];
 }
 
 export interface DungeonPack {
@@ -150,6 +158,11 @@ export function validateDungeonPack(pack: unknown): string[] {
       errors.push(`${where}.variantId is not a known EnemyVariantId: ${String(s?.variantId)}`);
     }
     checkVec(`${where}.position`, s?.position);
+    if (s?.tags !== undefined) {
+      if (!Array.isArray(s.tags) || s.tags.some((tag) => !(SPAWN_CANDIDATE_TAGS as readonly string[]).includes(tag))) {
+        errors.push(`${where}.tags must be a subset of the spawn-candidate tags`);
+      }
+    }
   };
   if (!Array.isArray(root.mobSpawns)) errors.push('mobSpawns must be an array');
   else root.mobSpawns.forEach((spawn, i) => checkSpawn(`mobSpawns[${i}]`, spawn));

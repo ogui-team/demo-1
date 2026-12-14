@@ -345,7 +345,7 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * id/proximity/eligibility using authoritative player state and asks the
    * server runtime to provision/transfer.
    */
-  enterDungeonPortal?: (playerId: string, portalId: string) => void | Promise<void>;
+  enterDungeonPortal?: (playerId: string, portalId: string, riskMode?: boolean) => void | Promise<void>;
   // W8 bank
   bankDeposit?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
   bankWithdraw?: (playerId: string, itemId: string, count: number) => { ok: boolean; reason?: string };
@@ -751,7 +751,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (actor.dead) break;
       const portalId = typeof data.portalId === 'string' ? data.portalId.trim() : '';
       if (!portalId) break;
-      void options.enterDungeonPortal?.(actor.id, portalId);
+      void options.enterDungeonPortal?.(actor.id, portalId, data.riskMode === true);
       break;
     }
     case 'mount_summon': {

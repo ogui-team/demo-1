@@ -406,6 +406,8 @@ interface DungeonTransferRequest {
   maxPlayers: number;
   /** Exit anchor computed at the source gate; seeded onto the dungeon player. */
   returnAnchor?: WorldReturnAnchor | null;
+  /** Risk entry (×1.75 gold, seeded modifier). */
+  riskMode?: boolean;
 }
 
 /**
@@ -613,6 +615,7 @@ function provisionDungeonTransfer(
   if (request.returnAnchor) {
     provisionedSession.setReturnAnchor(sessionPlayerId, request.returnAnchor);
   }
+  provisionedSession.setDungeonRunInfo(request.riskMode ?? false, request.seed);
   // Start only after the player exists. `start()` before `addPlayer` is what
   // produced empty snapshots (and the FATAL log) for every fresh instance.
   if (createdNew) {
@@ -2069,6 +2072,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         }
 
         // Provision a separate instanced dungeon room/session (explicit topology).
+        const dungeonRunSeed = (Date.now() ^ (dungeonPlayerId.length * 2654435761)) >>> 0;
         const dungeonRoom = lobbyManager.createRoom({
           name: portal.label,
           map: portal.dungeonId,
@@ -2078,6 +2082,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           roundDurationSec: 1800,
           persistent: false,
           botCount: 0,
+          worldSeed: dungeonRunSeed,
         });
         dungeonRoom.status = 'in_game';
         // Record the new instance so the next party member enters THIS room.
@@ -2139,6 +2144,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (entryReturnAnchor) {
           dungeonSession.setReturnAnchor(dungeonSessionPlayerId, entryReturnAnchor);
         }
+        dungeonSession.setDungeonRunInfo(msg.riskMode === true, dungeonRunSeed);
         sessions.set(dungeonRoom.id, dungeonSession);
         dungeonSession.start();
 

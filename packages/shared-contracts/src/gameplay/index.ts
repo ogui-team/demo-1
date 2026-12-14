@@ -14,6 +14,7 @@ export * from './caravan';
 export * from './constants';
 export * from './entity';
 export * from './lifeState';
+export * from './dungeonRun';
 export * from './avatar-emote';
 export * from './physical-armor';
 export * from './physical-armor-table';
