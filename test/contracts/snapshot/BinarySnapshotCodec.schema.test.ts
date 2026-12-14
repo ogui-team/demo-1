@@ -185,8 +185,39 @@ describe('BinarySnapshotCodec schema round-trip', () => {
 
     // Tamper the version byte (offset 2 in the fixed header).
     const tampered = new Uint8Array(encoded as Uint8Array)
-    tampered[2] = SNAPSHOT_VERSION === 2 ? 3 : 2
+    tampered[2] = SNAPSHOT_VERSION + 1
     expect(decodeSnapshotBinary(tampered)).toBeNull()
+  })
+
+  it('round-trips the v3 life-state fields (code, permille progress, remaining seconds)', () => {
+    const entity = {
+      id: 'player-9',
+      position: { x: 1, y: 2, z: 3 },
+      dead: true,
+      lifeState: 'DOWNED',
+      reviveProgress: 0.5,
+      downedRemainingSec: 287,
+    }
+
+    const encoded = encodeSnapshotBinary(positionHashlessMessage({ entities: [entity] }))
+    expect(encoded).not.toBeNull()
+
+    const got = decodeSnapshotBinary(encoded as Uint8Array)!.entities[0]
+    expect(got.lifeState).toBe('DOWNED')
+    expect(got.reviveProgress).toBeCloseTo(0.5, 3)
+    expect(got.downedRemainingSec).toBe(287)
+    expect(got.dead).toBe(true)
+  })
+
+  it('omits life-state fields entirely when absent (sparse record stays sparse)', () => {
+    const encoded = encodeSnapshotBinary(positionHashlessMessage({
+      entities: [{ id: 'player-2', position: { x: 0, y: 1, z: 0 } }],
+    }))
+    expect(encoded).not.toBeNull()
+    const got = decodeSnapshotBinary(encoded as Uint8Array)!.entities[0]
+    expect('lifeState' in got).toBe(false)
+    expect('reviveProgress' in got).toBe(false)
+    expect('downedRemainingSec' in got).toBe(false)
   })
 
   it('a truncated buffer decodes to null rather than throwing', () => {

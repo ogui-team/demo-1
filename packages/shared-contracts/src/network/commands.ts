@@ -205,6 +205,22 @@ export interface EnterDungeonPortalCommand {
   portalId: string;
 }
 
+/** Start (or restart) reviving a downed teammate. Server validates range/state. */
+export interface ReviveStartCommand {
+  type: 'REVIVE_START';
+  targetSessionPlayerId: string;
+}
+
+/** Abandon your in-flight revive channel. */
+export interface ReviveCancelCommand {
+  type: 'REVIVE_CANCEL';
+}
+
+/** Give up while DOWNED: respawn now at the zone's respawn point. */
+export interface GiveUpRespawnCommand {
+  type: 'GIVE_UP_RESPAWN';
+}
+
 /** Party membership commands, on the same socket as every other client message. */
 export interface PartyCommandMessage {
   type: 'PARTY_COMMAND';
@@ -229,6 +245,9 @@ export type ClientToServerMessage =
   | WeaponSwitchCommand
   | VoiceSignalCommand
   | EnterDungeonPortalCommand
+  | ReviveStartCommand
+  | ReviveCancelCommand
+  | GiveUpRespawnCommand
   | PartyCommandMessage;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

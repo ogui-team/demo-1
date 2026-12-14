@@ -37,6 +37,9 @@ export type {
   ClientToServerMessageType,
   VoiceSignalKind,
   VoiceSignalCommand,
+  ReviveStartCommand,
+  ReviveCancelCommand,
+  GiveUpRespawnCommand,
 } from './commands';
 export type {
   IdentitySnapshot,
@@ -51,6 +54,7 @@ export type {
   PlayerLeaveEvent,
   PlayerKilledEvent,
   PlayerDiedEvent,
+  PlayerLifeEvent,
   PlayerRespawnEvent,
   RoundStartEvent,
   RoundEndEvent,

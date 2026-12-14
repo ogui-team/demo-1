@@ -1,3 +1,4 @@
+import type { PlayerLifeState } from '../gameplay/lifeState';
 import type { RoundState } from '../gameplay/session';
 import type { AuthProvider } from '../sdk/auth-contracts';
 import type { ProtocolVersion } from './capabilities';
@@ -124,6 +125,23 @@ export interface PlayerDiedEvent {
   type: 'PLAYER_DIED';
   playerId: string;
   killedBy: string;
+}
+
+/**
+ * Authoritative life-state transition for one player. Sent on down
+ * (fatal damage in a downable session), revive start/cancel/complete,
+ * bleedout/give-up respawn, and post-revive grace start. `playerId` is
+ * the session player id the subject plays under. Progress updates ride
+ * the snapshot; this event carries the transitions and deadlines.
+ */
+export interface PlayerLifeEvent {
+  type: 'PLAYER_LIFE_EVENT';
+  playerId: string;
+  lifeState: PlayerLifeState;
+  downedUntilMs: number | null;
+  reviveProgress: number;
+  revivedByPlayerId: string | null;
+  invulnerableUntilMs: number | null;
 }
 
 export interface PlayerRespawnEvent {
@@ -255,6 +273,7 @@ export type ServerToClientMessage =
   | PlayerLeaveEvent
   | PlayerKilledEvent
   | PlayerDiedEvent
+  | PlayerLifeEvent
   | PlayerRespawnEvent
   | RoundStartEvent
   | RoundEndEvent

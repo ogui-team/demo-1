@@ -60,6 +60,9 @@ export const PRESENCE_HAS_EXP = 0x020000;
 export const PRESENCE_HAS_SKILL_CREDITS = 0x040000;
 export const PRESENCE_HAS_SKILLS = 0x080000;
 export const PRESENCE_HAS_IS_GROUNDED = 0x100000;
+export const PRESENCE_HAS_LIFE_STATE = 0x200000;
+export const PRESENCE_HAS_REVIVE_PROGRESS = 0x400000;
+export const PRESENCE_HAS_DOWNED_REMAINING = 0x800000;
 
 /**
  * The complete field manifest, in the order the binary record writes them.
@@ -90,6 +93,9 @@ export const SNAPSHOT_SCHEMA_MANIFEST: readonly FieldCodec[] = [
   { field: 'exp', version: 1, presenceBit: PRESENCE_HAS_EXP, codec: 'uint32' },
   { field: 'skillCredits', version: 1, presenceBit: PRESENCE_HAS_SKILL_CREDITS, codec: 'uint16' },
   { field: 'skills', version: 1, presenceBit: PRESENCE_HAS_SKILLS, codec: 'json' },
+  { field: 'lifeState', version: 3, presenceBit: PRESENCE_HAS_LIFE_STATE, codec: 'uint16' },
+  { field: 'reviveProgress', version: 3, presenceBit: PRESENCE_HAS_REVIVE_PROGRESS, codec: 'uint16' },
+  { field: 'downedRemainingSec', version: 3, presenceBit: PRESENCE_HAS_DOWNED_REMAINING, codec: 'uint16' },
 ];
 
 /** Every field key the binary format can carry. Re-exported by

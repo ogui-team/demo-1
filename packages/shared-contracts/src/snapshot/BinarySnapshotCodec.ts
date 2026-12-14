@@ -84,7 +84,7 @@
  */
 
 export const SNAPSHOT_MAGIC = 0x5744; // 'WD' in little-endian
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_FLAGS_BINARY = 0x01;
 
 /**
@@ -118,6 +118,9 @@ const PRESENCE_HAS_EXP = 0x020000;
 const PRESENCE_HAS_SKILL_CREDITS = 0x040000;
 const PRESENCE_HAS_SKILLS = 0x080000;
 const PRESENCE_HAS_IS_GROUNDED = 0x100000;
+const PRESENCE_HAS_LIFE_STATE = 0x200000;
+const PRESENCE_HAS_REVIVE_PROGRESS = 0x400000;
+const PRESENCE_HAS_DOWNED_REMAINING = 0x800000;
 
 const MAX_UINT8 = 255;
 const MAX_UINT16 = 65535;
@@ -130,6 +133,8 @@ const EMPTY = new Uint8Array(0);
  * outside this set makes the encoder fall back to JSON — see the header.
  */
 import { ENCODABLE_ENTITY_KEYS } from './SnapshotSchema';
+import { LIFE_STATE_CODE, lifeStateFromCode } from '../gameplay/lifeState';
+import type { PlayerLifeState } from '../gameplay/lifeState';
 
 /** The message the server puts on the wire. JSON and binary share it. */
 export interface SnapshotBinaryMessage {
@@ -196,6 +201,7 @@ const UINT16_FIELDS: ReadonlyArray<readonly [number, string]> = [
   [PRESENCE_HAS_DEATHS, 'deaths'],
   [PRESENCE_HAS_LEVEL, 'level'],
   [PRESENCE_HAS_SKILL_CREDITS, 'skillCredits'],
+  [PRESENCE_HAS_DOWNED_REMAINING, 'downedRemainingSec'],
 ];
 
 /**
@@ -246,6 +252,21 @@ function encodeEntityRecord(entity: Record<string, unknown>): Uint8Array | null 
     if (skillsJson.length > MAX_UINT16) return null;
   }
 
+  // Life-state fields (schema v3): encoded AFTER skills, both directions.
+  // lifeState travels as its numeric code; reviveProgress as permille.
+  let lifeStateCode: number | null = null;
+  if (entity.lifeState !== undefined) {
+    const code = LIFE_STATE_CODE[entity.lifeState as PlayerLifeState];
+    if (code === undefined) return null;
+    lifeStateCode = code;
+  }
+  let revivePermille: number | null = null;
+  if (entity.reviveProgress !== undefined) {
+    const progress = entity.reviveProgress;
+    if (typeof progress !== 'number' || !Number.isFinite(progress)) return null;
+    revivePermille = Math.max(0, Math.min(MAX_UINT16, Math.round(progress * 1000)));
+  }
+
   const idBytes = utf8(id);
   const typeBytes = entity.type !== undefined ? utf8(entity.type as string) : EMPTY;
   const nameBytes = entity.name !== undefined ? utf8(entity.name as string) : EMPTY;
@@ -275,6 +296,8 @@ function encodeEntityRecord(entity: Record<string, unknown>): Uint8Array | null 
   if (entity.state !== undefined) presence |= PRESENCE_HAS_STATE;
   if (exp !== null) presence |= PRESENCE_HAS_EXP;
   if (entity.skills !== undefined) presence |= PRESENCE_HAS_SKILLS;
+  if (lifeStateCode !== null) presence |= PRESENCE_HAS_LIFE_STATE;
+  if (revivePermille !== null) presence |= PRESENCE_HAS_REVIVE_PROGRESS;
 
   let size = 1 + idBytes.length + 12 + 3;
   if (entity.type !== undefined) size += 1 + typeBytes.length;
@@ -285,6 +308,8 @@ function encodeEntityRecord(entity: Record<string, unknown>): Uint8Array | null 
   if (exp !== null) size += 4;
   if (entity.state !== undefined) size += 1 + stateBytes.length;
   if (entity.skills !== undefined) size += 2 + skillsJson.length;
+  if (lifeStateCode !== null) size += 2;
+  if (revivePermille !== null) size += 2;
 
   const record = new Uint8Array(size);
   const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
@@ -331,6 +356,12 @@ function encodeEntityRecord(entity: Record<string, unknown>): Uint8Array | null 
   if (entity.skills !== undefined) {
     view.setUint16(offset, skillsJson.length, true); offset += 2;
     record.set(skillsJson, offset); offset += skillsJson.length;
+  }
+  if (lifeStateCode !== null) {
+    view.setUint16(offset, lifeStateCode, true); offset += 2;
+  }
+  if (revivePermille !== null) {
+    view.setUint16(offset, revivePermille, true); offset += 2;
   }
 
   return record;
@@ -641,6 +672,18 @@ function decodeEntityRecord(
     if (bytes === null) return null;
     entity.skills = JSON.parse(decoder.decode(bytes)) as unknown;
     offset += length;
+  }
+
+  if ((presence & PRESENCE_HAS_LIFE_STATE) !== 0) {
+    if (offset + 2 > buffer.length) return null;
+    entity.lifeState = lifeStateFromCode(view.getUint16(offset, true));
+    offset += 2;
+  }
+
+  if ((presence & PRESENCE_HAS_REVIVE_PROGRESS) !== 0) {
+    if (offset + 2 > buffer.length) return null;
+    entity.reviveProgress = view.getUint16(offset, true) / 1000;
+    offset += 2;
   }
 
   return { value: entity, nextOffset: offset };

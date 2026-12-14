@@ -4,7 +4,7 @@
  * SNAPSHOT_SCHEMA_VERSION will affect CRC32 determinism validation.
  */
 
-export const SNAPSHOT_SCHEMA_VERSION = 2;
+export const SNAPSHOT_SCHEMA_VERSION = 3;
 export const SNAPSHOT_DELTA_MODE = 'sparse-entity-delta-v1' as const;
 
 import type { WorldMapState } from '../world/world-map-state';

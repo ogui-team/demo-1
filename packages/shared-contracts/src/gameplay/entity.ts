@@ -9,6 +9,7 @@
 
 import type { TropicalHorrorArchetypeId } from './archetypes';
 import type { FrontierArchetypeId } from './frontier-archetypes';
+import type { PlayerLifeState, WorldReturnAnchor } from './lifeState';
 
 /**
  * Vector3 type for position, rotation, velocity
@@ -150,6 +151,23 @@ export interface PlayerState {
   respawnAt: number | null;
   ws?: any; // WebSocket reference (server-only)
   isBot?: boolean;
+  /**
+   * Authoritative life state. Absent on legacy/hand-built states means
+   * ALIVE. Server-owned; clients render from it, never write it.
+   */
+  lifeState?: PlayerLifeState;
+  /** Bleedout deadline (server clock, ms) while DOWNED; null otherwise. */
+  downedUntilMs?: number | null;
+  /** Revive channel progress 0..1 while a revive is in flight on this player. */
+  reviveProgress?: number;
+  /** Session id of the player who last revived this one. */
+  revivedByPlayerId?: string | null;
+  /** Post-revive grace deadline (server clock, ms); damage is ignored until then. */
+  invulnerableUntilMs?: number | null;
+  /** Lifetime revives performed by this player in this session. */
+  revivesCount?: number;
+  /** Dungeon-exit anchor; set on entry, consumed + cleared on hub return. */
+  returnAnchor?: WorldReturnAnchor | null;
 }
 
 /**
@@ -216,6 +234,12 @@ export interface EntityState {
   isReloading?: boolean;
   statusMovementModifier?: any | null; // PlayerStatusMovementModifier (environment-specific)
   IS_PLAYER_CONTROLLED?: boolean;
+  /** Wire life state (binary schema v3+). Absent means ALIVE. */
+  lifeState?: PlayerLifeState;
+  /** Revive channel progress 0..1 (binary: permille). */
+  reviveProgress?: number;
+  /** Seconds of bleedout remaining, as of this snapshot (binary v3+). */
+  downedRemainingSec?: number;
   [key: string]: unknown;
 }
 
