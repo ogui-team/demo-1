@@ -266,6 +266,92 @@ describe('authored pack spawns (G3-T1 activation)', () => {
   });
 });
 
+describe('dungeon clear flow with the real pack runtime (G3-T2/G4-T2)', () => {
+  let session: GameSession;
+  const sent: any[] = [];
+  const clearedRecords: any[] = [];
+  const suffix = Math.floor(Math.random() * 1e9);
+  const A = 'player-a-' + suffix;
+
+  const createRoom = (overrides: Record<string, unknown> = {}): any => ({
+    id: 'room-clear',
+    name: 'Clear Room',
+    players: new Map(),
+    selectedMap: 'windmill_crypt',
+    selectedMode: 'ffa',
+    status: 'in_game',
+    countdown: 0,
+    hostId: 'host-1',
+    maxPlayers: 8,
+    killLimit: 100,
+    roundDurationSec: 1800,
+    persistent: false,
+    spawnPoints: [{ x: 0, y: 1, z: 0 }],
+    stagedWorldObjects: new Map(),
+    botCount: 0,
+    worldSeed: 42,
+    ...overrides,
+  });
+
+  const mockWs = () => ({
+    readyState: WebSocket.OPEN,
+    send: vi.fn((raw: string) => { try { sent.push(JSON.parse(raw)); } catch { /* noop */ } }),
+    glove: undefined,
+  }) as unknown as WebSocket;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(6_000_000);
+    sent.length = 0;
+    clearedRecords.length = 0;
+    session = new GameSession(createRoom(), 60, undefined, undefined, {
+      onDungeonRunCleared: (record) => {
+        clearedRecords.push(record);
+        return { isServerRecord: true, previousBestMs: null };
+      },
+    });
+    session.addPlayer(mockWs(), A, 'Alice');
+    session.setDungeonRunInfo(true, 1234);
+  });
+
+  afterEach(() => {
+    session.stop();
+    const inventoryId = (session as unknown as { inventoryIdFor(id: string): string }).inventoryIdFor(A);
+    inventoryManager.evict(inventoryId);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('killing the authored boss completes the run: summary, record, gold bonus', () => {
+    const runtime = (session as unknown as { frontierPackRuntime: any }).frontierPackRuntime;
+    const boss = runtime.listMobs().find((m: any) => m.authoredBoss === true);
+    expect(boss, 'authored boss should be armed').toBeDefined();
+
+    const inventoryId = (session as unknown as { inventoryIdFor(id: string): string }).inventoryIdFor(A);
+    const goldBefore = (inventoryManager.get(inventoryId)?.items ?? [])
+      .filter((i) => i.itemId === 'gold_coin')
+      .reduce((sum, i) => sum + i.quantity, 0);
+
+    (session as unknown as { _damageFrontierMob(i: number, a: number, s: string): void })
+      ._damageFrontierMob(boss.index, 999_999, A);
+
+    const summary = sent.find((m) => m.type === 'DUNGEON_RUN_SUMMARY');
+    expect(summary).toBeDefined();
+    expect(summary.dungeonId).toBe('windmill_crypt');
+    expect(summary.rank).toMatch(/^[SABC]$/);
+    expect(summary.isServerRecord).toBe(true);
+    expect(clearedRecords).toHaveLength(1);
+    expect(clearedRecords[0].dungeonId).toBe('windmill_crypt');
+
+    const goldAfter = (inventoryManager.get(inventoryId)?.items ?? [])
+      .filter((i) => i.itemId === 'gold_coin')
+      .reduce((sum, i) => sum + i.quantity, 0);
+    expect(goldAfter).toBeGreaterThan(goldBefore);
+    expect(summary.goldBonus).toBeGreaterThan(0);
+    expect(goldAfter - goldBefore).toBe(summary.goldBonus);
+  });
+});
+
 describe('gear perks (G3-T3)', () => {
   const suffix = Math.floor(Math.random() * 1e9);
   const A = 'player-a-' + suffix;

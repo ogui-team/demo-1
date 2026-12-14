@@ -551,46 +551,68 @@ export class InventoryManager {
     const def = CATALOG_MAP.get(itemId);
     if (!def) return { ok: false, reason: `Unknown item id: ${itemId}`, inventory: inv };
 
-    const qty = Math.max(1, Math.min(quantity, def.maxStack));
+    // Place across as many stacks as the quantity needs. The previous
+    // clamp silently truncated any grant above one maxStack (a 1,313-gold
+    // dungeon bonus landed as 999) — gold grants are the common case, so
+    // overflow that fits on the grid must never vanish.
+    let remaining = Math.max(0, Math.floor(quantity));
+    let placed = 0;
+    let firstStackInstanceId: string | null = null;
 
-    // Try to stack onto an existing item of the same type (if stackable)
     if (def.maxStack > 1) {
       for (const it of inv.items) {
+        if (remaining <= 0) break;
         if (it.itemId === itemId && it.quantity < def.maxStack) {
-          it.quantity = Math.min(it.quantity + qty, def.maxStack);
-          inv.version++;
-          saveToDisk(inv);
-          this.diskWriteCount += 1;
-          this.mutationCount += 1;
-          this.events.emit('changed', { action: 'stack', playerId, instanceId: it.instanceId });
-          return { ok: true, inventory: inv };
+          const added = Math.min(def.maxStack - it.quantity, remaining);
+          it.quantity += added;
+          remaining -= added;
+          placed += added;
+          firstStackInstanceId ??= it.instanceId;
         }
       }
     }
 
-    // Find the first empty cell region
-    for (let y = 0; y <= inv.rows - def.gridH; y++) {
-      for (let x = 0; x <= inv.cols - def.gridW; x++) {
-        if (canPlace(inv, null, itemId, x, y)) {
-          inv.items.push({
-            instanceId: makeInstanceId(),
-            itemId,
-            gridX: x,
-            gridY: y,
-            quantity: qty,
-            equipped: false,
-          });
-          inv.version++;
-          saveToDisk(inv);
-          this.diskWriteCount += 1;
-          this.mutationCount += 1;
-          this.events.emit('changed', { action: 'give', playerId, itemId });
-          return { ok: true, inventory: inv };
+    while (remaining > 0) {
+      const qty = Math.min(remaining, def.maxStack);
+      let placedStack = false;
+      for (let y = 0; y <= inv.rows - def.gridH && !placedStack; y++) {
+        for (let x = 0; x <= inv.cols - def.gridW; x++) {
+          if (canPlace(inv, null, itemId, x, y)) {
+            const instanceId = makeInstanceId();
+            inv.items.push({
+              instanceId,
+              itemId,
+              gridX: x,
+              gridY: y,
+              quantity: qty,
+              equipped: false,
+            });
+            firstStackInstanceId ??= instanceId;
+            remaining -= qty;
+            placed += qty;
+            placedStack = true;
+            break;
+          }
         }
       }
+      if (!placedStack) break;
     }
 
-    return { ok: false, reason: 'Inventory full — no space for item', inventory: inv };
+    if (placed === 0) {
+      return { ok: false, reason: 'Inventory full — no space for item', inventory: inv };
+    }
+
+    inv.version++;
+    saveToDisk(inv);
+    this.diskWriteCount += 1;
+    this.mutationCount += 1;
+    this.events.emit('changed', {
+      action: firstStackInstanceId && def.maxStack > 1 ? 'stack' : 'give',
+      playerId,
+      itemId,
+      instanceId: firstStackInstanceId ?? undefined,
+    });
+    return { ok: true, inventory: inv };
   }
 
   /**

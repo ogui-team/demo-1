@@ -169,7 +169,10 @@ describe('InventoryManager', () => {
     expect(result.ok).toBe(true)
     expect(stacked).toBeDefined()
     expect(stacked?.quantity).toBe(3)
-    expect(result.inventory.items.filter((item) => item.itemId === 'health_potion_sm')).toHaveLength(1)
+    // Overflow beyond the first stack's cap now spills into a second stack
+    // instead of being silently discarded (giveItem used to clamp the whole
+    // grant to one maxStack — a 1,313-gold bonus landed as 999).
+    expect(result.inventory.items.filter((item) => item.itemId === 'health_potion_sm')).toHaveLength(2)
     expect(writeSpy).toHaveBeenCalled()
   })
 
