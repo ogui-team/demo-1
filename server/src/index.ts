@@ -4,7 +4,9 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer } from 'http';
 import * as path from 'node:path';
 import * as fs from 'fs';
-import { GameSession, sanitizePlayerAppearancePayload } from './core/GameSession';
+import { GameSession, computeDungeonReturnAnchor, sanitizePlayerAppearancePayload } from './core/GameSession';
+import { getAureliaWalkableSurfaceHeightAt } from '@shared/contracts';
+import type { WorldReturnAnchor } from '@shared/contracts';
 import { LobbyManager } from './system/LobbyManager';
 import { PartyService, type PartyMemberProfile, type PartyResolvablePlayer } from './match/PartyService';
 import { DungeonInstanceService } from './match/DungeonInstanceService';
@@ -402,6 +404,126 @@ interface DungeonTransferRequest {
   map: string;
   seed: number;
   maxPlayers: number;
+  /** Exit anchor computed at the source gate; seeded onto the dungeon player. */
+  returnAnchor?: WorldReturnAnchor | null;
+}
+
+/**
+ * Dungeon party-wipe exit: move every wiped player from the instance back
+ * to the persistent overworld, consuming each player's return anchor so
+ * they land outside the gate they entered through (with exit grace),
+ * never at a generic spawn. Returns false when the overworld cannot take
+ * them (capacity) — the caller then falls back to in-instance respawn
+ * rather than stranding the party between sessions.
+ */
+function exitWipedPartyToOverworld(sourceSession: GameSession, playerIds: string[]): boolean {
+  const targetMap = 'aurelia_frontier';
+  let targetRoom = lobbyManager.listRooms().find(
+    (room) => room.persistent && room.selectedMap === targetMap && (room.status === 'in_game' || room.status === 'waiting'),
+  );
+  if (!targetRoom) {
+    if (!canHostAnotherSession(sessions.size)) {
+      console.warn('[Server] Party wipe exit refused: server at session capacity');
+      return false;
+    }
+    targetRoom = lobbyManager.createRoom({
+      name: 'Aurelia Frontier',
+      map: targetMap,
+      mode: hostGameModeForMap(targetMap),
+      maxPlayers: MMO_HETZNER_STARTER_PROFILE.targetConcurrentOverworldPlayers,
+      killLimit: 0,
+      roundDurationSec: 0,
+      persistent: true,
+      botCount: 0,
+    });
+    targetRoom.status = 'in_game';
+  }
+
+  let targetSession = sessions.get(targetRoom.id);
+  let createdTarget = false;
+  if (!targetSession) {
+    targetSession = new GameSession(
+      targetRoom,
+      capacityConfig.tickRateHz,
+      (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
+      (request) => provisionDungeonTransfer(request, undefined, targetRoom!.id),
+      { onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(targetSession!, ids) },
+    );
+    serverMetrics.registerSession(targetRoom.id);
+    const ti = instrumentSessionTick(targetSession, targetRoom.id, serverMetrics);
+    serverMetrics.setTickInstrumentation(targetRoom.id, ti.installed, ti.reason);
+    restoreFrontierWorld(targetRoom.id, targetSession);
+    createdTarget = true;
+  }
+
+  let transferred = 0;
+  for (const playerId of playerIds) {
+    const ws = sourceSession.getPlayerWs(playerId);
+    if (!ws) continue;
+    const transferData = sourceSession.getTransferPlayerDataByWs(ws);
+    if (!transferData) continue;
+    const accountId = accountIdOfSessionPlayerId(transferData.sessionPlayerId);
+    const targetSessionPlayerId = mintSessionPlayerId(accountId, `${sourceSession.sessionId}:${playerId}`, false);
+
+    lobbyManager.leaveRoom(ws);
+    sourceSession.removePlayer(ws);
+    sourceSession.notifyOthersPlayerLeft(transferData.sessionPlayerId);
+    if (!lobbyManager.joinRoomForTransfer(ws, targetRoom.id, targetSessionPlayerId, transferData.name, transferData.appearance, transferData.archetypeId, transferData.frontierArchetypeId, transferData.allocation, accountId, transferData.characterId)) {
+      continue;
+    }
+    targetSession.addPlayer(
+      ws,
+      targetSessionPlayerId,
+      transferData.name,
+      transferData.appearance,
+      transferData.archetypeId,
+      transferData.frontierArchetypeId,
+      transferData.allocation,
+      transferData.inventoryId,
+    );
+    if (createdTarget) {
+      sessions.set(targetRoom.id, targetSession);
+      targetSession.start();
+      createdTarget = false;
+    }
+    if (transferData.returnAnchor && transferData.returnAnchor.worldId === targetMap) {
+      // Anchor consumption needs the anchor ON the new player state first.
+      targetSession.setReturnAnchor(targetSessionPlayerId, transferData.returnAnchor);
+      targetSession.applyReturnAnchorToPlayer(targetSessionPlayerId, Date.now());
+    }
+    inventorySessionGuard.bind(ws, accountId, transferData.inventoryId);
+    const roomProtocol = createRoomProtocol(targetRoom.id, targetMap, targetRoom.worldSeed);
+    ws.send(JSON.stringify({
+      type: 'GAME_START',
+      map: targetMap,
+      mode: targetRoom.selectedMode,
+      sessionId: targetRoom.id,
+      accountId,
+      sessionPlayerId: targetSessionPlayerId,
+      identitySnapshot: null,
+      protocolVersion: PROTOCOL_VERSION,
+      protocol: roomProtocol,
+      dungeon: { portalId: '', dungeonId: targetMap, instanceId: targetRoom.id, returnToMap: sourceSession.sessionId },
+    }));
+    ws.send(JSON.stringify({
+      type: 'INVENTORY_SYNC',
+      inventory: inventoryManager.getOrCreate(transferData.inventoryId),
+    }));
+    transferred += 1;
+  }
+
+  if (sourceSession.getPlayerCount() === 0 && !sourceSession.isPersistentWorld()) {
+    sourceSession.stop();
+    sessions.delete(sourceSession.sessionId);
+    serverMetrics.unregisterSession(sourceSession.sessionId);
+    dungeonInstanceService.release(sourceSession.sessionId);
+  }
+  logServerEvent('info', 'dungeon.party_wipe_exit', {
+    sessionId: sourceSession.sessionId,
+    targetSessionId: targetRoom.id,
+    transferred,
+  });
+  return transferred > 0;
 }
 
 function provisionDungeonTransfer(
@@ -438,10 +560,12 @@ function provisionDungeonTransfer(
     created.status = 'in_game';
     dungeonInstanceService.register(created.id, request.dungeonId, accountId);
 
-    const createdSession = new GameSession(
+    const createdSession: GameSession = new GameSession(
       created,
       capacityConfig.tickRateHz,
       (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
+      undefined,
+      { onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(createdSession, ids) },
     );
     serverMetrics.registerSession(created.id);
     const instrumentation = instrumentSessionTick(createdSession, created.id, serverMetrics);
@@ -482,12 +606,18 @@ function provisionDungeonTransfer(
     return;
   }
 
-  session.addPlayer(request.ws, sessionPlayerId, request.playerId, null, null, null, null, accountId);
+  // Narrowed once here: `session` is captured by the wipe hook closure, so
+  // TS (correctly) refuses to trust the outer narrowing past any closure.
+  const provisionedSession: GameSession = session;
+  provisionedSession.addPlayer(request.ws, sessionPlayerId, request.playerId, null, null, null, null, accountId);
+  if (request.returnAnchor) {
+    provisionedSession.setReturnAnchor(sessionPlayerId, request.returnAnchor);
+  }
   // Start only after the player exists. `start()` before `addPlayer` is what
   // produced empty snapshots (and the FATAL log) for every fresh instance.
   if (createdNew) {
-    sessions.set(room.id, session);
-    session.start();
+    sessions.set(room.id, provisionedSession);
+    provisionedSession.start();
   }
 
   const roomMap = room.selectedMap ?? request.map;
@@ -1806,6 +1936,13 @@ wss.on('connection', (ws: WebSocket, req) => {
             transferData.allocation,
             transferData.inventoryId,
           );
+          // Exit consumption: land outside the gate entered through, with
+          // grace, when the anchor belongs to this overworld. The anchor is
+          // cleared by consumption; GAME_START follows immediately below.
+          if (transferData.returnAnchor && transferData.returnAnchor.worldId === targetMap) {
+            targetSession.setReturnAnchor(targetSessionPlayerId, transferData.returnAnchor);
+            targetSession.applyReturnAnchorToPlayer(targetSessionPlayerId, Date.now());
+          }
           // Start only after the player exists: starting an empty session logs
           // the FATAL "WorldState is empty" and reads as a crash.
           if (createdTargetSession) {
@@ -1946,6 +2083,19 @@ wss.on('connection', (ws: WebSocket, req) => {
         // Record the new instance so the next party member enters THIS room.
         dungeonInstanceService.register(dungeonRoom.id, portal.dungeonId, dungeonPlayerId);
 
+        // Return anchor: computed from the gate + approach direction BEFORE
+        // leaving the source session (the player's position is the evidence),
+        // seeded onto the dungeon player below, consumed on every exit path.
+        const departingForAnchor = sourceSession.getPlayerByWs(ws);
+        const entryReturnAnchor = departingForAnchor
+          ? computeDungeonReturnAnchor(
+              portal,
+              departingForAnchor.position,
+              lobbyManager.getRoomForWs(ws)?.selectedMap ?? 'aurelia_frontier',
+              (x, z) => getAureliaWalkableSurfaceHeightAt(x, z),
+            )
+          : null;
+
         // Remove from source lobby membership and source session.
         lobbyManager.leaveRoom(ws);
         sourceSession.removePlayer(ws);
@@ -1964,11 +2114,12 @@ wss.on('connection', (ws: WebSocket, req) => {
           break;
         }
 
-        const dungeonSession = new GameSession(
+        const dungeonSession: GameSession = new GameSession(
           dungeonRoom,
           capacityConfig.tickRateHz,
           (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
           (request) => provisionDungeonTransfer(request, authResult.context.identitySnapshot, dungeonRoom.id),
+          { onDungeonPartyWipe: (ids) => exitWipedPartyToOverworld(dungeonSession, ids) },
         );
         serverMetrics.registerSession(dungeonRoom.id);
         const tickInstrumentation = instrumentSessionTick(dungeonSession, dungeonRoom.id, serverMetrics);
@@ -1985,6 +2136,9 @@ wss.on('connection', (ws: WebSocket, req) => {
           transferData.allocation,
           transferData.inventoryId,
         );
+        if (entryReturnAnchor) {
+          dungeonSession.setReturnAnchor(dungeonSessionPlayerId, entryReturnAnchor);
+        }
         sessions.set(dungeonRoom.id, dungeonSession);
         dungeonSession.start();
 

@@ -100,6 +100,7 @@ import { planPlusTierStepGrant } from '../gameplay/PlusTierSteps';
 import {
   findDungeonPortalById,
   LANDMARK_DUNGEON_PORTALS,
+  RETURN_ANCHOR_EXIT_DISTANCE_M,
   SUNWELL_DUNGEON_PORTAL,
   DOWNED_DURATION_DUNGEON_MS,
   DOWNED_DURATION_HUB_MS,
@@ -108,6 +109,7 @@ import {
   REVIVE_CANCEL_RANGE_M,
   REVIVE_DURATION_MS,
   REVIVE_RANGE_M,
+  type WorldReturnAnchor,
 } from '@shared/contracts';
 // The server-side gold balance. Gold is an inventory item on both sides, not a
 // `PlayerState` field, so this reads the grid — see `GOLD_ITEM_IDS` for why five
@@ -312,6 +314,37 @@ function sanitizeCreditedItemMetadata(raw: unknown): CreditedItemMetadata | unde
   return sanitizeFrontierCreditedItemMetadata(raw) as CreditedItemMetadata | undefined;
 }
 
+/**
+ * Compute the dungeon-exit anchor for an entry: from the portal centre,
+ * away from the gate along the direction the player approached from,
+ * standoff metres out, terrain-seated. The approach direction (rather
+ * than an authored facing) is what guarantees "outside the trigger,
+ * back where I came from" for every portal shape; a player standing on
+ * the centre degenerates to +Z.
+ */
+export function computeDungeonReturnAnchor(
+  portal: { id: string; x: number; z: number },
+  playerPos: { x: number; z: number },
+  worldId: string,
+  groundYAt: (x: number, z: number) => number,
+): WorldReturnAnchor {
+  const dx = playerPos.x - portal.x;
+  const dz = playerPos.z - portal.z;
+  const len = Math.hypot(dx, dz);
+  const dirX = len > 0.01 ? dx / len : 0;
+  const dirZ = len > 0.01 ? dz / len : 1;
+  const x = portal.x + dirX * RETURN_ANCHOR_EXIT_DISTANCE_M;
+  const z = portal.z + dirZ * RETURN_ANCHOR_EXIT_DISTANCE_M;
+  return {
+    worldId,
+    x,
+    y: groundYAt(x, z),
+    z,
+    yaw: Math.atan2(dirX, dirZ),
+    landmarkId: portal.id,
+  };
+}
+
 export class GameSession {
   readonly sessionId: string;
 
@@ -403,6 +436,7 @@ export class GameSession {
     tickRate = 60,
     hasCosmeticEntitlement: (playerId: string, productId: string) => boolean = () => false,
     private readonly requestDungeonTransfer?: (request: {
+      returnAnchor?: WorldReturnAnchor | null;
       ws: WebSocket;
       playerId: string;
       portalId: string;
@@ -411,6 +445,10 @@ export class GameSession {
       seed: number;
       maxPlayers: number;
     }) => void | Promise<void>,
+    private readonly hooks?: {
+      /** Full-party wipe in a dungeon instance: exit everyone to their return anchors. True = absorbed. */
+      onDungeonPartyWipe?: (playerIds: string[]) => boolean;
+    },
   ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
     this.room = room;
@@ -1096,6 +1134,7 @@ export class GameSession {
     allocation: unknown;
     inventoryId: string;
     characterId: string | null;
+    returnAnchor: WorldReturnAnchor | null;
   } | null {
     const sessionPlayerId = this.wsToId.get(ws);
     if (!sessionPlayerId) return null;
@@ -1112,7 +1151,37 @@ export class GameSession {
       allocation: player.allocation ?? null,
       inventoryId,
       characterId: character?.characterId ?? this.inventoryIdByPlayer.get(sessionPlayerId) ?? null,
+      returnAnchor: player.returnAnchor ?? null,
     };
+  }
+
+  /** The socket currently driving a session player, if any. */
+  getPlayerWs(playerId: string): WebSocket | undefined {
+    return this.players.get(playerId)?.ws as WebSocket | undefined;
+  }
+
+  setReturnAnchor(playerId: string, anchor: WorldReturnAnchor | null): void {
+    const player = this.players.get(playerId);
+    if (player) player.returnAnchor = anchor;
+  }
+
+  /**
+   * Consume the player's return anchor: teleport to it (outside the gate
+   * they entered through), face away from the gate, grant the exit grace
+   * window, and clear the anchor. Returns false when there is nothing to
+   * consume — callers fall back to their normal spawn resolution.
+   */
+  applyReturnAnchorToPlayer(playerId: string, now: number): boolean {
+    const player = this.players.get(playerId);
+    const anchor = player?.returnAnchor;
+    if (!player || !anchor) return false;
+    player.position = { x: anchor.x, y: anchor.y, z: anchor.z };
+    player.rotation = { x: 0, y: anchor.yaw, z: 0 };
+    player.velocity = { x: 0, y: 0, z: 0 };
+    player.invulnerableUntilMs = now + POST_REVIVE_GRACE_MS;
+    player.returnAnchor = null;
+    this._syncPlayerEntity(playerId);
+    return true;
   }
 
   processInput(ws: WebSocket, seq: number, _clientTs: number, input: Record<string, unknown>): void {
@@ -1840,6 +1909,10 @@ export class GameSession {
       || GameSession.DUNGEON_INSTANCE_MAP_IDS.has(this.room.selectedMap);
   }
 
+  private _isDungeonSession(): boolean {
+    return this._isDownableSession() && this.room.persistent !== true;
+  }
+
   private _downedDurationMs(): number {
     return this._isDownableSession() && this.room.persistent !== true
       ? DOWNED_DURATION_DUNGEON_MS
@@ -1953,9 +2026,19 @@ export class GameSession {
     player.reviveProgress = 0;
     this._broadcastLifeEvent(player);
 
-    // Dungeon party wipe: nobody in the instance can act — everyone exits
-    // through the same resolution (return-anchor consumption lands here in
-    // G2; until then the normal respawn path seats them).
+    // Dungeon party wipe: nobody left standing in the instance can act —
+    // everyone exits together to their return anchors (the composition
+    // root owns the cross-session transfer; this session only detects the
+    // wipe and hands over its roster). If the hook declines (no capacity),
+    // fall through to the in-instance respawn below rather than stranding
+    // the party in RESPAWNING.
+    if (this._isDungeonSession()
+      && [...this.players.values()].every((p) => p.dead || p.lifeState === 'DOWNED' || p.lifeState === 'RESPAWNING')
+      && this.hooks?.onDungeonPartyWipe
+      && this.hooks.onDungeonPartyWipe([...this.players.keys()])) {
+      return;
+    }
+
     this._respawnPlayer(player.id);
 
     player.lifeState = 'ALIVE';
@@ -2824,8 +2907,17 @@ export class GameSession {
     }
 
     const seed = (Date.now() ^ hashSessionId(`${this.sessionId}:${playerId}:${portal.id}`)) >>> 0;
+    const returnAnchor = computeDungeonReturnAnchor(
+      portal,
+      player.position,
+      this.room.selectedMap,
+      (x, z) => (isAureliaFrontierMap(this.room.selectedMap)
+        ? getAureliaWalkableSurfaceHeightAt(x, z)
+        : player.position.y),
+    );
     try {
       await this.requestDungeonTransfer({
+        returnAnchor,
         ws,
         playerId,
         portalId: portal.id,

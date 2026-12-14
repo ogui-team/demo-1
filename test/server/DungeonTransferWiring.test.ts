@@ -53,7 +53,9 @@ it('routes every nested transfer through the one provisioning function', () => {
     // GAME_START, so a nested transfer provisioned a room the client never
     // loaded. One function, one behaviour.
     const callbacks = source.match(/\(request\) => provisionDungeonTransfer\(/g) ?? []
-    expect(callbacks.length).toBe(3)
+    // Three original entry callbacks + the party-wipe exit's overworld
+    // session construction (G2), which provisions nested entries the same way.
+    expect(callbacks.length).toBe(4)
     expect(source).toMatch(/function provisionDungeonTransfer\(/)
     // The helper is the only place the nested path sends GAME_START.
     expect(source).toMatch(/provisionDungeonTransfer[\s\S]*?type: 'GAME_START'/)
