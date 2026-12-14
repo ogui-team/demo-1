@@ -1969,7 +1969,37 @@ export class GameSession {
       const subset = selectSeededSpawnSubset(taggedIndices.length, this.dungeonRunSeed, 0.5)
         .map((local) => taggedIndices[local]!);
       this.dungeonSelectedSpawns = subset;
+      this._armDungeonPackSpawns(pack, new Set(subset));
     }
+  }
+
+  /**
+   * Spawn the pack's authored mobs into this dungeon session, applying the
+   * seeded subset to tagged candidates (untagged spawns always activate,
+   * the boss always activates). Idempotent per session: the run stamp is
+   * set once at entry, and re-entry into a reused instance keeps its
+   * existing population rather than doubling it.
+   */
+  private _armDungeonPackSpawns(
+    pack: NonNullable<ReturnType<typeof getDungeonPack>>,
+    selected: ReadonlySet<number>,
+  ): void {
+    if (this.frontierPackRuntime.getMobCount() > 0) return;
+    const band = pack.tier <= 2 ? 'low' : pack.tier <= 4 ? 'mid' : 'high';
+    pack.mobSpawns.forEach((spawn, index) => {
+      if (spawn.tags && spawn.tags.length > 0 && !selected.has(index)) return;
+      const archetype = getPackArchetypeForVariantBand(spawn.variantId, band);
+      if (archetype) {
+        this.frontierPackRuntime.spawnAuthoredMob(archetype.id, spawn.position, pack.id, pack.tier);
+      }
+    });
+    if (pack.bossSpawn) {
+      const bossArchetype = getPackArchetypeForVariantBand(pack.bossSpawn.variantId, band);
+      if (bossArchetype) {
+        this.frontierPackRuntime.spawnAuthoredMob(bossArchetype.id, pack.bossSpawn.position, pack.id, pack.tier, true);
+      }
+    }
+    this.packSnapshotNeedsFull = true;
   }
 
   /**
@@ -2424,6 +2454,14 @@ export class GameSession {
         // one cheap check per PLAYER rather than per quest.
         this.questRuntime.update();
       }
+    } else if (this._isDungeonSession()) {
+      // Dungeon instances run the SAME pack runtime, fed by authored spawns
+      // (armed in setDungeonRunInfo) instead of zones. No zones are armed,
+      // so reconcile spawns nothing; authored mobs tick/decide/integrate and
+      // broadcast through the same snapshot router the hub uses.
+      this.frontierPackRuntime.tick(step);
+      this.frontierPackRuntime.syncSoaFromMobs();
+      this._broadcastPackSnapshot(now);
     }
     this.purgeDisallowedReplicatedObjects('tick');
     // Phase 7: world map — proximity-based region discovery per tick.
@@ -2815,9 +2853,10 @@ export class GameSession {
 
     if (this._isDungeonSession()) {
       this._runStatsFor(death.killedByPlayerId).kills += 1;
-      // Boss-variant convention (shared with the client boss controller):
-      // archetype ids starting `boss_` are the run's clear condition.
-      if (!this.runCleared && death.archetypeId.startsWith('boss_')) {
+      // Run-clear condition: the authored pack boss died (flagged at spawn),
+      // or a zone boss-variant (`boss_…`, the client boss controller's
+      // convention) died in a session without authored packs.
+      if (!this.runCleared && (death.authoredBoss === true || death.archetypeId.startsWith('boss_'))) {
         this._completeDungeonRun(Date.now());
       }
     }

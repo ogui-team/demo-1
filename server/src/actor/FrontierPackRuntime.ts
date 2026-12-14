@@ -265,6 +265,8 @@ export interface FrontierMobDeath {
   killedByPlayerId: string;
   /** What it dropped. Empty is normal — every table has a `nothingChance`. */
   drops: FrontierLootDrop[];
+  /** True when the dead mob was an authored dungeon-pack boss (run-clear trigger). */
+  authoredBoss?: boolean;
 }
 
 /** The union `damageMob` returns, so callers narrow on `died`. */
@@ -713,8 +715,17 @@ export class FrontierPackRuntime {
       // ("a partial merge would leave a removed zone alive with its mobs still
       // walking"). The session only ever arms the pack once, so this path is
       // cheap; it is not the reason the pack exists.
-      for (const mob of [...this.mobs.values()]) this.removeMob(mob);
-      return;
+      //
+      // EXCEPT authored pack mobs (dungeon instances run with no armed zones
+      // at all): the pack owns their lifecycle, so they survive the sweep
+      // and keep ticking below (reconcile over an empty zone set spawns
+      // nothing and despawns nothing).
+      let hasAuthored = false;
+      for (const mob of [...this.mobs.values()]) {
+        if (mob.authored) { hasAuthored = true; continue; }
+        this.removeMob(mob);
+      }
+      if (!hasAuthored) return;
     }
 
     // CM-1 interest gate, computed FIRST. Dormant mobs (no player within
@@ -915,7 +926,31 @@ export class FrontierPackRuntime {
     const archetype = this.rollArchetype(zone);
     const position = this.findSpawnPosition(zone, archetype);
     if (!position) return null;
+    return this.createMobAt(archetype, position, zone.id, zone.tier);
+  }
 
+  /**
+   * Spawn one mob at an AUTHORED position with a resolved archetype
+   * (dungeon-pack entries). Authored mobs are exempt from zone population
+   * reconcile and from the no-zones release sweep — the pack, not the
+   * zone table, owns their lifecycle. Returns the slot index or -1.
+   */
+  spawnAuthoredMob(archetypeId: string, position: Vec3, zoneId: string, level: number, authoredBoss = false): number {
+    const archetype = PACK_ARCHETYPES_BY_ID.get(archetypeId);
+    if (!archetype) return -1;
+    const mob = this.createMobAt(archetype, position, zoneId, level);
+    if (!mob) return -1;
+    mob.authored = true;
+    if (authoredBoss) mob.authoredBoss = true;
+    return mob.index;
+  }
+
+  private createMobAt(
+    archetype: PackMobArchetype,
+    position: Vec3,
+    zoneId: string,
+    level: number,
+  ): FrontierPackMob | null {
     const index = this.acquireSlot();
     if (index < 0) return null;
 
@@ -923,8 +958,8 @@ export class FrontierPackRuntime {
       index,
       generation: this.slotGeneration[index],
       archetypeId: archetype.id,
-      zoneId: zone.id,
-      level: zone.tier,
+      zoneId,
+      level,
       position: { ...position },
       /**
        * Copied, not aliased. A mob that returns to "its spawn point" must
@@ -1795,6 +1830,7 @@ export class FrontierPackRuntime {
     if (mob.health > 0) return ALIVE_MOB_DAMAGE;
 
     const archetypeId = mob.archetypeId;
+    const authoredBoss = mob.authoredBoss === true;
     // Remember the death position before the mob is removed: after removal the
     // record is gone, and dropping loot at (0,0,0) because the position was
     // read too late is a bug that only shows up at the world origin.
@@ -1814,6 +1850,7 @@ export class FrontierPackRuntime {
         position: deathPosition,
         killedByPlayerId: sourcePlayerId,
         drops: [],
+        authoredBoss,
       };
     }
 
@@ -1825,6 +1862,7 @@ export class FrontierPackRuntime {
       position: deathPosition,
       killedByPlayerId: sourcePlayerId,
       drops,
+      authoredBoss,
     };
   }
 
@@ -2197,6 +2235,10 @@ export interface FrontierPackMob {
   stateSeconds: number;
   /** Frost-slow deadline (wall-clock ms); absent/0 = not slowed. Server-stamped. */
   slowedUntilMs?: number;
+  /** Authored pack spawn (dungeon pack): exempt from zone reconcile/release. */
+  authored?: boolean;
+  /** This authored spawn is the pack's boss (run-clear trigger). */
+  authoredBoss?: boolean;
   wanderPhase: number;
   wanderRadius: number;
   /**

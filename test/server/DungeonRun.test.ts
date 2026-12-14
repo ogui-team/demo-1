@@ -209,6 +209,63 @@ describe('dungeon run tracker (GameSession)', () => {
   });
 });
 
+describe('authored pack spawns (G3-T1 activation)', () => {
+  let session: GameSession;
+
+  const createRoom = (overrides: Record<string, unknown> = {}): any => ({
+    id: 'room-pack',
+    name: 'Pack Room',
+    players: new Map(),
+    selectedMap: 'windmill_crypt',
+    selectedMode: 'ffa',
+    status: 'in_game',
+    countdown: 0,
+    hostId: 'host-1',
+    maxPlayers: 8,
+    killLimit: 100,
+    roundDurationSec: 1800,
+    persistent: false,
+    spawnPoints: [{ x: 0, y: 1, z: 0 }],
+    stagedWorldObjects: new Map(),
+    botCount: 0,
+    worldSeed: 42,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(4_000_000);
+    session = new GameSession(createRoom(), 60);
+  });
+
+  afterEach(() => {
+    session.stop();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('arms the dungeon pack authored spawns + boss at run start', async () => {
+    const { getDungeonPack } = await import('@shared/contracts');
+    const pack = getDungeonPack('windmill_crypt')!;
+    expect(pack).not.toBeNull();
+
+    session.setDungeonRunInfo(false, 42);
+
+    const runtime = (session as unknown as { frontierPackRuntime: any }).frontierPackRuntime;
+    const expected = pack.mobSpawns.length + (pack.bossSpawn ? 1 : 0);
+    expect(runtime.getMobCount()).toBe(expected);
+    expect(runtime.listMobs().some((m: any) => m.authoredBoss === true)).toBe(true);
+
+    // Re-stamping the run info must not double-spawn.
+    session.setDungeonRunInfo(false, 42);
+    expect(runtime.getMobCount()).toBe(expected);
+
+    // Authored mobs survive zone-less ticks (the release sweep exemption).
+    runtime.tick(1 / 60);
+    expect(runtime.getMobCount()).toBe(expected);
+  });
+});
+
 describe('gear perks (G3-T3)', () => {
   const suffix = Math.floor(Math.random() * 1e9);
   const A = 'player-a-' + suffix;
