@@ -5,6 +5,7 @@ import { createServer } from 'http';
 import * as path from 'node:path';
 import * as fs from 'fs';
 import { GameSession, computeDungeonReturnAnchor, sanitizePlayerAppearancePayload } from './core/GameSession';
+import { getLeaderboardStore } from './session/leaderboardStore';
 import { getAureliaWalkableSurfaceHeightAt } from '@shared/contracts';
 import type { WorldReturnAnchor } from '@shared/contracts';
 import { LobbyManager } from './system/LobbyManager';
@@ -567,7 +568,10 @@ function provisionDungeonTransfer(
       capacityConfig.tickRateHz,
       (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
       undefined,
-      { onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(createdSession, ids) },
+      {
+        onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(createdSession, ids),
+        onDungeonRunCleared: (record) => getLeaderboardStore().recordClear(record),
+      },
     );
     serverMetrics.registerSession(created.id);
     const instrumentation = instrumentSessionTick(createdSession, created.id, serverMetrics);
@@ -2124,7 +2128,10 @@ wss.on('connection', (ws: WebSocket, req) => {
           capacityConfig.tickRateHz,
           (sessionPlayerId, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
           (request) => provisionDungeonTransfer(request, authResult.context.identitySnapshot, dungeonRoom.id),
-          { onDungeonPartyWipe: (ids) => exitWipedPartyToOverworld(dungeonSession, ids) },
+          {
+            onDungeonPartyWipe: (ids) => exitWipedPartyToOverworld(dungeonSession, ids),
+            onDungeonRunCleared: (record) => getLeaderboardStore().recordClear(record),
+          },
         );
         serverMetrics.registerSession(dungeonRoom.id);
         const tickInstrumentation = instrumentSessionTick(dungeonSession, dungeonRoom.id, serverMetrics);

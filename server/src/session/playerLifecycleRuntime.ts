@@ -65,6 +65,8 @@ interface ApplyPlayerDamageOptions {
    */
   downable?: boolean;
   downedDurationMs?: number;
+  /** Fired with the post-mitigation, post-shield amount actually removed from health. */
+  onDamageAccounted?: (player: PlayerState, appliedToHealth: number) => void;
 }
 
 interface ScheduleRespawnOptions {
@@ -207,6 +209,7 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   // movement rewrites it every tick, so a regen delay keyed off it would never
   // expire. See the note on `RegenPlayerState`.
   player.lastDamageAt = options.now;
+  options.onDamageAccounted?.(player, mitigatedAmount - absorbed);
 
   if (player.health <= 0) {
     player.health = 0;

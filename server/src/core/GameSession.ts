@@ -6,7 +6,7 @@ import { characterStore } from '../auth/character-store';
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, selectSeededSpawnSubset, RISK_MODE_GOLD_MULTIPLIER, type DungeonRunModifier } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, rankForClearTime, selectSeededSpawnSubset, GOLD_ITEM_ID, RISK_MODE_GOLD_MULTIPLIER, type DungeonRunModifier, type LeaderboardEntry } from '@shared/contracts';
 import { isGoldItemId } from '../data/itemCatalog';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
@@ -357,6 +357,10 @@ export class GameSession {
   private dungeonRunModifier: DungeonRunModifier = 'NORMAL';
   private dungeonRunSeed = 0;
   private dungeonSelectedSpawns: number[] | null = null;
+  /** Dungeon run tracker (G3-T2): per-player accumulators + clear state. */
+  private runStartedAtMs: number | null = null;
+  private runCleared = false;
+  private runStats = new Map<string, { kills: number; damageDealt: number; damageTaken: number }>();
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
   private inventoryIdByPlayer: Map<string, string> = new Map();
@@ -452,8 +456,10 @@ export class GameSession {
       maxPlayers: number;
     }) => void | Promise<void>,
     private readonly hooks?: {
-      /** Full-party wipe in a dungeon instance: exit everyone to their return anchors. True = absorbed. */
+      /** Full-party wipe in a dungeon instance: exit everyone to their return anchors. */
       onDungeonPartyWipe?: (playerIds: string[]) => boolean;
+      /** A dungeon run cleared: persist + report record status. */
+      onDungeonRunCleared?: (record: LeaderboardEntry) => { isServerRecord: boolean; previousBestMs: number | null };
     },
   ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
@@ -1873,6 +1879,11 @@ export class GameSession {
       persistent: this.roundState.persistent,
       downable: this._isDownableSession(),
       downedDurationMs: this._downedDurationMs(),
+      onDamageAccounted: (player, applied) => {
+        if (!this._isDungeonSession()) return;
+        const stats = this._runStatsFor(player.id);
+        stats.damageTaken += applied;
+      },
       now: Date.now(),
       getRespawnDelayMs: () => this._getRespawnDelayMs(),
       syncPlayerEntity: (playerId) => this._syncPlayerEntity(playerId),
@@ -1938,6 +1949,9 @@ export class GameSession {
   setDungeonRunInfo(riskMode: boolean, runSeed: number): void {
     this.dungeonRunSeed = runSeed >>> 0;
     this.dungeonRunModifier = dungeonRunModifierFor(riskMode, this.dungeonRunSeed);
+    if (this._isDungeonSession() && this.runStartedAtMs === null) {
+      this.runStartedAtMs = Date.now();
+    }
     const pack = getDungeonPack(this.room.selectedMap);
     if (pack) {
       const taggedIndices = pack.mobSpawns
@@ -1947,6 +1961,75 @@ export class GameSession {
         .map((local) => taggedIndices[local]!);
       this.dungeonSelectedSpawns = subset;
     }
+  }
+
+  /**
+   * Dungeon clear: rank the run, pay the gold bonus, persist the record,
+   * and broadcast the scoreboard every party member's client renders.
+   * Fires exactly once per run (guarded by `runCleared`).
+   */
+  private _completeDungeonRun(now: number): void {
+    if (this.runCleared || this.runStartedAtMs === null) return;
+    this.runCleared = true;
+
+    const dungeonId = this.room.selectedMap;
+    const clearTimeMs = Math.max(0, now - this.runStartedAtMs);
+    const rank = rankForClearTime(clearTimeMs, dungeonId);
+    const rankMultiplier = rank === 'S' ? 3 : rank === 'A' ? 2 : rank === 'B' ? 1.5 : 1;
+    const goldBonus = Math.round(
+      250 * rankMultiplier * (this.dungeonRunModifier !== 'NORMAL' ? RISK_MODE_GOLD_MULTIPLIER : 1),
+    );
+
+    const players = [...this.players.values()].map((player) => {
+      const stats = this.runStats.get(player.id) ?? { kills: 0, damageDealt: 0, damageTaken: 0 };
+      return {
+        playerId: player.id,
+        name: player.name,
+        kills: stats.kills,
+        damageDealt: Math.round(stats.damageDealt),
+        damageTaken: Math.round(stats.damageTaken),
+        revives: player.revivesCount ?? 0,
+        deaths: player.deaths,
+        mvp: false,
+        score: stats.kills * 1000 + stats.damageDealt + (player.revivesCount ?? 0) * 5000,
+      };
+    });
+    players.sort((a, b) => b.score - a.score);
+    if (players[0]) players[0].mvp = true;
+
+    // Gold bonus to every party member (server inventory is the truth).
+    if (goldBonus > 0) {
+      for (const player of this.players.values()) {
+        const inventoryId = this.inventoryIdFor(player.id);
+        inventoryManager.giveItem(inventoryId, GOLD_ITEM_ID, goldBonus);
+        this._sendTo(player.ws as WebSocket, {
+          type: 'INVENTORY_SYNC',
+          inventory: inventoryManager.getOrCreate(inventoryId),
+        });
+      }
+    }
+
+    const record: LeaderboardEntry = {
+      dungeonId,
+      clearTimeMs,
+      rank,
+      partySize: this.players.size,
+      modifier: this.dungeonRunModifier,
+      completedAtMs: now,
+    };
+    const persisted = this.hooks?.onDungeonRunCleared?.(record) ?? { isServerRecord: false, previousBestMs: null };
+
+    this._broadcastAll({
+      type: 'DUNGEON_RUN_SUMMARY',
+      dungeonId,
+      modifier: this.dungeonRunModifier,
+      clearTimeMs,
+      rank,
+      isServerRecord: persisted.isServerRecord,
+      previousBestMs: persisted.previousBestMs,
+      goldBonus,
+      players: players.map(({ score: _score, ...rest }) => rest),
+    });
   }
 
   private _broadcastLifeEvent(player: PlayerState): void {
@@ -2498,7 +2581,19 @@ export class GameSession {
    * `loot_elite` rolls three times, so a dry death is the common case rather
    * than the edge one.
    */
+  private _runStatsFor(playerId: string): { kills: number; damageDealt: number; damageTaken: number } {
+    let stats = this.runStats.get(playerId);
+    if (!stats) {
+      stats = { kills: 0, damageDealt: 0, damageTaken: 0 };
+      this.runStats.set(playerId, stats);
+    }
+    return stats;
+  }
+
   private _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string): void {
+    if (this._isDungeonSession() && this.players.has(sourcePlayerId)) {
+      this._runStatsFor(sourcePlayerId).damageDealt += amount;
+    }
     const outcome = this.frontierPackRuntime.damageMob(mobIndex, amount, sourcePlayerId);
 
     if (!outcome.died) return;
@@ -2556,6 +2651,15 @@ export class GameSession {
   private _onFrontierMobKilled(death: FrontierMobDeath): void {
     if (!death.killedByPlayerId) return;
     if (!this.players.has(death.killedByPlayerId)) return;
+
+    if (this._isDungeonSession()) {
+      this._runStatsFor(death.killedByPlayerId).kills += 1;
+      // Boss-variant convention (shared with the client boss controller):
+      // archetype ids starting `boss_` are the run's clear condition.
+      if (!this.runCleared && death.archetypeId.startsWith('boss_')) {
+        this._completeDungeonRun(Date.now());
+      }
+    }
 
     this.questRuntime.recordKill(death.killedByPlayerId, death.archetypeId, 1);
     this._handleBestiaryKill(death.killedByPlayerId, death.archetypeId);

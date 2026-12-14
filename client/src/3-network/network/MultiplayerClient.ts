@@ -22,6 +22,7 @@ import type {
   // Party membership (server-owned roster).
   PartyCommand,
   PlayerLifeState,
+  DungeonRunSummaryEvent,
   PartyInviteState,
   PartyState,
 } from '@shared/contracts';
@@ -476,6 +477,7 @@ type EventMap = {
   player_leveled_up: { playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number };
   player_died: { playerId: string; killedBy: string };
   player_respawn: { playerId: string; position: Vec3 };
+  dungeon_run_summary: DungeonRunSummaryEvent;
   player_life_event: {
     playerId: string;
     lifeState: PlayerLifeState;
@@ -2890,6 +2892,9 @@ switch (msg.type) {
         break;
       case 'PLAYER_RESPAWN':
         this.emit('player_respawn', { playerId: msg.playerId, position: msg.position });
+        break;
+      case 'DUNGEON_RUN_SUMMARY':
+        this.emit('dungeon_run_summary', msg);
         break;
       case 'PLAYER_LIFE_EVENT': {
         const entry = {

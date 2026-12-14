@@ -119,6 +119,8 @@ import {
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { FrontierJobHUD } from './FrontierJobHUD';
 import { DownedHUD } from './DownedHUD';
+import { RunSummaryHUD } from './RunSummaryHUD';
+import type { DungeonRunSummaryEvent } from '@shared/contracts';
 import { AureliaSceneProbe } from './AureliaSceneProbe';
 import type { AureliaZoneRingReportResult } from './AureliaSceneProbe';
 import { EnemyHealthBars } from './EnemyHealthBars';
@@ -589,6 +591,16 @@ export class AureliaFrontierRuntimeDirector {
   private respawning = false;
   private readonly jobHud: FrontierJobHUD;
   private readonly downedHud: DownedHUD;
+  private readonly runSummaryHud = new RunSummaryHUD({
+    onExitToGate: (dungeonId) => {
+      const portal = ALL_DUNGEON_PORTALS.find(
+        (p) => p.sourceMap === dungeonId
+          && (p.targetKind === 'persistent_overworld' || p.topology === 'return_to_persistent_overworld'),
+      );
+      if (portal) this.config.multiplayerClient?.sendEnterDungeonPortal?.(portal.id);
+    },
+  });
+  private runSummaryHandler: ((payload: DungeonRunSummaryEvent) => void) | null = null;
   /**
    * Reused buffer for newly discovered zone ids. discoverNear() returns [] in
    * the common case, and this runs every frame, so it must not allocate.
@@ -977,6 +989,8 @@ export class AureliaFrontierRuntimeDirector {
     sendGiveUpRespawn?(): void;
     on?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
     off?(event: 'dungeon_portal_result', cb: (payload: any) => void): void;
+    on?(event: 'dungeon_run_summary', cb: (payload: DungeonRunSummaryEvent) => void): void;
+    off?(event: 'dungeon_run_summary', cb: (payload: DungeonRunSummaryEvent) => void): void;
     on?(event: 'game_start', cb: (payload: any) => void): void;
     off?(event: 'game_start', cb: (payload: any) => void): void;
   } | null;
@@ -2903,6 +2917,11 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     this.dungeonPortalInteraction = null;
     this.compass.dispose();
     this.downedHud.dispose();
+    if (this.runSummaryHandler) {
+      this.config.multiplayerClient?.off?.('dungeon_run_summary', this.runSummaryHandler);
+      this.runSummaryHandler = null;
+    }
+    this.runSummaryHud.dispose();
     this.minimapHud.dispose();
     this.worldMap.dispose();
     this.vendorHud.dispose();
@@ -4120,6 +4139,9 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
         if (typeof payload.portalId === 'string' && payload.portalId) this.dismissedDungeonPortalId = payload.portalId;
       };
       this.config.multiplayerClient?.on?.('dungeon_portal_result', this.dungeonPortalResultHandler);
+      if (this.runSummaryHandler) this.config.multiplayerClient?.off?.('dungeon_run_summary', this.runSummaryHandler);
+      this.runSummaryHandler = (payload: DungeonRunSummaryEvent) => this.runSummaryHud.show(payload);
+      this.config.multiplayerClient?.on?.('dungeon_run_summary', this.runSummaryHandler);
     } else {
       if (this.vendorOpenKeyHandler) {
         window.removeEventListener('keydown', this.vendorOpenKeyHandler, true);

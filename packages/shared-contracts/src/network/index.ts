@@ -55,6 +55,8 @@ export type {
   PlayerKilledEvent,
   PlayerDiedEvent,
   PlayerLifeEvent,
+  DungeonRunSummaryEvent,
+  DungeonRunPlayerSummary,
   PlayerRespawnEvent,
   RoundStartEvent,
   RoundEndEvent,

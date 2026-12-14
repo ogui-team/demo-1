@@ -1,3 +1,4 @@
+import type { DungeonRunModifier, DungeonRunRank } from '../gameplay/dungeonRun';
 import type { PlayerLifeState } from '../gameplay/lifeState';
 import type { RoundState } from '../gameplay/session';
 import type { AuthProvider } from '../sdk/auth-contracts';
@@ -144,6 +145,30 @@ export interface PlayerLifeEvent {
   invulnerableUntilMs: number | null;
 }
 
+export interface DungeonRunPlayerSummary {
+  playerId: string;
+  name: string;
+  kills: number;
+  damageDealt: number;
+  damageTaken: number;
+  revives: number;
+  deaths: number;
+  mvp: boolean;
+}
+
+/** Dungeon clear scoreboard, broadcast to the whole instance party. */
+export interface DungeonRunSummaryEvent {
+  type: 'DUNGEON_RUN_SUMMARY';
+  dungeonId: string;
+  modifier: DungeonRunModifier;
+  clearTimeMs: number;
+  rank: DungeonRunRank;
+  isServerRecord: boolean;
+  previousBestMs: number | null;
+  goldBonus: number;
+  players: DungeonRunPlayerSummary[];
+}
+
 export interface PlayerRespawnEvent {
   type: 'PLAYER_RESPAWN';
   playerId: string;
@@ -274,6 +299,7 @@ export type ServerToClientMessage =
   | PlayerKilledEvent
   | PlayerDiedEvent
   | PlayerLifeEvent
+  | DungeonRunSummaryEvent
   | PlayerRespawnEvent
   | RoundStartEvent
   | RoundEndEvent

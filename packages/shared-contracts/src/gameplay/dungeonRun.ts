@@ -81,6 +81,16 @@ export function dungeonParClearMs(dungeonId: string): number {
   return DUNGEON_PAR_CLEAR_MS[dungeonId] ?? DEFAULT_DUNGEON_PAR_CLEAR_MS;
 }
 
+/** One persisted leaderboard row (server data store). */
+export interface LeaderboardEntry {
+  dungeonId: string;
+  clearTimeMs: number;
+  rank: DungeonRunRank;
+  partySize: number;
+  modifier: DungeonRunModifier;
+  completedAtMs: number;
+}
+
 export function rankForClearTime(clearTimeMs: number, dungeonId: string): DungeonRunRank {
   const par = dungeonParClearMs(dungeonId);
   if (clearTimeMs <= par * 0.5) return 'S';
