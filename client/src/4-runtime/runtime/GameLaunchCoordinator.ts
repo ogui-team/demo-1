@@ -969,8 +969,13 @@ export class GameLaunchCoordinator {
    * `PerformanceBudgets`, so expiry back to them is the gate re-arming.
    */
   private installSpawnRenderBudgetOverride(): void {
+    // Spawn-transient caps: while the world streams in, uncullled geometry
+    // briefly draws far above steady state (measured 2,015 calls at hub
+    // spawn vs 1,741 steady budget). Triangles/materials were already
+    // raised here; draw calls join them — this override exists precisely
+    // so the transient cannot throw in dev or spam the shipped console.
     setRenderBudgetOverride(
-      { ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 2_000_000, maxMaterials: 512 },
+      { ...RENDER_PERFORMANCE_BUDGETS, maxTriangles: 2_000_000, maxMaterials: 512, maxDrawCalls: 4_000 },
       { expiresAfterMs: 300_000 },
     );
   }
