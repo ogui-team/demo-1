@@ -176,6 +176,15 @@ const ITEM_IDS = [
   'gold_bag',
   // ── Tome family frame (referenced by CATEGORY_FALLBACK patterns at lines 1066-1067)
   'tome_lesserFlame',
+  // ── Dungeon perks + hub goods (G3/G4, 2026-12-14) ─────────────────────
+  // The four perk charms use the charm silhouette family; voxel pack/trophy
+  // get frames of their own so they do not collapse into unknown_item.
+  'perk_chain_lightning',
+  'perk_frost_nova',
+  'perk_dash_boots',
+  'perk_vampiric_edge',
+  'voxel_block_pack',
+  'hub_trophy',
 ] as const;
 
 const aliasMap: Record<string, string> = {

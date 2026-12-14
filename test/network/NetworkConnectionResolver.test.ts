@@ -150,9 +150,10 @@ describe('NetworkConnectionResolver', () => {
   })
 
   it('validates snapshot schema constants and delta mode', () => {
-    expect(SNAPSHOT_SCHEMA_VERSION).toBe(2)
+    expect(SNAPSHOT_SCHEMA_VERSION).toBe(3)
     expect(SNAPSHOT_DELTA_MODE).toBe('sparse-entity-delta-v1')
-    expect(isSupportedSnapshotSchema(2)).toBe(true)
+    expect(isSupportedSnapshotSchema(3)).toBe(true)
+    expect(isSupportedSnapshotSchema(2)).toBe(false)
     expect(isSupportedSnapshotSchema(999)).toBe(false)
     expect(isSupportedSnapshotSchema(undefined)).toBe(false)
   })
