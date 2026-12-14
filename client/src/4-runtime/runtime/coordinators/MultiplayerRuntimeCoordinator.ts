@@ -19,6 +19,7 @@ import type { RuntimeIssueSnapshot, RuntimeAppState } from '../RuntimeTypes';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
 import type { EngineController, SessionAuthorityIntent } from '../../../1-kernel/core/EngineController';
 import { normalizeAvatarAppearance } from '../../../2-systems/gameplay/game/AvatarBuilder';
+import { applyServerSkillProgress } from '../../../2-systems/gameplay/systems/progression/SkillXPSystem';
 import { ReplicatedPlayerState } from '../../../2-systems/gameplay/game/ReplicatedPlayerState';
 import {
   cloneTropicalHorrorArchetypeAppearance,
@@ -1311,7 +1312,12 @@ export class MultiplayerRuntimeCoordinator {
     });
 
     this.onMpClient('ability_state_sync', (payload) => {
-      if (payload.playerId !== this.mpClient.playerId || !payload.movementIntent) return;
+      // One event, two consumers: the server-confirmed skill-XP delta and the
+      // movement intent. Dropping either half silently disables a whole feature.
+      // Only the local player's XP belongs in the local progression store.
+      if (payload.playerId !== this.mpClient.playerId) return;
+      applyServerSkillProgress(payload.skillProgress);
+      if (!payload.movementIntent) return;
       this.networkSyncSystem.queueMovementIntent(payload.playerId, payload.movementIntent as NetworkMovementIntent);
     });
 

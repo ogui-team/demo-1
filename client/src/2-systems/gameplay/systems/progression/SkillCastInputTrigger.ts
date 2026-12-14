@@ -7,8 +7,8 @@
  * nur Callbacks für Toolbar, AbilitySystem und Netzwerk — keine Layer-Verstöße.
  */
 
-import type { CastSkillIntent, EvolutionGraph, ResolvedSkill, SkillDefinition, SkillDefinitionEntry, SkillId, SkillProgress } from '@shared/contracts';
-import { TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
+import type { CastSkillIntent, EvolutionGraph, ResolvedSkill, SkillDefinition, SkillDefinitionEntry, SkillId, SkillProgress, TomeEligibilityResult } from '@shared/contracts';
+import { TOME_TAG_TO_SKILL_ID, describeTomeEligibilityFailure } from '@shared/contracts';
 import { resolveBuild } from './SkillBuildResolver';
 import { castSkill } from './SkillCastNetworkAdapter';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
@@ -32,6 +32,14 @@ export interface SkillCastInputTriggerDeps {
   sendIntent?: (intent: CastSkillIntent) => void;
   /** Vergibt Skill-XP nach einem erfolgreichen Cast (level by use). */
   grantSkillXp?: (skillId: SkillId, xp: number) => void;
+  /**
+   * Tome eligibility (possession + level + attributes). When wired, a locked
+   * tome refuses BEFORE any cast channel starts; `castSkill` re-checks as the
+   * authoritative client gate. Null = not tome-gated / no bridge.
+   */
+  getTomeEligibility?: (skillId: SkillId) => TomeEligibilityResult | null;
+  /** Bend the resolved build by held-tome rank + upgrades (see adapter). */
+  applyTomeModifiers?: (skillId: SkillId, resolved: ResolvedSkill) => ResolvedSkill;
   /** Sperrt/gibt WASD-Bewegung frei (wird während eines Cast-Kanals genutzt). */
   setMovementInputLock: (locked: boolean) => void;
   /** Wird am Beginn eines Cast-Kanals aufgerufen (zeigt den Cast-Bar). */
@@ -81,6 +89,18 @@ export class SkillCastInputTrigger {
       return false;
     }
 
+    // ── Tome gate (UX half) ──
+    // A locked tome must not start a cast channel: the player would stand
+    // still for castTimeMs over a cast the adapter will refuse. The adapter
+    // re-checks before execution; this check only spares the channel.
+    const tomeEligibility = this.deps.getTomeEligibility?.(skillId) ?? null;
+    if (tomeEligibility && !tomeEligibility.ok) {
+      const firstFailure = tomeEligibility.failures[0];
+      const reason = firstFailure ? describeTomeEligibilityFailure(firstFailure) : 'Tome requirements not met.';
+      getEngineLogger().debug('SkillCastInputTrigger', `${skillId}: locked — ${reason}`);
+      return false;
+    }
+
     const origin = this.deps.getOrigin();
     const direction = this.deps.getDirection();
 
@@ -96,6 +116,8 @@ export class SkillCastInputTrigger {
           activateResolvedSkill: this.deps.activateResolvedSkill,
           sendIntent: this.deps.sendIntent,
           grantSkillXp: this.deps.grantSkillXp,
+          getTomeEligibility: this.deps.getTomeEligibility,
+          applyTomeModifiers: this.deps.applyTomeModifiers,
         },
         { skillId },
         origin,
@@ -124,6 +146,8 @@ export class SkillCastInputTrigger {
           activateResolvedSkill: this.deps.activateResolvedSkill,
           sendIntent: this.deps.sendIntent,
           grantSkillXp: this.deps.grantSkillXp,
+          getTomeEligibility: this.deps.getTomeEligibility,
+          applyTomeModifiers: this.deps.applyTomeModifiers,
         },
         { skillId },
         origin,

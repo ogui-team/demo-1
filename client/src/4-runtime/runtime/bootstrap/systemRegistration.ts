@@ -22,8 +22,6 @@ import type { PhysicsSystem } from '../../../2-systems/gameplay/systems/physics/
 import type { WeaponPresentationSystem } from '../../../2-systems/gameplay/game/WeaponPresentationSystem';
 import type { HordeSystem } from '../../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
-import type { GatherSystem } from '../../../2-systems/gameplay/systems/gather/GatherSystem';
-import type { CastleRepairSystem } from '../../../2-systems/gameplay/systems/castle/CastleRepairSystem';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { orchestrateCorridorManifest } from '@engine/4-runtime/runtime/foundation/CorridorOrchestrator';
 import { registerSystemMetadata } from '@engine/1-kernel/core/public-api';
@@ -76,8 +74,6 @@ export interface RegisterSystemMetadataOptions {
   debugManager: unknown;
   scriptedLevelSystem: unknown | null;
   hordeSystem: HordeSystem;
-  gatherSystem: GatherSystem;
-  castleRepairSystem: CastleRepairSystem;
 }
 
 export interface RegisterGameModeContextOptions {
@@ -446,9 +442,13 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
       // They are already registered by the phase 3 loop in
       // `bootstrapClientRuntime`, which calls `Engine.registerRuntimeSystem` for
       // every entry of `createdSystems`. Adding them here as well gave one
-      // object two registry ids in two different registries � the admin panel
+      // object two registry ids in the SAME registry (the phase loop and this
+      // manifest write one container through two doors) — the admin panel
       // would have listed the crowd system twice, and the two entries could
-      // disagree about debug state.
+      // disagree about debug state. (The registry now writes spelling aliases
+      // automatically, so a second spelling resolves to the same instance —
+      // but two canonical entries would still list twice, which is what this
+      // rule prevents.)
       //
       // This manifest is for systems the phase loops do NOT register. The
       // frontier pack AI is reachable for inspection through

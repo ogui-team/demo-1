@@ -22,6 +22,12 @@
  */
 
 import { isFrontierAffixableItem } from './frontier-loot';
+import {
+  parseTomeInstanceState,
+  parseWeaponAppearanceSeed,
+  type TomeInstanceState,
+  type WeaponAppearanceSeed,
+} from '../items/ItemContracts';
 
 /** Minimal PRNG interface accepted by shared roll helpers. */
 export interface FrontierRollRng {
@@ -335,6 +341,18 @@ export interface FrontierCreditedItemMetadata {
   affixes?: string[];
   /** Which drop/table produced this, for analytics and rebuilds. */
   sourceTableId?: string;
+  /**
+   * Spell-tome progression carried by THIS instance (rank/xp/upgrades).
+   * Present => never stacks: two tomes of the same id are different books.
+   * Parsed strictly on the way in (see `parseTomeInstanceState`).
+   */
+  tomeState?: TomeInstanceState;
+  /**
+   * Rolled weapon skin seed carried by THIS instance. Present => never
+   * stacks: two swords of the same template wear differently. Parsed
+   * strictly on the way in (see `parseWeaponAppearanceSeed`).
+   */
+  weaponAppearance?: WeaponAppearanceSeed;
 }
 
 /**
@@ -355,6 +373,8 @@ export function hasFrontierPerInstanceRolledMetadata(
     || typeof metadata.seed === 'number'
     || typeof metadata.rarity === 'string'
     || (Array.isArray(metadata.gasAffixes) && metadata.gasAffixes.length > 0)
+    || metadata.tomeState !== undefined
+    || metadata.weaponAppearance !== undefined
     || metadata.version === 2
   );
 }
@@ -424,6 +444,14 @@ export function sanitizeFrontierCreditedItemMetadata(raw: unknown): FrontierCred
       .slice(0, 16);
     if (gas.length > 0) bag.gasAffixes = gas;
   }
+
+  // Tome progression + weapon skin seed ride through the strict instance
+  // parsers: a malformed payload is dropped whole, never half-carried into
+  // an authoritative inventory.
+  const tomeState = parseTomeInstanceState(metadata.tomeState);
+  if (tomeState) bag.tomeState = tomeState;
+  const weaponAppearance = parseWeaponAppearanceSeed(metadata.weaponAppearance);
+  if (weaponAppearance) bag.weaponAppearance = weaponAppearance;
 
   if (Object.keys(bag).length === 0) return undefined;
   return bag;

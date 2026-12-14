@@ -1,6 +1,6 @@
 # Systems Overview - TypeScript Videogame Engine
 
-**Document Status:** v0.3.2 — reconciled against the current codebase (SystemContract architecture, 88/88 kernel test baseline).
+**Document Status:** v0.3.2 — reconciled against the current codebase (SystemContract architecture; kernel suite green, 57 files / 657 test declarations as of 2026-12-14).
 **NOTE:** This document reflects the v0.3.1 layer layout under `client/src/` (0-foundation → 1-kernel → 2-systems → 3-network → 4-runtime). References to the historical `client/src/engine/` tree are obsolete.
 
 ## Project Structure
@@ -10,7 +10,7 @@ The project is organized into strict, downward-only layers (enforced by `scripts
 ### 1. Foundation (client/src/0-foundation)
 - Determinism shims (`EngineGlobals.ts`: `time`, `random`, `timer` — mount/unmount proxy for deterministic execution)
 - Core engine bootstrap composition (`Engine.ts`, `EngineBootstrapCore.ts`, `CorridorOrchestrator.ts` in 4-runtime/foundation)
-- State management and hydration (`foundation/state/StateManager.ts`)
+- State management and hydration (`runtime/foundation/state/StateManager.ts` — lives in 4-runtime/foundation, listed here for navigation only; see line 12)
 
 ### 2. Kernel (client/src/1-kernel)
 - Event system (`gameBus`, `EventBus.ts`)
@@ -32,7 +32,7 @@ The project is organized into strict, downward-only layers (enforced by `scripts
 
 ### 5. Runtime (client/src/4-runtime)
 - Client-side runtime assembly: `runtime/bootstrapClientRuntime.ts` with phase-based bootstrap (`runtime/bootstrap/phase1-core.ts` … `phase6CoordinatorWiring.ts`)
-- Foundation layer: `runtime/foundation/` (EngineBootstrapCore, EngineBootstrapper, Engine, EngineRuntimeApi, CorridorOrchestrator)
+- Foundation layer: `runtime/foundation/` (EngineBootstrapCore, Engine, EngineRuntimeApi, CorridorOrchestrator; the old `EngineBootstrapper` no longer exists in the tree)
 - Plugin system and extensibility (`runtime/PluginRegistry.ts`, `runtime/GameEngineSdk.ts`)
 - Editor, UI, gameplay controllers (e.g. `gameplay/modes/DriftBombLocalController.ts`)
 
@@ -44,7 +44,7 @@ The project is organized into strict, downward-only layers (enforced by `scripts
 - Server-side logic and authority, Prisma database integration, network validation
 
 ### 8. Test (test/)
-- Kernel baseline (test/kernel/ — 88 tests, all green)
+- Kernel baseline (test/kernel/ — 57 test files / 657 test declarations, all green as of 2026-12-14)
 - Client engine tests, server tests, SDK tests
 
 ## The SystemContract Architecture (v0.3.1)
@@ -60,7 +60,7 @@ import { ... } from '@engine/1-kernel/core/SystemContract';
 
 Key architectural facts:
 
-- **`EngineBootstrapCore.createSystemContext()`** (`client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts:79`) is the **single source of truth** for SystemContext assembly. All boot paths (EngineBootstrapCore, EngineBootstrapper, CorridorOrchestrator) delegate to it, so every system receives an identical context: same facade wiring, same `systems` access proxy, same `resolveSystem` semantics.
+- **`EngineBootstrapCore.createSystemContext()`** (`client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts:99`) is the **single source of truth** for SystemContext assembly. The two live boot paths (EngineBootstrapCore, CorridorOrchestrator) delegate to it, so every system receives an identical context: same facade wiring, same `systems` access proxy, same `resolveSystem` semantics. (`EngineBootstrapper` was deleted; do not re-add it to this list.)
 - **`SystemContractStore`** (owned by `SystemRegistry`, one per instance — never global) records contract entries: ordered iteration (`Map<SystemId, ContractEntry>`) plus proxy-transparent identity lookup (`WeakMap` + `unwrapTarget`). Registry dispose/clear wipes its store completely; `clear("phase")` preserves kernel-scoped entries (teardown isolation).
 - **`CORRIDOR_UNWRAP_KEY`**: `markCorridorProxy(wrapper, target)` stamps a non-enumerable symbol on first-party proxies; `SystemContractStore.get()` unwraps it (depth-bounded) so identity lookups resolve to the proxy's root target. User-land proxies are NOT unwrapped.
 - **Dual-track binding**: the legacy `SYSTEM_CONTEXT_KEY` symbol stamp is still written at bind time (fallback for unmigrated call-sites); the registry-owned store is the primary source.

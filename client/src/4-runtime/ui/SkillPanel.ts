@@ -42,6 +42,7 @@ import {
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { installSkillDebug, getProgression, listSkills } from '../../2-systems/gameplay/systems/progression';
 import type { SkillProgress, MovementTechnique, SkillId, EvolutionNodeId } from '@shared/contracts';
+import { linkForSkillId } from '@shared/contracts';
 
 /** GAS attribute keys the tree is allowed to write. Anything else is dropped, not cast. */
 const SKILL_WRITABLE_KEYS = new Set([
@@ -91,6 +92,18 @@ export class SkillPanel {
   private openTomeSkillId: string | null = null;
   private readonly keyHandler: (event: KeyboardEvent) => void;
   private unsubscribeLevelUp: (() => void) | null = null;
+  private unsubscribeTomeInspect: (() => void) | null = null;
+  /** Latest published tome-instance summary per skill (rank/xp/upgrades/lock). */
+  private readonly tomeInspectSummaries = new Map<string, {
+    readonly instanceId: string;
+    readonly tomeItemId: string;
+    readonly rank: number;
+    readonly xp: number;
+    readonly unspentPoints: number;
+    readonly upgrades: Record<string, number>;
+    readonly ok: boolean;
+    readonly reason: string | null;
+  }>();
   private unsubscribeClickOutside: (() => void) | null = null;
   private readonly closeBtn: HTMLButtonElement;
 
@@ -162,6 +175,26 @@ export class SkillPanel {
     document.addEventListener('keydown', this.keyHandler);
     this.unsubscribeLevelUp = this.deps.onLevelUp((event) => this.handleLevelUp(event));
 
+    // Tome instance state, published by SpellTomeProgression whenever the
+    // inventory opens a tome's tree. Stored per skill and rendered as the
+    // state line atop the tome tree; a view arriving while that tree is
+    // already open re-renders it, so first open is not one render behind.
+    this.unsubscribeTomeInspect = gameBus.on('SPELL_TOME_INSPECT_VIEW', (view) => {
+      this.tomeInspectSummaries.set(view.skillId, {
+        instanceId: view.instanceId,
+        tomeItemId: view.tomeItemId,
+        rank: view.rank,
+        xp: view.xp,
+        unspentPoints: view.unspentPoints,
+        upgrades: view.upgrades,
+        ok: view.ok,
+        reason: view.reason,
+      });
+      if (this.open && this.openTomeSkillId === view.skillId) {
+        this.renderTomeTree(view.skillId);
+      }
+    });
+
     // Click-outside-to-close so the panel can always be dismissed even when the
     // close button is occluded by another UI layer.
     this.unsubscribeClickOutside = (() => {
@@ -222,6 +255,8 @@ export class SkillPanel {
     document.removeEventListener('keydown', this.keyHandler);
     this.unsubscribeLevelUp?.();
     this.unsubscribeLevelUp = null;
+    this.unsubscribeTomeInspect?.();
+    this.unsubscribeTomeInspect = null;
     this.unsubscribeClickOutside?.();
     this.unsubscribeClickOutside = null;
     this.root.remove();
@@ -599,6 +634,73 @@ export class SkillPanel {
     stats.textContent = `Level ${progress?.level ?? 1}  ·  XP ${progress?.experience ?? 0}  ·  Mastery ${progress?.mastery ?? 0}  ·  Points ${progress?.allocatedPoints ?? 0}`;
     prog.appendChild(stats);
     this.body.appendChild(prog);
+
+    // Tome instance state — rank/xp/upgrades carried by the held book, plus
+    // the lock reason when its requirements are unmet. Published by the tome
+    // bridge on open; absent views render nothing (the generic tree above is
+    // still the skill's own progression, a separate axis).
+    const tomeView = this.tomeInspectSummaries.get(skillId);
+    if (tomeView) {
+      const tomeStats = document.createElement('div');
+      tomeStats.style.cssText = 'padding:6px 16px;border-bottom:1px solid #4a3a20;font-size:11px;color:#c9b98f;';
+      if (tomeView.ok) {
+        const upgradeText = Object.entries(tomeView.upgrades)
+          .filter(([, points]) => points > 0)
+          .map(([axis, points]) => `${axis} ${points}`)
+          .join(' · ');
+        tomeStats.textContent =
+          `Tome rank ${tomeView.rank} · XP ${tomeView.xp} · Points ${tomeView.unspentPoints}` +
+          (upgradeText ? ` · ${upgradeText}` : '');
+      } else {
+        tomeStats.textContent = `Locked — ${tomeView.reason ?? 'tome requirements not met'}`;
+      }
+      this.body.appendChild(tomeStats);
+
+      // Upgrade purchases: one row per node on the tome's link. A row is
+      // enabled only when the purchase is actually legal (points banked,
+      // tome-rank gate met, node not maxed) — that enablement is affordance,
+      // not authority: PlayController forwards the intent and the server's
+      // ServerTomeService re-validates everything against the stored
+      // instance before spending a point.
+      const link = linkForSkillId(skillId);
+      if (link) {
+        const rows = document.createElement('div');
+        rows.style.cssText = 'padding:6px 16px;border-bottom:1px solid #4a3a20;';
+        for (const node of link.upgradeNodes) {
+          const purchased = tomeView.upgrades[node.id] ?? 0;
+          const blockedReason = tomeView.unspentPoints < 1
+            ? 'no points'
+            : tomeView.rank < node.requiredRank
+              ? `rank ${node.requiredRank}`
+              : purchased >= node.maxRanks
+                ? 'maxed'
+                : null;
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:3px 0;font-size:11px;color:#c9b98f;';
+          const label = document.createElement('span');
+          label.style.cssText = 'min-width:170px;';
+          label.textContent = `${node.label} ${purchased}/${node.maxRanks}`;
+          const buy = document.createElement('button');
+          buy.type = 'button';
+          buy.textContent = blockedReason ?? 'Upgrade';
+          buy.disabled = blockedReason !== null;
+          buy.style.cssText = 'background:#4a3a20;color:#f2d06b;border:1px solid #8a6a30;padding:2px 8px;font-size:11px;cursor:pointer;';
+          if (!buy.disabled) {
+            buy.addEventListener('click', () => {
+              gameBus.emit('SPELL_TOME_UPGRADE_REQUESTED', {
+                skillId,
+                instanceId: tomeView.instanceId,
+                axis: node.id,
+              });
+            });
+          }
+          row.appendChild(label);
+          row.appendChild(buy);
+          rows.appendChild(row);
+        }
+        this.body.appendChild(rows);
+      }
+    }
 
     // Milestones (passive per-level bonuses).
     if (graph?.milestones.length) {

@@ -16,6 +16,8 @@ import { resolveEntityRoot } from '@engine/2-systems/render/world/EntityRootOrig
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
 import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import { getSimulationTick } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import { FIXED_TIMESTEP_SECONDS } from '@engine/1-kernel/core/kernel/TickManager';
 import {
   hasAnalyticsConsent,
   setAnalyticsConsent,
@@ -38,6 +40,7 @@ import { GameLaunchCoordinator, type PlayExitPolicy } from '@engine/4-runtime/ru
 import { SessionLifecycleCoordinator } from '../../2-systems/gameplay/game/SessionLifecycleCoordinator';
 import { WorldObjectAuthorityService } from '../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/RuntimeDiagnosticsCoordinator';
+import { startSkillXPSystem } from '../../2-systems/gameplay/systems/progression/SkillXPSystem';
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
 import { WeaponPresentationSystem } from '../../2-systems/gameplay/game/WeaponPresentationSystem';
 import { WEAPON_EMISSIVE_TIERS } from '../../2-systems/gameplay/game/WeaponViewModelFactory';
@@ -50,8 +53,6 @@ import { createProjectilePhysicsAdapter, createProjectileHealthAdapter } from '.
 import { PROJECTILE_PRESETS } from '../../2-systems/gameplay/systems/combat/ProjectilePresets';
 import { CaravanSystem } from '../../2-systems/gameplay/systems/world/CaravanSystem';
 import { FlightMasterSystem } from '../../2-systems/gameplay/systems/world/FlightMasterSystem';
-import { GatherSystem } from '../../2-systems/gameplay/systems/gather/GatherSystem';
-import { CastleRepairSystem } from '../../2-systems/gameplay/systems/castle/CastleRepairSystem';
 import { SpatialHashGrid } from '../../2-systems/gameplay/systems/world/SpatialHashGrid';
 import { TropicalHorrorSkillSystem } from '../../2-systems/gameplay/systems/skills/TropicalHorrorSkillSystem';
 import { TropicalHorrorEffects } from '../../2-systems/gameplay/systems/skills/TropicalHorrorEffects';
@@ -613,8 +614,6 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   let runtimeMetricsReporter: RuntimeMetricsReporter | null = null;
   let prefabSystem!: PrefabSystem;
   let hordeSystem!: HordeSystem;
-  let gatherSystem!: GatherSystem;
-  let castleRepairSystem!: CastleRepairSystem;
   let spawnSystem!: SpawnSystem;
   let scriptedLevelSystem: ScriptedLevelSystem | null = null;
   let sessionLifecycleCoordinator!: SessionLifecycleCoordinator;
@@ -1562,12 +1561,11 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
       getEntityManager: () => Engine.getEntityManager(),
     },
   });
-  gatherSystem = new GatherSystem({ recordGather: (playerId, resourceId, amount = 1) => {
-    localQuestRuntime?.recordGather(playerId, resourceId, amount);
-  }});
-  castleRepairSystem = new CastleRepairSystem({ recordGather: (playerId, resourceId, amount = 1) => {
-    localQuestRuntime?.recordGather(playerId, resourceId, amount);
-  }});
+  // GatherSystem / CastleRepairSystem were constructed here and passed into
+  // registerRuntimeSystems, whose options never read them — constructed,
+  // registered-as-param, never ticked or reachable ("constructed is not
+  // wired"). Removed 2026-12-14; the classes remain for any future wiring
+  // that actually registers and ticks them.
   console.log('[RuntimeBootstrap] Active enemy runtime path: DummyEnemySystem + PathfindingSystem');
 
   const applyArchetypePresentation = (rawArchetypeId: unknown, options: { announce?: boolean } = {}) => {
@@ -2449,6 +2447,11 @@ void (async () => {
       parallax2DSystem: gateUpdatable(parallax2DSystem, () => getActiveBootstrapProfile().tick2DStack),
       spriteRenderSystem: gateUpdatable(spriteRenderSystem, () => getActiveBootstrapProfile().tick2DStack),
       ui2DSystem: gateUpdatable(ui2DSystem, () => getActiveBootstrapProfile().tick2DStack),
+      // FoliageSystem promotes pendingInstances into sprite batches in update().
+      // It was registered and fed by the bridge but never ticked, so its render
+      // passes stayed empty — same "wired but not ticked" shape as the old
+      // InteractionManager bug.
+      foliageSystem: gateUpdatable(foliageSystem, () => getActiveBootstrapProfile().tick2DStack),
     },
   });
   // Bootstrap profile follows the game mode (S5-T2): frontier sessions run
@@ -4461,6 +4464,10 @@ const report = {
   const authPlugin = new AuthPlugin();
   const runtimeMixerPlugin = new RuntimeMixerPlugin();
 
+  // The server-confirmed skill-XP bridge is a listener: without this call it
+  // exists, type-checks, and never runs (see SESSION_HANDOFF_2026-12-14).
+  startSkillXPSystem();
+
   registerRuntimeSystems({
     mpClient,
     gameModeManager,
@@ -4487,8 +4494,6 @@ const report = {
     weaponPresentationSystem,
     spawnSystem,
     hordeSystem,
-    gatherSystem,
-    castleRepairSystem,
     undoRedoSystem,
     inventorySystem,
     tilemapSystem,
@@ -4851,7 +4856,21 @@ const report = {
   // Injects determinism shims so Engine.time.now() and Engine.random.next() work throughout codebase
   try {
     const { injectDeterminismShim, DeterministicTimeImpl, DeterministicRandomImpl } = require('@shared/contracts');
-    const deterministicTime = new DeterministicTimeImpl(undefined);
+    // Tick-backed clock. DeterministicTimeImpl with NO gameLoop never
+    // advances (now() === anchorMs forever) — the frozen-clock hazard in
+    // AGENT_DOCTRINE §6: Engine.time.now() and the patched Date.now read 0
+    // in the live client, so every elapsed-time measurement (ping RTT, TTLs,
+    // delta stamps) measures a stopped clock. Feed it the LIVE simulation
+    // tick count (GameLoop's fixedStepClock — the one TickManager the loop
+    // actually drives), size its step to the fixed timestep (not the 16ms
+    // default), and anchor at the real epoch BEFORE injection patches
+    // Date.now. now() stays deterministic (anchor + tick * step) and moves
+    // exactly when simulation moves.
+    const deterministicTime = new DeterministicTimeImpl({
+      get currentTick() { return getSimulationTick(); },
+    });
+    deterministicTime.setTickDelta(FIXED_TIMESTEP_SECONDS * 1000);
+    deterministicTime.anchorTo(Date.now());
     const deterministicRandom = new DeterministicRandomImpl();
     
     injectDeterminismShim({

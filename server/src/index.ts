@@ -13,7 +13,6 @@ import { PartyService, type PartyMemberProfile, type PartyResolvablePlayer } fro
 import { DungeonInstanceService } from './match/DungeonInstanceService';
 import { getAccountDatabase } from './db/accountDatabase';
 import { importFileCharacterStore } from './auth/import-character-store';
-import { hubSessionMatchmaker } from './match/HubSessionMatchmaker';
 import { optimizeSocket } from './socket/SocketOptimizer';
 import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';

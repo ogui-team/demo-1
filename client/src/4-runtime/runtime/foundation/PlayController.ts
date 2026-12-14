@@ -29,9 +29,11 @@ import {
   setGrounded,
   type MovementTechnique,
 } from '@engine/2-systems/gameplay/systems/movement';
-import { SkillCastInputTrigger, getSkillProgression } from '@engine/2-systems/gameplay/systems/progression';
+import { SkillCastInputTrigger, SpellTomeProgression, getSkillProgression } from '@engine/2-systems/gameplay/systems/progression';
 import type { SprintStaminaGate } from '@engine/2-systems/gameplay/systems/progression/CharacterStats';
+import { FRONTIER_PROFILE_STORAGE_KEY, readStoredCharacterProfile } from '@engine/2-systems/gameplay/systems/frontier/FrontierContracts';
 import { resolveSkillDefinition, resolveEvolutionGraph } from '@shared/contracts';
+import type { FrontierArchetypeId, FrontierAttributeAllocation, TomePlayerSnapshot } from '@shared/contracts';
 import {
   getBinding,
   isActionBindingActive,
@@ -309,6 +311,18 @@ export class PlayController {
   ];
   /** Live cast trigger — wired in constructor. Null until dependencies exist. */
   private _skillCastTrigger: SkillCastInputTrigger | null = null;
+  /**
+   * Tome bridge (inventory ↔ eligibility ↔ cast path), constructed eagerly —
+   * its providers are lazy closures resolved per call, so early construction
+   * captures no stale nulls. Attached to live systems by
+   * `ensureSpellTomeWiring()` once each resolves.
+   */
+  private readonly _spellTomeBridge: SpellTomeProgression;
+  /** Best-known character level for tome gates, from server level-up events. */
+  private _tomeKnownLevel = 1;
+  private _tomeInventoryAttached = false;
+  private _tomeLevelListenerAttached = false;
+  private _tomeHudAttached = false;
   private getCursorTarget(): HTMLElement | null {
     if (this.canvas instanceof HTMLElement && this.canvas.isConnected) {
       return this.canvas;
@@ -488,15 +502,37 @@ export class PlayController {
     // Resolved lazily: the toolbar/ability system may not exist yet at
     // construction time (they are registered during later bootstrap phases),
     // so capturing them here would freeze a null forever.
+
+    // Tome bridge first: the trigger's deps close over it, and its own
+    // providers are lazy for the same reason — inventory and profile are
+    // re-read per sync, never captured once.
+    this._spellTomeBridge = new SpellTomeProgression({
+      getInventoryItems: () => Engine.getInventoryGridManager?.()?.getInventory()?.items ?? [],
+      getPlayerSnapshot: () => this.readTomePlayerSnapshot(),
+    });
+    this.lifecycleDisposers.push(() => this._spellTomeBridge.dispose());
+
     this._skillCastTrigger = new SkillCastInputTrigger({
       getCasterId: () => this.boundEntityId ?? '',
-      getSkillProgress: (skillId) => getSkillProgression().get(skillId),
+      // A freshly equipped tome has no progress row yet. Seeding level 1 here
+      // is what lets the first cast happen at all — XP is only granted AFTER a
+      // successful cast, so waiting for a row would be a chicken-and-egg.
+      getSkillProgress: (skillId) => getSkillProgression().getOrCreate(skillId),
       getSkillDefinition: (skillId) => resolveSkillDefinition(skillId),
       getEvolutionGraph: (skillId) => resolveEvolutionGraph(skillId),
       activateResolvedSkill: (casterId, resolved, origin, direction, layerMask) =>
         Engine.getGasAbilitySystem?.()?.activateResolvedSkill(casterId, resolved, origin, direction, layerMask) ?? false,
       sendIntent: undefined, // Server send wired via gameBus 'use_ability' in GameplayCommands
       grantSkillXp: (skillId, xp) => getSkillProgression().addExperience(skillId, xp),
+      // Tome gate + bend. Ensure-wiring attaches the reactive inventory
+      // subscription once its system exists; the per-attempt sync is the
+      // backstop so a late bootstrap can never leave the registry stale.
+      getTomeEligibility: (skillId) => {
+        this.ensureSpellTomeWiring();
+        this._spellTomeBridge.sync();
+        return this._spellTomeBridge.getEligibility(skillId);
+      },
+      applyTomeModifiers: (skillId, resolved) => this._spellTomeBridge.applyToResolved(skillId, resolved),
       getActiveToolbarSlot: () => Engine.getToolbarSystem?.()?.getActiveSlot() ?? null,
       getOrigin: () => this.getFireOrigin(),
       getDirection: () => {
@@ -518,9 +554,29 @@ export class PlayController {
       gameBus.on('FORCE_REBIND_INPUT', ({ entityId }) => {
         this.bind(entityId);
       }),
+      // Tome upgrade purchases: SkillPanel emits intent; the server owns
+      // validation (points/rank/caps re-derived from the stored instance in
+      // ServerTomeService.upgradeTome). This forwarder only transports — it
+      // computes nothing and trusts nothing. Success returns as an inventory
+      // sync, which the tome bridge re-reads.
+      gameBus.on('SPELL_TOME_UPGRADE_REQUESTED', ({ instanceId, axis }) => {
+        try {
+          const mpClient = Engine.getSystemRegistry?.()?.getSystem?.('multiplayerClient') as
+            | { sendGameplayCommand?: (command: string, data: Record<string, unknown>) => void }
+            | undefined;
+          mpClient?.sendGameplayCommand?.('upgrade_tome', { instanceId, axis });
+        } catch {
+          // Best-effort transport: no connection, no purchase. The panel
+          // re-renders from the next inventory sync either way.
+        }
+      }),
       // LifecycleOrchestrator gate — blocks input until spawn sequence completes in multiplayer.
       gameBus.on('LIFECYCLE_PLAY_ACTIVE', () => {
         this.isPlayActive = true;
+        // Attach the tome bridge to whichever live systems have resolved by
+        // now (inventory reactivity, level tracking, HUD label). Each attach
+        // is once-only and retried on the next play-active / cast attempt.
+        this.ensureSpellTomeWiring();
         // ─ MULTIPLAYER SYNC FIX: Force context to break deadlock ─
         infoPlayController('[PlayController] LIFECYCLE_PLAY_ACTIVE received - force-activating GAME context');
         this.inputContextManager.forceSetContext('game');
@@ -556,6 +612,85 @@ export class PlayController {
         }
       }),
     );
+  }
+
+  /**
+   * Lazily attach the tome bridge to its live sources — each attaches at most
+   * once, when its system first resolves (bootstrap registers systems in
+   * later phases than this controller's construction). Called on
+   * play-active and as a backstop before every tome cast attempt. Every
+   * attach is best-effort: the cast gate degrades to profile + possession
+   * facts, never to a crash over a cosmetic wiring miss.
+   */
+  private ensureSpellTomeWiring(): void {
+    if (!this._tomeInventoryAttached) {
+      const manager = Engine.getInventoryGridManager?.();
+      if (manager) {
+        this._tomeInventoryAttached = true;
+        this.lifecycleDisposers.push(manager.onChange(() => this._spellTomeBridge.sync()));
+        this._spellTomeBridge.sync();
+      }
+    }
+    if (!this._tomeLevelListenerAttached) {
+      try {
+        const mpClient = Engine.getSystemRegistry?.()?.getSystem?.('multiplayerClient') as
+          | { on?: (event: string, callback: (payload: { level?: number }) => void) => void }
+          | undefined;
+        if (mpClient && typeof mpClient.on === 'function') {
+          this._tomeLevelListenerAttached = true;
+          mpClient.on('player_leveled_up', (payload) => {
+            const level = payload?.level;
+            if (typeof level === 'number' && Number.isFinite(level) && level >= 1) {
+              this._tomeKnownLevel = Math.floor(level);
+              this._spellTomeBridge.sync();
+            }
+          });
+        }
+      } catch {
+        // Level tracking enhances the gate; possession/attribute checks
+        // still evaluate from the stored profile.
+      }
+    }
+    if (!this._tomeHudAttached) {
+      try {
+        const hud = Engine.getSystemRegistry?.()?.getSystem?.('hud') as
+          | { setTomeLockProvider?: (provider: ((itemId: string) => string | null) | null) => void }
+          | undefined;
+        if (hud && typeof hud.setTomeLockProvider === 'function') {
+          this._tomeHudAttached = true;
+          hud.setTomeLockProvider((itemId) => this._spellTomeBridge.lockedReasonForItem(itemId));
+        }
+      } catch {
+        // The held-item label is cosmetic; the cast gate does not depend on it.
+      }
+    }
+  }
+
+  /**
+   * Character facts for tome eligibility. Allocation + archetype come from
+   * the stored profile — the same read path the attribute allocator uses —
+   * and level is the best-known server level from level-up events. An
+   * unreadable profile yields a zero allocation: attribute gates stay closed
+   * (the conservative direction) while possession/level gates still evaluate.
+   */
+  private readTomePlayerSnapshot(): TomePlayerSnapshot {
+    let allocation: FrontierAttributeAllocation = { strength: 0, dexterity: 0, vitality: 0, energy: 0 };
+    let archetypeId: FrontierArchetypeId | undefined;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(FRONTIER_PROFILE_STORAGE_KEY);
+        if (raw) {
+          const profile = readStoredCharacterProfile(JSON.parse(raw) as unknown);
+          if (profile) {
+            allocation = { ...profile.allocation };
+            archetypeId = profile.archetypeId;
+          }
+        }
+      }
+    } catch (error) {
+      debugPlayController('[PlayController] Tome profile read failed; attribute gates stay closed.', error);
+    }
+    return { level: this._tomeKnownLevel, allocation, archetypeId };
   }
 
   /**

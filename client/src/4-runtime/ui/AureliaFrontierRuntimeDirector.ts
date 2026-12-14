@@ -1417,18 +1417,50 @@ export class AureliaFrontierRuntimeDirector {
       getDesertionSeconds: (playerId) => this.config.frontierCombatLock?.getDesertionRemaining(playerId) ?? 0,
       getPlayerId: () => this.config.worldRuntime.getActiveRuntimePlayerId(),
     });
+    // Remote avatars are keyed by SESSION id on their group userData (the
+    // kernel entity id is unrelated), so position/name/avatar resolution
+    // goes through the group, cached per id. A full scene walk per HUD
+    // tick would be the expensive way to answer a question with one
+    // cached answer.
+    const avatarGroupCache = new Map<string, THREE.Object3D>();
+    const findAvatarGroup = (sessionId: string): THREE.Object3D | null => {
+      const cached = avatarGroupCache.get(sessionId);
+      if (cached && cached.parent) return cached;
+      const scene = Engine.getEngineScene();
+      if (!scene) return null;
+      let found: THREE.Object3D | null = null;
+      scene.traverse((obj) => {
+        if (found) return;
+        if (obj.userData?.['playerId'] === sessionId) found = obj;
+      });
+      if (found) avatarGroupCache.set(sessionId, found);
+      return found;
+    };
     this.downedHud = new DownedHUD({
       getLifeEntry: (id) => this.config.multiplayerClient?.getLifeStateEntry?.(id) ?? null,
       getLocalPlayerId: () => this.config.worldRuntime.getActiveRuntimePlayerId?.() ?? null,
       getPlayerName: (id) => {
-        const entity = Engine.getEntityManager()?.getEntities()?.find((e) => e.id === id);
-        const replicated = entity?.getComponent('replicated')?.data as { name?: unknown } | undefined;
-        return typeof replicated?.name === 'string' ? replicated.name : null;
+        // The avatar group is keyed by session id; its entity carries the
+        // replicated name. Match entity to group by position (they track
+        // the same target), read the name off the replicated record.
+        const group = findAvatarGroup(id);
+        if (!group) return null;
+        let best: { name: string | null; distSq: number } | null = null;
+        for (const e of Engine.getEntityManager()?.getEntities() ?? []) {
+          if (e.type !== 'RemotePlayer') continue;
+          const p = e.getPosition();
+          const distSq = (p.x - group.position.x) ** 2 + (p.z - group.position.z) ** 2;
+          if (!best || distSq < best.distSq) {
+            const replicated = e.getComponent('replicated')?.data as { name?: unknown } | undefined;
+            best = { name: typeof replicated?.name === 'string' ? replicated.name : null, distSq };
+          }
+        }
+        return best && best.distSq < 4 ? best.name : null;
       },
       getPlayerPosition: (id) => {
-        const entity = Engine.getEntityManager()?.getEntities()?.find((e) => e.id === id);
-        if (!entity) return null;
-        const p = entity.getPosition();
+        const group = findAvatarGroup(id);
+        if (!group) return null;
+        const p = group.position;
         return Number.isFinite(p.x) && Number.isFinite(p.z) ? { x: p.x, y: p.y, z: p.z } : null;
       },
       getLocalPosition: () => {
@@ -1444,7 +1476,7 @@ export class AureliaFrontierRuntimeDirector {
       sendReviveCancel: () => this.config.multiplayerClient?.sendReviveCancel?.(),
       sendGiveUpRespawn: () => this.config.multiplayerClient?.sendGiveUpRespawn?.(),
       getScene: () => Engine.getEngineScene(),
-      getAvatarRoot: (id) => Engine.getEngineScene()?.getObjectByName(`entity_${id}`) ?? null,
+      getAvatarRoot: (id) => findAvatarGroup(id),
     });
 
     this.loot = new FrontierLootService({

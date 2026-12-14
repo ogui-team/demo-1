@@ -97,12 +97,13 @@ type HealSystemLike = {
 };
 
 function resolveHealthSystem(): HealSystemLike | null {
-  const candidates = ['health', 'healthSystem', 'HealthSystem'];
-  for (const name of candidates) {
-    const sys = Engine.getKernelRegisteredSystem<HealSystemLike>(name);
-    if (sys && typeof sys.heal === 'function') return sys;
-  }
-  return null;
+  // Canonical corridor id. The registry writes spelling aliases for every
+  // registration ('health' <-> 'healthSystem' <-> 'HealthSystem'), so this
+  // resolves whichever door (phase loop or corridor manifest) registered the
+  // health system. The heal-shape check stays: a resolved-but-wrong system
+  // must not be callable blind.
+  const sys = Engine.getKernelRegisteredSystem<HealSystemLike>('healthSystem');
+  return sys && typeof sys.heal === 'function' ? sys : null;
 }
 
 /**

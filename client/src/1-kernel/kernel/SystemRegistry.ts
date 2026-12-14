@@ -64,6 +64,14 @@ export interface RegisteredSystemEntry {
   registeredAt: number;
   /** Insertion sequence number — stable across removals. */
   sequence: number;
+  /**
+   * When set, this entry is a SPELLING ALIAS of the canonical entry named
+   * here (`healthSystem` <-> `health`). Alias entries share the canonical
+   * entry's system instance, never appear in registrationOrder/listings,
+   * and never own disposal. Written automatically at registration time —
+   * see `writeAliases`.
+   */
+  aliasOf?: string;
 }
 
 export interface SystemRegistryMetrics {
@@ -277,6 +285,7 @@ export class SystemRegistry implements RegistryAdminPort {
     // the capability/identity entry here so every registered system is
     // store-visible from day one.
     this.contracts.recordCapabilities(system as object, id, {});
+    this.writeAliases(id, entry);
 
     this.logger.debug(
       `${this.messagePrefix} Registered "${id}" (${scope}${scope === 'phase' ? `:${entry.phaseId ?? 'unowned'}` : ''})`,
@@ -333,6 +342,8 @@ export class SystemRegistry implements RegistryAdminPort {
     if (!entry) return false;
     this.systems.delete(name);
     this.contracts.remove(name);
+    if (entry.aliasOf) return true; // alias removal only; canonical owns the system
+    this.removeAliasesOf(name);
     this.removeFromPhase(name, entry.phaseId);
     this.metrics.removals++;
     return true;
@@ -378,6 +389,7 @@ export class SystemRegistry implements RegistryAdminPort {
     }
     // C1.1: silent upsert refreshes the contract-store identity mapping.
     this.contracts.recordCapabilities(system as object, id, {});
+    this.writeAliases(id, entry);
   }
 
   /** Atomically swap a system, preserving its original scope and phase. */
@@ -456,8 +468,17 @@ export class SystemRegistry implements RegistryAdminPort {
       this.logger.warn(`${this.messagePrefix} System "${id}" not found`);
       return;
     }
+    if (entry.aliasOf) {
+      // Alias entries never own disposal — the canonical entry disposes the
+      // shared instance exactly once.
+      this.systems.delete(id);
+      this.contracts.remove(id);
+      this.logger.debug(`${this.messagePrefix} Removed alias "${id}" (-> "${entry.aliasOf}")`);
+      return;
+    }
     this.disposeSystemQuietly(entry);
     this.systems.delete(id);
+    this.removeAliasesOf(id);
     this.contracts.remove(id);
     this.removeFromPhase(id, entry.phaseId);
     this.metrics.removals++;
@@ -481,6 +502,8 @@ export class SystemRegistry implements RegistryAdminPort {
     }
     this.systems.delete(id);
     this.contracts.remove(id);
+    if (entry.aliasOf) return; // alias removal only
+    this.removeAliasesOf(id);
     this.removeFromPhase(id, entry.phaseId);
     this.metrics.removals++;
     this.logger.debug(`${this.messagePrefix} Deregistered "${id}" (no dispose)`);
@@ -579,6 +602,7 @@ export class SystemRegistry implements RegistryAdminPort {
   validateAllDisposable(): boolean {
     let allDisposable = true;
     for (const entry of this.systems.values()) {
+      if (entry.aliasOf) continue; // aliases share the canonical instance; checked once there
       if (typeof (entry.system as { dispose?: unknown }).dispose !== 'function') {
         this.logger.warn(`${this.messagePrefix} System "${entry.id}" has no dispose() method`);
         allDisposable = false;
@@ -597,13 +621,14 @@ export class SystemRegistry implements RegistryAdminPort {
     for (const [phaseId, ids] of this.phaseOwnership) {
       systemsByPhase[phaseId] = ids.size;
     }
-    const kernelCount = this.listSystems().filter((entry) => entry.scope === 'kernel').length;
+    const canonical = this.listSystems();
+    const kernelCount = canonical.filter((entry) => entry.scope === 'kernel').length;
     const metrics = { ...this.metrics };
     return {
       ...metrics,
       metrics,
-      totalSystems: this.systems.size,
-      systemsByScope: { kernel: kernelCount, phase: this.systems.size - kernelCount },
+      totalSystems: canonical.length,
+      systemsByScope: { kernel: kernelCount, phase: canonical.length - kernelCount },
       systemsByPhase,
       registrationOrder: this.getSystemIds(),
     };
@@ -640,7 +665,68 @@ export class SystemRegistry implements RegistryAdminPort {
     }
   }
 
+  /**
+   * Spelling variants of an id: the two vocabularies in use are the bare name
+   * (`health`, phase loops) and the `System`-suffixed name (`healthSystem`,
+   * corridor manifest), with occasional PascalCase (`HealthSystem`). Every
+   * registration writes entries for all variants, so a lookup resolves under
+   * any spelling whichever door registered the system.
+   */
+  private aliasIdsFor(id: string): string[] {
+    const SUFFIX = 'System';
+    const forms = new Set<string>([id]);
+    if (id.endsWith(SUFFIX)) forms.add(id.slice(0, -SUFFIX.length));
+    else forms.add(id + SUFFIX);
+    for (const form of [...forms]) {
+      if (form.length > 0) forms.add(form.charAt(0).toUpperCase() + form.slice(1));
+    }
+    forms.delete(id);
+    forms.delete('');
+    return [...forms];
+  }
+
+  /**
+   * Write (or refresh) spelling-alias entries for a canonical registration.
+   *
+   * Collision rule: an alias is only written into an EMPTY slot or over this
+   * canonical's own previous alias. A slot held by another canonical entry —
+   * even for the same instance via the other door — is never clobbered:
+   * that door's canonical entry already resolves, and scope/phase ownership
+   * stays with whoever registered canonically. Aliases bypass
+   * registrationOrder and phase ownership, so listings, counts and
+   * removePhase see canonical entries only.
+   */
+  private writeAliases(canonicalId: string, entry: RegisteredSystemEntry): void {
+    for (const aliasId of this.aliasIdsFor(canonicalId)) {
+      const existing = this.systems.get(aliasId);
+      if (existing && existing.aliasOf !== canonicalId) continue;
+      this.systems.set(aliasId, {
+        id: aliasId,
+        system: entry.system,
+        scope: entry.scope,
+        phaseId: entry.phaseId,
+        registeredAt: entry.registeredAt,
+        sequence: entry.sequence,
+        aliasOf: canonicalId,
+      });
+      // Deliberately NO contract-store entry: the store is the canonical
+      // identity/metadata surface (counts, admin listings). Aliases resolve
+      // through the systems map only and must not inflate it.
+    }
+  }
+
+  /** Drop every alias entry pointing at a canonical id (no disposal — the canonical owns it). */
+  private removeAliasesOf(canonicalId: string): void {
+    for (const [id, entry] of [...this.systems.entries()]) {
+      if (entry.aliasOf === canonicalId) {
+        this.systems.delete(id);
+        this.contracts.remove(id);
+      }
+    }
+  }
+
   private disposeSystemQuietly(entry: RegisteredSystemEntry): void {
+    if (entry.aliasOf) return; // aliases never own disposal (see removeSystem)
     try {
       entry.system.dispose?.();
     } catch (error) {

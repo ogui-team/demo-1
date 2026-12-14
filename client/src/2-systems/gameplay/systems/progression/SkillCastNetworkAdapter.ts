@@ -22,9 +22,10 @@ import type {
   SkillDefinition,
   SkillId,
   SkillProgress,
+  TomeEligibilityResult,
 } from '@shared/contracts';
 import { resolveBuild } from './SkillBuildResolver';
-import { resolveEvolutionGraph, resolveSkillDefinition } from '@shared/contracts';
+import { describeTomeEligibilityFailure, resolveEvolutionGraph, resolveSkillDefinition } from '@shared/contracts';
 
 /**
  * Callbacks, die der Adapter benötigt, um in bestehende Systeme zu greifen.
@@ -50,6 +51,20 @@ export interface SkillCastNetworkAdapterDeps {
   sendIntent?: (intent: CastSkillIntent) => void;
   /** Vergibt Skill-XP nach einem erfolgreichen Cast (wird vom Besitzer injiziert). */
   grantSkillXp?: (skillId: SkillId, xp: number) => void;
+  /**
+   * Tome eligibility gate (possession + level + Frontier attributes), via the
+   * shared `evaluateTomeEligibility` rule. Null/absent = skill not tome-gated
+   * (or no bridge wired) → cast proceeds. A refused result blocks the cast
+   * BEFORE execution with the first failure as the reason.
+   */
+  getTomeEligibility?: (skillId: SkillId) => TomeEligibilityResult | null;
+  /**
+   * Bend the resolved build by the held tome's rank + purchased upgrades
+   * (damage / cooldown / mana / range / AoE). Applied after `resolveBuild`,
+   * before execution — the same ResolvedSkill then drives local casting,
+   * the network intent, and the resolved-cast event.
+   */
+  applyTomeModifiers?: (skillId: SkillId, resolved: ResolvedSkill) => ResolvedSkill;
   /** Die ID des lokalen Spielers/Charakters. */
   casterId: string;
 }
@@ -117,10 +132,34 @@ export function castSkill(
     };
   }
 
+  // ── Tome gate: possession + level + Frontier attributes ──
+  // The shared eligibility rule (SpellTomeProgression). The server enforces
+  // the identical check; refusal here is prediction, so a locked cast never
+  // reaches execution or the wire.
+  const tomeEligibility = deps.getTomeEligibility?.(intent.skillId) ?? null;
+  if (tomeEligibility && !tomeEligibility.ok) {
+    const firstFailure = tomeEligibility.failures[0];
+    return {
+      result: {
+        skillId: intent.skillId,
+        success: false,
+        reason: firstFailure ? describeTomeEligibilityFailure(firstFailure) : 'Tome requirements not met.',
+        cooldownUntilMs: 0,
+      },
+      locallyFired: false,
+    };
+  }
+
+  // ── Tome bend: rank + purchased upgrades onto the resolved build ──
+  // One bent skill from here on: execution, intent and the resolved event all
+  // read the same numbers, so tome investment cannot show in one place and
+  // vanish in another.
+  const tomeBentSkill = deps.applyTomeModifiers ? deps.applyTomeModifiers(intent.skillId, skill) : skill;
+
   // Lokaler Cast durch das AbilitySystem (Mana, Cooldown, Delivery).
   const locallyFired = deps.activateResolvedSkill(
     deps.casterId,
-    skill,
+    tomeBentSkill,
     origin,
     direction,
   );
@@ -152,7 +191,7 @@ export function castSkill(
   gameBus.emit('skillBuildCastResolved', {
     entityId: deps.casterId,
     skillId: intent.skillId,
-    skill,
+    skill: tomeBentSkill,
     intent,
     locallyFired,
   });

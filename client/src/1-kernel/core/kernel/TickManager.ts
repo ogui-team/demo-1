@@ -127,11 +127,19 @@ export class TickManager {
   }
 
   /**
-   * Call this ONCE per simulation tick (in SimulationKernel.tickOnce)
-   * Updates the internal tick timestamp
+   * Call this ONCE per simulation tick (in SimulationKernel.tickOnce).
+   *
+   * Advances BOTH counters: `currentTick` (the legacy counter) and
+   * `simulationTick` (the simulation clock — `getSimulationTime()` derives
+   * from it). Before 2026-12-14 this bumped only `currentTick`, so the
+   * kernel's simulation clock read 0 forever while ticks ran — the same
+   * frozen-clock shape as the determinism shim's loop-less impl. The
+   * `advance()` path (GameLoop) never calls this, so the two advancement
+   * routes cannot double-count.
    */
   recordTick(): void {
     this.currentTick += 1;
+    this.simulationTick += 1;
     this.lastTickTimestamp = this.getHighResTime();
   }
 
@@ -305,9 +313,3 @@ export class TickManager {
     );
   }
 }
-
-/**
- * SINGLETON INSTANCE
- * Import as: import { tickManager } from './TickManager'
- */
-export const tickManager = new TickManager(DEFAULT_TICK_RATE_HZ);

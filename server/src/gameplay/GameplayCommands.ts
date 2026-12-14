@@ -41,6 +41,12 @@ export type GameplayCommand =
   | 'weapon_reload'
   | 'player_shoot'
   | 'use_ability'
+  /**
+   * Spend one unspent point on a tome upgrade axis. The client names
+   * (instanceId, axis) only; `ServerTomeService.upgradeTome` re-derives
+   * points/rank/caps from the stored instance and refuses atomically.
+   */
+  | 'upgrade_tome'
   | 'debug_set_status_movement'
   /**
    * Phase 5: accept a quest.
@@ -208,12 +214,17 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   sanitizeDirection: (raw: unknown) => Vec3;
   sanitizeTimestamp: (raw: unknown) => number;
   validateHitscan: (playerId: string, weaponId: string, origin: Vec3, direction: Vec3, timestamp: number) => string | null;
+  /**
+   * Apply authoritative damage. Returns true when this hit killed (or downed)
+   * the target — the tome kill-XP seam. Sessions/doubles that don't report
+   * outcomes return void, which callers read as "not killed".
+   */
   applyDamage: (
     targetId: string,
     amount: number,
     sourceId: string,
     damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
-  ) => void;
+  ) => boolean | void;
   /**
    * Where on the already-validated target the ray landed.
    *
@@ -309,6 +320,25 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   }) => { mobIndex: number; mobGeneration: number; mobDistance: number; hitLocation?: HitLocation } | null;
   damageFrontierMob?: (mobIndex: number, amount: number, sourcePlayerId: string) => void;
   validateAbilityUse: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => { accepted: boolean; cooldownSec: number; manaCost: number };
+  /**
+   * Tome authority: possession + level/attribute requirements for tome-gated
+   * skills (`ServerTomeService.validateCast`). Optional so sessions without
+   * tomes keep working; when wired, a refused cast breaks BEFORE mana or
+   * cooldown are spent — a locked tome costs the player nothing.
+   */
+  validateTomeCast?: (playerId: string, skillId: string) => { ok: boolean; reason?: string };
+  /**
+   * Award tome XP on cast/hit. Returns the progress payload for the
+   * `tomeProgress` event field, or null when nothing was awarded (not
+   * tome-gated, no tome held, or the write failed).
+   */
+  awardTomeXp?: (playerId: string, skillId: string, source: 'cast' | 'hit' | 'kill') => { skillId: string; rank: number; xp: number; rankedUp: boolean; unspentPoints: number } | null;
+  /**
+   * Spend one unspent tome point on an upgrade axis. The session validates
+   * everything against the stored instance; the client names only
+   * (instance, axis). Optional so non-frontier sessions ignore the command.
+   */
+  upgradeTome?: (playerId: string, instanceId: string, axis: string) => { ok: boolean; reason?: string };
   resolveAbilityProjectileTarget: (playerId: string, origin: Vec3, direction: Vec3, range: number, timestamp: number) => string | null;
   buildAbilityMovementIntent: (actor: TActor, abilityId: string, data: Record<string, unknown>) => PlayerMovementIntent | undefined;
   applyAbilityMovementStatuses: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => void;
@@ -602,6 +632,14 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const validation = options.validateAbilityUse(actor, abilityId, data, now);
       if (!validation.accepted) break;
 
+      // Tome authority: a tome-gated skill needs its tome held AND its
+      // level/attribute requirements met. Checked after the generic ability
+      // validation (cooldown/mana/gates) but BEFORE anything is spent, so a
+      // refusal is free. The shared rule lives in contracts; the session
+      // answers from its snapshot, never from client-sent numbers.
+      const tomeValidation = options.validateTomeCast?.(actor.id, abilityId);
+      if (tomeValidation && !tomeValidation.ok) break;
+
       actor.mana = Math.max(0, actor.mana - validation.manaCost);
       const movementIntent = options.buildAbilityMovementIntent(actor, abilityId, data);
       if (movementIntent) {
@@ -610,6 +648,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
 
       const profile = ABILITY_VALIDATION_PROFILES[abilityId];
       let hitId: string | null = null;
+      let tomeHitProgress: { skillId: string; rank: number; xp: number; rankedUp: boolean; unspentPoints: number } | null = null;
       if (profile?.delivery === 'Projectile') {
         const origin = options.sanitizeOrigin(actor, data.origin);
         const direction = options.sanitizeDirection(data.direction);
@@ -633,7 +672,15 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
           // profile table to the client's registry so the duplication cannot
           // drift.
           const scaledDamage = (profile.damage ?? 0) * (actor.damageMultiplier ?? 1);
-          options.applyDamage(hitId, scaledDamage, actor.id);
+          const killed = options.applyDamage(hitId, scaledDamage, actor.id) === true;
+          // Tome XP on the landed hit; a lethal hit awards kill XP INSTEAD
+          // (the kill subsumes the hit — awarding both would pay 45 for one
+          // projectile). `applyDamage` reports the kill via its return; the
+          // session observes its own kill-credit callback, so this is the
+          // authoritative outcome, not a re-derivation.
+          tomeHitProgress = killed
+            ? (options.awardTomeXp?.(actor.id, abilityId, 'kill') ?? null)
+            : (options.awardTomeXp?.(actor.id, abilityId, 'hit') ?? null);
         }
       }
 
@@ -655,6 +702,12 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         }
       }
 
+      // Tome XP on cast. A hit this swing already awarded its own grant
+      // (applied sequentially, both persisted); the event reports the hit
+      // award when present because it is the later, larger fact.
+      const tomeCastProgress = options.awardTomeXp?.(actor.id, abilityId, 'cast') ?? null;
+      const tomeProgress = tomeHitProgress ?? tomeCastProgress;
+
       options.pushGameplayEvent({
         type: 'use_ability',
         playerId: actor.id,
@@ -664,7 +717,21 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         hitId,
         timestamp: now,
         skillProgress: skillProgressEvent,
+        ...(tomeProgress ? { tomeProgress } : {}),
       });
+      break;
+    }
+    case 'upgrade_tome': {
+      // Spend one unspent point on a tome upgrade axis. The client names
+      // (instance, axis) only; the session re-derives points/rank/caps from
+      // the stored instance and refuses without mutating on any mismatch.
+      // Success reaches the client as an inventory sync (the instance's
+      // tomeState changed) — the same channel every other tome mutation uses.
+      if (actor.dead) break;
+      const instanceId = typeof data.instanceId === 'string' ? data.instanceId : '';
+      const axis = typeof data.axis === 'string' ? data.axis : '';
+      if (!instanceId || !axis) break;
+      options.upgradeTome?.(actor.id, instanceId, axis);
       break;
     }
     case 'debug_set_status_movement': {
@@ -1002,6 +1069,8 @@ export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand
       return 'player_shoot';
     case 'USE_ABILITY':
       return 'use_ability';
+    case 'UPGRADE_TOME':
+      return 'upgrade_tome';
     case 'WAYPOINT_DISCOVER':
       return 'waypoint_discover';
     case 'WAYPOINT_TELEPORT':

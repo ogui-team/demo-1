@@ -29,6 +29,13 @@ export interface GameplayEvent {
    */
   mobHit?: { mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
   skillProgress?: { skillId: string; newLevel: number; newPoints: number; newXp: number };
+  /**
+   * Tome progression after a cast/hit award (ServerTomeService). Carries the
+   * authoritative rank/xp so the client can refresh its tome view without a
+   * full inventory round trip; the persisted instance state remains the
+   * source of truth.
+   */
+  tomeProgress?: { skillId: string; rank: number; xp: number; rankedUp: boolean; unspentPoints: number };
 }
 
 export interface PlayerMovementIntent {

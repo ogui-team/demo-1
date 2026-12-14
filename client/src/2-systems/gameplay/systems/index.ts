@@ -41,5 +41,4 @@ export * from './combat/DamageNumberUISystem';
 export * from './rendering/VFXSystem';
 export * from './rendering/VisualStyle';
 export * from './spawning/DummyEnemySystem';
-export * from './ai/AIBehaviorSystem';
 export * from './world/RuntimeLifecycle';

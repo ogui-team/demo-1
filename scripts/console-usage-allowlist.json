@@ -84,8 +84,6 @@
   "client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts",
   "client/src/4-runtime/runtime/bootstrap/gameModeContextSetup.ts",
   "client/src/4-runtime/runtime/bootstrap/hydrateStateManager.ts",
-  "client/src/4-runtime/runtime/bootstrap/phase1-core.ts",
-  "client/src/4-runtime/runtime/bootstrap/phase2-rendering.ts",
   "client/src/4-runtime/runtime/bootstrap/phase3-gameplay.ts",
   "client/src/4-runtime/runtime/bootstrap/phase4-networking.ts",
   "client/src/4-runtime/runtime/bootstrap/phase5-ui.ts",

@@ -170,6 +170,14 @@ export class HUDSystem {
   private manaEl:           HTMLDivElement | null = null;
   private manaLabelEl:      HTMLDivElement | null = null;
   private activeTomeTag:    string | null = null;
+  /**
+   * Tome locked-reason provider (itemId → reason | null), injected by the
+   * composition root. Null = tome gating is not wired into the held-item
+   * label. Subscribed to eligibility changes so the label refreshes while
+   * the slot stays put (level-up, respec, tome gained/lost).
+   */
+  private tomeLockProvider: ((itemId: string) => string | null) | null = null;
+  private tomeEligibilityUnsubscribe: (() => void) | null = null;
 
   // DOM
   private root:             HTMLDivElement | null = null;
@@ -325,13 +333,34 @@ export class HUDSystem {
     this.satchel = satchel;
   }
 
+  /**
+   * Inject the tome lock provider so the held-item label can show WHY an
+   * active tome cannot be cast (e.g. "Requires 16 energy"). Same thunk
+   * discipline as the satchel provider: the HUD never imports the bridge —
+   * the composition root hands it a closure. Null unwires the label suffix.
+   */
+  setTomeLockProvider(provider: ((itemId: string) => string | null) | null): void {
+    this.tomeLockProvider = provider;
+    this._subscribeTomeEligibility();
+    this._updateHeldItemLabel();
+  }
+
+  private _subscribeTomeEligibility(): void {
+    this.tomeEligibilityUnsubscribe?.();
+    this.tomeEligibilityUnsubscribe = null;
+    if (!this.tomeLockProvider) return;
+    this.tomeEligibilityUnsubscribe = gameBus.on('SPELL_TOME_ELIGIBILITY_CHANGED', () => {
+      this._updateHeldItemLabel();
+    });
+  }
+
   setSystemContext(ctx: SystemContext): void {
     this.init(ctx);
   }
 
   getCapabilities(): SystemCapabilities {
     return {
-      usesEventBus: false,
+      usesEventBus: this.tomeLockProvider !== null,
       usesReplication: false,
       exposesDebug: true,
       hasDebugIntegration: true,
@@ -387,6 +416,9 @@ export class HUDSystem {
         }
       });
     }
+    // Tome eligibility refresh is mount-scoped: unmount released it, and a
+    // remount (editor play cycle) resumes it when a provider is still wired.
+    this._subscribeTomeEligibility();
   }
 
   unmount(): void {
@@ -399,6 +431,12 @@ export class HUDSystem {
     if (this.localeUnsubscribe) {
       this.localeUnsubscribe();
       this.localeUnsubscribe = null;
+    }
+    // Released with the mount, like the locale subscription above: a detached
+    // HUD refreshing its label would keep the bridge's emissions alive.
+    if (this.tomeEligibilityUnsubscribe) {
+      this.tomeEligibilityUnsubscribe();
+      this.tomeEligibilityUnsubscribe = null;
     }
     document.body.removeChild(this.root);
     this.root = null;
@@ -1476,7 +1514,7 @@ export class HUDSystem {
     if (!this.weaponNameEl) return;
     if (this.toolbar) {
       const slot = this.toolbar.getActiveSlot();
-      this.weaponNameEl.textContent = this._resolveHeldItemLabel(slot);
+      this.weaponNameEl.textContent = this._withTomeLockSuffix(slot, this._resolveHeldItemLabel(slot));
       return;
     }
     if (!this.weapons) {
@@ -1499,6 +1537,19 @@ export class HUDSystem {
     const def = this.weapons?.getDefinition?.(slot.itemId) as { name?: string } | undefined;
     if (def?.name) return def.name;
     return slot.itemId;
+  }
+
+  /**
+   * Append the tome lock reason ("— locked: Requires 16 energy") when the
+   * active slot holds a tome whose skill cannot be cast right now. The
+   * provider answers null for castable tomes and non-tomes alike, so the
+   * suffix appears exactly when the cast gate would refuse.
+   */
+  private _withTomeLockSuffix(slot: ToolbarSlot | null, label: string): string {
+    if (!this.tomeLockProvider || !slot?.itemId || !label) return label;
+    if (!tomeTagForItem(slot.itemId)) return label;
+    const reason = this.tomeLockProvider(slot.itemId);
+    return reason ? `${label} — locked: ${reason}` : label;
   }
 
   private _updateManaVisibility(): void {

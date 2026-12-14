@@ -335,6 +335,14 @@ export class RuntimeAuxiliaryAssembly {
         update: (dt: number) => this.updateGameplaySystems(dt),
       },
       gameModeSystem: this.engineGameModes,
+      // NAMESPACE NOTE: auxiliarySystems keys are EngineController TICK names,
+      // not SystemRegistry ids. Several deliberately reuse registry ids
+      // (pathfindingSystem, vfxSystem, audioSystem, ...) because the adapters
+      // forward to those very instances and diagnosability wants one name —
+      // but the two namespaces never write each other: corridor registrations
+      // do not replace tick targets, and tick targets are invisible to
+      // registry readers. (Registry spelling aliases live in the registry;
+      // tick names here are exact-match.)
       auxiliarySystems: {
         runtimeEventQueue: {
           update: (dt: number) => this.runtimeEventQueue.update(dt),

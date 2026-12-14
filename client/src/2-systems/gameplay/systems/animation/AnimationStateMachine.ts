@@ -3,8 +3,11 @@
  *
  * ── WHAT IT IS FOR ────────────────────────────────────────────────────────────
  *
- * `AIBehaviorSystem` writes `animation.state` — `'idle'`, `'chase'`, `'attack'`,
- * whatever the behaviour state machine calls it. Something has to turn that
+ * The AI behaviour layer writes `animation.state` — `'idle'`, `'chase'`, `'attack'`,
+ * whatever the behaviour state machine calls it. (The historical writer,
+ * `AIBehaviorSystem`, was deleted 2026-12-14: it was never constructed, so
+ * nothing writes this state today. The mapping below is the contract a revived
+ * writer must honour — delete this note when one lands.) Something has to turn that
  * string into a clip, and something has to decide whether a change of state is
  * ALLOWED. This module is that something, and it is the only place that maps a
  * state name to a clip: a second reader of that mapping is a second owner of

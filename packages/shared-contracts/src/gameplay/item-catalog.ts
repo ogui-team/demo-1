@@ -211,6 +211,13 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#4a1a1a', symbol: 'FB',
   },
   {
+    id: 'tome_necromancy', label: 'Tome of Necromancy', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A gravebound book. Grants the right to cast Necromancer.',
+    stats: {},
+    color: '#2e1a47', symbol: 'NC',
+  },
+  {
     id: 'tome_storm', label: 'Tome of Storm', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
     description: 'Pages humming with static. Grants the right to cast Storm.',

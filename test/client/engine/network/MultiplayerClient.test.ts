@@ -390,7 +390,7 @@ describe('MultiplayerClient', () => {
     expect(tickSyncFn).toHaveBeenCalledWith({ tick: 20, timestamp: 5555, tickRate: 30 })
   })
 
-  it('bridges HORDE_START_CONFIRMED to both client event emitter and gameBus', () => {
+  it('bridges HORDE_START_CONFIRMED onto the canonical lowercase channels only', () => {
     const hordeConfirmedFn = vi.fn()
     client.on('horde_start_confirmed', hordeConfirmedFn)
 
@@ -402,7 +402,9 @@ describe('MultiplayerClient', () => {
 
     expect(hordeConfirmedFn).toHaveBeenCalledWith({ playerId: 'player-123', timestamp: 777 })
     expect(mockGameBusEmit).toHaveBeenCalledWith('horde_start_confirmed', { playerId: 'player-123', timestamp: 777 })
-    expect(mockGameBusEmit).toHaveBeenCalledWith('HORDE_START_CONFIRMED', { playerId: 'player-123', timestamp: 777 })
+    // The duplicate uppercase bus emit was removed 2026-12-14 (two names, one
+    // fact; sole subscriber deleted as never-constructed). Guard its absence:
+    expect(mockGameBusEmit).not.toHaveBeenCalledWith('HORDE_START_CONFIRMED', expect.anything())
   })
 
   it('dispatches PARTY_STATE / PARTY_INVITE / PARTY_EVENT / PARTY_ERROR onto the party event map', () => {

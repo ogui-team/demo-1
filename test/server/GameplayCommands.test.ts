@@ -801,4 +801,38 @@ describe('readTradeItems', () => {
     expect(readTradeItems([{ itemId: 'x', count: Number.POSITIVE_INFINITY }])).toEqual([])
     expect(readTradeItems([{ itemId: 'x', count: Number.NaN }])).toEqual([])
   })
+
+  it('awards tome kill XP instead of hit XP when the damage port reports a kill', () => {
+    const options = createDefaultOptions()
+    options.command = 'use_ability'
+    options.data = { abilityId: 'fireball' }
+    options.resolveAbilityProjectileTarget = () => 'mob-1'
+    options.applyDamage = vi.fn(() => true)
+    const awardTomeXp = vi.fn(() => ({ skillId: 'fireball', rank: 2, xp: 40, rankedUp: false, unspentPoints: 0 }))
+    options.awardTomeXp = awardTomeXp
+
+    executeGameplayCommand(options)
+
+    // The lethal hit awards the kill grant INSTEAD of the hit grant (one
+    // projectile, one reward), plus the cast grant for the swing itself.
+    expect(awardTomeXp).toHaveBeenCalledWith('player-1', 'fireball', 'kill')
+    expect(awardTomeXp).not.toHaveBeenCalledWith('player-1', 'fireball', 'hit')
+    const event = (options.pushGameplayEvent as ReturnType<typeof vi.fn>).mock.calls[0][0]
+    expect(event.tomeProgress).toEqual({ skillId: 'fireball', rank: 2, xp: 40, rankedUp: false, unspentPoints: 0 })
+  })
+
+  it('awards tome hit XP (not kill) when the damage port reports no kill', () => {
+    const options = createDefaultOptions()
+    options.command = 'use_ability'
+    options.data = { abilityId: 'fireball' }
+    options.resolveAbilityProjectileTarget = () => 'mob-1'
+    options.applyDamage = vi.fn(() => undefined)
+    const awardTomeXp = vi.fn(() => ({ skillId: 'fireball', rank: 1, xp: 15, rankedUp: false, unspentPoints: 0 }))
+    options.awardTomeXp = awardTomeXp
+
+    executeGameplayCommand(options)
+
+    expect(awardTomeXp).toHaveBeenCalledWith('player-1', 'fireball', 'hit')
+    expect(awardTomeXp).not.toHaveBeenCalledWith('player-1', 'fireball', 'kill')
+  })
 })

@@ -1,7 +1,7 @@
 # 📚 PS1 Engine Documentation Index
 
 **Solo Developer Quick Navigation**  
-*Last Updated: 2026-12-09 — reconciled to v0.3.2. The "read the newest first" list below is the
+*Last Updated: 2026-12-14 — reconciled to v0.3.2. The "read the newest first" list below is the
 currency index: when a handover lands, it goes there. Everything else on this page is structure,
 and structure does not go stale — status claims do, so the status block at the bottom says where
 to measure rather than quoting a number.*
@@ -10,7 +10,7 @@ to measure rather than quoting a number.*
 
 ## 🏆 CURRENT RELEASE - v0.3.2 ✅
 
-**Status:** Production ready — kernel baseline 88/88 tests green, SystemContract architecture live  
+**Status:** Production ready — kernel suite green (57 files / 657 test declarations, 2026-12-14), SystemContract architecture live  
 **Highlights:** SystemContract replaces SystemHealthCorridor; EngineBootstrapCore.createSystemContext() is the single source of truth for context creation; registry-owned SystemContractStore (multi-instance + teardown isolation); no system-access globals; camera authority functional (editor ↔ game)
 
 **Start Here:**
@@ -23,7 +23,9 @@ to measure rather than quoting a number.*
 
 **Audits and measurement (read the newest first — each supersedes part of the one before):**
 
-- [SESSION_HANDOFF_2026-12-06_server-connect.md](SESSION_HANDOFF_2026-12-06_server-connect.md) — 2026-12-06, the hub's online join: a `READY` action name the server never listened for, a collider-schema checksum answered from the wrong table, and a launch that rebuilt a world it already owned. **Newest — start here.**
+- [SESSION_HANDOFF_2026-12-14_review-findings.md](SESSION_HANDOFF_2026-12-14_review-findings.md) — 2026-12-14, read-only review: a dead server→client skill-XP bridge, two `SkillProgression` singletons, an un-ticked `FoliageSystem`, two registry id vocabularies, and stale doctrine claims. **Newest — start here.**
+- [SPRINT_X_ORPHAN_INVENTORY.md](SPRINT_X_ORPHAN_INVENTORY.md) — 2026-12-12, the orphan-file deletion and new-wiring record; not linked from an earlier index.
+- [SESSION_HANDOFF_2026-12-06_server-connect.md](SESSION_HANDOFF_2026-12-06_server-connect.md) — 2026-12-06, the hub's online join: a `READY` action name the server never listened for, a collider-schema checksum answered from the wrong table, and a launch that rebuilt a world it already owned. (Its key-files list uses the old `coordinators/GameLaunchCoordinator.ts` path; the live file is `client/src/4-runtime/runtime/GameLaunchCoordinator.ts`.)
 - [SESSION_HANDOFF_2026-12-05_s25-vitest-finish.md](SESSION_HANDOFF_2026-12-05_s25-vitest-finish.md) — 2026-12-05, the vitest triage (18 failing files / 35 failing tests) finished and the render budgets re-armed.
 - [SESSION_HANDOFF_2026-11-30_editor-vanish.md](SESSION_HANDOFF_2026-11-30_editor-vanish.md) · [SESSION_HANDOFF_2026-11-30_cc0-models.md](SESSION_HANDOFF_2026-11-30_cc0-models.md) · [SESSION_HANDOFF_2026-11-27_editor-marathon-m24.md](SESSION_HANDOFF_2026-11-27_editor-marathon-m24.md) — the 11-27…11-30 run. Older handovers are named `SESSION_HANDOFF_<date>*.md` in this directory; sort by name, it is chronological.
 - [SESSION_HANDOFF_2026-10-29.md](SESSION_HANDOFF_2026-10-29.md) — 2026-10-29, ADS: the input path called a global facade member the proxy did not forward, so right-click was a silent no-op. Live measurement 75 → 61 → 75 fov.

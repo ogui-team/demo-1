@@ -1219,12 +1219,10 @@ export interface GameEvents {
     timestamp: number;
   };
 
-  /** Server confirmed horde encounter start */
+  /** Server confirmed horde encounter start. Canonical (only) bus name —
+   *  the duplicate uppercase alias was removed 2026-12-14 with its sole,
+   *  never-constructed subscriber. */
   horde_start_confirmed: {
-    playerId: string;
-    timestamp: number;
-  };
-  HORDE_START_CONFIRMED: {
     playerId: string;
     timestamp: number;
   };
@@ -1348,6 +1346,48 @@ export interface GameEvents {
    * Phase 5 UI subscribes and opens that tome's per-tome tree in SkillPanel. */
   INVENTORY_OPEN_SKILL_TREE: {
     skillId: string;
+  };
+
+  /**
+   * Emitted by SpellTomeProgression (2-systems) whenever a tome-gated skill's
+   * cast eligibility flips — tome gained/lost, level or attribute change.
+   * `reason` is the first unmet requirement in human text (null when castable),
+   * so HUD surfaces can render the locked state without re-deriving it.
+   */
+  SPELL_TOME_ELIGIBILITY_CHANGED: {
+    skillId: string;
+    ok: boolean;
+    reason: string | null;
+  };
+
+  /**
+   * Emitted by SpellTomeProgression after INVENTORY_OPEN_SKILL_TREE, carrying
+   * the held tome instance's progression snapshot for the inspect surface.
+   * Flat primitives on purpose: the kernel event map stays free of
+   * 2-systems view-model types.
+   */
+  SPELL_TOME_INSPECT_VIEW: {
+    skillId: string;
+    tomeItemId: string;
+    instanceId: string;
+    rank: number;
+    xp: number;
+    unspentPoints: number;
+    upgrades: Record<string, number>;
+    ok: boolean;
+    reason: string | null;
+  };
+
+  /**
+   * Emitted by SkillPanel when the player buys a tome upgrade point.
+   * PlayController forwards it to the server as an `upgrade_tome` gameplay
+   * command; the server re-validates points/rank/caps against the stored
+   * instance state — this event carries intent only, never numbers to trust.
+   */
+  SPELL_TOME_UPGRADE_REQUESTED: {
+    skillId: string;
+    instanceId: string;
+    axis: string;
   };
 
   /**

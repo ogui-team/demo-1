@@ -381,9 +381,12 @@ export function runEngineAuditPlaceholder(options: AuditPlaceholderOptions = {})
   }
 
   const command = options.command ?? 'npm run validate:hardening';
-  const reportPath = options.reportPath ?? 'scripts/run-engine-capability-audit.cjs';
+  // No capability-report artifact exists (the old runner script pointed at a
+  // deleted implementation); only name a report path when the caller has one.
+  const reportPath = options.reportPath;
   console.info(
-    `[CorridorOrchestrator] Audit placeholder: run "${command}" and inspect "${reportPath}" for the latest capability snapshot.`,
+    `[CorridorOrchestrator] Audit placeholder: run "${command}"` +
+    (reportPath ? ` and inspect "${reportPath}" for the latest capability snapshot.` : '.'),
   );
 }
 

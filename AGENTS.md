@@ -8,10 +8,11 @@ is the shortest path to being *inside* this engine instead of guessing at it.
 
 ## 1. What This Is
 
-A browser 3D game engine (three.js r0.152, webpack 5 + ts-loader, TypeScript
+A browser 3D game engine (three.js ^0.187.0 per `client/package.json`, webpack 5 + ts-loader, TypeScript
 strict) with a multiplayer server and a shared contracts package. Version
-v0.3.2. Everything procedural: **there are no model files**, every model is a
-built `THREE.Group`.
+v0.3.2. Most geometry is procedural (built `THREE.Group` models), plus shipped
+`.glb` assets under `client/public/assets/models/` (328 files as of 2026-12-14)
+— check the folder before assuming a model cannot exist.
 
 Read before your first non-trivial change:
 
@@ -373,13 +374,16 @@ Three rules:
   is *against*, not that it exists.
 - **The fix buys CPU with GPU; spend both budgets on purpose.** Chunking
   moves cost from the shadow map into the cull pass, so the chunk size is
-  chosen against `PerformanceBudgets.cullPassWarnMs` (665 entries → 0.21 ms;
-  15,512 → 6.4 ms, over budget; 8,169 at 256 m → 1.65 ms, inside it) and the
-  measurement that picked it lives in the constant's own docblock.
+  chosen against `PerformanceBudgets.cullPassWarnMs`, and the measurement
+  that picked it lives in the constant's own docblock.
 
-Measured on the real build (shadow instances / main-pass instances / cull
-pass): sector 3,333 m → 2,501 & 15,636 / 30,485 & 32,982 / 0.21 ms; chunk
-256 m → **76 & 167 / 5,369 & 7,882 / 1.65 ms**.
+Measured on the real build at the time (shadow instances / main-pass
+instances / cull pass): sector 3,333 m → 2,501 & 15,636 / 30,485 & 32,982 /
+0.21 ms; chunk 256 m → **76 & 167 / 5,369 & 7,882 / 1.65 ms**. The chunk
+later moved 256 m → 1024 m (2026-12-09 re-arm: the draw-call-bound host pays
+~40 ms of driver overhead for ~8,000 batches, so INSTANCES were traded for
+DRAW CALLS — Castle Gate draw calls fell 385 → 335 while re-admitted
+triangles rose; the fresh table lives in `PerformanceBudgets.ts`).
 
 Guards: `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`
 (builds the real world, asserts shadow submission and the largest batch
@@ -664,13 +668,18 @@ npm run validate:doctrine:strict   # warnings block too
 (`child-appearance-collapse`, `cumulative-delta-compound`,
 `silent-noop-helper-refresh`, `in-place-vector-mutation`,
 `instanced-geometry-world-bake`,
-`duplicate-mapping-ownership`, `black-hole-classifier-default`). Its own
+`duplicate-mapping-ownership`, `black-hole-classifier-default`,
+`type-discriminating-catch-all-else`, `minigame-launch-without-render-loop`,
+`worker-main-thread-atomics-wait`, `shared-contracts-subpath-import`). Its own
 self-test, `test/runtime/AgentDoctrineValidator.test.ts`, feeds each rule a
 reduced version of the real bug — if a rule is ever refactored into uselessness,
 that test fails first.
 
 Suppress a finding with `// doctrine-allow` **plus a reason** on the line, or a
-standing entry in `scripts/agent-doctrine-allow.json`. An unexplained
+standing entry in `scripts/agent-doctrine-allow.json` (shape
+`{ "ignore": [{ "rule": "...", "file": "...", "line": 123? }] }`; the loader
+returns an empty list when the file is absent or malformed, so absence means
+no standing exceptions — findings still report). An unexplained
 suppression is a regression with extra paperwork.
 
 Two doctrines are deliberately **not** automated, because static detection
@@ -718,7 +727,7 @@ npm run type-check                        # server + client
 npm run validate:architecture             # includes the doctrine gate
 npm run validate:authority                # authority enforcement rules
 npx vitest run --config test/vitest.config.ts test/path/to/File.test.ts
-npm run validate:hardening                # full gate incl. capability audit (scripts/run-engine-capability-audit.cjs)
+npm run validate:hardening                # full gate (architecture, authority, deletions, test-types, replay, streaming, scale, tooling, release, drift-bomb, jit)
 npm run dev:client                        # webpack dev server for live checks
 ```
 

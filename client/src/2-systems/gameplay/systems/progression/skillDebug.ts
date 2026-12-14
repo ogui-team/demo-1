@@ -9,16 +9,21 @@
  *   __skillDebug.selectModifier('fireball', 'cast-while-moving')
  *   __skillDebug.getProgress('fireball')
  *
- * Works offline (singleplayer) against a client-side `SkillProgression`.
- * Multiplayer progress is server-authoritative; this debug layer only affects
- * the local client preview.
+ * Works offline (singleplayer) against the one client-side `SkillProgression`
+ * owned by `SkillXPSystem`. Multiplayer progress is server-authoritative; this
+ * debug layer only provides a local preview until a confirmed update arrives.
  */
 
-import { SkillProgression } from './SkillProgression'
+import type { SkillProgression } from './SkillProgression'
+import { getSkillProgression } from './SkillXPSystem'
 import type { SkillId, EvolutionNodeId, SkillProgress } from '@shared/contracts';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
-const _progression = new SkillProgression({ pointsPerLevel: 1, masteryPerLevel: 10 })
+// ONE gameplay store. A second `new SkillProgression()` here made the debug
+// console and SkillPanel observe a different world than PlayController and the
+// server bridge — same key, two maps, no error. Debug grants are a local
+// preview; server-confirmed progress overwrites it via SkillXPSystem.
+const _progression = getSkillProgression()
 
 export interface SkillDebugAPI {
   grantXP: (skillId: SkillId, xp: number) => SkillProgress | null

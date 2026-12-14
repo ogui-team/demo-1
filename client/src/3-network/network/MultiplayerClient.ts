@@ -247,6 +247,14 @@ export interface WorldEntity {
   downedRemainingSec?: number;
 }
 
+/** The skill-XP delta the server attaches to a successful `use_ability`. */
+export interface ServerSkillProgress {
+  skillId: string;
+  newLevel?: number;
+  newPoints?: number;
+  newXp?: number;
+}
+
 export interface AuthoritativeGameplayEvent {
   type: 'weapon_equip' | 'weapon_reload' | 'player_shoot' | 'use_ability';
   playerId?: string;
@@ -259,6 +267,8 @@ export interface AuthoritativeGameplayEvent {
   shotId?: string;
   abilityId?: string;
   cooldown?: number;
+  /** Server-authoritative skill-XP delta attached by `GameplayCommands`. */
+  skillProgress?: ServerSkillProgress;
   movementIntent?: {
     horizontalImpulse: number;
     direction: Vec3;
@@ -498,7 +508,6 @@ type EventMap = {
   round_end: { round: RoundState; winner?: { id?: string } | null };
   score_update: { players: unknown[] };
   horde_start_confirmed: { playerId: string; timestamp: number };
-  HORDE_START_CONFIRMED: { playerId: string; timestamp: number };
   inventory_sync: InventorySyncPayload;
   inventory_error: { reason: string };
   damage_taken: { amount: number; sourceId: string; health: number; armor: number };
@@ -555,6 +564,8 @@ type EventMap = {
     playerId: string;
     abilityId: string;
     cooldown?: number;
+    /** Forwarded from the server's `use_ability` event; consumed by SkillXPSystem. */
+    skillProgress?: ServerSkillProgress;
     tags?: string[];
     movementIntent?: {
       horizontalImpulse: number;
@@ -2912,11 +2923,17 @@ switch (msg.type) {
         this.emit('vendor_result', msg);
         break;
       case 'PLAYER_LIFE_EVENT': {
+        const downedUntilMs = typeof msg.downedUntilMs === 'number' ? msg.downedUntilMs : null;
         const entry = {
           lifeState: (msg.lifeState ?? 'ALIVE') as PlayerLifeState,
           reviveProgress: typeof msg.reviveProgress === 'number' ? msg.reviveProgress : 0,
-          downedRemainingSec: 0,
-          downedUntilMs: typeof msg.downedUntilMs === 'number' ? msg.downedUntilMs : null,
+          // Seed the countdown from the absolute deadline so the HUD is
+          // correct between snapshots (and if the snapshot field is ever
+          // absent); snapshot remaining-seconds then take over as truth.
+          downedRemainingSec: downedUntilMs !== null
+            ? Math.max(0, Math.ceil((downedUntilMs - Date.now()) / 1000))
+            : 0,
+          downedUntilMs,
           revivedByPlayerId: typeof msg.revivedByPlayerId === 'string' ? msg.revivedByPlayerId : null,
           invulnerableUntilMs: typeof msg.invulnerableUntilMs === 'number' ? msg.invulnerableUntilMs : null,
         };
@@ -2960,10 +2977,9 @@ switch (msg.type) {
           playerId: msg.playerId as string,
           timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
         });
-        gameBus.emit('HORDE_START_CONFIRMED', {
-          playerId: msg.playerId as string,
-          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
-        });
+        // ONE canonical bus name. This used to also emit 'HORDE_START_CONFIRMED'
+        // on the game bus — two names for one fact, whose only subscriber was
+        // the never-constructed AIBehaviorSystem. Single name, single owner.
         break;
       case 'PLAYER_RELOAD':
         this.emit('player_reload', {
@@ -3884,6 +3900,9 @@ switch (msg.type) {
           playerId: event.playerId,
           abilityId: event.abilityId,
           cooldown: event.cooldown,
+          // Without this forward the server's confirmed XP never reaches the
+          // client progression store — the field was dropped on the floor here.
+          skillProgress: event.skillProgress,
           movementIntent: event.movementIntent,
         });
         break;

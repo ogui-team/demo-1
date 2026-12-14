@@ -99,3 +99,11 @@ export * from './world/dungeon-portals';
 // `buildDungeonPackCollisionBoxes`), the client dungeon builder, and the
 // editor exporter that produces packs from an EditorDocument.
 export * from './world/dungeon-pack';
+// Typed per-instance item payloads: tome progression + weapon appearance
+// seeds on a shared ItemInstance, the deterministic mulberry32 PRNG, and the
+// pure weapon-skin recipe resolver both sides read identically.
+export * from './items/ItemContracts';
+// Tome eligibility + modifier contracts: requirement/link registry joining
+// TOME_TAG_TO_SKILL_ID (skillBuild) with Frontier attribute/level gates, and
+// the pure rank/upgrade scaling the client bridge and server authority share.
+export * from './skills/TomeContracts';

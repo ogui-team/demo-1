@@ -98,6 +98,12 @@ export function hardResetRuntimeStateHelper(
     context.spawnSystem.clearSpawnPoints();
   }
   context.vfxMaker.clear();
+  // VFXSystem owns a SECOND emitter pool (its own VFXMaker instance). Reset
+  // used to clear only the bootstrap pool above, so emitters created through
+  // VFXSystem survived every reset and stacked across editor cycles. Both
+  // pools are pumped every frame (RuntimeAuxiliaryAssembly.updateVfx); both
+  // are cleared here.
+  Engine.getSystemRegistry?.()?.getSystem<{ clear?: () => void }>('vfxSystem')?.clear?.();
   context.worldObjectAuthorityService.clear();
   context.playerModelSystem.clearAll();
   context.characterActorSystem.clearRuntimeState();

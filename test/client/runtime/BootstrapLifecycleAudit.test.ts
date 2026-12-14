@@ -2,12 +2,12 @@
 //
 // Pins the bootstrap phase surface and the listener-registration idempotency
 // invariant: re-init after a P-toggle must not register a listener twice, and
-// every phase is exported from the phases barrel. Construction ≠ wiring ≠
+// every live phase is exported from the phases barrel. Construction ≠ wiring ≠
 // ticked is asserted by walking the registry surface.
 //
 // Gaps flagged in findings (not implemented here, test-only rule):
-//  - Full phase 1→6 init → teardown → re-init with an EventBus spy needs the
-//    complete bootstrap harness (SystemContext, EngineBootstrapper) which is
+//  - Full phase init → teardown → re-init with an EventBus spy needs the
+//    complete bootstrap harness (SystemContext, bootstrapClientRuntime) which is
 //    not instantiable under node without a renderer.
 //  - Teardown order invariant (interaction stack before inventory stack) is
 //    encoded only in the existing guard test; asserted here only for EventBus
@@ -19,20 +19,24 @@ import { describe, expect, it } from 'vitest'
 import { EventBus } from '../../../client/src/0-foundation/foundation/EventBus'
 import * as phases from '../../../client/src/4-runtime/runtime/bootstrap/phases'
 
-describe('bootstrap phase barrel exports every phase', () => {
+describe('bootstrap phase barrel exports every live phase', () => {
+  // Phases 1-2 were validation-only functions with no production callers and
+  // were deleted 2026-12-14 (see bootstrap/phases.ts). The barrel must export
+  // exactly the phases the live bootstrap runs — no more, so dead entry points
+  // cannot regrow unnoticed.
   const expected = [
-    'bootstrapPhase1_CoreRuntime',
-    'bootstrapPhase2_RenderingRuntime',
     'Phase3_GameplayRuntime',
     'Phase4_NetworkingRuntime',
     'Phase5_UIRuntime',
     'bootstrapPhase6_CoordinatorWiring',
   ]
 
-  it('exports all six phases', () => {
+  it('exports all live phases', () => {
     for (const name of expected) {
       expect(typeof (phases as Record<string, unknown>)[name]).toBe('function')
     }
+    expect((phases as Record<string, unknown>)['bootstrapPhase1_CoreRuntime']).toBeUndefined()
+    expect((phases as Record<string, unknown>)['bootstrapPhase2_RenderingRuntime']).toBeUndefined()
   })
 })
 

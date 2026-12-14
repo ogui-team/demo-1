@@ -4,8 +4,10 @@
  * ── THE COMPONENT NAME IS ALREADY TAKEN, AND TWO SYSTEMS ALREADY WRITE IT ────
  *
  * This is not a new component. `SimulationActivationSystem.ts:186` reads
- * `entity.getComponent('animation')` and writes `data.paused`, and
- * `AIBehaviorSystem.ts:519` reads the same component and writes `data.state`.
+ * `entity.getComponent('animation')` and writes `data.paused`, and the AI
+ * behaviour layer reads the same component and writes `data.state`.
+ * (Historically `AIBehaviorSystem.ts:519` — deleted 2026-12-14 because it was
+ * never constructed; the `state` field contract below remains for its revival.)
  * Both were written before anything played a clip, so the shape they assume is
  * the shape this component has to have:
  *
@@ -52,8 +54,9 @@ export interface AnimationComponentData {
   blendTime: number;
 
   /**
-   * The state-machine state. WRITTEN by `AIBehaviorSystem`; read here to pick
-   * the clip when a state table is configured.
+   * The state-machine state. WRITTEN by the AI behaviour layer (historically
+   * `AIBehaviorSystem`, deleted 2026-12-14 as never-constructed); read here to
+   * pick the clip when a state table is configured.
    */
   state?: string;
 

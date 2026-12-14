@@ -20,7 +20,7 @@ Three of the most expensive bugs in this engine were the same bug:
 
 | Symptom | The correct builder | The pass that undid it |
 |---|---|---|
-| Every enemy rendered as one flat monochrome blob | `createCompositeObject` authored six part colours for `enemy_bloodspawn` | `EntityRenderer.applyMaterialSettings` (`client/src/2-systems/render/EntityRenderer.ts:1156`) stamped the prefab's top-level preview swatch onto every mesh it traversed |
+| Every enemy rendered as one flat monochrome blob | `createCompositeObject` authored six part colours for `enemy_bloodspawn` | `EntityRenderer.applyMaterialSettings` (`client/src/2-systems/render/EntityRenderer.ts:1352`) stamped the prefab's top-level preview swatch onto every mesh it traversed |
 | Selection outline stopped following the selected object | selection tracked the object and asked for fresh bounds each frame | `THREE.BoxHelper.update()` is a no-op in this three build because `helper.box` is undefined — the call succeeded and changed nothing (`client/src/4-runtime/editor/tools/SelectionSystem.ts:599` documents the replacement) |
 | Rotate gizmo handle slipped off the object while dragging | the drag produced a **cumulative** angle from drag start | the cumulative delta was `premultiply`-ed onto the live quaternion every frame, compounding it (`client/src/4-runtime/editor/tools/GizmoSystem.ts:1076`) |
 | Object turned, but the gizmo **arrows stretched and shrank** while rotating | the drag axis was a unit `THREE.Vector3` | `THREE.Vector3.cross()` mutates its receiver, so reading the rotation sign with `axisDir.cross(worldDelta)` rewrote `axisDir` into the cross product — a 0.5-length vector. `setFromAxisAngle` then produced a quaternion with `lengthSq() = 0.8276`, and three.js turns a non-unit quaternion on a node into an implicit scale of `\|q\|²` (`GizmoSystem.ts:1095`) |
@@ -1087,7 +1087,10 @@ all. The load-bearing protection for the gizmo bug is the regression test that
 asserts the quaternion stays unit-length, not this rule.
 
 Suppression is deliberate and costly: `// doctrine-allow` **plus a reason** on
-the line, or a standing entry in `scripts/agent-doctrine-allow.json`. An
+the line, or a standing entry in `scripts/agent-doctrine-allow.json` (shape
+`{ "ignore": [{ "rule": "...", "file": "...", "line": 123? }] }`; the loader
+returns an empty list when the file is absent or malformed, so absence means
+no standing exceptions). An
 unexplained suppression is a regression with extra paperwork.
 
 ### Why two doctrines are deliberately *not* automated
@@ -1262,38 +1265,45 @@ it. `AGENTS.md` §2 is binding for all of them.
 Material style for this resident: `MeshLambertMaterial` + `flatShading` for
 structural geometry (`client/src/assets/models/shared.ts`). Enemies are the
 deliberate exception (`MeshPhongMaterial`) because hit-flash needs per-variant
-emissive. There are no model files — every model is a built `THREE.Group`.
+emissive. Most models are built `THREE.Group`s; shipped `.glb` assets also
+exist under `client/public/assets/models/` (328 files as of 2026-12-14).
 
 ---
 
-## 6. Standing open items the gate keeps visible
+## 6. Resolved gate warnings + resolved clock hazard
 
-These are the warnings the doctrine gate currently reports. They are not
-regressions; they are places where the known shape still exists and nobody has
-made the call yet.
+The doctrine gate is CLEAN as of 2026-12-14 (`validate:doctrine` and
+`--strict` both report zero findings). The warnings this section used to list
+are resolved; they are kept here as provenance so nobody re-opens them from
+stale memory:
 
-- `client/src/4-runtime/runtime/EditorAuthorityCoordinator.ts:185` — inline
-  prefab→renderData composite mapping, bypassing `PrefabSystem.toSpawnDef`.
-  Every fix made in `toSpawnDef` (surface textures, colour) silently fails to
-  reach the editor because of this. Blocked on undo/serialization implications.
-- `client/src/4-runtime/content/TitanContentPipelineUtils.ts:178` — a second
-  composite mapping in the content pipeline. Same ownership question.
-- 11 × `black-hole-classifier-default` across gameplay, runtime, UI and server.
-  Each one is either a legitimate fallback or an `AssetLoader`-style
-  misclassification waiting to happen; the gate cannot tell which, and a human
-  has to look.
-- **Not a gate warning — a hand-verified standing hazard:** the client's global
-  clock reads `0`. `bootstrapClientRuntime.ts` calls
-  `injectDeterminismShim({ time, random, timer })`, and that single-argument
-  shape matches `isEngineProxy`, so it takes the **legacy** path and installs
-  `DeterministicTimeImpl` with no gameLoop and no anchor: `now()` is
-  `anchorMs + tickIndex * 16` = `0` forever, and `Date.now` is patched to match.
-  Measured 2026-10-06 over one window: `engine=0ms  date=0ms  perf=4986ms`.
-  One consumer has been moved off it — `PlayerModelSystem` measures its
-  interpolation delay on `performance.now()` — but ping RTT, TTL/expiry and
-  `_lastWorldDeltaAt` still read the frozen clock. Unfreezing it moves every
-  timestamp in the client at once (and collides with work already in flight on
-  the ping path), so it belongs to a session of its own rather than a drive-by.
+- ~~Inline prefab→renderData composite mapping in
+  `EditorAuthorityCoordinator.ts`~~ — resolved: the editor authority path
+  reads through prefab visual resolution (`assetKey` / visual), not an inline
+  composite clone bypassing `PrefabSystem.toSpawnDef`.
+- ~~Second composite mapping in `TitanContentPipelineUtils.ts`~~ — resolved:
+  no composite mapping remains in the content pipeline.
+- ~~11 × `black-hole-classifier-default`~~ — resolved: the gate's strict run
+  is clean; remaining classifier fallbacks carry explicit handling or a
+  reasoned `// doctrine-allow`.
+- **The frozen client clock — RESOLVED 2026-12-14.** `bootstrapClientRuntime`
+  called `injectDeterminismShim({ time, random, timer })`, whose
+  single-argument shape matches `isEngineProxy`, so it took the **legacy**
+  path and installed `DeterministicTimeImpl` with no gameLoop and no anchor:
+  `now()` was `anchorMs + tickIndex * 16` = `0` forever, and `Date.now` was
+  patched to match — every elapsed-time measurement (ping RTT, TTL/expiry,
+  `_lastWorldDeltaAt`) measured a stopped clock. The bootstrap now feeds the
+  impl the LIVE simulation tick count (`GameLoop`'s `fixedStepClock` via
+  `getSimulationTick()`), sizes its step to `FIXED_TIMESTEP_SECONDS`, and
+  anchors at the real epoch before injection. Caveats that remain true by
+  design: `now()`/`Date.now` are SIMULATION time — they freeze while the sim
+  is paused (correct for sim consumers; wall-time needs, like raw RTT, belong
+  on `performance.now()`, as `PlayerModelSystem` already does) — and
+  `resetSimulationClock()` rewinds the tick to 0 at session resets, taking
+  `now()` back to the anchor (coincides with a full world reset). Guard:
+  `test/client/gameplay/FrozenClockWiring.guard.test.ts`. Still separate and
+  unfixed: the exported `tickManager` singleton and `SimulationKernel`'s
+  instance never advance their `simulationTime` (see `AnimationClock.ts`).
 
 ---
 

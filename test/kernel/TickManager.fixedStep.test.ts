@@ -163,4 +163,17 @@ describe('TickManager — the fixed-step clock', () => {
     expect(clock.getAccumulator()).toBe(0);
     expect(ran).toBe(0);
   });
+
+  it('recordTick() advances the simulation clock (SimulationKernel path)', () => {
+    // recordTick is the once-per-simulation-tick signal for the kernel path.
+    // Before 2026-12-14 it bumped only the legacy counter, so the kernel's
+    // simulation clock read 0 forever while ticks ran.
+    const clock = new TickManager(DEFAULT_TICK_RATE_HZ);
+    clock.recordTick();
+    clock.recordTick();
+    clock.recordTick();
+    expect(clock.getSimulationTick()).toBe(3);
+    expect(clock.getSimulationTime()).toBeCloseTo(3 * FIXED_DT, 9);
+    expect(clock.getTick()).toBe(3);
+  });
 });

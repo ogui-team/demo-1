@@ -42,9 +42,11 @@
  *     and it is what `getSimulationTime()` / `getInterpolatedSimulationTime()` /
  *     `getRenderAlpha()` in `GameLoop.ts:196-225` read. It is PRIVATE to that
  *     module.
- *   - `TickManager.ts:314` — the exported module singleton `tickManager`. NOT
- *    HING advances it. It reports `getSimulationTime() === 0` forever, which
- *     is the same "frozen clock" failure `Engine.time.now()` has.
+ *   - The exported module singleton `tickManager` (formerly
+ *    `TickManager.ts:314`) was DELETED 2026-12-14: nothing advanced it and
+ *    nothing read it — a frozen clock wearing a singleton's authority.
+ *    `recordTick()` (the SimulationKernel path) now advances the simulation
+ *    clock too, so kernel-owned instances report real simulated time.
  *   - `SimulationKernel.ts:204` — a third instance. `recordTick()` advances its
  *     `currentTick`, NOT its `simulationTick`, so its simulation time is also
  *     permanently zero.

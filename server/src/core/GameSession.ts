@@ -1,12 +1,12 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, dungeonRunModifierFor, rankForClearTime, selectSeededSpawnSubset, GOLD_ITEM_ID, RISK_MODE_GOLD_MULTIPLIER, PERK_ITEM_IDS, CHAIN_LIGHTNING_EVERY_NTH_HIT, CHAIN_LIGHTNING_DAMAGE_FACTOR, CHAIN_LIGHTNING_RANGE_M, FROST_NOVA_RADIUS_M, FROST_SLOW_DURATION_MS, DASH_GRACE_MS, VAMPIRIC_HEAL_FRACTION, type DungeonRunModifier, type LeaderboardEntry, type PerkId } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt, AURELIA_RESPAWN_ANCHORS, getDungeonPack, getPackArchetypeForVariantBand, dungeonRunModifierFor, rankForClearTime, selectSeededSpawnSubset, GOLD_ITEM_ID, RISK_MODE_GOLD_MULTIPLIER, PERK_ITEM_IDS, CHAIN_LIGHTNING_EVERY_NTH_HIT, CHAIN_LIGHTNING_DAMAGE_FACTOR, CHAIN_LIGHTNING_RANGE_M, FROST_NOVA_RADIUS_M, FROST_SLOW_DURATION_MS, DASH_GRACE_MS, VAMPIRIC_HEAL_FRACTION, type DungeonRunModifier, type LeaderboardEntry, type PerkId } from '@shared/contracts';
 import { isGoldItemId } from '../data/itemCatalog';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
@@ -92,6 +92,10 @@ import {
   MAX_ENHANCEMENT_LEVEL,
   type CreditedItemMetadata,
 } from '../gameplay/ServerInventoryWriter';
+// Tome authority: possession/requirements/progression/upgrades + credit-time
+// minting (fresh tome state, rolled weapon skins). Ports-based, so this file
+// only adapts the singleton inventory and the session player map.
+import { ServerTomeService } from '../gameplay/ServerTomeService';
 // The quest weapon-step reward. The DECISION lives in `planPlusTierStepGrant` so
 // it can be tested without booting a session; this file keeps only the write,
 // because the write is what owns the dirty flag, the version bump, the disk save
@@ -353,6 +357,17 @@ export class GameSession {
 
   private room: LobbyRoom;
   private players: Map<string, PlayerState> = new Map();
+  /**
+   * Tome authority (possession/requirements/progression/upgrades), wired to
+   * the singleton inventory and this session's player snapshots. One instance
+   * per session; the credit-minting hook in `_creditItemToPlayer` shares it.
+   */
+  private readonly _tomeService = new ServerTomeService({
+    getInventory: (playerId) => inventoryManager.get(this.inventoryIdFor(playerId)),
+    setInstanceMetadata: (playerId, instanceId, metadata) =>
+      inventoryManager.setInstanceMetadata(this.inventoryIdFor(playerId), instanceId, metadata).ok,
+    getSnapshot: (playerId) => this._tomePlayerSnapshot(playerId),
+  });
   /** Active revive channels, keyed by the REVIVER's session player id. */
   private reviveChannels = new Map<string, { targetId: string; progress: number }>();
   /** Dungeon run identity (G3): modifier + seed + activated spawn subset. */
@@ -1352,6 +1367,24 @@ export class GameSession {
           activeSummons: this.activeSummons,
         },
       }),
+      validateTomeCast: (playerId, skillId) => this._tomeService.validateCast(playerId, skillId),
+      awardTomeXp: (playerId, skillId, source) => {
+        const award = this._tomeService.awardTomeXp(playerId, skillId, source);
+        if (!award) return null;
+        this._syncInventoryTo(playerId);
+        return {
+          skillId: award.skillId,
+          rank: award.rank,
+          xp: award.xp,
+          rankedUp: award.rankedUp,
+          unspentPoints: award.unspentPoints,
+        };
+      },
+      upgradeTome: (playerId, instanceId, axis) => {
+        const result = this._tomeService.upgradeTome(playerId, instanceId, axis);
+        if (result.ok) this._syncInventoryTo(playerId);
+        return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+      },
       resolveAbilityProjectileTarget: (playerId, origin, direction, range, timestamp) => validatePlayerRayTargetFn(playerId, origin, direction, range, timestamp, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -1872,11 +1905,15 @@ export class GameSession {
     amount: number,
     sourceId: string,
     damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
-  ): void {
+  ): boolean {
     const sourcePlayer = this.players.get(sourceId);
     const scaledAmount = sourcePlayer
       ? Math.max(0, Math.round(amount * sourcePlayer.damageMultiplier * 100) / 100)
       : amount;
+    // Kill seam for callers that reward the lethal hit (tome kill XP): the
+    // damage core credits kills through `awardKillXp`, so observe that
+    // callback for THIS source instead of re-deriving death after the fact.
+    let killedBySource = false;
     applyPlayerDamage({
       players: this.players,
       targetId,
@@ -1900,7 +1937,10 @@ export class GameSession {
       broadcastScoreUpdate: () => this._broadcastScoreUpdate(),
       scheduleRespawn: (playerId) => this._scheduleRespawn(playerId),
       onKillLimitReached: () => this.endRound('kill_limit'),
-      awardKillXp: (killerPlayerId, amount) => this._awardKillXp(killerPlayerId, amount),
+      awardKillXp: (killerPlayerId, amount) => {
+        if (killerPlayerId === sourceId) killedBySource = true;
+        this._awardKillXp(killerPlayerId, amount);
+      },
       sendDamageTaken: (player, payload) => {
         if (player.ws) {
           this._sendTo(player.ws, {
@@ -1916,6 +1956,7 @@ export class GameSession {
     if (sourceAfter && sourceAfter.lifeState === 'DOWNED') {
       this._cancelReviveChannel(sourceId);
     }
+    return killedBySource;
   }
 
   /** Dungeon instance maps, derived once from the portal registry. */
@@ -4898,6 +4939,32 @@ export class GameSession {
   }
 
   /**
+   * Eligibility snapshot for one player: server-side level + allocation +
+   * archetype, for `ServerTomeService`. Allocation is sanitized through the
+   * shared parser (an unreadable allocation closes attribute gates rather
+   * than trusting raw session bytes); level is the session record the server
+   * itself maintains from the character row and XP awards.
+   */
+  private _tomePlayerSnapshot(playerId: string): TomePlayerSnapshot {
+    const player = this.players.get(playerId);
+    const allocation = sanitizeFrontierAllocation(player?.allocation)
+      ?? { strength: 0, dexterity: 0, vitality: 0, energy: 0 };
+    const rawArchetype = player?.frontierArchetypeId;
+    const archetypeId: FrontierArchetypeId | undefined =
+      typeof rawArchetype === 'string' && rawArchetype in FRONTIER_ARCHETYPES
+        ? (rawArchetype as FrontierArchetypeId)
+        : undefined;
+    return { level: player?.level ?? 1, allocation, archetypeId };
+  }
+
+  /** Push the player's current inventory after a tome mutation changed an instance. */
+  private _syncInventoryTo(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player) return;
+    this._sendTo(player.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(playerId)) });
+  }
+
+  /**
    * Credit a picked-up item into the player's server inventory.
    *
    * Returns false on every failure, and the caller does not consume the drop.
@@ -4911,7 +4978,12 @@ export class GameSession {
     quantity: number,
     metadata: CreditedItemMetadata | undefined,
   ): boolean {
-    return creditItem({ playerId, itemId, quantity, metadata }, {
+    // Mint per-instance payloads the credit itself does not know about: a
+    // fresh tome state for tome drops, a rolled skin seed for weapons. One
+    // mint site (ServerTomeService) so no credit path can produce a
+    // stateless tome or a skinless weapon by forgetting to ask.
+    const enrichedMetadata = this._tomeService.prepareCreditMetadata(itemId, metadata);
+    return creditItem({ playerId, itemId, quantity, metadata: enrichedMetadata }, {
       givePlain: (id, item, qty) => inventoryManager.giveItem(this.inventoryIdFor(id), item, qty),
       giveInstance: (id, item, qty, bag) =>
         inventoryManager.giveInstance(this.inventoryIdFor(id), item, qty, bag as unknown as Record<string, unknown>),

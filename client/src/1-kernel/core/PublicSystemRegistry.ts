@@ -30,10 +30,13 @@ import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
 /**
  * Optional read-only fallback lookup for the kernel module registry. The
- * corridor manifest registers runtime systems into the kernel singleton while
- * the phase registry (Engine.getSystemRegistry()) holds core bootstrap systems
- * under short ids — plugins need to see BOTH. Reads fall back in order;
- * all writes (register/unregister) stay on the primary internal registry.
+ * corridor manifest registers through the façade (envelope + the shared
+ * storage container), while phase loops register systems directly into that
+ * SAME container under short ids via Engine.registerRuntimeSystem — one
+ * registry, two doors. Phase-registered systems have no façade envelope, so
+ * façade-keyed reads (list/debug metadata) miss them; plugins need to see
+ * BOTH, hence the merged fallback reads. All writes stay on the primary
+ * internal registry.
  */
 export type KernelRegistryFallback = {
   getSystem(id: string): any | undefined;

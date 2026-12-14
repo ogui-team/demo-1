@@ -816,6 +816,9 @@ export const TOME_TAGS: Readonly<Record<string, TomeTag>> = {
   'tome_blood_mage': 'tome_blood_mage',
   'tome_arcane_archer': 'tome_arcane_archer',
   'tome_necromancer': 'tome_necromancer',
+  // Starter-kit spelling (frontier-archetypes): the item id players actually
+  // carry is 'tome_necromancy'; the gate tag stays 'tome_necromancer'.
+  'tome_necromancy': 'tome_necromancer',
   'tome_paladin': 'tome_paladin',
   'tome_berserker': 'tome_berserker',
   'tome_druid': 'tome_druid',
