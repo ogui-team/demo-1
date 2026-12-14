@@ -75,7 +75,8 @@
     "audit:cycles": "node scripts/audit-import-cycles.mjs",
     "audio:import": "node scripts/convert-combat-audio.mjs",
     "rosters": "node scripts/export-id-rosters.mjs --write",
-    "cc0:import": "node scripts/cc0-import/run.mjs"
+    "cc0:import": "node scripts/cc0-import/run.mjs",
+    "smoke:coop-downed": "node scripts/smoke-coop-downed.mjs"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
