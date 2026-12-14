@@ -40,6 +40,7 @@ export type {
   ReviveStartCommand,
   ReviveCancelCommand,
   GiveUpRespawnCommand,
+  VendorBuyCommand,
 } from './commands';
 export type {
   IdentitySnapshot,
@@ -58,6 +59,7 @@ export type {
   DungeonRunSummaryEvent,
   DungeonRunPlayerSummary,
   PerkTriggeredEvent,
+  VendorResultEvent,
   PlayerRespawnEvent,
   RoundStartEvent,
   RoundEndEvent,

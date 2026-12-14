@@ -125,9 +125,11 @@ import {
 // the quest runtime's own `canAfford`/`spendGold` ports — both session-internal.
 import {
   canAfford,
+  getGoldBalance,
   spendGold,
   type GoldBalancePorts,
 } from '../gameplay/GoldBalance';
+import { AURELIA_VENDORS } from '@shared/contracts';
 import { inventoryManager } from '../system/InventoryManager';
 import { CATALOG_MAP } from '../data/itemCatalog';
 import { accountIdOfSessionPlayerId } from '../session/sessionIdentity';
@@ -2072,6 +2074,57 @@ export class GameSession {
         }
       }
     }
+  }
+
+  /**
+   * Server-authoritative vendor purchase (G4-T1): validates the entry
+   * against the shared vendor definitions, debits gold through the same
+   * ports the quest economy uses, and grants the item (or skill) into the
+   * player's server inventory. Returns the outcome for the VENDOR_RESULT
+   * reply; the client never debits itself when connected.
+   */
+  buyVendorItem(
+    playerId: string,
+    vendorId: string,
+    entryId: string,
+  ): { ok: boolean; reason: string | null; remainingGold: number } {
+    const player = this.players.get(playerId);
+    const refuse = (reason: string) => ({
+      ok: false,
+      reason,
+      remainingGold: player ? getGoldBalance(playerId, this.goldPorts).total : 0,
+    });
+    if (!player || player.dead) return refuse('Player unavailable.');
+    const vendor = AURELIA_VENDORS.find((v) => v.id === vendorId);
+    const entry = vendor?.inventory.find((e) => e.id === entryId);
+    if (!vendor || !entry) return refuse('Unknown vendor item.');
+
+    if (!spendGold(playerId, entry.price, this.goldPorts).ok) {
+      return refuse('Not enough gold.');
+    }
+
+    const inventoryId = this.inventoryIdFor(playerId);
+    if (entry.kind === 'skill') {
+      // Skills live on the character record, which this session does not
+      // mutate at runtime (it is loaded at join and persisted on its own
+      // cadence) — a server grant here would be overwritten by the next
+      // character save. Refuse loudly; the client keeps skill purchases
+      // on its local economy path until character-sync covers them.
+      return refuse('Skills are granted by the skill tree, not the vendor.');
+    } else {
+      const granted = inventoryManager.giveItem(inventoryId, entry.itemId, 1);
+      if (!granted.ok) {
+        // Debit happened; grant failed — refund so a failed grant never
+        // eats gold. (giveItem failure modes are inventory-unavailable.)
+        inventoryManager.giveItem(inventoryId, GOLD_ITEM_ID, entry.price);
+        return refuse('Could not carry that item.');
+      }
+      this._sendTo(player.ws as WebSocket, {
+        type: 'INVENTORY_SYNC',
+        inventory: inventoryManager.getOrCreate(inventoryId),
+      });
+    }
+    return { ok: true, reason: null, remainingGold: getGoldBalance(playerId, this.goldPorts).total };
   }
 
   private _broadcastLifeEvent(player: PlayerState): void {

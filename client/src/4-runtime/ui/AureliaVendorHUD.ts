@@ -77,6 +77,22 @@ export class AureliaVendorHUD {
    */
   onCloseRequested?: (vendorId: string) => void;
 
+  /**
+   * Server-authoritative purchase path (hub MP, G4-T1). When set, buys go
+   * to the server (which debits real gold and grants into the real
+   * inventory) and the local economy purchase is skipped entirely — a
+   * client-side grant the next INVENTORY_SYNC would overwrite is worse
+   * than waiting for the verdict. Unset = offline/local economy as before.
+   */
+  remoteBuy?: {
+    send: (vendorId: string, entryId: string) => void;
+    onResult: (cb: (result: { ok: boolean; reason: string | null; entryId: string; remainingGold: number }) => void) => () => void;
+    /** True only while connected to a server session; offline buys stay local. */
+    shouldUse: () => boolean;
+  };
+  private remoteResultUnsubscribe: (() => void) | null = null;
+  private remoteResultHandler: ((result: { ok: boolean; reason: string | null; entryId: string; remainingGold: number }) => void) | null = null;
+
   constructor(private readonly economy: AureliaEconomyService) {
     // `DUMMY_ENEMY_KILLED` is declared in `GameEvents` now, so the payload is
     // typed here. The `payload: any` this used to need was the compiler reporting
@@ -153,6 +169,9 @@ export class AureliaVendorHUD {
   }
 
   dispose(): void {
+    this.remoteResultUnsubscribe?.();
+    this.remoteResultUnsubscribe = null;
+    this.remoteResultHandler = null;
     while (this.disposers.length > 0) {
       this.disposers.pop()?.();
     }
@@ -430,6 +449,26 @@ export class AureliaVendorHUD {
   }
 
   private handlePurchase(vendorId: string, entryId: string): void {
+    // Skill entries stay on the local economy path even when connected:
+    // the server refuses skill grants (they live on the character record,
+    // which sessions do not mutate at runtime — see GameSession.buyVendorItem).
+    const entryKind = this.openVendor?.inventory.find((e) => e.id === entryId)?.kind;
+    if (this.remoteBuy?.shouldUse() && entryKind !== 'skill') {
+      // Server decides: debit + grant happen there, verdict comes back as
+      // VENDOR_RESULT. Subscribe once; render on verdict (stock/gold are
+      // server state now, the local mirror follows via INVENTORY_SYNC).
+      this.remoteResultHandler ??= (result) => {
+        this.render();
+        this.showPurchaseResult(
+          result.ok ? `Purchased. ${result.remainingGold}g remaining.` : (result.reason ?? 'Purchase failed.'),
+          result.ok,
+        );
+      };
+      this.remoteResultUnsubscribe ??= this.remoteBuy.onResult(this.remoteResultHandler);
+      this.remoteBuy.send(vendorId, entryId);
+      this.showPurchaseResult('Confirming with the vendor…', true);
+      return;
+    }
     const result = this.economy.purchase(vendorId, entryId);
     if (result.success) {
       // Rebuild FIRST: `render()` replaces the whole panel, so anything written

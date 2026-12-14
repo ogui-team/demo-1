@@ -121,7 +121,7 @@ import { FrontierJobHUD } from './FrontierJobHUD';
 import { DownedHUD } from './DownedHUD';
 import { RunSummaryHUD } from './RunSummaryHUD';
 import { PerkEffects } from './PerkEffects';
-import type { DungeonRunSummaryEvent, PerkTriggeredEvent } from '@shared/contracts';
+import type { DungeonRunSummaryEvent, PerkTriggeredEvent, VendorResultEvent } from '@shared/contracts';
 import { AureliaSceneProbe } from './AureliaSceneProbe';
 import type { AureliaZoneRingReportResult } from './AureliaSceneProbe';
 import { EnemyHealthBars } from './EnemyHealthBars';
@@ -996,6 +996,9 @@ export class AureliaFrontierRuntimeDirector {
     off?(event: 'dungeon_run_summary', cb: (payload: DungeonRunSummaryEvent) => void): void;
     on?(event: 'perk_triggered', cb: (payload: PerkTriggeredEvent) => void): void;
     off?(event: 'perk_triggered', cb: (payload: PerkTriggeredEvent) => void): void;
+    on?(event: 'vendor_result', cb: (payload: VendorResultEvent) => void): void;
+    off?(event: 'vendor_result', cb: (payload: VendorResultEvent) => void): void;
+    sendVendorBuy?(vendorId: string, entryId: string): void;
     on?(event: 'game_start', cb: (payload: any) => void): void;
     off?(event: 'game_start', cb: (payload: any) => void): void;
   } | null;
@@ -1082,6 +1085,14 @@ export class AureliaFrontierRuntimeDirector {
   soulstoneCooldownRemainingMs?: (playerId: string, stationId: string) => number;
 }) {
     this.vendorHud = new AureliaVendorHUD(this.economy);
+    this.vendorHud.remoteBuy = {
+      shouldUse: () => this.config.multiplayerClient?.connected === true,
+      send: (vendorId, entryId) => this.config.multiplayerClient?.sendVendorBuy?.(vendorId, entryId),
+      onResult: (cb) => {
+        this.config.multiplayerClient?.on?.('vendor_result', cb);
+        return () => this.config.multiplayerClient?.off?.('vendor_result', cb);
+      },
+    };
     // Soulstone station panel — constructed once with live callbacks that read
     // the current station, inventory grid, and cooldown state when the panel renders.
     this.soulstoneStationUI = new SoulstoneStationUI({

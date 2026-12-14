@@ -1317,6 +1317,18 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'Kills restore 8% of your maximum health.',
     color: '#2e1216', symbol: '♥',
   },
+  {
+    id: 'voxel_block_pack', label: 'Voxel Block Pack', type: 'material',
+    gridW: 2, gridH: 2, maxStack: 4,
+    description: 'A crate of building blocks for your voxel plot.',
+    color: '#24301e', symbol: '▦',
+  },
+  {
+    id: 'hub_trophy', label: 'Hub Trophy', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'A small monument to runs survived.',
+    color: '#2e2410', symbol: '♛',
+  },
 
 ];
 

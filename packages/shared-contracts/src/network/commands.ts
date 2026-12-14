@@ -223,6 +223,13 @@ export interface GiveUpRespawnCommand {
   type: 'GIVE_UP_RESPAWN';
 }
 
+/** Buy a vendor entry. The server debits gold and grants the item/skills authoritatively. */
+export interface VendorBuyCommand {
+  type: 'VENDOR_BUY';
+  vendorId: string;
+  entryId: string;
+}
+
 /** Party membership commands, on the same socket as every other client message. */
 export interface PartyCommandMessage {
   type: 'PARTY_COMMAND';
@@ -250,6 +257,7 @@ export type ClientToServerMessage =
   | ReviveStartCommand
   | ReviveCancelCommand
   | GiveUpRespawnCommand
+  | VendorBuyCommand
   | PartyCommandMessage;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

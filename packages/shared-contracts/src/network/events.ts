@@ -187,6 +187,15 @@ export interface PerkTriggeredEvent {
   z2: number;
 }
 
+/** Outcome of a VENDOR_BUY. `remainingGold` is the server balance after (or unchanged on refusal). */
+export interface VendorResultEvent {
+  type: 'VENDOR_RESULT';
+  ok: boolean;
+  reason: string | null;
+  entryId: string;
+  remainingGold: number;
+}
+
 export interface PlayerRespawnEvent {
   type: 'PLAYER_RESPAWN';
   playerId: string;
@@ -319,6 +328,7 @@ export type ServerToClientMessage =
   | PlayerLifeEvent
   | DungeonRunSummaryEvent
   | PerkTriggeredEvent
+  | VendorResultEvent
   | PlayerRespawnEvent
   | RoundStartEvent
   | RoundEndEvent

@@ -1810,6 +1810,26 @@ wss.on('connection', (ws: WebSocket, req) => {
         break;
       }
 
+      case 'VENDOR_BUY': {
+        const buySession = sessions.get(sessionId);
+        const buyerId = buySession?.getSessionPlayerIdForSocket(ws);
+        const vendorId = typeof msg.vendorId === 'string' ? msg.vendorId : '';
+        const entryId = typeof msg.entryId === 'string' ? msg.entryId : '';
+        if (!buySession || !buyerId || !vendorId || !entryId) {
+          ws.send(JSON.stringify({ type: 'VENDOR_RESULT', ok: false, reason: 'Purchase unavailable.', entryId, remainingGold: 0 }));
+          break;
+        }
+        const outcome = buySession.buyVendorItem(buyerId, vendorId, entryId);
+        ws.send(JSON.stringify({
+          type: 'VENDOR_RESULT',
+          ok: outcome.ok,
+          reason: outcome.reason,
+          entryId,
+          remainingGold: outcome.remainingGold,
+        }));
+        break;
+      }
+
       case 'REVIVE_START': {
         const reviveSession = sessions.get(sessionId);
         const reviverId = reviveSession?.getSessionPlayerIdForSocket(ws);

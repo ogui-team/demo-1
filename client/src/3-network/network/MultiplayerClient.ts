@@ -24,6 +24,7 @@ import type {
   PlayerLifeState,
   DungeonRunSummaryEvent,
   PerkTriggeredEvent,
+  VendorResultEvent,
   PartyInviteState,
   PartyState,
 } from '@shared/contracts';
@@ -480,6 +481,7 @@ type EventMap = {
   player_respawn: { playerId: string; position: Vec3 };
   dungeon_run_summary: DungeonRunSummaryEvent;
   perk_triggered: PerkTriggeredEvent;
+  vendor_result: VendorResultEvent;
   player_life_event: {
     playerId: string;
     lifeState: PlayerLifeState;
@@ -1535,6 +1537,11 @@ sendItemPickupIntent(dropId: string): boolean {
   /** Give up while downed: respawn now at the zone respawn point. */
   sendGiveUpRespawn(): void {
     this._send({ type: 'GIVE_UP_RESPAWN' });
+  }
+
+  /** Server-authoritative vendor purchase (hub MP path). */
+  sendVendorBuy(vendorId: string, entryId: string): void {
+    this._send({ type: 'VENDOR_BUY', vendorId, entryId });
   }
 
   /** Party membership command. The server answers with `party_state`/`party_error`. */
@@ -2900,6 +2907,9 @@ switch (msg.type) {
         break;
       case 'PERK_TRIGGERED':
         this.emit('perk_triggered', msg);
+        break;
+      case 'VENDOR_RESULT':
+        this.emit('vendor_result', msg);
         break;
       case 'PLAYER_LIFE_EVENT': {
         const entry = {

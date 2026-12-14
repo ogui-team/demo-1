@@ -210,6 +210,9 @@ describe('dungeon run tracker (GameSession)', () => {
 });
 
 describe('gear perks (G3-T3)', () => {
+  const suffix = Math.floor(Math.random() * 1e9);
+  const A = 'player-a-' + suffix;
+  const B = 'player-b-' + suffix;
   let session: GameSession;
   const sent: any[] = [];
   const grantedInventories: string[] = [];
@@ -231,8 +234,8 @@ describe('gear perks (G3-T3)', () => {
     vi.setSystemTime(3_000_000);
     sent.length = 0;
     session = new GameSession(createRoom(), 60);
-    session.addPlayer(mockWs(), 'player-a', 'Alice');
-    session.addPlayer(mockWs(), 'player-b', 'Bob');
+    session.addPlayer(mockWs(), A, 'Alice');
+    session.addPlayer(mockWs(), B, 'Bob');
     // Stub pack runtime: three mobs, mob 1 near mob 0, mob 2 far away.
     const mobs = [
       { index: 0, generation: 1, health: 100, position: { x: 0, y: 1, z: 0 } },
@@ -275,20 +278,20 @@ describe('gear perks (G3-T3)', () => {
   });
 
   it('chain lightning procs on every 3rd hit to the nearest mob', () => {
-    grantPerk('player-a', 'chain_lightning');
+    grantPerk(A, 'chain_lightning');
     const internals = session as unknown as {
       _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string, chainDepth?: number): void;
     };
     const runtime = (session as unknown as { frontierPackRuntime: { damageMob: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
 
-    internals._damageFrontierMob(0, 10, 'player-a');
-    internals._damageFrontierMob(0, 10, 'player-a');
+    internals._damageFrontierMob(0, 10, A);
+    internals._damageFrontierMob(0, 10, A);
     expect(runtime.damageMob).toHaveBeenCalledTimes(2);
 
-    internals._damageFrontierMob(0, 10, 'player-a');
+    internals._damageFrontierMob(0, 10, A);
     // Third hit: primary + chained half-damage to mob 1 (nearest in range).
     expect(runtime.damageMob).toHaveBeenCalledTimes(4);
-    expect(runtime.damageMob).toHaveBeenLastCalledWith(1, 5, 'player-a');
+    expect(runtime.damageMob).toHaveBeenLastCalledWith(1, 5, A);
     const perk = sent.find((m) => m.type === 'PERK_TRIGGERED' && m.perkId === 'chain_lightning');
     expect(perk).toBeDefined();
     expect(perk.targetIds).toEqual(['0', '1']);
@@ -301,29 +304,53 @@ describe('gear perks (G3-T3)', () => {
     const runtime = (session as unknown as { frontierPackRuntime: { damageMob: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
     // Bob (never granted): Alice's inventory file persists across tests in
     // this suite, so she is not a clean negative control.
-    for (let i = 0; i < 3; i++) internals._damageFrontierMob(0, 10, 'player-b');
+    for (let i = 0; i < 3; i++) internals._damageFrontierMob(0, 10, B);
     expect(runtime.damageMob).toHaveBeenCalledTimes(3);
     expect(sent.find((m) => m.type === 'PERK_TRIGGERED')).toBeUndefined();
   });
 
   it('vampiric edge heals the killer 8% of max health on kill', () => {
-    grantPerk('player-a', 'vampiric_edge');
-    const a = session.getPlayerById('player-a')!;
+    grantPerk(A, 'vampiric_edge');
+    const a = session.getPlayerById(A)!;
     a.health = 10;
     const internals = session as unknown as { _onFrontierMobKilled(death: unknown): void };
     internals._onFrontierMobKilled({
       died: true, archetypeId: 'pack_common_mid', position: { x: 0, y: 1, z: 0 },
-      killedByPlayerId: 'player-a', drops: [],
+      killedByPlayerId: A, drops: [],
     });
     expect(a.health).toBe(10 + Math.ceil(a.maxHealth * 0.08));
   });
 
+  it('vendor purchase debits server gold and grants the perk item', () => {
+    // Fresh player id per run: inventories persist to the server data root,
+    // so a reused id would inherit gold from earlier runs (see pickupSync).
+    const buyerId = `player-vendor-${Math.floor(Math.random() * 1e9)}`;
+    session.addPlayer(mockWs(), buyerId, 'Buyer');
+    const inventoryId = (session as unknown as { inventoryIdFor(id: string): string }).inventoryIdFor(buyerId);
+    grantedInventories.push(inventoryId);
+    expect(inventoryManager.giveItem(inventoryId, 'gold_coin', 5_000).ok).toBe(true);
+
+    const refused = session.buyVendorItem(buyerId, 'willowmere-vendor', 'no-such-entry');
+    expect(refused.ok).toBe(false);
+
+    const bought = session.buyVendorItem(buyerId, 'willowmere-vendor', 'willowmere-perk-chain');
+    expect(bought.ok).toBe(true);
+    expect(bought.reason).toBeNull();
+    expect(bought.remainingGold).toBeLessThan(5_000);
+    const inv = inventoryManager.get(inventoryId)!;
+    expect(inv.items.some((i) => i.itemId === 'perk_chain_lightning')).toBe(true);
+
+    // Insufficient funds refuses without granting.
+    const broke = session.buyVendorItem(B, 'willowmere-vendor', 'willowmere-perk-chain');
+    expect(broke.ok).toBe(false);
+  });
+
   it('dash burst triggers dash-boots grace and frost chill once per cooldown', () => {
-    grantPerk('player-a', 'dash_boots');
-    grantPerk('player-a', 'frost_nova');
+    grantPerk(A, 'dash_boots');
+    grantPerk(A, 'frost_nova');
     const internals = session as unknown as { _processPerkMovementTriggers(now: number): void };
     const runtime = (session as unknown as { frontierPackRuntime: { chillMobsNear: ReturnType<typeof vi.fn> } }).frontierPackRuntime;
-    const a = session.getPlayerById('player-a')!;
+    const a = session.getPlayerById(A)!;
 
     // First call seeds the previous-position tracker.
     internals._processPerkMovementTriggers(Date.now());
