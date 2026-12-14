@@ -49,6 +49,9 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', async () => {
       });
     });
     this.setPath = vi.fn();
+    // AssetLoader wires the meshopt decoder on every loader (legacy-core M4);
+    // the real GLTFLoader has the method, so the mock must too.
+    this.setMeshoptDecoder = vi.fn();
   }
   return { GLTFLoader: GLTFLoaderMock };
 });

@@ -257,10 +257,20 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // what the allowance exists to cover). Both budgets sit inside their
   // bands near the ceiling: maximum live headroom the guard allows.
   // Production folds the whole check out (see IS_DEV_BUILD below).
+  //
+  // RE-ARMED 2026-12-14 (three r187 + repacked bundle, legacy-core/CM wave):
+  // the static worst-vantage triangle measurement fell 200,560 → 186,970, so
+  // the band moved to maxTriangles ∈ [320,608 … 367,350] and 380,000 became a
+  // decoration the ceiling rightly rejected. 365,000 sits near the ceiling
+  // (S5-T3 precedent) and still covers the 344,178 live-steady frame measured
+  // 2026-12-10. Materials: static worst moved 53 → 61 with the CM world
+  // changes (band [431 … 446] at 61, [423 … 436] at 53 — the harness count
+  // wobbles by a few with async model arrival), so 430 sits in NEITHER band
+  // reliably; 434 is inside both. Draw calls re-measured unchanged.
   maxDrawCalls: 1_741,
-  maxTriangles: 380_000,
+  maxTriangles: 365_000,
   maxShadowCasters: 400,
-  maxMaterials: 430,
+  maxMaterials: 434,
 
   // ── The adaptive-quality loop's frame ──────────────────────────────────────
   //

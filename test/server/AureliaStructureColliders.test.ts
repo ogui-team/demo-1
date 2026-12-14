@@ -657,7 +657,13 @@ describe('layout drift against the client', () => {
     // declared set box-for-box or the handshake refuses with ERR_COLLIDER_SCHEMA_MISMATCH.
     // `FrontierBuilderGeometryGuard` is the suite that proves the two sets agree;
     // this one records which way the agreement points.
-    expect(BOXES.some((entry) => entry.id.startsWith('verdant_'))).toBe(false);
+    //
+    // The prefix matters: the fort's site id is `verdant-hollow`, so its boxes
+    // were `verdant-hollow_*`. The dungeon-portal wave (cm-4/5) later added
+    // `verdant_temple_portal_*` posts via `pushPortals` — a different feature,
+    // present on BOTH sides (the guard proves it), and not the fort returning.
+    // This assertion used `verdant_`, which the portal posts now trip.
+    expect(BOXES.some((entry) => entry.id.startsWith('verdant-hollow_'))).toBe(false);
   });
 
   it('orients each town wall segment along its own axis', () => {
