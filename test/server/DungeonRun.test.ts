@@ -398,8 +398,14 @@ describe('gear perks (G3-T3)', () => {
     expect(inv.items.some((i) => i.itemId === 'perk_chain_lightning')).toBe(true);
 
     // Insufficient funds refuses without granting.
-    const broke = session.buyVendorItem(B, 'willowmere-vendor', 'willowmere-perk-chain');
+    const broke = session.buyVendorItem('player-b', 'willowmere-vendor', 'willowmere-perk-chain');
     expect(broke.ok).toBe(false);
+
+    // Skill entries refuse cleanly when the buyer has no character record
+    // (and crucially without debiting first).
+    const skillRefused = session.buyVendorItem(buyerId, 'willowmere-vendor', 'skill-conditioning');
+    expect(skillRefused.ok).toBe(false);
+    expect(skillRefused.remainingGold).toBe(bought.remainingGold);
   });
 
   it('dash burst triggers dash-boots grace and frost chill once per cooldown', () => {

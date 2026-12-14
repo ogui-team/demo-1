@@ -2129,19 +2129,33 @@ export class GameSession {
     const entry = vendor?.inventory.find((e) => e.id === entryId);
     if (!vendor || !entry) return refuse('Unknown vendor item.');
 
+    if (entry.kind === 'skill') {
+      // Skills live on the CHARACTER RECORD (the persisted truth spendSkillPoint
+      // also writes). Grantability is checked BEFORE any debit: unknown/no
+      // character or already-learned refuses with the purse untouched.
+      const skillId = entry.itemId.startsWith('skill:') ? entry.itemId.slice('skill:'.length) : entry.itemId;
+      const character = characterStore.findSessionCharacter(accountIdOfSessionPlayerId(playerId));
+      if (!character) return refuse('No character to teach.');
+      if ((character.skills[skillId] ?? 0) > 0) return refuse('Skill already learned.');
+
+      if (!spendGold(playerId, entry.price, this.goldPorts).ok) {
+        return refuse('Not enough gold.');
+      }
+      characterStore.put({
+        ...character,
+        skills: { ...character.skills, [skillId]: 1 },
+        updatedAt: Date.now(),
+      });
+      this._syncPlayerEntity(playerId);
+      return { ok: true, reason: null, remainingGold: getGoldBalance(playerId, this.goldPorts).total };
+    }
+
     if (!spendGold(playerId, entry.price, this.goldPorts).ok) {
       return refuse('Not enough gold.');
     }
 
     const inventoryId = this.inventoryIdFor(playerId);
-    if (entry.kind === 'skill') {
-      // Skills live on the character record, which this session does not
-      // mutate at runtime (it is loaded at join and persisted on its own
-      // cadence) — a server grant here would be overwritten by the next
-      // character save. Refuse loudly; the client keeps skill purchases
-      // on its local economy path until character-sync covers them.
-      return refuse('Skills are granted by the skill tree, not the vendor.');
-    } else {
+    {
       const granted = inventoryManager.giveItem(inventoryId, entry.itemId, 1);
       if (!granted.ok) {
         // Debit happened; grant failed — refund so a failed grant never

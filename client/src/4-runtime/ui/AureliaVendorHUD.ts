@@ -449,11 +449,7 @@ export class AureliaVendorHUD {
   }
 
   private handlePurchase(vendorId: string, entryId: string): void {
-    // Skill entries stay on the local economy path even when connected:
-    // the server refuses skill grants (they live on the character record,
-    // which sessions do not mutate at runtime — see GameSession.buyVendorItem).
-    const entryKind = this.openVendor?.inventory.find((e) => e.id === entryId)?.kind;
-    if (this.remoteBuy?.shouldUse() && entryKind !== 'skill') {
+    if (this.remoteBuy?.shouldUse()) {
       // Server decides: debit + grant happen there, verdict comes back as
       // VENDOR_RESULT. Subscribe once; render on verdict (stock/gold are
       // server state now, the local mirror follows via INVENTORY_SYNC).
