@@ -7,7 +7,7 @@ import {
   scalePhysicalSplit,
   type PhysicalDamageSplit,
 } from '@shared/contracts';
-import { PVP_KILL_XP, levelForXp } from '@shared/contracts';
+import { PVP_KILL_XP, levelForXp, DOWNED_DURATION_HUB_MS } from '@shared/contracts';
 import { hitZoneDamageMultiplier, scaleDamageByZone, type HitLocation } from '../rules/hitLocation';
 import { buildPlayerScoreSummary, hasReachedKillLimit } from './roundLifecycle';
 import { resetPlayerRuntimeState } from './playerSessionRuntime';
@@ -57,6 +57,14 @@ interface ApplyPlayerDamageOptions {
    * applies. GameSession wires this to the character store + level-up broadcast.
    */
   awardKillXp?: (killerPlayerId: string, amount: number) => void;
+  /**
+   * Whether a fatal hit downs the player instead of killing them outright.
+   * Persistent hub/frontier and dungeon sessions enable it; arena/FPS
+   * rounds keep the classic instant-death respawn. Duration comes from the
+   * session (hub bleedout vs dungeon bleedout).
+   */
+  downable?: boolean;
+  downedDurationMs?: number;
 }
 
 interface ScheduleRespawnOptions {
@@ -165,6 +173,13 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   const player = options.players.get(options.targetId);
   if (!player || player.dead) return;
 
+  // Post-revive / post-exit grace: damage is ignored outright until the
+  // deadline. Server-stamped only; a client cannot extend its own grace.
+  if (player.invulnerableUntilMs !== undefined && player.invulnerableUntilMs !== null
+    && options.now < player.invulnerableUntilMs) {
+    return;
+  }
+
   // Defensive: damageReduction may be absent on legacy player states; a raw
   // undefined would poison the whole pipeline with NaN.
   const damageReduction = Number.isFinite(player.damageReduction)
@@ -195,6 +210,32 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
 
   if (player.health <= 0) {
     player.health = 0;
+
+    if (options.downable) {
+      // DOWNED, not dead: `dead` stays true so every existing input/combat
+      // gate keeps applying, but there is no respawn schedule and no death
+      // credit — a teammate can still bring this player back. Bleedout and
+      // give-up are processed by the session tick (GameSession), which owns
+      // the revive channels this transition may interrupt.
+      player.dead = true;
+      player.lifeState = 'DOWNED';
+      player.downedUntilMs = options.now + (options.downedDurationMs ?? DOWNED_DURATION_HUB_MS);
+      player.respawnAt = null;
+      player.reviveProgress = 0;
+      player.velocity = { x: 0, y: 0, z: 0 };
+      options.syncPlayerEntity(player.id);
+      options.broadcastAll({
+        type: 'PLAYER_LIFE_EVENT',
+        playerId: player.id,
+        lifeState: 'DOWNED',
+        downedUntilMs: player.downedUntilMs,
+        reviveProgress: 0,
+        revivedByPlayerId: null,
+        invulnerableUntilMs: null,
+      });
+      return;
+    }
+
     player.dead = true;
     player.velocity = { x: 0, y: 0, z: 0 };
     player.deaths += 1;

@@ -97,7 +97,18 @@ import {
 // and the change event.
 import { planPlusTierStepGrant } from '../gameplay/PlusTierSteps';
 // Explicit MMO portal/instance contracts (persistent overworld -> instanced dungeon).
-import { findDungeonPortalById } from '@shared/contracts';
+import {
+  findDungeonPortalById,
+  LANDMARK_DUNGEON_PORTALS,
+  SUNWELL_DUNGEON_PORTAL,
+  DOWNED_DURATION_DUNGEON_MS,
+  DOWNED_DURATION_HUB_MS,
+  POST_REVIVE_GRACE_MS,
+  POST_REVIVE_HP_FRACTION,
+  REVIVE_CANCEL_RANGE_M,
+  REVIVE_DURATION_MS,
+  REVIVE_RANGE_M,
+} from '@shared/contracts';
 // The server-side gold balance. Gold is an inventory item on both sides, not a
 // `PlayerState` field, so this reads the grid — see `GOLD_ITEM_IDS` for why five
 // denominations are one balance.
@@ -306,6 +317,8 @@ export class GameSession {
 
   private room: LobbyRoom;
   private players: Map<string, PlayerState> = new Map();
+  /** Active revive channels, keyed by the REVIVER's session player id. */
+  private reviveChannels = new Map<string, { targetId: string; progress: number }>();
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
   private inventoryIdByPlayer: Map<string, string> = new Map();
@@ -1003,6 +1016,12 @@ export class GameSession {
 
     // ─ SPATIAL SPAWNING: Unregister spawn index when player leaves
     this.spawnPointRegistry.unregisterPlayerSpawn(id);
+
+    // Revive channels die with either participant: a leaving reviver
+    // abandons the channel (target progress resets), a leaving target
+    // ends everyone else's channel on them.
+    this._cancelReviveChannel(id);
+    this._cancelRevivesTargeting(id);
 
     this.wsToId.delete(ws);
     this.players.delete(id);
@@ -1777,6 +1796,8 @@ export class GameSession {
       physical: damage?.physical,
       killLimit: this.roundState.killLimit,
       persistent: this.roundState.persistent,
+      downable: this._isDownableSession(),
+      downedDurationMs: this._downedDurationMs(),
       now: Date.now(),
       getRespawnDelayMs: () => this._getRespawnDelayMs(),
       syncPlayerEntity: (playerId) => this._syncPlayerEntity(playerId),
@@ -1794,6 +1815,180 @@ export class GameSession {
         }
       },
     });
+
+    // A reviver who just went down mid-channel can no longer revive anyone.
+    const sourceAfter = this.players.get(sourceId);
+    if (sourceAfter && sourceAfter.lifeState === 'DOWNED') {
+      this._cancelReviveChannel(sourceId);
+    }
+  }
+
+  /** Dungeon instance maps, derived once from the portal registry. */
+  private static readonly DUNGEON_INSTANCE_MAP_IDS: ReadonlySet<string> = new Set(
+    [SUNWELL_DUNGEON_PORTAL, ...LANDMARK_DUNGEON_PORTALS]
+      .filter((portal) => portal.targetKind !== 'persistent_overworld' && portal.topology !== 'return_to_persistent_overworld')
+      .map((portal) => portal.dungeonId),
+  );
+
+  /**
+   * Whether fatal damage downs instead of killing in this session:
+   * persistent worlds (hub/frontier) and dungeon instances. Arena rounds
+   * keep the classic instant-respawn death.
+   */
+  private _isDownableSession(): boolean {
+    return this.room.persistent === true
+      || GameSession.DUNGEON_INSTANCE_MAP_IDS.has(this.room.selectedMap);
+  }
+
+  private _downedDurationMs(): number {
+    return this._isDownableSession() && this.room.persistent !== true
+      ? DOWNED_DURATION_DUNGEON_MS
+      : DOWNED_DURATION_HUB_MS;
+  }
+
+  private _broadcastLifeEvent(player: PlayerState): void {
+    this._broadcastAll({
+      type: 'PLAYER_LIFE_EVENT',
+      playerId: player.id,
+      lifeState: player.lifeState ?? 'ALIVE',
+      downedUntilMs: player.downedUntilMs ?? null,
+      reviveProgress: player.reviveProgress ?? 0,
+      revivedByPlayerId: player.revivedByPlayerId ?? null,
+      invulnerableUntilMs: player.invulnerableUntilMs ?? null,
+    });
+  }
+
+  private _cancelReviveChannel(reviverId: string): void {
+    const channel = this.reviveChannels.get(reviverId);
+    if (!channel) return;
+    this.reviveChannels.delete(reviverId);
+    const target = this.players.get(channel.targetId);
+    if (target && target.lifeState === 'DOWNED') {
+      target.reviveProgress = 0;
+      this._syncPlayerEntity(target.id);
+    }
+  }
+
+  private _cancelRevivesTargeting(targetId: string): void {
+    for (const [reviverId, channel] of [...this.reviveChannels]) {
+      if (channel.targetId === targetId) this._cancelReviveChannel(reviverId);
+    }
+  }
+
+  /**
+   * Begin reviving a downed teammate. Returns a refusal reason or null on
+   * success — the transport layer turns refusals into an ERROR frame, it
+   * does not improvise its own validation.
+   */
+  startRevive(reviverId: string, targetId: string): string | null {
+    const reviver = this.players.get(reviverId);
+    const target = this.players.get(targetId);
+    if (!reviver || !target) return 'Player not found.';
+    if (reviver.dead || reviver.lifeState === 'DOWNED' || reviver.lifeState === 'RESPAWNING') {
+      return 'You cannot revive while downed.';
+    }
+    if (target.lifeState !== 'DOWNED') return 'Target is not downed.';
+    if (reviverId === targetId) return 'You cannot revive yourself.';
+    if (this.reviveChannels.has(reviverId)) return 'Already reviving someone.';
+    for (const channel of this.reviveChannels.values()) {
+      if (channel.targetId === targetId) return 'Target is already being revived.';
+    }
+    const dx = reviver.position.x - target.position.x;
+    const dy = reviver.position.y - target.position.y;
+    const dz = reviver.position.z - target.position.z;
+    if (Math.hypot(dx, dy, dz) > REVIVE_RANGE_M) return 'Target is out of revive range.';
+
+    this.reviveChannels.set(reviverId, { targetId, progress: 0 });
+    target.reviveProgress = 0;
+    this._syncPlayerEntity(target.id);
+    this._broadcastLifeEvent(target);
+    return null;
+  }
+
+  /** Abandon the caller's revive channel, if any. */
+  cancelRevive(reviverId: string): void {
+    this._cancelReviveChannel(reviverId);
+  }
+
+  /** A downed player chooses to respawn now instead of bleeding out. */
+  giveUpRespawn(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player || player.lifeState !== 'DOWNED') return;
+    this._bleedOut(player, Date.now());
+  }
+
+  private _completeRevive(reviver: PlayerState, target: PlayerState, now: number): void {
+    this.reviveChannels.delete(reviver.id);
+    target.lifeState = 'ALIVE';
+    target.dead = false;
+    target.health = Math.max(1, Math.ceil(target.maxHealth * POST_REVIVE_HP_FRACTION));
+    target.downedUntilMs = null;
+    target.reviveProgress = 0;
+    target.revivedByPlayerId = reviver.id;
+    target.invulnerableUntilMs = now + POST_REVIVE_GRACE_MS;
+    target.velocity = { x: 0, y: 0, z: 0 };
+    reviver.revivesCount = (reviver.revivesCount ?? 0) + 1;
+    this._syncPlayerEntity(target.id);
+    this._syncPlayerEntity(reviver.id);
+    this._broadcastLifeEvent(target);
+  }
+
+  /**
+   * Bleedout expiry / give-up resolution: the down becomes a death.
+   * Counts as a death (unlike the down itself), cancels any channel on
+   * this player, and respawns through the normal path (nearest sanctuary
+   * anchor on Aurelia maps, session spawn points elsewhere), then stamps
+   * the post-respawn grace window.
+   */
+  private _bleedOut(player: PlayerState, now: number): void {
+    this._cancelRevivesTargeting(player.id);
+    player.deaths += 1;
+    player.lifeState = 'RESPAWNING';
+    player.downedUntilMs = null;
+    player.reviveProgress = 0;
+    this._broadcastLifeEvent(player);
+
+    // Dungeon party wipe: nobody in the instance can act — everyone exits
+    // through the same resolution (return-anchor consumption lands here in
+    // G2; until then the normal respawn path seats them).
+    this._respawnPlayer(player.id);
+
+    player.lifeState = 'ALIVE';
+    player.invulnerableUntilMs = now + POST_REVIVE_GRACE_MS;
+    this._syncPlayerEntity(player.id);
+    this._broadcastLifeEvent(player);
+  }
+
+  /** Per-tick downed maintenance: bleedout deadlines + revive channels. */
+  private _processDownedRevives(now: number, stepMs: number): void {
+    for (const player of [...this.players.values()]) {
+      if (player.lifeState === 'DOWNED' && player.downedUntilMs !== null && player.downedUntilMs !== undefined
+        && now >= player.downedUntilMs) {
+        this._bleedOut(player, now);
+      }
+    }
+
+    for (const [reviverId, channel] of [...this.reviveChannels]) {
+      const reviver = this.players.get(reviverId);
+      const target = this.players.get(channel.targetId);
+      if (!reviver || !target || reviver.dead || target.lifeState !== 'DOWNED') {
+        this._cancelReviveChannel(reviverId);
+        continue;
+      }
+      const dx = reviver.position.x - target.position.x;
+      const dy = reviver.position.y - target.position.y;
+      const dz = reviver.position.z - target.position.z;
+      if (Math.hypot(dx, dy, dz) > REVIVE_CANCEL_RANGE_M) {
+        this._cancelReviveChannel(reviverId);
+        continue;
+      }
+      channel.progress = Math.min(1, channel.progress + stepMs / REVIVE_DURATION_MS);
+      target.reviveProgress = channel.progress;
+      this._syncPlayerEntity(target.id);
+      if (channel.progress >= 1) {
+        this._completeRevive(reviver, target, now);
+      }
+    }
   }
 
   private _gameTick(): void {
@@ -1837,6 +2032,7 @@ export class GameSession {
       this._syncPlayerEntity(playerId);
     }
     this._updatePlayerStatusMovementModifiers(now);
+    this._processDownedRevives(now, 1000 / Math.max(1, this.tickRate));
     this._processRespawns();
     if (this.roundState.status === 'active') {
       // Shield pool refill. Runs BEFORE movement so a player who is hit this
@@ -3383,6 +3579,18 @@ export class GameSession {
       reserveAmmo: weaponState?.reserveAmmo,
       isReloading: weaponState?.isReloading,
       isBot: player.isBot === true,
+      // Life-state fields travel only when meaningful: the binary codec
+      // skips undefined fields, so an alive/idle player stays byte-identical
+      // to the pre-G1 record shape.
+      ...(player.lifeState !== undefined && player.lifeState !== 'ALIVE'
+        ? { lifeState: player.lifeState }
+        : {}),
+      ...(player.reviveProgress !== undefined && player.reviveProgress > 0
+        ? { reviveProgress: player.reviveProgress }
+        : {}),
+      ...(player.lifeState === 'DOWNED' && player.downedUntilMs !== null && player.downedUntilMs !== undefined
+        ? { downedRemainingSec: Math.max(0, Math.ceil((player.downedUntilMs - Date.now()) / 1000)) }
+        : {}),
       statusMovementModifier: player.statusMovementModifier ? cloneStatusMovementModifier(player.statusMovementModifier) : null,
        IS_PLAYER_CONTROLLED: player.isBot !== true,
     };

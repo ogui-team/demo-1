@@ -1673,6 +1673,35 @@ wss.on('connection', (ws: WebSocket, req) => {
         break;
       }
 
+      case 'REVIVE_START': {
+        const reviveSession = sessions.get(sessionId);
+        const reviverId = reviveSession?.getSessionPlayerIdForSocket(ws);
+        const targetId = typeof msg.targetSessionPlayerId === 'string' ? msg.targetSessionPlayerId : '';
+        if (!reviveSession || !reviverId || !targetId) {
+          ws.send(JSON.stringify({ type: 'ERROR', code: 'REVIVE_REJECTED', message: 'Revive target unavailable.' }));
+          break;
+        }
+        const refusal = reviveSession.startRevive(reviverId, targetId);
+        if (refusal) {
+          ws.send(JSON.stringify({ type: 'ERROR', code: 'REVIVE_REJECTED', message: refusal }));
+        }
+        break;
+      }
+
+      case 'REVIVE_CANCEL': {
+        const cancelSession = sessions.get(sessionId);
+        const cancellerId = cancelSession?.getSessionPlayerIdForSocket(ws);
+        if (cancelSession && cancellerId) cancelSession.cancelRevive(cancellerId);
+        break;
+      }
+
+      case 'GIVE_UP_RESPAWN': {
+        const giveUpSession = sessions.get(sessionId);
+        const giverId = giveUpSession?.getSessionPlayerIdForSocket(ws);
+        if (giveUpSession && giverId) giveUpSession.giveUpRespawn(giverId);
+        break;
+      }
+
       case 'ENTER_DUNGEON_PORTAL': {
         const currentSession = sessions.get(sessionId);
         if (!currentSession) {

@@ -414,6 +414,13 @@ export function createPlayerState(options: CreatePlayerStateOptions): PlayerStat
     ping: 0,
     equipment: [...archetype.equipment],
     respawnAt: null,
+    lifeState: 'ALIVE',
+    downedUntilMs: null,
+    reviveProgress: 0,
+    revivedByPlayerId: null,
+    invulnerableUntilMs: null,
+    revivesCount: 0,
+    returnAnchor: null,
   };
 }
 
@@ -435,6 +442,11 @@ export function resetPlayerRuntimeState(player: PlayerState, spawn: Vec3): void 
   player.debugStatusOverride = null;
   player.dead = false;
   player.respawnAt = null;
+  player.lifeState = 'ALIVE';
+  player.downedUntilMs = null;
+  player.reviveProgress = 0;
+  player.revivedByPlayerId = null;
+  player.invulnerableUntilMs = null;
   player.lastMoveCommandAt = 0;
 
   // The character sheet is forwarded EXPLICITLY, even though it would arrive
