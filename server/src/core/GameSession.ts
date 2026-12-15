@@ -1972,8 +1972,14 @@ export class GameSession {
    * keep the classic instant-respawn death.
    */
   private _isDownableSession(): boolean {
+    // Persistent worlds, dungeon instances, and any session on the frontier
+    // map itself — the solo frontier room is neither persistent nor a
+    // dungeon instance, and leaving it classic-death meant solo players got
+    // the director's local fade/respawn instead of downed+revive semantics
+    // (and could keep walking through the fade on prediction alone).
     return this.room.persistent === true
-      || GameSession.DUNGEON_INSTANCE_MAP_IDS.has(this.room.selectedMap);
+      || GameSession.DUNGEON_INSTANCE_MAP_IDS.has(this.room.selectedMap)
+      || isAureliaFrontierMap(this.room.selectedMap);
   }
 
   private _isDungeonSession(): boolean {
@@ -1981,7 +1987,11 @@ export class GameSession {
   }
 
   private _downedDurationMs(): number {
-    return this._isDownableSession() && this.room.persistent !== true
+    // Dungeon instances bleed out faster; every other downable session
+    // (persistent hub/frontier AND the non-persistent solo frontier room)
+    // uses the hub window. Keying this on `persistent` alone gave solo
+    // frontier the dungeon's 120 s — the map is the discriminator.
+    return GameSession.DUNGEON_INSTANCE_MAP_IDS.has(this.room.selectedMap)
       ? DOWNED_DURATION_DUNGEON_MS
       : DOWNED_DURATION_HUB_MS;
   }

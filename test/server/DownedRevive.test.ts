@@ -113,6 +113,18 @@ describe('downed / revive (server authoritative)', () => {
     expect(a.respawnAt).toBeNull();
   });
 
+  it('downs in a non-persistent solo frontier room (map-based downable)', () => {
+    const solo = new GameSession(createRoom({ persistent: false, selectedMap: 'aurelia_frontier', killLimit: 0, roundDurationSec: 0 }), 60);
+    solo.addPlayer(createMockWs(), 'player-x', 'Xavier');
+    solo.addPlayer(createMockWs(), 'player-y', 'Yara');
+    solo.applyDamage('player-x', 999_999, 'player-y');
+    const x = solo.getPlayerById('player-x')!;
+    expect(x.lifeState).toBe('DOWNED');
+    expect(x.deaths).toBe(0);
+    expect(x.downedUntilMs).toBe(1_000_000 + DOWNED_DURATION_HUB_MS);
+    solo.stop();
+  });
+
   it('keeps classic instant-death respawn in non-downable arena rooms', () => {
     const arena = new GameSession(createRoom({ persistent: false, selectedMap: 'map_default', killLimit: 10, roundDurationSec: 60 }), 60);
     arena.addPlayer(createMockWs(), 'player-x', 'Xavier');

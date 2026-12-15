@@ -153,6 +153,23 @@ describe('PlayController — mouse settings', () => {
     controller.handleKeyUp(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' }))
   })
 
+  it('zeroes movement input while the movement lock is held (downed), look unaffected', () => {
+    const controller = new PlayController()
+    controller.enable()
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW' }))
+    expect(controller.getMovementInput().forward).toBe(true)
+
+    controller.setMovementInputLock(true)
+    const locked = controller.getMovementInput()
+    expect(locked.forward).toBe(false)
+    expect(locked.moveMagnitude).toBe(0)
+    expect(controller.isMovementInputLocked()).toBe(true)
+
+    controller.setMovementInputLock(false)
+    expect(controller.getMovementInput().forward).toBe(true)
+    controller.handleKeyUp(new KeyboardEvent('keyup', { key: 'w', code: 'KeyW' }))
+  })
+
   it('fires a held action whose binding is a chord', () => {
     // A hold action rebound to a modifier combo used to be dead: `isActionActive`
     // skipped every combo carrying a modifier, so the chip read as a working

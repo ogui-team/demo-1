@@ -590,6 +590,8 @@ export class AureliaFrontierRuntimeDirector {
   private respawnTimeout: ReturnType<typeof setTimeout> | null = null;
   private active = false;
   private respawning = false;
+  /** True while the per-frame downed sync owns the respawn/movement lock. */
+  private wasDownedLock = false;
   private readonly jobHud: FrontierJobHUD;
   private readonly downedHud: DownedHUD;
   private readonly runSummaryHud = new RunSummaryHUD({
@@ -2334,6 +2336,23 @@ export class AureliaFrontierRuntimeDirector {
     // Downed beacons/tilt run at full rate (transform-only writes); the
     // DOM side of the same HUD rides the throttle block above.
     this.downedHud.frameTick();
+    // Local DOWNED locks movement input + the respawn flag for exactly the
+    // downed window: the server already rejects dead-player inputs, but
+    // client prediction would otherwise keep walking the corpse around
+    // (reported live: "could still walk around while downed"). Camera
+    // orbit stays live — setMovementInputLock zeroes only the movement
+    // input the network/prediction paths consume, not the look deltas.
+    const localDowned = this.config.multiplayerClient?.isLocalPlayerDowned?.() ?? false;
+    if (localDowned) {
+      this.wasDownedLock = true;
+      this.respawning = true;
+      if (this.fade) this.fade.style.opacity = '0';
+    } else if (this.wasDownedLock) {
+      this.wasDownedLock = false;
+      this.respawning = false;
+      Engine.getPlayController()?.reset();
+    }
+    Engine.getPlayController()?.setMovementInputLock(localDowned);
     this.perkEffects?.update();
     if (this.active || Engine.isEngineInPlayMode()) {
       this.presentServerPack();
@@ -5418,8 +5437,10 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     // resolves it server-side. (Prediction can fire `handleDeath` a tick
     // before the life event arrives; the fuse is the race window.)
     if (this.config.multiplayerClient?.isLocalPlayerDowned?.()) {
+      // Stand down WITHOUT clearing `respawning`: the per-frame downed sync
+      // owns that flag for the whole downed window (movement lock included)
+      // and clears it when the server reports ALIVE again.
       if (this.fade) this.fade.style.opacity = '0';
-      this.respawning = false;
       return;
     }
     // ORDER MATTERS — full health must be written LAST.

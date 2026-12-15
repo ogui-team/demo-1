@@ -275,6 +275,15 @@ export class DownedHUD {
   // ── Per-cadence DOM update (director HUD throttle) ─────────────────────
 
   update(): void {
+    // Self-activation belt: if a DOWNED report for the local player arrives
+    // without the mode-name gate having fired (solo launches announce
+    // differently), turn on rather than sit invisible with dead keys.
+    if (!this.active) {
+      const localId = this.ports.getLocalPlayerId();
+      if (localId && this.ports.getLifeEntry(localId)?.lifeState === 'DOWNED') {
+        this.setActive(true);
+      }
+    }
     if (!this.active || !this.root) return;
     const localId = this.ports.getLocalPlayerId();
     const localEntry = localId ? this.ports.getLifeEntry(localId) : null;
