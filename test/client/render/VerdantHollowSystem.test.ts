@@ -326,6 +326,21 @@ describe('VerdantHollowSystem', () => {
     expect(Number.isFinite(camera.position.z)).toBe(true);
   });
 
+  it('dispose() removes every window listener the constructor registered', () => {
+    // The constructor registers keydown+keyup+mousemove capture handlers on
+    // `window`. dispose() used to remove only keydown, leaving the other two
+    // closures pinning the disposed instance (and its world) forever.
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    system.dispose();
+
+    const removed = removeSpy.mock.calls.map(([type]) => type);
+    expect(removed).toContain('keydown');
+    expect(removed).toContain('keyup');
+    expect(removed).toContain('mousemove');
+    removeSpy.mockRestore();
+  });
+
   it('is idempotent on a second start and on a second stop', () => {
     expect(system.start()).toBe(true);
     expect(system.start()).toBe(true);

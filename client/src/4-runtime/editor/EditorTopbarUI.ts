@@ -119,6 +119,15 @@ function tbMenuButton(
   const button = tbButton(label, () => {
     const open = host.classList.toggle('open');
     menu.style.display = open ? 'block' : 'none';
+    // The outside-click listener exists only while the menu is open. Registered
+    // permanently at build time it pinned this host/menu DOM on `window` for
+    // the page's lifetime — six menus per topbar build, never removed by
+    // `destroy()` (which only knows its own root, not these closures).
+    if (open) {
+      window.addEventListener('mousedown', closeOnClickOutside, true);
+    } else {
+      window.removeEventListener('mousedown', closeOnClickOutside, true);
+    }
   }, { title: `${label} menu` });
 
   const menu = document.createElement('div');
@@ -160,6 +169,7 @@ function tbMenuButton(
       e.preventDefault();
       host.classList.remove('open');
       menu.style.display = 'none';
+      window.removeEventListener('mousedown', closeOnClickOutside, true);
       item.onClick();
     });
     mi.addEventListener('mouseenter', () => { mi.style.background = 'var(--studio-foldout-hover)'; });
@@ -167,13 +177,20 @@ function tbMenuButton(
     menu.appendChild(mi);
   }
 
-  const closeOnClickOutside = (e: MouseEvent) => {
-    if (!host.contains(e.target as Node)) {
+  // A function declaration, not a const arrow: the button handler above closes
+  // over it, and hoisting keeps that legal without a TDZ dependency on order.
+  // Self-removing: after an outside click the menu is closed, so the listener
+  // has no further job until the menu is reopened (the toggle re-adds it). A
+  // topbar destroyed while its menu stood open leaves at most one listener
+  // behind, and the first mousedown anywhere retires it via the isConnected
+  // guard instead of pinning a detached tree forever.
+  function closeOnClickOutside(e: MouseEvent): void {
+    if (!host.isConnected || !host.contains(e.target as Node)) {
       host.classList.remove('open');
       menu.style.display = 'none';
+      window.removeEventListener('mousedown', closeOnClickOutside, true);
     }
-  };
-  window.addEventListener('mousedown', closeOnClickOutside, true);
+  }
 
   host.append(button, menu);
   return host;

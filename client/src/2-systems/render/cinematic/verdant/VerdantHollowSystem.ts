@@ -689,7 +689,13 @@ export class VerdantHollowSystem {
     this.startHandler = null;
     this.stop();
     if (typeof window !== 'undefined') {
+      // All three constructor-registered capture handlers come off, not just
+      // keydown: the leaked keyup/mousemove closures pinned this instance (and
+      // its whole world) on `window` for the page's lifetime, so every
+      // cinematic session left a ghost behind.
       window.removeEventListener('keydown', this.onKeyDown, true);
+      window.removeEventListener('keyup', this.onKeyUp, true);
+      window.removeEventListener('mousemove', this.onMouseMove, true);
     }
     this.overlay.dispose();
   }
