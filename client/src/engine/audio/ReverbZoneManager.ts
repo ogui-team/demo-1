@@ -44,6 +44,8 @@ export class ReverbZoneManager {
   private readonly context: AudioContext;
   private readonly reverbBus: GainNode;
   private readonly masterBus: GainNode;
+  /** Stable send input: connected to both chains' convolvers, rewired on swap. */
+  private readonly inputBus: GainNode;
 
   private currentZone: ReverbZone = 'none';
   private targetZone: ReverbZone = 'none';
@@ -67,6 +69,23 @@ export class ReverbZoneManager {
     this.masterBus = this.context.createGain();
     this.masterBus.gain.value = 1;
     this.masterBus.connect(busManager.getMasterGain());
+
+    this.inputBus = this.context.createGain();
+    this.inputBus.gain.value = 1;
+  }
+
+  /**
+   * The stable send input. Connect sources here (a parallel send off an
+   * existing bus); level is controlled by `setReverbMix`.
+   *
+   * This node survives zone changes: `crossfadeTo`/`commitZone` swap the
+   * convolvers underneath it and rewire the connection, so a sender connected
+   * once keeps feeding the new zone. Before this existed there was no input
+   * accessor at all, and a sender wired straight into a convolver was
+   * orphaned silently at the first zone commit.
+   */
+  getInputNode(): GainNode {
+    return this.inputBus;
   }
 
   /** Global reverb wet mix 0..1 applied to the reverb bus. */
@@ -150,6 +169,7 @@ export class ReverbZoneManager {
     }
     this.chainA = null;
     this.chainB = null;
+    try { this.inputBus.disconnect(); } catch {}
     try { this.reverbBus.disconnect(); } catch {}
     try { this.masterBus.disconnect(); } catch {}
   }
@@ -169,6 +189,7 @@ export class ReverbZoneManager {
       const gain = this.context.createGain();
       gain.gain.value = 0;
       gain.connect(this.reverbBus);
+      this.inputBus.connect(gain);
       return { convolver: null, gain };
     }
     const convolver = this.context.createConvolver();
@@ -177,12 +198,16 @@ export class ReverbZoneManager {
     gain.gain.value = zone === this.currentZone ? 1 : 0;
     convolver.connect(gain);
     gain.connect(this.reverbBus);
+    this.inputBus.connect(convolver);
     return { convolver, gain };
   }
 
   private replaceChain(side: 'A' | 'B', chain: ReverbChain): void {
     const old = side === 'A' ? this.chainA : this.chainB;
     if (old) {
+      // Detach the stable input from the dying chain first, or the sender
+      // keeps feeding a convolver nobody listens to any more.
+      try { this.inputBus.disconnect(old.convolver ?? old.gain); } catch {}
       if (old.convolver) {
         try { old.convolver.disconnect(); } catch {}
       }

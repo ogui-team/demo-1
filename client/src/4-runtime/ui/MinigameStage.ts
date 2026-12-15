@@ -81,9 +81,28 @@ import { SSAOPassService } from '@engine/engine/postprocess/SSAOPassService';
 import { DepthOfFieldService } from '@engine/engine/postprocess/DepthOfFieldService';
 import { ScreenSpaceWeatherService } from '@engine/engine/vfx/ScreenSpaceWeatherService';
 import { FloatingCombatTextService } from '@engine/engine/vfx/FloatingCombatTextService';
-import { SafeAudioContext } from '@engine/engine/audio/SafeAudioContext';
-import { AudioBusManager } from '@engine/engine/audio/AudioBusManager';
-import { ProceduralSoundSynth } from '@engine/engine/audio/ProceduralSoundSynth';
+import {
+  SafeAudioContext,
+  AudioBusManager,
+  ProceduralSoundSynth,
+  AmbientNoiseGenerator,
+  PseudoVoiceSynth,
+  ReverbZoneManager,
+  SpatialAudioService,
+} from '@engine/engine/audio';
+import type { ReverbZone } from '@engine/engine/audio';
+import { GPUResourceManager } from '@engine/engine/gpu/GPUResourceManager';
+import { ShaderPrewarmer } from '@engine/engine/gpu/ShaderPrewarmer';
+import {
+  ATMOSPHERIC_SKY_VERTEX_SHADER,
+  ATMOSPHERIC_SKY_FRAGMENT_SHADER,
+} from '@engine/2-systems/render/sky/AtmosphericSkyShader';
+import { GPUParticleSystem } from '@engine/engine/vfx/GPUParticleSystem';
+import type { ParticlePreset } from '@engine/engine/vfx/GPUParticleSystem';
+import { MeleeRibbonTrailService } from '@engine/engine/vfx/MeleeRibbonTrailService';
+import type { TrailHandle } from '@engine/engine/vfx/MeleeRibbonTrailService';
+import { DecalProjectorService } from '@engine/engine/rendering/DecalProjectorService';
+import type { EquipmentTier } from '@engine/engine/shaders/ProceduralTierShaders';
 import { getRenderer } from '@engine/2-systems/render/Renderer';
 import { onRender, onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 
@@ -375,6 +394,24 @@ export class MinigameStage {
   private audioContext: SafeAudioContext | null = null;
   private audioBus: AudioBusManager | null = null;
   private synth: ProceduralSoundSynth | null = null;
+  private ambient: AmbientNoiseGenerator | null = null;
+  private windVoice: ReturnType<AmbientNoiseGenerator['playWind']> | null = null;
+  private voice: PseudoVoiceSynth | null = null;
+  private reverb: ReverbZoneManager | null = null;
+  private spatial: SpatialAudioService | null = null;
+  private spatialCounter = 0;
+  private readonly _listenerForward = new THREE.Vector3();
+
+  // ── engine/ GPU + VFX services ────────────────────────────────────────
+  // One GPUResourceManager per mount, shared by the prewarmer and the VFX
+  // services (their designed seam), disposed after they are.
+  private gpuManager: GPUResourceManager | null = null;
+  private prewarmedShaders = 0;
+  private particles: GPUParticleSystem | null = null;
+  private ribbon: MeleeRibbonTrailService | null = null;
+  private decals: DecalProjectorService | null = null;
+  private decalTexture: THREE.CanvasTexture | null = null;
+  private readonly trails = new Map<number, TrailHandle>();
 
   // ── debug overlay ─────────────────────────────────────────────────────
   private debugOverlay = false;
@@ -525,6 +562,7 @@ export class MinigameStage {
     // ── weather overlays ────────────────────────────────────────────────
     // Non-essential; tolerate headless/test environments where global scene
     // singletons may not be initialized for the weather service.
+    const beforeWeather = this.snapshotSceneChildren();
     try {
       this.weatherService = new ScreenSpaceWeatherService();
     } catch {
@@ -541,16 +579,69 @@ export class MinigameStage {
     } catch {
       this.combatTextService = null;
     }
+    // Weather/combat-text constructors may already have added their meshes to
+    // the scene root (default layer = invisible here); stamp whatever arrived.
+    this.stampSceneAdditions(beforeWeather);
+
+    // ── engine/ GPU + VFX services ──────────────────────────────────────
+    // Non-essential in headless/test environments (no renderer/scene
+    // singletons), same tolerance as weather/combat text above. The
+    // prewarmer compiles the stage sky program up front so the first mounted
+    // frame does not hitch on a cold shader compile.
+    try {
+      const before = this.snapshotSceneChildren();
+      const renderer = getRenderer();
+      const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
+      if (gl) {
+        this.gpuManager = new GPUResourceManager(gl);
+        const prewarmer = new ShaderPrewarmer(gl, this.gpuManager);
+        prewarmer.register({
+          name: 'stage-sky',
+          vertex: ATMOSPHERIC_SKY_VERTEX_SHADER,
+          fragment: ATMOSPHERIC_SKY_FRAGMENT_SHADER,
+        });
+        this.prewarmedShaders = prewarmer.warm().filter((r) => r.linked).length;
+      }
+      this.particles = new GPUParticleSystem({}, this.gpuManager);
+      this.ribbon = new MeleeRibbonTrailService({}, this.gpuManager);
+      this.decals = new DecalProjectorService({}, this.gpuManager);
+      this.stampSceneAdditions(before);
+    } catch {
+      this.gpuManager = null;
+      this.prewarmedShaders = 0;
+      this.particles = null;
+      this.ribbon = null;
+      this.decals = null;
+    }
 
     // ── procedural audio ────────────────────────────────────────────────
     try {
       this.audioContext = SafeAudioContext.getInstance();
       this.audioBus = new AudioBusManager(this.audioContext.getContext());
       this.synth = new ProceduralSoundSynth(this.audioContext, this.audioBus);
+      this.ambient = new AmbientNoiseGenerator(this.audioContext, this.audioBus);
+      this.voice = new PseudoVoiceSynth(this.audioContext, this.audioBus);
+      this.reverb = new ReverbZoneManager(this.audioContext, this.audioBus);
+      // Parallel send: every synth voice also feeds the reverb input, so zone
+      // crossfades colour the whole stage mix. The input node is stable across
+      // zone swaps (see ReverbZoneManager.getInputNode).
+      this.audioBus.getSfxGain().connect(this.reverb.getInputNode());
+      this.reverb.setReverbMix(0.5);
+      this.reverb.crossfadeTo('forest', 600);
+      this.spatial = new SpatialAudioService(this.audioContext, this.audioBus);
+      // The one mount-time behaviour: a soft wind bed under the diorama.
+      // Scheduled on the (still suspended, pre-gesture) context; it simply
+      // starts sounding when the first gesture unlocks audio.
+      this.windVoice = this.ambient.playWind(0.35, { bus: 'env' });
     } catch {
       this.audioContext = null;
       this.audioBus = null;
       this.synth = null;
+      this.ambient = null;
+      this.windVoice = null;
+      this.voice = null;
+      this.reverb = null;
+      this.spatial = null;
     }
 
     // ── render / update channel subscriptions ───────────────────────────
@@ -558,6 +649,18 @@ export class MinigameStage {
       this.updateUnsub = onUpdate((deltaSeconds: number) => {
         this.combatTextService?.update(deltaSeconds);
         this.weatherService?.update(deltaSeconds);
+        this.particles?.update(deltaSeconds);
+        this.ribbon?.update(deltaSeconds);
+        this.decals?.update(deltaSeconds);
+        this.reverb?.update();
+        if (this.spatial) {
+          this.camera.getWorldDirection(this._listenerForward);
+          this.spatial.updateListener(
+            { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+            { x: this._listenerForward.x, y: this._listenerForward.y, z: this._listenerForward.z },
+            { x: this.camera.up.x, y: this.camera.up.y, z: this.camera.up.z },
+          );
+        }
         this.tickFps(deltaSeconds);
       });
     }
@@ -624,6 +727,32 @@ export class MinigameStage {
     this.combatTextService?.dispose();
     this.combatTextService = null;
 
+    // Dispose engine/ VFX services before the shared GPU manager releases
+    // whatever they registered (prewarmer programs included).
+    this.particles?.dispose();
+    this.particles = null;
+    this.ribbon?.dispose();
+    this.ribbon = null;
+    this.decals?.dispose();
+    this.decals = null;
+    this.decalTexture?.dispose();
+    this.decalTexture = null;
+    this.trails.clear();
+    this.gpuManager?.dispose();
+    this.gpuManager = null;
+    this.prewarmedShaders = 0;
+
+    // Stop the audio services this stage started, in reverse creation order.
+    this.windVoice?.stop();
+    this.windVoice = null;
+    this.voice?.destroy();
+    this.voice = null;
+    this.reverb?.disconnect();
+    this.reverb = null;
+    this.spatial?.destroy();
+    this.spatial = null;
+    this.ambient = null;
+
     // Suspend audio context (it is a shared singleton; only suspend, don't close).
     void this.audioContext?.suspend();
     this.audioContext = null;
@@ -683,6 +812,14 @@ export class MinigameStage {
     ssao: boolean;
     dof: boolean;
     weather: { type: string; intensity: number };
+    ambientAudio: boolean;
+    voiceAudio: boolean;
+    reverb: boolean;
+    spatialAudio: boolean;
+    particles: boolean;
+    ribbonTrails: boolean;
+    decals: boolean;
+    prewarmedShaders: number;
     debugOverlay: boolean;
     fps: number;
     frameTimeMs: number;
@@ -708,6 +845,14 @@ export class MinigameStage {
       ssao: this.ssaoService?.isActive ?? false,
       dof: this.dofService?.isActive ?? false,
       weather: this.weatherService ? this.weatherService.getWeatherState() : { type: 'clear' as const, intensity: 0 },
+      ambientAudio: this.ambient !== null && this.windVoice !== null,
+      voiceAudio: this.voice !== null,
+      reverb: this.reverb !== null,
+      spatialAudio: this.spatial !== null,
+      particles: this.particles !== null,
+      ribbonTrails: this.ribbon !== null,
+      decals: this.decals !== null,
+      prewarmedShaders: this.prewarmedShaders,
       debugOverlay: this.debugOverlay,
       fps: this.fps,
       frameTimeMs: this.frameTimeMs,
@@ -755,7 +900,11 @@ export class MinigameStage {
     this.postProcessing?.setBloomThreshold(config.bloomThreshold);
     this.postProcessing?.setBloomIntensity(config.bloomIntensity);
     this.postProcessing?.setVignette(config.vignette);
-    this.weatherService?.setWeather(config.weatherType, config.weatherIntensity);
+    if (this.weatherService) {
+      const beforeWeather = this.snapshotSceneChildren();
+      this.weatherService.setWeather(config.weatherType, config.weatherIntensity);
+      this.stampSceneAdditions(beforeWeather);
+    }
   }
 
   /** Create the post-processing pipeline and its passes on first use. */
@@ -803,13 +952,161 @@ export class MinigameStage {
     this.synth?.playFootstep(surface);
   }
 
+  /** Restart the ambient wind bed at a new intensity (0..1). */
+  playAmbientWind(intensity = 0.35): void {
+    if (!this.ambient) return;
+    this.windVoice?.stop();
+    this.windVoice = this.ambient.playWind(intensity, { bus: 'env' });
+  }
+
+  /** Water-stream bed layered over the wind — call near authored water. */
+  playAmbientWater(intensity = 0.6): void {
+    this.ambient?.playWaterStream({ intensity, bus: 'env' });
+  }
+
+  /** NPC-style voice babble — call on dialogue open / character barks. */
+  babble(durationMs?: number): void {
+    this.voice?.babble(durationMs === undefined ? {} : { durationMs });
+  }
+
+  /** Crossfade the whole stage mix into a reverb zone. */
+  setReverbZone(zone: ReverbZone): void {
+    this.reverb?.crossfadeTo(zone, 600);
+  }
+
+  /**
+   * One-shot spatial tone at a world position (3D-panned from the stage
+   * camera). Returns the source id for `stopSpatialTone`, or null when audio
+   * is unavailable in this environment.
+   */
+  playSpatialTone(
+    position: { x: number; y: number; z: number },
+    frequency = 660,
+    durationMs?: number,
+  ): string | null {
+    if (!this.spatial) return null;
+    const id = `stage-tone-${++this.spatialCounter}`;
+    this.spatial.playToneAt(id, frequency, position, {
+      volume: 0.5,
+      ...(durationMs === undefined ? {} : { durationMs }),
+    });
+    return id;
+  }
+
+  /** Stop a spatial tone started by `playSpatialTone`. */
+  stopSpatialTone(id: string): void {
+    this.spatial?.removeSource(id);
+  }
+
   // ════════════════════════════════════════════════════════════════════════════
   // FLOATING COMBAT TEXT — score popups above diorama nodes
   // ════════════════════════════════════════════════════════════════════════════
 
   /** Spawn a floating score number at a world position (e.g. above a node). */
   spawnScoreText(position: { x: number; y: number; z: number }, score: number, crit = false): void {
-    this.combatTextService?.spawn(`+${score}`, position, { crit, color: 0xffd166 });
+    if (!this.combatTextService) return;
+    const before = this.snapshotSceneChildren();
+    this.combatTextService.spawn(`+${score}`, position, { crit, color: 0xffd166 });
+    this.stampSceneAdditions(before);
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // ENGINE/ VFX — particles, melee trails, decals
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /** Burst of GPU particles at a world position (hit sparks, pickups, goals). */
+  emitParticles(
+    position: { x: number; y: number; z: number },
+    preset: ParticlePreset = 'fire',
+    count = 24,
+  ): void {
+    if (!this.particles) return;
+    const before = this.snapshotSceneChildren();
+    this.particles.spawn({ kind: 'burst', preset, count, position });
+    this.stampSceneAdditions(before);
+  }
+
+  /**
+   * Begin a melee ribbon trail. Returns its id for `pushMeleeTrail` /
+   * `endMeleeTrail`, or -1 when the service is unavailable here.
+   */
+  beginMeleeTrail(tier: EquipmentTier = 0): number {
+    if (!this.ribbon) return -1;
+    const before = this.snapshotSceneChildren();
+    const handle = this.ribbon.spawn(tier);
+    this.stampSceneAdditions(before);
+    this.trails.set(handle.id, handle);
+    return handle.id;
+  }
+
+  /** Feed the weapon tip/base segment for one frame of a swing. */
+  pushMeleeTrail(id: number, tip: THREE.Vector3, base: THREE.Vector3): void {
+    const handle = this.trails.get(id);
+    if (handle && this.ribbon) this.ribbon.push(handle, tip, base);
+  }
+
+  /** Finish a swing: the ribbon stops emitting and its tail fades out. */
+  endMeleeTrail(id: number): void {
+    const handle = this.trails.get(id);
+    if (!handle) return;
+    handle.end();
+    this.trails.delete(id);
+  }
+
+  /**
+   * Project a soft ground decal (scorch/bloom mark) at a world position.
+   * `size` is the decal footprint in world units.
+   */
+  projectDecal(position: { x: number; y: number; z: number }, size = 1): void {
+    if (!this.decals || typeof document === 'undefined') return;
+    if (!this.decalTexture) this.decalTexture = this.makeDecalTexture();
+    const before = this.snapshotSceneChildren();
+    this.decals.project(
+      position,
+      { x: 0, y: 0, z: 0 },
+      { x: size, y: 0.02, z: size },
+      this.decalTexture,
+      { lifetime: 20, fadeTime: 5 },
+    );
+    this.stampSceneAdditions(before);
+  }
+
+  /** Radial soft-blob texture for ground decals, generated once per mount. */
+  private makeDecalTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const g = canvas.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(20,12,8,0.85)');
+      grad.addColorStop(0.6, 'rgba(30,20,12,0.45)');
+      grad.addColorStop(1, 'rgba(30,20,12,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+    }
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  /**
+   * Snapshot the scene root's direct children. The engine/ VFX services add
+   * their meshes straight to the scene root on the DEFAULT layer — invisible
+   * to this stage's camera, which renders the stage layer only. Diffing the
+   * root around a spawn is how the stage stamps exactly those additions
+   * (and nothing the world added in the same call — facades are synchronous).
+   */
+  private snapshotSceneChildren(): Set<THREE.Object3D> {
+    return new Set(this.scene.children);
+  }
+
+  /** Enable the stage layer on every scene-root child not in `before`. */
+  private stampSceneAdditions(before: ReadonlySet<THREE.Object3D>): void {
+    for (const child of this.scene.children) {
+      if (before.has(child)) continue;
+      child.traverse((object) => {
+        object.layers.enable(MINIGAME_STAGE_LAYER);
+      });
+    }
   }
 
   // ════════════════════════════════════════════════════════════════════════════

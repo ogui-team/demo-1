@@ -43,7 +43,10 @@ export class AmbientNoiseGenerator {
     const now = this.context.currentTime;
     const intensityClamped = Math.max(0, Math.min(1, intensity));
     const volume = options.volume ?? 0.15;
-    const duration = Math.max(1, Math.min(120, options.durationMs ?? 60)) / 1000;
+    // durationMs is MILLIseconds: convert to the envelope's seconds first, then
+    // clamp. Clamping the raw millisecond value to [1, 120] first (the old code)
+    // made every voice die within 120ms — a 5s stream became a 0.12s blip.
+    const duration = Math.max(1, Math.min(120, (options.durationMs ?? 60_000) / 1000));
 
     const buffer = this.getPinkNoiseBuffer();
     const source = this.context.createBufferSource();
@@ -110,7 +113,10 @@ export class AmbientNoiseGenerator {
     const now = this.context.currentTime;
     const intensity = Math.max(0, Math.min(1, options.intensity ?? 0.6));
     const volume = options.volume ?? 0.12;
-    const duration = Math.max(1, Math.min(120, options.durationMs ?? 60)) / 1000;
+    // durationMs is MILLIseconds: convert to the envelope's seconds first, then
+    // clamp. Clamping the raw millisecond value to [1, 120] first (the old code)
+    // made every voice die within 120ms — a 5s stream became a 0.12s blip.
+    const duration = Math.max(1, Math.min(120, (options.durationMs ?? 60_000) / 1000));
 
     const buffer = this.getPinkNoiseBuffer();
 
