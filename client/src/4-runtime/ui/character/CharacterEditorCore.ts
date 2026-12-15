@@ -30,6 +30,10 @@ import {
   type CharacterProfile,
   type FrontierArchetypeId,
   type FrontierJobId,
+  type RaceId,
+  type VocationId,
+  sanitizeRaceId,
+  sanitizeVocationId,
   deriveFrontierStats,
   getRemainingAttributePoints,
   type FrontierAttributeAllocation,
@@ -90,6 +94,8 @@ export class CharacterEditorCore {
   private profileClassId: string;
   private profileAllocation: FrontierAttributeAllocation;
   private profileGender: CharacterGender;
+  private profileRaceId: RaceId;
+  private profileVocationId: VocationId;
   private profileHardcore: boolean;
   private profileJobId: FrontierJobId;
   private profileName: string;
@@ -143,6 +149,8 @@ export class CharacterEditorCore {
       ? { ...initial.allocation }
       : { ...definition.baseAllocation };
     this.profileGender = initial?.gender ?? 'neutral';
+    this.profileRaceId = sanitizeRaceId(initial?.raceId);
+    this.profileVocationId = sanitizeVocationId(initial?.vocationId);
     this.profileHardcore = initial?.hardcore ?? false;
     this.profileJobId = initial?.jobId ?? 'neutral';
     this.profileName = initial?.name?.trim() ?? definition.label;
@@ -158,6 +166,8 @@ export class CharacterEditorCore {
       classId: this.profileClassId as FrontierArchetypeId,
       allocation: { ...this.profileAllocation },
       gender: this.profileGender,
+      raceId: this.profileRaceId,
+      vocationId: this.profileVocationId,
       hardcore: this.profileHardcore,
       jobId: this.profileJobId,
       name: this.profileName.trim().slice(0, 24),

@@ -14,9 +14,10 @@
 //
 //   - a plate at the wrong height still passes "visible", so the anchor is
 //     asserted against the feet + the measured body, not against a constant;
-//   - the distance cap is asserted at 63 m and 65 m against
-//     `CHAT_LOCAL_RANGE_M`, so changing the default to the health bars' 60 m
-//     (the tempting copy-paste) fails;
+//   - the distance cap is asserted at 29 m and 31 m against
+//     `NAMETAG_RANGE_M` (30 m, the RP near-field decided 2026-12-15 — it
+//     replaced the old chat-range coupling), so silently widening it back
+//     to the 64 m speech range fails;
 //   - a per-frame repaint is invisible except in cost, so the paint COUNT is
 //     asserted: one paint for a name that does not change;
 //   - disposal is asserted one level deeper than the object graph — the
@@ -25,8 +26,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CHAT_LOCAL_RANGE_M } from '@shared/contracts';
-import { PlayerNameplates } from '@engine/4-runtime/ui/PlayerNameplates';
+import { PlayerNameplates, NAMETAG_RANGE_M } from '@engine/4-runtime/ui/PlayerNameplates';
 import type { PlayerNameplateTarget } from '@engine/4-runtime/ui/PlayerNameplates';
 
 interface Harness {
@@ -141,14 +141,14 @@ describe('PlayerNameplates — who gets a plate', () => {
     expect(sprite.position.y).toBeLessThanOrEqual(5 + 1.6 + 0.5);
   });
 
-  it('culls at the local chat range, so the readers are the listeners', () => {
-    // 63 m: inside. 65 m: outside. `CHAT_LOCAL_RANGE_M` is the owner of the
-    // boundary — a nameplate that stops drawing at the health bars' 60 m would
-    // hide a player whose voice still carries, and one that draws past the
-    // range advertises people you cannot speak to.
+  it('culls at the RP near-field range (30 m)', () => {
+    // 29 m: inside. 31 m: outside. `NAMETAG_RANGE_M` owns the boundary since
+    // the RP wave replaced the old chat-range coupling with the owner's
+    // ≤30 m near-field rule — speech range and plate range are different
+    // affordances and no longer pretend to be one number.
     const harness = makeHarness();
-    harness.players.push(player({ playerId: 'near', position: { x: CHAT_LOCAL_RANGE_M - 1, y: 0, z: 0 } }));
-    harness.players.push(player({ playerId: 'far', position: { x: CHAT_LOCAL_RANGE_M + 1, y: 0, z: 0 } }));
+    harness.players.push(player({ playerId: 'near', position: { x: NAMETAG_RANGE_M - 1, y: 0, z: 0 } }));
+    harness.players.push(player({ playerId: 'far', position: { x: NAMETAG_RANGE_M + 1, y: 0, z: 0 } }));
     harness.update();
 
     const drawn = plates(harness).map((p) => p.playerId);

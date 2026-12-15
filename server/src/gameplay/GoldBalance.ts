@@ -49,7 +49,7 @@
  * `ItemPickupCommands`.
  */
 
-import { isGoldItemId } from '../data/itemCatalog';
+import { GOLD_ITEM_ID, isGoldItemId } from '../data/itemCatalog';
 import type { GridInventory } from '../system/InventoryManager';
 
 /** The one thing this module needs from the inventory. */
@@ -64,6 +64,12 @@ export interface GoldBalancePorts {
   getInventory: (playerId: string) => GridInventory | null;
   /** Debit a partial quantity. False means nothing was removed. */
   removeItem: (playerId: string, itemId: string, quantity: number) => boolean;
+  /**
+   * Credit a partial quantity. OPTIONAL: readers that only price (the vendor
+   * buy path) never needed it. A transfer that cannot credit must fail
+   * BEFORE debiting — see `creditGold`'s caller rule.
+   */
+  addItem?: (playerId: string, itemId: string, quantity: number) => boolean;
 }
 
 export interface GoldBalance {
@@ -180,4 +186,37 @@ export function spendGold(
 
   if (remaining > 0) return { ok: false, reason: 'inventory-refused' };
   return { ok: true, remaining: getGoldBalance(playerId, ports).total };
+}
+
+export interface GoldCreditResult {
+  readonly ok: boolean;
+  readonly reason?: 'unknown-player' | 'inventory-refused';
+  readonly total?: number;
+}
+
+/**
+ * Pay a player, all-or-nothing, in the plain denomination.
+ *
+ * Every gold id counts 1-per-unit in `getGoldBalance`, so crediting
+ * `GOLD_ITEM_ID` by quantity is exact — no denomination splitting needed.
+ *
+ * ATOMICITY RULE for transfers: credit the RECIPIENT first or check both
+ * sides first. `spendGold` has already left the donor when a credit fails;
+ * a caller moving money between players must therefore verify the credit
+ * port exists (and the recipient inventory is loaded) BEFORE spending, or
+ * refund on failure. This function itself never spends, so it cannot
+ * half-do anything.
+ */
+export function creditGold(
+  playerId: string,
+  amount: number,
+  ports: GoldBalancePorts,
+): GoldCreditResult {
+  const wanted = Number.isFinite(amount) ? Math.floor(amount) : -1;
+  if (wanted <= 0) return { ok: false, reason: 'inventory-refused' };
+  if (!ports.addItem) return { ok: false, reason: 'inventory-refused' };
+  const balance = getGoldBalance(playerId, ports);
+  if (!balance.known) return { ok: false, reason: 'unknown-player' };
+  if (!ports.addItem(playerId, GOLD_ITEM_ID, wanted)) return { ok: false, reason: 'inventory-refused' };
+  return { ok: true, total: getGoldBalance(playerId, ports).total };
 }

@@ -27,6 +27,13 @@ import type {
   VendorResultEvent,
   PartyInviteState,
   PartyState,
+  ChatMessage,
+  RaidCommand,
+  RaidGroupState,
+  RaidReadyCheck,
+  BossSoakTelegraph,
+  PlayerEnterAoiMessage,
+  RPChatChannel,
 } from '@shared/contracts';
 // A VALUE import, deliberately outside the `import type` block above: it is
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
@@ -627,6 +634,10 @@ type EventMap = {
     playerId: string;
     appearance: {
       modelVariant?: string;
+      gender?: string;
+      raceId?: string;
+      vocationId?: string;
+      boneColor?: number;
       textureStyle?: string;
       bodyColor?: number;
       accentColor?: number;
@@ -639,6 +650,29 @@ type EventMap = {
       widthScale?: number;
     };
   };
+  /**
+   * Chat + RP traffic. These cases existed on the wire for a long time with
+   * no handler here — the switch's `default: break` dropped every
+   * CHAT_MESSAGE the server sent, so the chat window, bubbles and emotes
+   * were built against an emitter that never fired (§3 shape: the answer
+   * existed, installed after the only consumer had asked). The server is
+   * authoritative for the text and the routing; this client only forwards.
+   */
+  chat_message: { message: ChatMessage };
+  chat_history_sync: { messages: ChatMessage[] };
+  avatar_emote: { playerId: string; emoteId: string; durationMs: number };
+  player_status: { playerId: string; status: string };
+  raid_state: { raid: RaidGroupState | null };
+  raid_ready_check: { check: RaidReadyCheck };
+  raid_event: { message: string };
+  raid_error: { reason: string; message: string };
+  player_enter_aoi: { message: PlayerEnterAoiMessage };
+  player_leave_aoi: { playerId: string };
+  boss_soak_telegraph: { telegraph: BossSoakTelegraph };
+  boss_soak_resolved: { bossEntityId: string; satisfied: boolean };
+  rp_notice_board: { entries: unknown[] };
+  rp_campfire_state: { campfires: unknown[] };
+  rp_result: { command: string; ok: boolean; message?: string; character?: unknown };
   tick_sync: { tick: number; timestamp: number; tickRate: number };
  environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; timestamp: number };
   combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
@@ -1183,6 +1217,9 @@ export class MultiplayerClient {
    */
   sendAppearance(appearance: {
     modelVariant?: string;
+    gender?: string;
+    raceId?: string;
+    vocationId?: string;
     textureStyle?: string;
     bodyColor?: number;
     accentColor?: number;
@@ -1558,6 +1595,19 @@ sendItemPickupIntent(dropId: string): boolean {
   /** Party membership command. The server answers with `party_state`/`party_error`. */
   sendPartyCommand(command: PartyCommand): void {
     this._send({ type: 'PARTY_COMMAND', command });
+  }
+
+  /** Raid command. The server answers with `raid_state`/`raid_ready_check`. */
+  sendRaidCommand(command: RaidCommand): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'raid_command', data: { raid: command } });
+  }
+
+  /** RP proximity speech on one of the six RP channels. The wire channel
+   *  stays the chat channel the server already routes (`say` rides `local`);
+   *  the RP channel travels alongside so the server applies ITS range table,
+   *  not the client's. */
+  sendRPChat(channel: RPChatChannel, text: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'chat_send', data: { channel, rpChannel: channel, text } });
   }
 
   // ─── Phase 6: Mount system ─────────────────────────────────────────────────
@@ -3222,6 +3272,90 @@ switch (msg.type) {
             appearance: msg.appearance as Record<string, unknown>,
           });
         }
+        break;
+
+      // ── Chat / RP / raid / AOI ──────────────────────────────────────────
+      // Each of these previously fell into `default: break` and vanished.
+      // Chat additionally reaches the gameBus, which is where ChatIntegration
+      // (window) and the bubble/nameplate wiring actually listen — the
+      // client-local event below is for diagnostics and tests.
+      case 'CHAT_MESSAGE': {
+        const m = msg.message as ChatMessage | undefined;
+        if (m && typeof m.id === 'string' && typeof m.text === 'string') {
+          this.emit('chat_message', { message: m });
+          gameBus.emit('CHAT_MESSAGE_RECEIVED', { message: m });
+        }
+        break;
+      }
+      case 'CHAT_HISTORY_SYNC': {
+        const messages = (Array.isArray(msg.messages) ? msg.messages : []) as ChatMessage[];
+        this.emit('chat_history_sync', { messages });
+        gameBus.emit('CHAT_HISTORY_SYNC', { messages });
+        break;
+      }
+      case 'AVATAR_EMOTE':
+        if (typeof msg.playerId === 'string' && typeof msg.emoteId === 'string') {
+          this.emit('avatar_emote', {
+            playerId: msg.playerId,
+            emoteId: msg.emoteId,
+            durationMs: typeof msg.durationMs === 'number' && Number.isFinite(msg.durationMs) ? msg.durationMs : 3000,
+          });
+        }
+        break;
+      case 'PLAYER_STATUS':
+        if (typeof msg.playerId === 'string' && typeof msg.status === 'string') {
+          this.emit('player_status', { playerId: msg.playerId, status: msg.status });
+        }
+        break;
+      case 'RAID_STATE':
+        this.emit('raid_state', { raid: (msg.raid as RaidGroupState | null) ?? null });
+        break;
+      case 'RAID_READY_CHECK':
+        if (msg.check && typeof msg.check === 'object') {
+          this.emit('raid_ready_check', { check: msg.check as RaidReadyCheck });
+        }
+        break;
+      case 'RAID_EVENT':
+        this.emit('raid_event', { message: typeof msg.message === 'string' ? msg.message : '' });
+        break;
+      case 'RAID_ERROR':
+        this.emit('raid_error', {
+          reason: typeof msg.reason === 'string' ? msg.reason : 'unknown',
+          message: typeof msg.message === 'string' ? msg.message : '',
+        });
+        break;
+      case 'PLAYER_ENTER_AOI':
+        this.emit('player_enter_aoi', { message: msg as unknown as PlayerEnterAoiMessage });
+        break;
+      case 'PLAYER_LEAVE_AOI':
+        if (typeof msg.playerId === 'string') {
+          this.emit('player_leave_aoi', { playerId: msg.playerId });
+        }
+        break;
+      case 'BOSS_SOAK_TELEGRAPH':
+        if (msg.telegraph && typeof msg.telegraph === 'object') {
+          this.emit('boss_soak_telegraph', { telegraph: msg.telegraph as BossSoakTelegraph });
+        }
+        break;
+      case 'BOSS_SOAK_RESOLVED':
+        this.emit('boss_soak_resolved', {
+          bossEntityId: typeof msg.bossEntityId === 'string' ? msg.bossEntityId : '',
+          satisfied: msg.satisfied === true,
+        });
+        break;
+      case 'RP_NOTICE_BOARD':
+        this.emit('rp_notice_board', { entries: Array.isArray(msg.entries) ? msg.entries : [] });
+        break;
+      case 'RP_CAMPFIRE_STATE':
+        this.emit('rp_campfire_state', { campfires: Array.isArray(msg.campfires) ? msg.campfires : [] });
+        break;
+      case 'RP_RESULT':
+        this.emit('rp_result', {
+          command: typeof msg.command === 'string' ? msg.command : '',
+          ok: msg.ok === true,
+          message: typeof msg.message === 'string' ? msg.message : undefined,
+          character: msg.character,
+        });
         break;
 
       case 'SPAWN_AUTHORITY':

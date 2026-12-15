@@ -10,6 +10,7 @@ describe('WeaponRules', () => {
       magazineSize: 12,
       reserveAmmo: 48,
       damage: 25,
+      damageType: 'bullet',
       range: 90,
       projectileSpeed: null,
       projectileLifetime: null,

@@ -8,4 +8,4 @@
 export type { ItemCategory } from '@shared/contracts';
 export type { CatalogItem } from '@shared/contracts';
 export { ITEM_CATALOG, CATALOG_MAP } from '@shared/contracts';
-export { GOLD_ITEM_IDS, isGoldItemId } from '@shared/contracts';
+export { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId } from '@shared/contracts';

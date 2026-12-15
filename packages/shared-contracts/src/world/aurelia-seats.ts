@@ -24,6 +24,15 @@ export const AURELIA_SEATS: readonly AureliaSeat[] = [
   { id: 'bench_west', x: -10, z: 70, facing: -Math.PI / 2 },
 ];
 
+/**
+ * The Crownspire square notice board's plan position. The world builder
+ * places the mesh at the same coordinates (its literal stays the builder's);
+ * the RP layer reads THIS for its interact radius so board, prompt and
+ * posting range cannot drift apart.
+ */
+export const AURELIA_BOARD_XZ = { x: 0, z: 50 } as const;
+export const AURELIA_BOARD_INTERACT_RADIUS_M = 4;
+
 /** Where the avatar sits: in front of the bench, on the well side. */
 export function seatSitPosition(seat: AureliaSeat, distance = 0.9): { x: number; z: number } {
   return {

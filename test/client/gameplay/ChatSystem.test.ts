@@ -50,7 +50,8 @@ describe('ChatSystem', () => {
 
     const msg: ChatMessage = {
       id: 'chat_1',
-      sender: 'Alice',
+      senderId: 'alice',
+      senderName: 'Alice',
       channel: 'global',
       text: 'Hello world',
       timestamp: Date.now(),
@@ -113,7 +114,8 @@ describe('ChatSystem', () => {
     for (let i = 0; i < 600; i++) {
       system.receive({
         id: `chat_${i}`,
-        sender: 'Alice',
+        senderId: 'alice',
+      senderName: 'Alice',
         channel: 'global',
         text: `msg ${i}`,
         timestamp: Date.now(),
@@ -129,10 +131,10 @@ describe('ChatSystem', () => {
     const ui = makeUIAdapter();
     const system = new ChatSystem(network, ui);
 
-    system.receive({ id: '1', sender: 'A', channel: 'global', text: 'g1', timestamp: 1 });
-    system.receive({ id: '2', sender: 'B', channel: 'local', text: 'l1', timestamp: 2 });
-    system.receive({ id: '3', sender: 'C', channel: 'global', text: 'g2', timestamp: 3 });
-    system.receive({ id: '4', sender: 'D', channel: 'lfg', text: 'lf1', timestamp: 4 });
+    system.receive({ id: '1', senderId: 'a', senderName: 'A', channel: 'global', text: 'g1', timestamp: 1 });
+    system.receive({ id: '2', senderId: 'b', senderName: 'B', channel: 'local', text: 'l1', timestamp: 2 });
+    system.receive({ id: '3', senderId: 'c', senderName: 'C', channel: 'global', text: 'g2', timestamp: 3 });
+    system.receive({ id: '4', senderId: 'd', senderName: 'D', channel: 'lfg', text: 'lf1', timestamp: 4 });
 
     const counts = system.getChannelCounts();
     expect(counts.global).toBe(2);
@@ -145,7 +147,7 @@ describe('ChatSystem', () => {
     const ui = makeUIAdapter();
     const system = new ChatSystem(network, ui);
 
-    system.receive({ id: '1', sender: 'A', channel: 'global', text: 'g1', timestamp: 1 });
+    system.receive({ id: '1', senderId: 'a', senderName: 'A', channel: 'global', text: 'g1', timestamp: 1 });
     system.focus();
     expect(system.getMessages().length).toBe(1);
     expect(system.isFocused()).toBe(true);

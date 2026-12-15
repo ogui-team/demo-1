@@ -64,6 +64,12 @@ export function buildStatusMovementModifier(
         blockMovement = true;
         speedMultiplier = 0;
         break;
+      // Campfire warmth: a travel buff, MULTIPLIED like the mount (it makes
+      // a chilled traveller less chilled, not immune). Refreshed per tick
+      // by the session aura while inside a campfire's radius.
+      case 'status_campfire_warmth':
+        speedMultiplier *= 1.15;
+        break;
       default:
         break;
     }

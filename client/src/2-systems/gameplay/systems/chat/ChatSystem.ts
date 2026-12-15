@@ -111,15 +111,26 @@ export class ChatSystem {
     this.blur();
   }
 
-  /** Receive a chat message from the server or local echo. */
-  receive(message: ChatMessage): void {
+  /**
+   * Receive a chat message from the server or local echo.
+   *
+   * `broadcast: false` is for the integration's own gameBus handler: the
+   * network layer emits CHAT_MESSAGE_RECEIVED on the bus, the integration
+   * receives it here — and if this re-emitted, the synchronous bus would
+   * recurse forever (handler → receive → emit → handler …). The default
+   * (broadcast) path is for direct callers, whose receive IS the origin of
+   * the event the bubbles/nameplate wiring listens for.
+   */
+  receive(message: ChatMessage, options?: { readonly broadcast?: boolean }): void {
     if (this.messages.length >= this.maxMessages) {
       this.messages.shift();
     }
     this.messages.push(message);
     this.channelCounts.set(message.channel, (this.channelCounts.get(message.channel) ?? 0) + 1);
     this.ui.appendMessage(message);
-    gameBus.emit('CHAT_MESSAGE_RECEIVED', { message });
+    if (options?.broadcast !== false) {
+      gameBus.emit('CHAT_MESSAGE_RECEIVED', { message });
+    }
   }
 
   /** Send history sync request / initial sync was already handled by server. */

@@ -3,6 +3,51 @@
  */
 
 export type AvatarEmoteId = 'wave' | 'salute' | 'point' | 'dance' | 'lean' | 'sit' | 'kneel';
+
+/**
+ * The RP emote vocabulary — the poses a player sets on themselves in the hub
+ * (`/sit`, `/beg`, `/pray`, …). One byte on the wire (`EMOTE_WIRE_CODES`):
+ * the player state replicates it in every snapshot, so it stays a code, not
+ * a string.
+ *
+ * PARALLEL to `AvatarEmoteId` above, deliberately. That union is the transient
+ * pose-broadcast vocabulary the server already speaks; this one is the
+ * persistent, vocation-flavoured set (`beg`/`pray`/`cheer`/`campfire` have no
+ * avatar-pose equivalent yet). `AVATAR_EMOTE_FOR_EMOTE` is the one mapping
+ * between them — `null` means "no pose, the action is purely mechanical"
+ * (a begging bowl is not an arm pose).
+ */
+export type EmoteId = 'none' | 'sit' | 'beg' | 'pray' | 'salute' | 'kneel' | 'cheer' | 'campfire';
+
+export const EMOTE_IDS: readonly EmoteId[] = ['none', 'sit', 'beg', 'pray', 'salute', 'kneel', 'cheer', 'campfire'];
+
+/** Wire codes: exactly one byte per emote in the replicated player state. */
+export const EMOTE_WIRE_CODES: Readonly<Record<EmoteId, number>> = {
+  none: 0,
+  sit: 1,
+  beg: 2,
+  pray: 3,
+  salute: 4,
+  kneel: 5,
+  cheer: 6,
+  campfire: 7,
+};
+
+export function isEmoteId(id: string): id is EmoteId {
+  return (EMOTE_IDS as readonly string[]).includes(id);
+}
+
+/** Which transient avatar pose (if any) an RP emote also plays. */
+export const AVATAR_EMOTE_FOR_EMOTE: Readonly<Record<EmoteId, AvatarEmoteId | null>> = {
+  none: null,
+  sit: 'sit',
+  beg: null,
+  pray: 'kneel',
+  salute: 'salute',
+  kneel: 'kneel',
+  cheer: 'wave',
+  campfire: null,
+};
 export type AvatarStatusKind = 'idle' | 'afk' | 'rp' | 'ooc';
 
 export const AVATAR_IDS: readonly AvatarEmoteId[] = ['wave', 'salute', 'point', 'dance', 'lean', 'sit', 'kneel'];

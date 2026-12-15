@@ -51,14 +51,23 @@ import {
   FRONTIER_ATTRIBUTE_POINTS,
   FRONTIER_PROFILE_STORAGE_KEY,
   FRONTIER_PROFILE_STORAGE_KEY_V1,
+  RACE_IDS,
+  RACE_PROFILES,
+  VOCATION_IDS,
+  VOCATION_PROFILES,
+  raceGenderFor,
   deriveFrontierStats,
   getRemainingAttributePoints,
   readStoredCharacterProfile,
   sanitizeCharacterGender,
+  sanitizeRaceId,
+  sanitizeVocationId,
   type CharacterGender,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type ICharacterProfile,
+  type RaceId,
+  type VocationId,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -103,6 +112,14 @@ const STYLE = {
     'font-size:12px', 'width:150px',
   ].join(';'),
 } as const;
+
+/** Inverse of `raceGenderFor` for the BUILD row: silhouette → race. */
+const RACE_FOR_GENDER: Readonly<Record<CharacterGender, RaceId>> = {
+  masculine: 'human_male',
+  feminine: 'human_female',
+  neutral: 'automaton',
+  undead: 'undead',
+};
 
 const ATTRIBUTE_ROWS: ReadonlyArray<{ key: keyof FrontierAttributeAllocation; label: string }> = [
   { key: 'strength', label: 'Strength' },
@@ -290,6 +307,10 @@ export class AureliaAttributeAllocator {
   private hardcore = false;
   private name = 'Wayfarer';
   private gender: CharacterGender = 'neutral';
+  // Pillar 1/3 state. Race drives the BUILD row through `raceGenderFor`;
+  // vocation is the independent RP calling beside the Silkroad job.
+  private raceId: RaceId = 'human_male';
+  private vocationId: VocationId = 'vagabond';
 
   /** See `commit()` — the control state is a courtesy, the refusal to write is the rule. */
   private locked = false;
@@ -298,6 +319,9 @@ export class AureliaAttributeAllocator {
   // Cached nodes written during render, so a click never re-walks the subtree.
   private readonly archetypeButtons = new Map<FrontierArchetypeId, HTMLButtonElement>();
   private readonly genderButtons = new Map<CharacterGender, HTMLButtonElement>();
+  private readonly raceButtons = new Map<RaceId, HTMLButtonElement>();
+  private readonly vocationButtons = new Map<VocationId, HTMLButtonElement>();
+  private vocationBlurb: HTMLDivElement | null = null;
   private readonly attrValues = new Map<keyof FrontierAttributeAllocation, HTMLDivElement>();
   private readonly statValues = new Map<string, HTMLDivElement>();
   private pointsLabel: HTMLDivElement | null = null;
@@ -336,6 +360,8 @@ export class AureliaAttributeAllocator {
       // The job is sworn at a settlement, never at character creation.
       jobId: 'neutral',
       gender: this.gender,
+      raceId: this.raceId,
+      vocationId: this.vocationId,
       createdAtMs: engineTime.now(),
       sessionId: this.sessionId,
     };
@@ -375,6 +401,8 @@ export class AureliaAttributeAllocator {
     this.hardcore = profile.hardcore === true;
     this.name = profile.name.trim().slice(0, 24) || FRONTIER_ARCHETYPES[archetypeId].label;
     this.gender = sanitizeCharacterGender(profile.gender);
+    this.raceId = sanitizeRaceId(profile.raceId);
+    this.vocationId = sanitizeVocationId(profile.vocationId);
     if (this.hardcoreInput) this.hardcoreInput.checked = this.hardcore;
     if (this.nameInput) this.nameInput.value = this.name;
     this.render();
@@ -388,6 +416,8 @@ export class AureliaAttributeAllocator {
     this.hardcore = false;
     this.name = FRONTIER_ARCHETYPES.ranger.label;
     this.gender = 'neutral';
+    this.raceId = 'human_male';
+    this.vocationId = 'vagabond';
     if (this.hardcoreInput) this.hardcoreInput.checked = false;
     if (this.nameInput) this.nameInput.value = this.name;
     this.render();
@@ -440,6 +470,8 @@ export class AureliaAttributeAllocator {
         this.allocation = { ...committed.allocation };
         this.hardcore = committed.hardcore;
         this.gender = committed.gender;
+        this.raceId = sanitizeRaceId(committed.raceId);
+        this.vocationId = sanitizeVocationId(committed.vocationId);
         if (this.nameInput) this.nameInput.value = committed.name;
       }
     }
@@ -497,6 +529,8 @@ export class AureliaAttributeAllocator {
     this.listeners.length = 0;
     this.archetypeButtons.clear();
     this.genderButtons.clear();
+    this.raceButtons.clear();
+    this.vocationButtons.clear();
     this.attrValues.clear();
     this.statValues.clear();
     this.root?.remove();
@@ -521,6 +555,8 @@ export class AureliaAttributeAllocator {
     // says something else still lands on a real value instead of a string that no switch
     // anywhere will match.
     this.gender = stored ? sanitizeCharacterGender(stored.gender) : 'neutral';
+    this.raceId = sanitizeRaceId(stored?.raceId);
+    this.vocationId = sanitizeVocationId(stored?.vocationId);
     if (this.hardcoreInput) this.hardcoreInput.checked = this.hardcore;
     if (this.nameInput) this.nameInput.value = this.name;
     this.render();
@@ -529,6 +565,26 @@ export class AureliaAttributeAllocator {
   private setGender(gender: CharacterGender): void {
     if (this.gender === gender) return;
     this.gender = gender;
+    // The silhouette IS the race's body plan: picking a build re-derives the
+    // race instead of leaving a masculine automaton on the sheet.
+    this.raceId = RACE_FOR_GENDER[gender];
+    this.render();
+    this.emit();
+  }
+
+  /** Pillar 1: race drives the silhouette branch (one mapping, in contracts). */
+  private setRace(raceId: RaceId): void {
+    if (this.raceId === raceId) return;
+    this.raceId = raceId;
+    this.gender = raceGenderFor(raceId);
+    this.render();
+    this.emit();
+  }
+
+  /** Pillar 3: the RP calling. Independent of the Silkroad job (sworn later). */
+  private setVocation(vocationId: VocationId): void {
+    if (this.vocationId === vocationId) return;
+    this.vocationId = vocationId;
     this.render();
     this.emit();
   }
@@ -648,6 +704,28 @@ export class AureliaAttributeAllocator {
     }
     root.appendChild(archetypeRow);
 
+    // Pillar 1 — RACE. Picking one re-derives the BUILD row below through
+    // `raceGenderFor`; the two rows are one choice seen from two sides, and
+    // `setGender` reverse-derives the race so they can never disagree.
+    const raceHeading = document.createElement('div');
+    raceHeading.textContent = 'RACE';
+    raceHeading.style.cssText = STYLE.heading;
+    root.appendChild(raceHeading);
+
+    const raceRow = document.createElement('div');
+    raceRow.style.cssText = STYLE.genderRow;
+    for (const raceId of RACE_IDS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = RACE_PROFILES[raceId].label;
+      button.style.cssText = STYLE.gender;
+      button.title = RACE_PROFILES[raceId].blurb;
+      this.track(button, 'click', () => this.setRace(raceId));
+      raceRow.appendChild(button);
+      this.raceButtons.set(raceId, button);
+    }
+    root.appendChild(raceRow);
+
     const genderHeading = document.createElement('div');
     genderHeading.textContent = 'BUILD';
     genderHeading.style.cssText = STYLE.heading;
@@ -668,6 +746,33 @@ export class AureliaAttributeAllocator {
       this.genderButtons.set(gender, button);
     }
     root.appendChild(genderRow);
+
+    // Pillar 3 — VOCATION (Profilierung). The blurb line under the row is the
+    // RP-ability summary; it re-renders with the selection so the player
+    // reads what the calling DOES, not just its name.
+    const vocationHeading = document.createElement('div');
+    vocationHeading.textContent = 'VOCATION';
+    vocationHeading.style.cssText = STYLE.heading;
+    root.appendChild(vocationHeading);
+
+    const vocationRow = document.createElement('div');
+    vocationRow.style.cssText = STYLE.genderRow;
+    for (const vocationId of VOCATION_IDS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = VOCATION_PROFILES[vocationId].label;
+      button.style.cssText = STYLE.gender;
+      button.title = VOCATION_PROFILES[vocationId].blurb;
+      this.track(button, 'click', () => this.setVocation(vocationId));
+      vocationRow.appendChild(button);
+      this.vocationButtons.set(vocationId, button);
+    }
+    root.appendChild(vocationRow);
+
+    const vocationBlurb = document.createElement('div');
+    vocationBlurb.style.cssText = 'font-size:11px;color:#9d9683;line-height:1.5;min-height:28px;';
+    root.appendChild(vocationBlurb);
+    this.vocationBlurb = vocationBlurb;
 
     const attrHeading = document.createElement('div');
     attrHeading.textContent = `ATTRIBUTES — ${FRONTIER_ATTRIBUTE_POINTS} POINTS`;
@@ -823,6 +928,21 @@ export class AureliaAttributeAllocator {
       button.style.cssText = gender === this.gender
         ? `${STYLE.gender};${STYLE.genderActive}`
         : STYLE.gender;
+    }
+
+    for (const [raceId, button] of this.raceButtons) {
+      button.style.cssText = raceId === this.raceId
+        ? `${STYLE.gender};${STYLE.genderActive}`
+        : STYLE.gender;
+    }
+
+    for (const [vocationId, button] of this.vocationButtons) {
+      button.style.cssText = vocationId === this.vocationId
+        ? `${STYLE.gender};${STYLE.genderActive}`
+        : STYLE.gender;
+    }
+    if (this.vocationBlurb) {
+      this.vocationBlurb.textContent = VOCATION_PROFILES[this.vocationId].blurb;
     }
 
     for (const row of ATTRIBUTE_ROWS) {

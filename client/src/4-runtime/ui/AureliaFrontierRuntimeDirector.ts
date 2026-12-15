@@ -16,6 +16,8 @@ import { AureliaMinimapHUD, readCompassBearing, type MinimapFigure } from './Aur
 import { AureliaWorldMapOverlay } from './AureliaWorldMapOverlay';
 import { AureliaVendorHUD, getLocalPlayerXZ } from './AureliaVendorHUD';
 import { DungeonPortalInteraction } from './DungeonPortalInteraction';
+import { SeatInteraction } from './SeatInteraction';
+import { findNearestAureliaSeat, seatSitPosition } from '@shared/contracts';
 import { type AureliaVendorDefinition } from '../runtime/coordinators/AureliaEconomyService';
 import { WaypointUI } from './WaypointUI';
 // Where the quest-givers stand. Shared rather than client-local because a visit
@@ -795,6 +797,7 @@ export class AureliaFrontierRuntimeDirector {
   private dungeonPortalResultHandler: ((payload: any) => void) | null = null;
   /** Return/entry portal interaction; alive in the hub and in dungeons. */
   private dungeonPortalInteraction: DungeonPortalInteraction | null = null;
+  private seatInteraction: SeatInteraction | null = null;
 
   /** Current zone the player is in, for zone audio crossfade (region change only). */
   private currentZoneId: WorldRegionId | null = null;
@@ -978,6 +981,7 @@ export class AureliaFrontierRuntimeDirector {
     connected: boolean;
     inGame: boolean;
     sendWaypointDiscover(waypointId: string, x: number, z: number): void;
+    sendGameplayCommand?(command: string, data?: Record<string, unknown>): void;
     sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
     sendEnterDungeonPortal?(portalId: string): void;
     sendWorldMapWalkConnection?(connectionId: string): void;
@@ -1680,6 +1684,30 @@ export class AureliaFrontierRuntimeDirector {
         client?.on?.('game_start', cb);
         return () => client?.off?.('game_start', cb);
       },
+    });
+
+    // Benches on the Crownspire square. The sit is local-first (teleport +
+    // facing now, so the press feels instant) and server-authoritative
+    // second (`rp_seat` re-seats the authoritative position; the sit pose
+    // arrives back as the emote broadcast). Standing up is just walking:
+    // movement cancels the pose on every client.
+    this.seatInteraction = new SeatInteraction({
+      isConnected: () => this.config.multiplayerClient?.connected === true,
+      isInGame: () => this.config.multiplayerClient?.inGame === true,
+      getLocalPlayerXZ: () => getLocalPlayerXZ(),
+      findNearestSeat: (x, z) => findNearestAureliaSeat(x, z),
+      onSit: (seat) => {
+        const entity = this.config.worldRuntime.getLocalPlayerEntity?.();
+        const sit = seatSitPosition(seat);
+        const y = entity?.getPosition?.().y;
+        if (entity && typeof y === 'number') {
+          entity.setPosition?.({ x: sit.x, y, z: sit.z });
+          entity.setRotation?.({ x: 0, y: seat.facing, z: 0 });
+        }
+        this.config.multiplayerClient?.sendGameplayCommand?.('rp_seat', { seatId: seat.id });
+        this.notifyPlayer('Seated. Walk to stand.', 2);
+      },
+      notify: (message, seconds) => this.notifyPlayer(message, seconds),
     });
 
     // the mode has started is more useful than no hook at all.
@@ -2983,6 +3011,8 @@ const pos = (payload as { position?: { x?: unknown; y?: unknown; z?: unknown } }
     // the director inactive), so it is released HERE and not in setActive.
     this.dungeonPortalInteraction?.dispose();
     this.dungeonPortalInteraction = null;
+    this.seatInteraction?.dispose();
+    this.seatInteraction = null;
     this.compass.dispose();
     this.downedHud.dispose();
     if (this.runSummaryHandler) {

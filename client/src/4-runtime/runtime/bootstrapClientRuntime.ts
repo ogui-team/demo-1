@@ -5,7 +5,8 @@ import driftBombClassicMap from '../../assets/maps/drift_bomb_classic.json';
 // the two modes cannot drift. The shapes are types only; the runtime and the quest
 // table are VALUES and must be imported as such, or they are `undefined` at runtime
 // and every quest call silently does nothing.
-import type { QuestView, PartyState, PartyInviteState } from '@shared/contracts';
+import type { QuestView, PartyState, PartyInviteState, RaidGroupState, RaidReadyCheck } from '@shared/contracts';
+import { ALL_DUNGEON_PORTALS } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 import { sampleDayNight } from '@engine/2-systems/render/DayNightCycle';
@@ -27,6 +28,15 @@ import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import { PartyClient } from '../../3-network/network/PartyClient';
+import { ChatBubbles } from '../ui/ChatBubbles';
+import { PlayerNameplates } from '../ui/PlayerNameplates';
+import { RaidPanel } from '../ui/RaidPanel';
+import { RPInteract } from '../ui/RPInteract';
+import { VocationPanel } from '../ui/VocationPanel';
+import { NoticeBoardPanel } from '../ui/NoticeBoardPanel';
+import type { RPNoticeBoardEntry } from '@shared/contracts';
+import { VOCATION_PROFILES, sanitizeVocationId, findAureliaNpcsAt, AURELIA_BOARD_XZ as BOARD_XZ, AURELIA_BOARD_INTERACT_RADIUS_M as BOARD_RADIUS_M } from '@shared/contracts';
+import { saveFrontierCharacterProfile } from '../ui/AureliaAttributeAllocator';
 import { appEventBus } from '@engine/0-foundation/foundation/AppEventBus';
 import { AureliaQuestLog } from '../ui/AureliaQuestLog';
 import { showLoadingScreen } from '../ui/AureliaLoadingScreen';
@@ -943,7 +953,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     // this resolver's business — it travels on the join payload and the lobby
     // state path, and Schritt 3's UI consolidation is what merges the two
     // decisions deliberately.
-    // Aurelia Frontier folds its own character sheet (D2 attributes, archetype
+    // Frontier folds its own character sheet (D2 attributes, archetype
     // kit) into the resolved loadout. The sheet is optional: with none stored
     // this returns the base loadout unchanged, so a player who never opened the
     // creation screen still gets the mode's default kit instead of nothing.
@@ -1043,7 +1053,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   const foliageSystem = phase3Result.systems.foliage as FoliageSystem;
   const foliageEntityBridgeSystem = phase3Result.systems.foliageEntityBridge as FoliageEntityBridgeSystem;
   // Milestone-2 frontier systems. Registered in phase3 but bound to the live
-  // world by the Aurelia director once the frontier has actually been built.
+    // world by the frontier director once the frontier has actually been built.
   const frontierJobSystem = phase3Result.systems.frontierJob as FrontierJobSystem | undefined;
   const frontierVisibilitySystem = phase3Result.systems.frontierVisibility as FrontierVisibilitySystem | undefined;
   const frontierCombatLockSystem = phase3Result.systems.frontierCombatLock as FrontierCombatLockSystem | undefined;
@@ -2263,6 +2273,47 @@ void (async () => {
       },
     });
     Engine.registerRuntimeSystem('partyClient', partyClient, 'runtime', true);
+
+    // Raid HUD: 4×4 frames + ready check. Subscriptions mirror PartyClient's
+    // (named handlers handed back to `off`); vitals come from the replicated
+    // remote records and the local HealthSystem — one source per player.
+    const raidPanel = new RaidPanel({
+      localPlayerId: () => mpClient.playerId ?? worldRuntime.getActiveRuntimePlayerId(),
+      getVitals: (playerId) => {
+        const localId = mpClient.playerId ?? worldRuntime.getActiveRuntimePlayerId();
+        if (playerId === localId) {
+          const localEntityId = worldRuntime.getLocalPlayerEntity()?.id;
+          const comp = localEntityId ? healthSystem.get(localEntityId) : undefined;
+          return comp
+            ? { health: comp.hp, maxHealth: comp.maxHp, dead: !comp.isAlive, distM: 0 }
+            : null;
+        }
+        const remote = playerModelSystem.getRemoteVitals(playerId);
+        if (!remote) return null;
+        const self = localId ? playerModelSystem.getPlayerWorldPosition(localId) : null;
+        const other = playerModelSystem.getPlayerWorldPosition(playerId);
+        const distM = self && other ? Math.hypot(other.x - self.x, other.z - self.z) : null;
+        return { ...remote, distM };
+      },
+      onCommand: (command) => mpClient.sendRaidCommand(command),
+      dungeonIds: [...new Set(ALL_DUNGEON_PORTALS.filter((p) => p.topology === 'separate_instance_via_portal').map((p) => p.dungeonId))],
+    });
+    const onRaidState = ({ raid }: { raid: RaidGroupState | null }) => raidPanel.setRaid(raid);
+    const onRaidCheck = ({ check }: { check: RaidReadyCheck }) => raidPanel.setReadyCheck(check);
+    mpClient.on('raid_state', onRaidState);
+    mpClient.on('raid_ready_check', onRaidCheck);
+    const stopPartyPresence = partyClient.onPartyChange((party) => {
+      raidPanel.setPartyPresent(party !== null && party.members.length > 0);
+    });
+    raidPanel.setPartyPresent(partyClient.getParty() !== null);
+    Engine.registerRuntimeSystem('raidPanel', raidPanel, 'runtime', true);
+    runtimeTeardownRegistry.register({
+      dispose: () => {
+        mpClient.off('raid_state', onRaidState);
+        mpClient.off('raid_ready_check', onRaidCheck);
+        stopPartyPresence();
+      },
+    });
     const chatIntegration = createChatIntegration({
       inputRouter: playCtrl as unknown as InputRouter,
       multiplayerClient: mpClient,
@@ -2272,6 +2323,231 @@ void (async () => {
     Engine.registerRuntimeSystem('chatIntegration', chatIntegration, 'runtime', true);
     (window as any).__chatIntegration = chatIntegration;
     console.log('[F5 Chat] ChatIntegration registered');
+
+    // ── RP presence: emotes, speech bubbles, nametags ─────────────────────
+    // The server has broadcast AVATAR_EMOTE and the classes below have
+    // existed for a long time; none of it had a consumer (playEmote had zero
+    // call sites, the bubble/plate classes were never constructed). Wired
+    // HERE, beside the chat integration they belong to, because this block
+    // is the one place that already knows scene, camera, mpClient and the
+    // player model system all exist.
+    const onAvatarEmote = ({ playerId, emoteId, durationMs }: { playerId: string; emoteId: string; durationMs: number }) => {
+      playerModelSystem.playEmote(playerId, emoteId, durationMs);
+    };
+    mpClient.on('avatar_emote', onAvatarEmote);
+    runtimeTeardownRegistry.register({ dispose: () => mpClient.off('avatar_emote', onAvatarEmote) });
+
+    const getAnchor = (playerId: string) => {
+      const pos = playerId === (worldRuntime.getActiveRuntimePlayerId() ?? mpClient.playerId)
+        ? (playerModelSystem.getPlayerWorldPosition(playerId) ?? worldRuntime.getLocalPlayerEntity()?.getPosition())
+        : playerModelSystem.getPlayerWorldPosition(playerId);
+      return pos ? { position: { x: pos.x, y: pos.y, z: pos.z }, headHeight: 1.85 } : null;
+    };
+
+    const chatBubbles = new ChatBubbles({
+      getScene: () => Engine.getEngineScene()!,
+      getCamera: () => Engine.getEngineCamera()!,
+      getPlayerAnchor: getAnchor,
+    });
+    const EMOTE_LABELS: Record<string, string> = {
+      beg: '*bettelt*', pray: '*betet*', sit: '*sitzt*', kneel: '*kniet*',
+      salute: '*salutiert*', cheer: '*jubelt*', campfire: '*am Lagerfeuer*',
+    };
+    const playerNameplates = new PlayerNameplates({
+      getScene: () => Engine.getEngineScene()!,
+      getCamera: () => Engine.getEngineCamera(),
+      forEachPlayer: (visit) => {
+        playerModelSystem.forEachRemoteNameplateTarget((target) => {
+          const vocation = target.vocationId ? VOCATION_PROFILES[sanitizeVocationId(target.vocationId)] : null;
+          visit({
+            playerId: target.playerId,
+            name: target.name,
+            dead: target.dead,
+            position: target.position,
+            headHeight: target.headHeight,
+            // The default calling wears no title; every committed one does.
+            title: vocation && vocation.id !== 'vagabond' ? vocation.title : undefined,
+            titleColor: vocation ? vocation.accentColor : undefined,
+            emoteLabel: target.emoteId ? EMOTE_LABELS[target.emoteId] : undefined,
+            wantedLevel: target.wantedLevel,
+          });
+        });
+      },
+    });
+    // Speech bubbles listen on the bus the network layer emits into; the
+    // updates are throttled to 20 Hz / 10 Hz so neither surface repaints or
+    // re-walks the player list at frame rate (both are pooled sprites —
+    // the throttle is what keeps them off the DOM/layout path entirely).
+    const bubbleSub = gameBus.on('CHAT_MESSAGE_RECEIVED', ({ message }) => {
+      chatBubbles.showMessage(message);
+    });
+    let bubbleAcc = 0;
+    let plateAcc = 0;
+    const rpPresence = {
+      update(dt: number): void {
+        bubbleAcc += dt;
+        if (bubbleAcc >= 0.05) { bubbleAcc = 0; chatBubbles.update(); }
+        plateAcc += dt;
+        if (plateAcc >= 0.1) { plateAcc = 0; playerNameplates.update(); }
+      },
+      dispose(): void {
+        bubbleSub();
+        chatBubbles.dispose();
+        playerNameplates.dispose();
+      },
+    };
+    Engine.registerRuntimeSystem('rpPresence', rpPresence, 'runtime', true);
+    console.log('[RP Presence] emotes, bubbles and nametags wired');
+
+    // Campfires: the server owns placement/expiry; this is a pooled prop
+    // mirror (shared geometries, per-fire materials disposed on removal,
+    // no per-fire light — emissive cones read as fire at avatar scale).
+    const campfireGroups = new Map<string, THREE.Group>();
+    const campfireLogGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.9, 6);
+    const campfireFlameGeo = new THREE.ConeGeometry(0.32, 0.85, 8);
+    const onCampfireState = ({ campfires }: { campfires: unknown[] }) => {
+      const scene = Engine.getEngineScene();
+      if (!scene) return;
+      const live = new Set<string>();
+      for (const raw of campfires) {
+        const fire = raw as { id?: unknown; x?: unknown; y?: unknown; z?: unknown };
+        if (typeof fire.id !== 'string' || typeof fire.x !== 'number' || typeof fire.y !== 'number' || typeof fire.z !== 'number') continue;
+        live.add(fire.id);
+        let group = campfireGroups.get(fire.id);
+        if (!group) {
+          group = new THREE.Group();
+          const logMat = new THREE.MeshLambertMaterial({ color: 0x5a3d22, flatShading: true });
+          for (let i = 0; i < 3; i += 1) {
+            const log = new THREE.Mesh(campfireLogGeo, logMat);
+            log.rotation.set(Math.PI / 2.4, 0, (i * Math.PI * 2) / 3);
+            log.position.y = 0.12;
+            group.add(log);
+          }
+          const flameMat = new THREE.MeshLambertMaterial({ color: 0x431c00, emissive: 0xff7722, flatShading: true });
+          const flame = new THREE.Mesh(campfireFlameGeo, flameMat);
+          flame.position.y = 0.55;
+          group.add(flame);
+          const innerMat = new THREE.MeshLambertMaterial({ color: 0x443300, emissive: 0xffcc44, flatShading: true });
+          const inner = new THREE.Mesh(campfireFlameGeo, innerMat);
+          inner.scale.setScalar(0.55);
+          inner.position.y = 0.42;
+          group.add(inner);
+          scene.add(group);
+          campfireGroups.set(fire.id, group);
+        }
+        group.position.set(fire.x, fire.y, fire.z);
+      }
+      for (const [id, group] of campfireGroups) {
+        if (live.has(id)) continue;
+        scene.remove(group);
+        group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) (obj.material as THREE.Material).dispose();
+        });
+        campfireGroups.delete(id);
+      }
+    };
+    mpClient.on('rp_campfire_state', onCampfireState);
+    runtimeTeardownRegistry.register({
+      dispose: () => {
+        mpClient.off('rp_campfire_state', onCampfireState);
+        const scene = Engine.getEngineScene();
+        for (const group of campfireGroups.values()) scene?.remove(group);
+        campfireGroups.clear();
+        campfireLogGeo.dispose();
+        campfireFlameGeo.dispose();
+      },
+    });
+
+    // ── RP proximity verbs + panels ───────────────────────────────────────
+    // [E] resolves server-side targets (nearest begging / wanted player);
+    // the panels are dumb DOM over the same commands. The vocation switch
+    // answer carries the server sheet, adopted here into the local profile
+    // so the character screen shows the new calling at once.
+    const vocationPanel = new VocationPanel({
+      getCurrent: () => {
+        const profile = loadFrontierCharacterProfile();
+        return {
+          raceId: profile?.raceId ?? 'human_male',
+          vocationId: profile?.vocationId ?? 'vagabond',
+          jobId: profile?.jobId ?? 'neutral',
+        };
+      },
+      onSwitch: (next) => mpClient.sendGameplayCommand('rp_vocation_switch', { ...next }),
+    });
+    const noticeBoardPanel = new NoticeBoardPanel({
+      onPost: (text) => mpClient.sendGameplayCommand('rp_notice_board_post', { text }),
+      onRefresh: () => mpClient.sendGameplayCommand('rp_notice_board_list', {}),
+    });
+    const onNoticeBoard = ({ entries }: { entries: unknown[] }) => {
+      noticeBoardPanel.setEntries(entries as RPNoticeBoardEntry[]);
+      noticeBoardPanel.show();
+    };
+    mpClient.on('rp_notice_board', onNoticeBoard);
+    const onRpResult = ({ command, ok, character }: { command: string; ok: boolean; character?: unknown }) => {
+      if (!ok || command !== 'rp_vocation_switch' || !character || typeof character !== 'object') return;
+      const local = loadFrontierCharacterProfile();
+      if (!local) return;
+      const c = character as Record<string, unknown>;
+      saveFrontierCharacterProfile({
+        ...local,
+        name: typeof c.name === 'string' ? c.name : local.name,
+        archetypeId: typeof c.archetypeId === 'string' ? (c.archetypeId as typeof local.archetypeId) : local.archetypeId,
+        allocation: c.allocation && typeof c.allocation === 'object'
+          ? { ...local.allocation, ...(c.allocation as Record<string, number>) } as typeof local.allocation
+          : local.allocation,
+        hardcore: typeof c.hardcore === 'boolean' ? c.hardcore : local.hardcore,
+        jobId: typeof c.jobId === 'string' ? (c.jobId as typeof local.jobId) : local.jobId,
+        gender: typeof c.gender === 'string' ? (c.gender as typeof local.gender) : local.gender,
+        raceId: typeof c.raceId === 'string' ? (c.raceId as NonNullable<typeof local.raceId>) : local.raceId,
+        vocationId: typeof c.vocationId === 'string' ? (c.vocationId as NonNullable<typeof local.vocationId>) : local.vocationId,
+      });
+      vocationPanel.show();
+    };
+    mpClient.on('rp_result', onRpResult);
+    // ENTER_AOI carries the full appearance once; seed it into the state
+    // path the remote-avatar subscription already rebuilds from, so the
+    // silhouette is right before the first appearance broadcast lands.
+    const onEnterAoi = ({ message }: { message: { playerId: string; appearance: Record<string, unknown> | null } }) => {
+      if (!message.appearance) return;
+      Engine.getStateManagerInstance()?.set(`player.${message.playerId}.appearance`, message.appearance);
+    };
+    mpClient.on('player_enter_aoi', onEnterAoi);
+
+    const localVocationId = () => loadFrontierCharacterProfile()?.vocationId ?? 'vagabond';
+    const rpInteract = new RPInteract({
+      isConnected: () => mpClient.connected === true,
+      isInGame: () => mpClient.inGame === true,
+      getLocalPlayerXZ: () => {
+        const pos = playerModelSystem.getPlayerWorldPosition(mpClient.playerId ?? '')
+          ?? worldRuntime.getLocalPlayerEntity()?.getPosition();
+        return pos ? { x: pos.x, z: pos.z } : null;
+      },
+      findDonateTarget: () => playerModelSystem.findNearestRemotePlayer(
+        (info) => info.emoteId === 'beg' && !info.dead,
+      )?.playerId ?? null,
+      findArrestTarget: () => (localVocationId() === 'constable'
+        ? playerModelSystem.findNearestRemotePlayer((info) => info.wantedLevel > 0 && !info.dead)?.playerId ?? null
+        : null),
+      isNearBoard: (x, z) => Math.hypot(x - BOARD_XZ.x, z - BOARD_XZ.z) <= BOARD_RADIUS_M,
+      isNearCallingPost: (x, z) => findAureliaNpcsAt(x, z).length > 0,
+      onDonate: (targetPlayerId) => mpClient.sendGameplayCommand('rp_beg_donate', { targetSessionPlayerId: targetPlayerId, amountGold: 5 }),
+      onArrest: (targetPlayerId) => mpClient.sendGameplayCommand('rp_wanted_action', { targetSessionPlayerId: targetPlayerId, action: 'arrest' }),
+      onOpenBoard: () => {
+        noticeBoardPanel.show();
+        mpClient.sendGameplayCommand('rp_notice_board_list', {});
+      },
+      onOpenCallingPost: () => vocationPanel.show(),
+    });
+    runtimeTeardownRegistry.register({
+      dispose: () => {
+        rpInteract.dispose();
+        vocationPanel.dispose();
+        noticeBoardPanel.dispose();
+        mpClient.off('rp_notice_board', onNoticeBoard);
+        mpClient.off('rp_result', onRpResult);
+        mpClient.off('player_enter_aoi', onEnterAoi);
+      },
+    });
   }
 
   // ── F6: NPC Conversation & Questline ──────────────────────────────────────
@@ -3382,7 +3658,7 @@ const report = {
   //
   // Every dependency is a lazy getter on purpose: the probe is installed
   // unconditionally at boot, but most of these do not exist yet and do not
-  // exist in non-Aurelia modes. Resolving them eagerly would either throw at
+    // exist in non-frontier modes. Resolving them eagerly would either throw at
   // boot or capture null forever.
   // ── Phase 3: server-authoritative mob presentation ────────────────────
   // The server simulates the pack and sends 20 Hz snapshots; this presenter is

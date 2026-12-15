@@ -113,7 +113,8 @@ describe('/me — emote routing and shape', () => {
     expect(carol.received).toHaveLength(0);
 
     expect(bob.received[0]).toMatchObject({
-      sender: 'Alice',
+      senderId: 'alice',
+      senderName: 'Alice',
       channel: 'local',
       text: 'sits by the fire',
       kind: 'emote',

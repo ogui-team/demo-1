@@ -59,6 +59,8 @@ interface InstanceRecord {
   roomId: string;
   dungeonId: string;
   playerId: string;
+  /** Raid group key when this is a GROUP instance; absent for individual. */
+  groupKey?: string;
 }
 
 export class DungeonInstanceService {
@@ -66,6 +68,8 @@ export class DungeonInstanceService {
   private readonly byRoom = new Map<string, InstanceRecord>();
   /** Keyed `dungeonId:playerId`; one instance per player per dungeon. */
   private readonly byPlayerDungeon = new Map<string, string>();
+  /** Keyed `dungeonId:groupKey`; one SHARED instance per raid group. */
+  private readonly byGroupDungeon = new Map<string, string>();
 
   constructor(options: DungeonInstanceServiceOptions) {
     this.options = options;
@@ -102,6 +106,35 @@ export class DungeonInstanceService {
     this.byPlayerDungeon.set(this.playerKey(dungeonId, playerId), roomId);
   }
 
+  /**
+   * Find the shared instance for a raid group, or null. Group allocation is
+   * ADDITIVE beside the individual rule above: the individual tests pinning
+   * "one player, one instance" keep passing because group rooms register
+   * under the group key only, and individual lookups never consult it.
+   */
+  findReusableForGroup(input: {
+    dungeonId: string;
+    groupKey: string;
+    maxPlayers: number;
+  }): InstanceRoomLike | null {
+    if (!input.dungeonId || !input.groupKey) return null;
+    const key = this.groupKeyOf(input.dungeonId, input.groupKey);
+    const roomId = this.byGroupDungeon.get(key);
+    if (!roomId) return null;
+    const room = this.options.getRoom(roomId);
+    if (!room || !this.hasCapacity(room, input.maxPlayers)) {
+      this.release(roomId);
+      return null;
+    }
+    return room;
+  }
+
+  /** Record a newly created room as a raid group's shared instance. */
+  registerGroup(roomId: string, dungeonId: string, groupKey: string): void {
+    this.byRoom.set(roomId, { roomId, dungeonId, playerId: '', groupKey });
+    this.byGroupDungeon.set(this.groupKeyOf(dungeonId, groupKey), roomId);
+  }
+
   /** Forget a room. Safe to call twice. */
   release(roomId: string): void {
     const record = this.byRoom.get(roomId);
@@ -109,6 +142,10 @@ export class DungeonInstanceService {
     this.byRoom.delete(roomId);
     const key = this.playerKey(record.dungeonId, record.playerId);
     if (this.byPlayerDungeon.get(key) === roomId) this.byPlayerDungeon.delete(key);
+    if (record.groupKey) {
+      const gkey = this.groupKeyOf(record.dungeonId, record.groupKey);
+      if (this.byGroupDungeon.get(gkey) === roomId) this.byGroupDungeon.delete(gkey);
+    }
   }
 
   /** Forget every instance whose room is gone or has no players. */
@@ -135,5 +172,9 @@ export class DungeonInstanceService {
 
   private playerKey(dungeonId: string, playerId: string): string {
     return `${dungeonId}:${playerId}`;
+  }
+
+  private groupKeyOf(dungeonId: string, groupKey: string): string {
+    return `${dungeonId}:group:${groupKey}`;
   }
 }

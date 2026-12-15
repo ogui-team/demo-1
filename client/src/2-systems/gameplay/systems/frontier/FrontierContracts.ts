@@ -1175,11 +1175,15 @@ import {
   CHARACTER_GENDERS,
   FRONTIER_JOB_IDS,
   sanitizeCharacterGender,
+  sanitizeRaceId,
+  sanitizeVocationId,
   FRONTIER_ARCHETYPES,
   type CharacterGender,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type FrontierJobId,
+  type RaceId,
+  type VocationId,
 } from '@shared/contracts';
 import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 
@@ -1231,6 +1235,19 @@ export {
   CHARACTER_GENDERS,
   sanitizeCharacterGender,
   type CharacterGender,
+  // Race + vocation (pillars 1 and 3), re-exported the same way so the
+  // creation screen and every reader resolve them from this one module.
+  RACE_IDS,
+  RACE_PROFILES,
+  raceGenderFor,
+  sanitizeRaceId,
+  type RaceId,
+  type RaceProfile,
+  VOCATION_IDS,
+  VOCATION_PROFILES,
+  sanitizeVocationId,
+  type VocationId,
+  type VocationProfile,
 } from '@shared/contracts';
 
 /**
@@ -1385,6 +1402,18 @@ export interface ICharacterProfile {
   readonly hardcore: boolean;
   readonly jobId: FrontierJobId;
   readonly gender: CharacterGender;
+  /**
+   * OPTIONAL here, unlike the server record: this shape is also a
+   * localStorage payload other code constructs literally (tests, defaults),
+   * and making the fields required would break every one of those for a
+   * cosmetic pillar. The three readers that matter — `readCurrentProfile`,
+   * `migrateV1Profile`, `mapServerCharacterEntry` — ALWAYS populate them
+   * (sanitizer defaults for absent values), and the server record they mirror
+   * is the canonical one. A profile built by hand without them reads as the
+   * defaults at the join-staging boundary, which is the migration rule.
+   */
+  readonly raceId?: RaceId;
+  readonly vocationId?: VocationId;
   /** Epoch millis, from the engine time shim — never `Date.now()`. */
   readonly createdAtMs: number;
   /** Engine session id that authored the sheet, for diagnostics. */
@@ -1463,6 +1492,8 @@ export function mapServerCharacterEntry(raw: unknown): ServerCharacterEntry | nu
       hardcore: rec.hardcore === true,
       jobId: (typeof rec.jobId === 'string' ? rec.jobId : 'neutral') as ServerCharacterEntry['profile']['jobId'],
       gender: (typeof rec.gender === 'string' ? rec.gender : 'neutral') as ServerCharacterEntry['profile']['gender'],
+      raceId: sanitizeRaceId(rec.raceId),
+      vocationId: sanitizeVocationId(rec.vocationId),
       createdAtMs: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
       sessionId: 'character_entry_fetch',
     },
@@ -1517,6 +1548,8 @@ export function createDefaultCharacterProfile(
   createdAtMs: number,
   sessionId: string,
   gender: CharacterGender = 'neutral',
+  raceId: RaceId = 'human_male',
+  vocationId: VocationId = 'vagabond',
 ): ICharacterProfile {
   const archetype = FRONTIER_ARCHETYPES[archetypeId];
   return {
@@ -1527,6 +1560,8 @@ export function createDefaultCharacterProfile(
     hardcore,
     jobId: 'neutral',
     gender: sanitizeCharacterGender(gender),
+    raceId: sanitizeRaceId(raceId),
+    vocationId: sanitizeVocationId(vocationId),
     createdAtMs,
     sessionId,
   };
@@ -1564,6 +1599,8 @@ function readCurrentProfile(value: unknown): ICharacterProfile | null {
     hardcore: raw.hardcore as boolean,
     jobId: raw.jobId as FrontierJobId,
     gender: sanitizeCharacterGender(raw.gender),
+    raceId: sanitizeRaceId(raw.raceId),
+    vocationId: sanitizeVocationId(raw.vocationId),
     createdAtMs: raw.createdAtMs as number,
     sessionId: raw.sessionId as string,
   };
@@ -1589,6 +1626,8 @@ function migrateV1Profile(value: unknown): ICharacterProfile | null {
     hardcore: raw.hardcore as boolean,
     jobId: raw.jobId as FrontierJobId,
     gender: 'neutral',
+    raceId: sanitizeRaceId(raw.raceId),
+    vocationId: sanitizeVocationId(raw.vocationId),
     createdAtMs: raw.createdAtMs as number,
     sessionId: raw.sessionId as string,
   };

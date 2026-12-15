@@ -55,10 +55,15 @@ import {
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type FrontierJobId,
+  type RaceId,
+  type VocationId,
   deriveFrontierStats,
   resolveAuthoritativeCharacter,
   sanitizeCharacterGender,
   sanitizeFrontierJobId,
+  sanitizeRaceId,
+  sanitizeVocationId,
+  VOCATION_SWITCH_COOLDOWN_MS,
   type QuestProgressRecord,
 } from '@shared/contracts';
 import { loadRecords, resolveRecordFile, saveRecords, type RecordFileCodec } from './record-store';
@@ -80,6 +85,22 @@ export interface CharacterRecord {
   readonly hardcore: boolean;
   readonly jobId: FrontierJobId;
   readonly gender: CharacterGender;
+  /**
+   * Body type + RP calling (the two identity pillars added beside class).
+   * REQUIRED on the record: the codec migrates absent values to the shared
+   * defaults (`human_male`/`vagabond`), so every record in the store carries
+   * real values and no reader needs an absent-case. Records written before
+   * these fields existed load with defaults — migration, not rejection.
+   */
+  readonly raceId: RaceId;
+  readonly vocationId: VocationId;
+  /**
+   * When the pillars were last switched through the spawn-NPC respec
+   * (epoch ms). 0 = never switched (creation writes it once). The switch
+   * endpoint refuses inside `VOCATION_SWITCH_COOLDOWN_MS` of this stamp;
+   * character creation itself is exempt (it writes, never checks).
+   */
+  readonly vocationChangedAtMs: number;
   /**
    * When this character first entered a world, or null while it has not.
    *
@@ -123,6 +144,8 @@ function sameSheet(existing: CharacterRecord, parsed: CharacterRequestFields): b
   if (existing.hardcore !== parsed.hardcore) return false;
   if (existing.jobId !== parsed.jobId) return false;
   if (existing.gender !== parsed.gender) return false;
+  if (existing.raceId !== parsed.raceId) return false;
+  if (existing.vocationId !== parsed.vocationId) return false;
   for (const key of Object.keys(FRONTIER_ARCHETYPES[existing.archetypeId].baseAllocation) as Array<keyof FrontierAttributeAllocation>) {
     if (existing.allocation[key] !== parsed.allocation[key]) return false;
   }
@@ -172,7 +195,7 @@ const CHARACTER_NAME_MAX_LENGTH = 24;
  * field stricter: only the award and spend paths write those, and a sheet re-entry carrying
  * them would wipe earned progress with whatever the browser claims.
  */
-type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt' | 'exp' | 'level' | 'skillCredits' | 'skills' | 'questProgress'>;
+type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt' | 'exp' | 'level' | 'skillCredits' | 'skills' | 'questProgress' | 'vocationChangedAtMs'>;
 
 /**
  * The character a request claims to be about, or null.
@@ -241,6 +264,8 @@ function parseCharacterRequest(
     hardcore: body.hardcore === true,
     jobId: sanitizeFrontierJobId(body.jobId),
     gender: sanitizeCharacterGender(body.gender),
+    raceId: sanitizeRaceId(body.raceId),
+    vocationId: sanitizeVocationId(body.vocationId),
   };
 }
 
@@ -417,6 +442,13 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
       hardcore: value.hardcore === true,
       jobId: sanitizeFrontierJobId(value.jobId),
       gender: sanitizeCharacterGender(value.gender),
+      // Absent on every record written before the race/vocation pillars:
+      // the sanitizers' defaults ARE the migration (same rule as playedAt).
+      raceId: sanitizeRaceId(value.raceId),
+      vocationId: sanitizeVocationId(value.vocationId),
+      vocationChangedAtMs: typeof value.vocationChangedAtMs === 'number' && Number.isFinite(value.vocationChangedAtMs)
+        ? Math.max(0, Math.floor(value.vocationChangedAtMs))
+        : 0,
       playedAt,
       createdAt,
       updatedAt,
@@ -680,6 +712,7 @@ export class InMemoryCharacterStore {
       characterId,
       ownerUserId,
       ...parsed,
+      vocationChangedAtMs: now,
       playedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -691,6 +724,44 @@ export class InMemoryCharacterStore {
     };
     this.put(record);
     return { character: record, created: true, locked: false, updated: false };
+  }
+
+  /**
+   * The spawn-NPC respec: change race/vocation (and optionally faction) on a
+   * PLAYED character — the one authorised hole in the playedAt lock, gated by
+   * `VOCATION_SWITCH_COOLDOWN_MS` against the record's own stamp.
+   *
+   * Deliberately separate from `createOrFetch`: that path is the sheet POST
+   * and must never rewrite a played character (the lock is what makes the
+   * sheet trustworthy). This method takes already-sanitized values from its
+   * caller (the session, which also checks NPC proximity), re-checks the
+   * cooldown against the stored stamp, and stamps the change. A no-change
+   * switch (same race+vocation+job) is reported as such, not stamped — a
+   * retry must not burn the cooldown.
+   */
+  switchPillars(
+    ownerUserId: string,
+    characterId: string,
+    next: { raceId: RaceId; vocationId: VocationId; jobId: FrontierJobId },
+    now: number,
+  ): { ok: true; character: CharacterRecord; changed: boolean } | { ok: false; reason: 'not-found' | 'cooldown' } {
+    const existing = this.byCharacterId.get(characterId);
+    if (!existing || existing.ownerUserId !== ownerUserId) return { ok: false, reason: 'not-found' };
+    const changed = existing.raceId !== next.raceId || existing.vocationId !== next.vocationId || existing.jobId !== next.jobId;
+    if (!changed) return { ok: true, character: existing, changed: false };
+    if (now - existing.vocationChangedAtMs < VOCATION_SWITCH_COOLDOWN_MS) {
+      return { ok: false, reason: 'cooldown' };
+    }
+    const updated: CharacterRecord = {
+      ...existing,
+      raceId: next.raceId,
+      vocationId: next.vocationId,
+      jobId: next.jobId,
+      vocationChangedAtMs: now,
+      updatedAt: now,
+    };
+    this.put(updated);
+    return { ok: true, character: updated, changed: true };
   }
 
   /**

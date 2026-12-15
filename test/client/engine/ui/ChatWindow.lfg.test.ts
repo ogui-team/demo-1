@@ -74,7 +74,8 @@ describe('F5 — ChatWindow LFG channel', () => {
     const { window } = mountWindow();
     window.appendMessage({
       id: 'lf1',
-      sender: 'Alice',
+      senderId: 'alice',
+      senderName: 'Alice',
       channel: 'lfg',
       text: 'Looking for group for Aurelia dungeon',
       timestamp: Date.now(),

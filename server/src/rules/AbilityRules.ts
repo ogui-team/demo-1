@@ -1,6 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 
-export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted' | 'status_slowed';
+export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted' | 'status_slowed' | 'status_campfire_warmth';
 
 export interface PlayerMovementStatus {
   statusId: MovementStatusId;
@@ -132,6 +132,9 @@ export const MOVEMENT_STATUS_DURATIONS_MS: Readonly<Record<MovementStatusId, num
   // The two sides keep their own copy of the number because they live in
   // different processes; `HitZoneSlow.test.ts` pins them together.
   status_slowed: 4000,
+  // Campfire warmth is refreshed every tick by the session aura while in
+  // radius; this duration is only the fallback for direct application.
+  status_campfire_warmth: 2000,
 };
 
 export const ABILITY_STATUS_APPLICATIONS: Readonly<Partial<Record<string, AbilityStatusApplicationProfile>>> = {

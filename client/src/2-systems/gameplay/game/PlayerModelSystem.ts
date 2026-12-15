@@ -36,6 +36,8 @@ interface EmoteBoneTarget {
   readonly leftArm?: { x: number; y: number; z: number };
   readonly rightLeg?: { x: number; y: number; z: number };
   readonly leftLeg?: { x: number; y: number; z: number };
+  readonly torso?: { x: number; y: number; z: number };
+  readonly head?: { x: number; y: number; z: number };
 }
 
 interface EmotePose {
@@ -92,6 +94,98 @@ const VALID_EMOTES: ReadonlyMap<string, EmotePose> = new Map([
       blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
     },
   ],
+  // The remaining server-broadcast poses. These were in the wire vocabulary
+  // (`AvatarEmoteId`) but rejected here, so `/point`, `/lean` and `/kneel`
+  // arrived and silently did nothing.
+  [
+    'point',
+    {
+      bones: { rightArm: { x: -1.5, y: 0, z: 0 } },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'lean',
+    {
+      bones: {
+        torso: { x: 0.35, y: 0, z: 0 },
+        head: { x: -0.2, y: 0, z: 0 },
+        leftArm: { x: -0.3, y: 0, z: 0.4 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'kneel',
+    {
+      bones: {
+        leftLeg: { x: -0.5, y: 0, z: 0 },
+        rightLeg: { x: -0.5, y: 0, z: 0 },
+        torso: { x: 0.15, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  // RP emotes (`EmoteId` in shared contracts). `beg`/`pray` are the vocation
+  // poses; `cheer` is the celebratory arm raise; `campfire` is the seated
+  // fireside pose (the fire itself is a pooled prop, not part of the rig).
+  [
+    'beg',
+    {
+      bones: {
+        leftLeg: { x: -0.5, y: 0, z: 0 },
+        rightLeg: { x: -0.5, y: 0, z: 0 },
+        rightArm: { x: -1.0, y: 0, z: -0.35 },
+        leftArm: { x: -1.0, y: 0, z: 0.35 },
+        torso: { x: 0.3, y: 0, z: 0 },
+        head: { x: 0.35, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'pray',
+    {
+      bones: {
+        leftLeg: { x: -0.5, y: 0, z: 0 },
+        rightLeg: { x: -0.5, y: 0, z: 0 },
+        rightArm: { x: -0.7, y: 0, z: -0.55 },
+        leftArm: { x: -0.7, y: 0, z: 0.55 },
+        torso: { x: 0.2, y: 0, z: 0 },
+        head: { x: 0.4, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'cheer',
+    {
+      bones: {
+        leftArm: { x: 0, y: 0, z: -2.7 },
+        rightArm: { x: 0, y: 0, z: 2.7 },
+        head: { x: -0.25, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
+  [
+    'campfire',
+    {
+      bones: {
+        leftLeg: { x: -1.2, y: 0, z: 0 },
+        rightLeg: { x: -1.2, y: 0, z: 0 },
+        torso: { x: 0.12, y: 0, z: 0 },
+      },
+      blendInSeconds: EMOTE_BLEND_IN_SECONDS,
+      blendOutSeconds: EMOTE_BLEND_OUT_SECONDS,
+    },
+  ],
 ]);
 
 const EMOTE_MOVE_CANCEL_SPEED_MS = 0.5; // planar m/s above which an emote is cancelled
@@ -139,6 +233,11 @@ export interface NetworkPlayerPayload {
   equipment?: string[];
   /** The server's notion of which slot is active. Wins over `equipment[0]`. */
   activeWeaponId?: string;
+  /** Persistent RP emote state (sent only while non-`'none'`). */
+  emoteId?: string;
+  raceId?: string;
+  vocationId?: string;
+  wantedLevel?: number;
 }
 
 export interface RemoteNameplateTarget {
@@ -147,6 +246,10 @@ export interface RemoteNameplateTarget {
   readonly dead: boolean;
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
   readonly headHeight: number;
+  /** Vocation nametag prefix data (`[Büttel]`), from the replicated state. */
+  readonly vocationId?: string;
+  readonly emoteId?: string | null;
+  readonly wantedLevel?: number;
 }
 
 function vectorDistance(left: Vector3, right: Vector3): number {
@@ -243,6 +346,17 @@ interface PlayerRecord {
   emoteId: string | null;
   emoteUntilMs: number;
   emoteBlendStartMs: number;
+  /** Replicated RP identity for nametags; undefined until the server sends it. */
+  raceId: string | undefined;
+  vocationId: string | undefined;
+  wantedLevel: number;
+  /** Measured once at spawn; `Box3.setFromObject` per nameplate frame would
+   *  traverse ~50 meshes per player per frame for a constant. */
+  headHeightCache: number;
+  /** Non-rig detail meshes (fingers, face, hair…) hidden beyond LOD tier 0. */
+  lodDetailMeshes: THREE.Mesh[];
+  lodTier: number;
+  lodFrame: number;
   pendingSnapshots: BufferedRemoteSnapshot[];
   /**
    * `seq` of the last buffered snapshot handed to the interpolator.
@@ -805,6 +919,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       emoteId: null,
       emoteUntilMs: 0,
       emoteBlendStartMs: 0,
+      raceId: undefined,
+      vocationId: undefined,
+      wantedLevel: 0,
+      headHeightCache: 0,
+      lodDetailMeshes: [],
+      lodTier: 0,
+      lodFrame: 0,
       pendingSnapshots: [],
       lastQueuedSnapshotSeq: 0,
       // Engine clock, not the server clock. Every writer of
@@ -821,6 +942,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       renderedEquipmentId: '',
     };
     this.players.set(playerId, record);
+    record.lodDetailMeshes = this.classifyLodDetailMeshes(group);
     this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
 
     this.stateManager.set(`players.${playerId}.entityId`, entity.id);
@@ -952,6 +1074,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
             if (we.statusMovementModifier) created.statusMovementModifier = we.statusMovementModifier;
             if (we.isCrouching !== undefined) created.isCrouching = we.isCrouching;
             if (we.isAirborne !== undefined) created.isAirborne = we.isAirborne;
+            this.applyReplicatedRpState(created, we);
             created.lastSeenSnapshotTimestamp = snapshotTimestamp;
             // Equipment is applied BEFORE `syncRemotePlayerBindings` runs, so the
             // first mesh the peer sees is already the right one rather than a
@@ -967,6 +1090,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           if (we.statusMovementModifier !== undefined) existing.statusMovementModifier = we.statusMovementModifier;
           if (we.isCrouching !== undefined) existing.isCrouching = we.isCrouching;
           if (we.isAirborne !== undefined) existing.isAirborne = we.isAirborne;
+          this.applyReplicatedRpState(existing, we);
           if (we.health !== undefined && Number.isFinite(we.health)) {
             existing.replicatedState.health = we.health;
           }
@@ -1167,6 +1291,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       { mesh: rig.leftArm, target: pose.bones.leftArm },
       { mesh: rig.rightLeg, target: pose.bones.rightLeg },
       { mesh: rig.leftLeg, target: pose.bones.leftLeg },
+      { mesh: rig.torso, target: pose.bones.torso },
+      { mesh: rig.head, target: pose.bones.head },
     ];
 
     for (const bone of bones) {
@@ -1182,11 +1308,118 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
   }
 
+  /**
+   * Detail meshes for LOD: everything that is not a rig bone and not under
+   * one (equipment hangs under the hand/arm bones and must survive tier 1).
+   * Classified ONCE per spawn/rebuild — the sets are constant per avatar.
+   */
+  private classifyLodDetailMeshes(group: THREE.Group): THREE.Mesh[] {
+    const rig = group.userData.avatarRig as AvatarRig | undefined;
+    if (!rig) return [];
+    const rigUuids = new Set<string>();
+    for (const value of Object.values(rig)) {
+      if (value && typeof value === 'object' && 'uuid' in value) rigUuids.add((value as THREE.Object3D).uuid);
+    }
+    const detail: THREE.Mesh[] = [];
+    group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      let cursor: THREE.Object3D | null = obj;
+      let underRig = false;
+      while (cursor) {
+        if (rigUuids.has(cursor.uuid)) { underRig = true; break; }
+        cursor = cursor.parent;
+      }
+      if (!underRig) detail.push(obj);
+    });
+    return detail;
+  }
+
+  private lodFrameCounter = 0;
+  private lastShadowRebalanceMs = 0;
+
+  private computeLodTier(record: PlayerRecord, local: { x: number; z: number } | null): number {
+    if (!local) return 0;
+    const dx = record.targetPos.x - local.x;
+    const dz = record.targetPos.z - local.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq <= 25 * 25) return 0;
+    if (distSq <= 70 * 70) return 1;
+    return 2;
+  }
+
+  private rebalanceRemoteShadows(): void {
+    const local = this.localPlayerId ? this.getPlayerWorldPosition(this.localPlayerId) : null;
+    if (!local) return;
+    const ranked: Array<{ playerId: string; distSq: number }> = [];
+    for (const [playerId, record] of this.players.entries()) {
+      if (playerId === this.localPlayerId) continue;
+      const dx = record.targetPos.x - local.x;
+      const dz = record.targetPos.z - local.z;
+      ranked.push({ playerId, distSq: dx * dx + dz * dz });
+    }
+    ranked.sort((a, b) => a.distSq - b.distSq);
+    const casters = new Set(ranked.slice(0, 8).map((entry) => entry.playerId));
+    for (const playerId of this.players.keys()) {
+      if (playerId === this.localPlayerId) continue;
+      const group = this.playerGroups.get(playerId);
+      if (!group) continue;
+      const cast = casters.has(playerId);
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.castShadow = cast;
+      });
+    }
+  }
+
+  /**
+   * Nearest remote player matching a predicate over replicated RP state —
+   * the lookup behind the [E] donate/arrest prompts. Returns null when the
+   * local position is unknown or nobody matches.
+   */
+  findNearestRemotePlayer(
+    predicate: (info: { readonly emoteId: string | null; readonly wantedLevel: number; readonly dead: boolean }) => boolean,
+  ): { readonly playerId: string; readonly distM: number } | null {
+    const local = this.localPlayerId ? this.getPlayerWorldPosition(this.localPlayerId) : null;
+    if (!local) return null;
+    let best: { playerId: string; distM: number } | null = null;
+    for (const [playerId, record] of this.players.entries()) {
+      if (playerId === this.localPlayerId) continue;
+      if (!predicate({ emoteId: record.emoteId, wantedLevel: record.wantedLevel, dead: record.dead })) continue;
+      const dx = record.targetPos.x - local.x;
+      const dz = record.targetPos.z - local.z;
+      const distM = Math.sqrt(dx * dx + dz * dz);
+      if (!best || distM < best.distM) best = { playerId, distM };
+    }
+    return best;
+  }
+
+  /** Remote vitals for the raid HUD. Null for unknown/local (local has no record). */
+  getRemoteVitals(playerId: string): { health: number; maxHealth: number; dead: boolean } | null {
+    const record = this.players.get(playerId);
+    if (!record) return null;
+    return {
+      health: record.replicatedState.health,
+      maxHealth: record.replicatedState.maxHealth,
+      dead: record.dead,
+    };
+  }
+
   update(deltaTime: number): void {
     const dt = Math.min(deltaTime, 0.1);
     // Local monotonic clock, NOT `Engine.time.now()` — see `flushDelayedSnapshot`.
     const now = localMonotonicMs();
     this.lastUpdateDt = Math.max(dt, 1 / 240);
+    this.lodFrameCounter += 1;
+
+    // Shadow budget: only the nearest 8 remote avatars cast. Recomputed at
+    // 2 Hz — sorting every frame buys nothing a camera can perceive.
+    if (now - this.lastShadowRebalanceMs >= 500) {
+      this.lastShadowRebalanceMs = now;
+      this.rebalanceRemoteShadows();
+    }
+
+    // One local-position read per frame (the getter allocates a spread);
+    // LOD tiers for every remote record read from this snapshot.
+    const lodLocalPos = this.localPlayerId ? this.getPlayerWorldPosition(this.localPlayerId) : null;
 
     for (const [playerId, rec] of this.players.entries()) {
       try {
@@ -1220,7 +1453,21 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           if (Math.abs(targetTip - rec.deathTipAngle) < 0.002) rec.deathTipAngle = targetTip;
         }
         group.rotation.z = rec.deathTipAngle;
-        this.applyProceduralAnimation(group, rec, planarSpeed, dt);
+        // LOD: detail meshes exist only inside 25 m; procedural swing (the
+        // expensive per-frame bone writes) throttles with distance. Emote
+        // posing stays per-frame — it is a handful of lerps and a raised
+        // salute must not turn to jelly at 30 m.
+        const tier = this.computeLodTier(rec, lodLocalPos);
+        if (tier !== rec.lodTier) {
+          rec.lodTier = tier;
+          const detailVisible = tier === 0;
+          for (const mesh of rec.lodDetailMeshes) mesh.visible = detailVisible;
+        }
+        rec.lodFrame += 1;
+        const animSkip = tier === 2 ? 6 : tier === 1 ? 3 : 1;
+        if (rec.lodFrame % animSkip === 0) {
+          this.applyProceduralAnimation(group, rec, planarSpeed, dt * animSkip);
+        }
         this.applyEmotePose(group, rec, now, planarSpeed, dt);
 
         rec.entity.setPosition({ x: ix, y: iy, z: iz });
@@ -1336,28 +1583,60 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     group.userData.emoteUntil = record.emoteUntilMs;
   }
 
+  /**
+   * Fold the replicated RP fields onto a record. Split out so the spawn and
+   * steady-state branches of `syncFromPayload` cannot drift: a player who
+   * spawns already sitting/begging must pose on the first frame, not after
+   * the next snapshot.
+   *
+   * The emote is PERSISTENT state here (refreshed every snapshot it rides),
+   * unlike the transient `playEmote` broadcast: `emoteUntilMs` is pushed
+   * 2 s ahead of the local clock on each sighting, so a standing emote
+   * holds still pose between snapshots and expires shortly after the
+   * server stops sending it.
+   */
+  private applyReplicatedRpState(record: PlayerRecord, payload: NetworkPlayerPayload): void {
+    if (typeof payload.raceId === 'string' && payload.raceId.length > 0) record.raceId = payload.raceId;
+    if (typeof payload.vocationId === 'string' && payload.vocationId.length > 0) record.vocationId = payload.vocationId;
+    if (typeof payload.wantedLevel === 'number' && Number.isFinite(payload.wantedLevel)) {
+      record.wantedLevel = Math.max(0, Math.floor(payload.wantedLevel));
+    }
+    if (typeof payload.emoteId === 'string' && payload.emoteId !== 'none' && VALID_EMOTES.has(payload.emoteId)) {
+      if (record.emoteId !== payload.emoteId) record.emoteBlendStartMs = localMonotonicMs();
+      record.emoteId = payload.emoteId;
+      record.emoteUntilMs = localMonotonicMs() + 2_000;
+    } else if (payload.emoteId === 'none' || payload.emoteId === undefined) {
+      // Absent on old servers / sparse deltas: leave a transient pose alone
+      // rather than clearing it on a field this snapshot simply didn't carry.
+      if (payload.emoteId === 'none') record.emoteId = null;
+    }
+  }
+
   forEachRemoteNameplateTarget(visit: (target: RemoteNameplateTarget) => void): void {
     for (const [playerId, record] of this.players.entries()) {
       if (playerId === this.localPlayerId) continue;
       const group = this.playerGroups.get(playerId);
       if (!group) continue;
 
-      const world = new THREE.Vector3();
-      group.getWorldPosition(world);
-      group.updateWorldMatrix(true, true);
-      const bounds = new THREE.Box3().setFromObject(group);
-      const feetY = world.y;
-      const headHeight = bounds.max.y - feetY;
-
-      const dead = record.dead;
-      const name = this.getDisplayName(playerId);
+      const pos = group.position;
+      let headHeight = record.headHeightCache;
+      if (headHeight <= 0) {
+        group.updateWorldMatrix(true, true);
+        const bounds = new THREE.Box3().setFromObject(group);
+        headHeight = bounds.max.y - pos.y;
+        if (!(headHeight > 0) || !Number.isFinite(headHeight)) headHeight = 1.85;
+        record.headHeightCache = headHeight;
+      }
 
       visit({
         playerId,
-        name,
-        dead,
-        position: { x: world.x, y: feetY, z: world.z },
+        name: this.getDisplayName(playerId),
+        dead: record.dead,
+        position: { x: pos.x, y: pos.y, z: pos.z },
         headHeight,
+        vocationId: record.vocationId,
+        emoteId: record.emoteId,
+        wantedLevel: record.wantedLevel,
       });
     }
   }
@@ -1752,6 +2031,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const structuralChange = !current
       || current.modelVariant !== normalized.modelVariant
       || current.gender !== normalized.gender
+      || current.raceId !== normalized.raceId
       || current.chestSize !== normalized.chestSize
       || current.shoulderWidth !== normalized.shoulderWidth
       || current.armLength !== normalized.armLength;
@@ -1765,6 +2045,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       replacement.userData.isPlayerModel = true;
       setRaycastLayersRecursive(replacement, 'player');
       const record = this.players.get(playerId);
+      if (record) record.lodDetailMeshes = this.classifyLodDetailMeshes(replacement);
       if (record?.renderedEquipmentId) {
         setAvatarEquippedItem(replacement, record.renderedEquipmentId);
       }

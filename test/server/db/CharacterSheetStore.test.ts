@@ -9,7 +9,7 @@ import {
   type CharacterRecord,
 } from '../../../server/src/auth/character-store'
 import { importFileCharacterStore } from '../../../server/src/auth/import-character-store'
-import type { CharacterGender, FrontierArchetypeId, FrontierJobId } from '@shared/contracts'
+import type { CharacterGender, FrontierArchetypeId, FrontierJobId, RaceId, VocationId } from '@shared/contracts'
 
 const TEST_CHARACTER_ID = `chr_${'a'.repeat(32)}`
 
@@ -23,6 +23,9 @@ function record(overrides: Partial<CharacterRecord> = {}): CharacterRecord {
     hardcore: false,
     jobId: 'neutral' as FrontierJobId,
     gender: 'feminine' as CharacterGender,
+    raceId: 'human_female' as RaceId,
+    vocationId: 'vagabond' as VocationId,
+    vocationChangedAtMs: 0,
     playedAt: null,
     createdAt: 1_000,
     updatedAt: 1_000,

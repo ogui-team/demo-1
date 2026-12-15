@@ -267,7 +267,12 @@ export const RENDER_PERFORMANCE_BUDGETS = {
   // changes (band [431 … 446] at 61, [423 … 436] at 53 — the harness count
   // wobbles by a few with async model arrival), so 430 sits in NEITHER band
   // reliably; 434 is inside both. Draw calls re-measured unchanged.
-  maxDrawCalls: 1_741,
+  // RE-ARMED 2026-12-15 (RP/raid wave): today's static worst draw-call
+  // measurement is 233 (Castle Gate), band [233+1,408 … ⌊233×1.25⌋+1,408]
+  // = [1,641 … 1,699]. 1,699 is the ceiling of today's band AND inside the
+  // 2026-12-12 band [1,675 … 1,741] (measurement 267), so run-to-run build
+  // variance between the two recorded measurements passes either way.
+  maxDrawCalls: 1_699,
   maxTriangles: 365_000,
   maxShadowCasters: 400,
   maxMaterials: 434,

@@ -5,6 +5,7 @@ import type {
   CharacterModelVariant,
   CharacterTextureStyle,
 } from '@shared/contracts';
+import { raceGenderFor, sanitizeRaceId } from '@shared/contracts';
 import { normalizeSilhouetteKey, WeaponViewModelFactory } from './WeaponViewModelFactory';
 import type { WeaponViewModelMaterials } from './WeaponViewModelFactory';
 import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
@@ -572,7 +573,11 @@ export function normalizeAvatarAppearance(partial: AvatarAppearanceInput = {}): 
     scaleX: clamp(partial.scaleX ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleX, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
     scaleY: clamp(partial.scaleY ?? legacyHeightScale ?? DEFAULT_APPEARANCE.scaleY, AVATAR_SCALE_MIN, AVATAR_SCALE_Y_MAX),
     scaleZ: clamp(partial.scaleZ ?? legacyWidthScale ?? DEFAULT_APPEARANCE.scaleZ, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX),
-    gender: partial.gender ?? DEFAULT_APPEARANCE.gender,
+    // Race passes through sanitized; when the caller named a race but no
+    // gender, the silhouette branch comes from the ONE race→gender mapping
+    // instead of the masculine default silently overriding the choice.
+    raceId: partial.raceId !== undefined ? sanitizeRaceId(partial.raceId) : undefined,
+    gender: partial.gender ?? (partial.raceId !== undefined ? raceGenderFor(sanitizeRaceId(partial.raceId)) : DEFAULT_APPEARANCE.gender),
     chestSize: partial.chestSize ?? DEFAULT_APPEARANCE.chestSize,
     shoulderWidth: partial.shoulderWidth ?? DEFAULT_APPEARANCE.shoulderWidth,
     armLength: partial.armLength ?? DEFAULT_APPEARANCE.armLength,
@@ -589,9 +594,20 @@ export function createAvatarGroup(
 
   const root = new THREE.Group();
 
-  const bodyMat = createMaterial(appearance.bodyColor, appearance.textureStyle, appearance.accentColor);
-  const skinMat = createMaterial(appearance.skinColor, 'flat', appearance.skinColor);
-  const legMat = createMaterial(appearance.legColor, appearance.textureStyle, appearance.accentColor);
+  // Automaton (race pillar): the chosen body colours are overridden by a
+  // brass/iron construct palette regardless of gender branch — a robot with
+  // flesh-tone skin is a dress-up bug, not a customization. The player's
+  // accent colour survives on trim pieces (belt/plates use accent stamps).
+  const isAutomaton = appearance.raceId === 'automaton';
+  const bodyMat = isAutomaton
+    ? new THREE.MeshLambertMaterial({ color: 0xb08d57, emissive: 0x1a0f00, flatShading: true })
+    : createMaterial(appearance.bodyColor, appearance.textureStyle, appearance.accentColor);
+  const skinMat = isAutomaton
+    ? new THREE.MeshLambertMaterial({ color: 0x9a7b4f, emissive: 0x140c00, flatShading: true })
+    : createMaterial(appearance.skinColor, 'flat', appearance.skinColor);
+  const legMat = isAutomaton
+    ? new THREE.MeshLambertMaterial({ color: 0x8a6d3b, emissive: 0x120a00, flatShading: true })
+    : createMaterial(appearance.legColor, appearance.textureStyle, appearance.accentColor);
 
   // Bone material for the undead — off-white so ribs, skull and limbs read as
   // skeleton rather than flesh at avatar scale.
@@ -664,10 +680,20 @@ export function createAvatarGroup(
     const torsoRigMesh = gender === 'undead' ? spineMesh! : torsoMesh!;
 
   // Gender-specific silhouette tweaks.
+  if (isAutomaton && torsoMesh) {
+    // Glowing power core on the chest plate — the automaton's tell at avatar
+    // scale. Emissive Lambert (no bloom needed to read it), shared geometry.
+    const coreGeometry = getSharedGeometry('avatar:automaton-core', () => new THREE.SphereGeometry(0.09, 16, 12));
+    const coreMat = new THREE.MeshLambertMaterial({ color: 0x331a00, emissive: 0xff7722, flatShading: true });
+    const core = stampMeshMetadata(new THREE.Mesh(coreGeometry, coreMat), 0xff7722, false);
+    core.position.set(0, profile.offsets.torsoY + profile.torso[1] * 0.18, profile.torso[2] / 2 + 0.16);
+    root.add(core);
+  }
+
   if (gender === 'feminine') {
     // Narrower waist.
     torsoMesh?.scale.set(0.72, 1.0, 0.85);
-  } else if (gender === 'neutral') {
+  } else if (gender === 'neutral' && !isAutomaton) {
     // Root/vein body instead of a thick trunk: several thin cylinders spread out.
     const rootGeometry = getSharedGeometry(
       `${appearance.modelVariant}:root`,
@@ -721,6 +747,16 @@ export function createAvatarGroup(
       const eyeRight = stampMeshMetadata(new THREE.Mesh(eyeGeometry, eyeMaterial), 0x1a1a1a, false);
       eyeRight.position.set(0.09, 0.05, profile.head[0] / 2 + 0.01);
       headMesh.add(eyeRight);
+    }
+    // Automaton optic visor: a glowing slit across the eyes on sphere heads.
+    // (The neutral branch already has the CRT monitor; a visor on top of it
+    // would double the face.)
+    if (isAutomaton && gender !== 'neutral') {
+      const visorGeometry = getSharedGeometry('avatar:automaton-visor', () => new THREE.BoxGeometry(profile.head[0] * 0.72, 0.07, 0.05));
+      const visorMat = new THREE.MeshLambertMaterial({ color: 0x06222b, emissive: 0x22ccff, flatShading: true });
+      const visor = stampMeshMetadata(new THREE.Mesh(visorGeometry, visorMat), 0x22ccff, false);
+      visor.position.set(0, 0.05, profile.head[0] / 2 + 0.03);
+      headMesh.add(visor);
     }
     // Flesh features only read on a living head; the undead uses the sockets below.
     if (gender !== 'undead') {

@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -129,11 +129,38 @@ import {
 // the quest runtime's own `canAfford`/`spendGold` ports — both session-internal.
 import {
   canAfford,
+  creditGold,
   getGoldBalance,
   spendGold,
   type GoldBalancePorts,
 } from '../gameplay/GoldBalance';
-import { AURELIA_VENDORS } from '@shared/contracts';
+import { createIdleInputState } from '../movement/MovementRuntime';
+import {
+  ALL_DUNGEON_PORTALS,
+  AURELIA_NPCS,
+  AURELIA_SEATS,
+  AURELIA_VENDORS,
+  RP_BEG_DONATE_GOLD,
+  RP_CAMPFIRE_DURATION_MS,
+  RP_NOTICE_BOARD_MAX_ENTRIES,
+  RP_NOTICE_BOARD_MAX_TEXT_LENGTH,
+  RP_PILGRIM_BLESSING_DURATION_MS,
+  RP_PILGRIM_BLESSING_RANGE_M,
+  VOCATION_PROFILES,
+  WANTED_ARREST_COOLDOWN_MS,
+  WANTED_ARREST_DURATION_MS,
+  isEmoteId,
+  sanitizeFrontierJobId,
+  sanitizeRaceId,
+  sanitizeVocationId,
+  seatSitPosition,
+  PLAYER_INTEREST_RADIUS_M,
+  MAX_REPLICATED_REMOTE_PLAYERS,
+  RACE_PROFILES,
+  raidBossHealthScale,
+  type EmoteId,
+  type RPNoticeBoardEntry,
+} from '@shared/contracts';
 import { inventoryManager } from '../system/InventoryManager';
 import { CATALOG_MAP } from '../data/itemCatalog';
 import { accountIdOfSessionPlayerId } from '../session/sessionIdentity';
@@ -269,6 +296,17 @@ export function sanitizePlayerAppearancePayload(value: unknown): Record<string, 
   if (typeof candidate.gender === 'string'
     && (CHARACTER_GENDERS as readonly string[]).includes(candidate.gender)) {
     sanitized.gender = candidate.gender;
+  }
+  // Race + vocation ride the appearance so peers/nametags render the body
+  // type and calling without a second channel — same shared-list rule as
+  // gender above (a private copy here is how `undead` got stripped).
+  if (typeof candidate.raceId === 'string'
+    && (RACE_IDS as readonly string[]).includes(candidate.raceId)) {
+    sanitized.raceId = candidate.raceId;
+  }
+  if (typeof candidate.vocationId === 'string'
+    && (VOCATION_IDS as readonly string[]).includes(candidate.vocationId)) {
+    sanitized.vocationId = candidate.vocationId;
   }
   if (typeof candidate.cosmeticProductId === 'string'
     && /^[a-zA-Z0-9_-]{1,80}$/.test(candidate.cosmeticProductId)) {
@@ -451,6 +489,25 @@ export class GameSession {
   private readonly hasCosmeticEntitlement: (playerId: string, productId: string) => boolean;
   private snapshotDiagnostics: SnapshotDiagnostics = createInitialSnapshotDiagnostics();
 
+  // ── RP world state (hub social layer) ───────────────────────────────────
+  /** Placed campfires by id. `rp_campfire_place` writes, the tick expires. */
+  private readonly rpCampfires = new Map<string, { ownerId: string; x: number; y: number; z: number; expiresAtMs: number }>();
+  /** Notice-board entries, oldest first, capped at the contract maximum. */
+  private rpNoticeBoard: RPNoticeBoardEntry[] = [];
+  /** Per-actor RP cooldown until-stamps (`${kind}:${actorId}[:${targetId}]`). */
+  private readonly rpCooldowns = new Map<string, number>();
+  /** Per-pilgrim last blessing pulse, so the aura ticks at 1 Hz not 60 Hz. */
+  private readonly rpBlessingPulseAt = new Map<string, number>();
+
+  // ── Raid instance state ─────────────────────────────────────────────────
+  /** Set by the lobby when this session is a raid-group instance. */
+  private raidGroupKey: string | null = null;
+  private raidSize = 0;
+  private readonly aoiKnownByPlayer = new Map<string, Set<string>>();
+  private raidSoaks: Array<{ bossEntityId: string; center: { x: number; y: number; z: number }; radiusM: number; requiredPlayers: number; soakCount: number; expiresAtMs: number }> = [];
+  private raidNextSoakAtMs = 0;
+  private raidSoakBroadcastAtMs = 0;
+
   private tick = 0;
   private tickRate = 60; // FIXED: Increased from 20 Hz to 60 Hz to match client frame rate (fixes rubberbanding)
   private tickInterval: ReturnType<typeof setInterval> | null = null;
@@ -481,6 +538,10 @@ export class GameSession {
       onDungeonPartyWipe?: (playerIds: string[]) => boolean;
       /** A dungeon run cleared: persist + report record status. */
       onDungeonRunCleared?: (record: LeaderboardEntry) => { isServerRecord: boolean; previousBestMs: number | null };
+      /** Social roster lookup for RP/party/raid chat by SESSION player id. */
+      getGroupMemberIds?: (playerId: string, kind: 'party' | 'raid') => readonly string[] | null;
+      /** Raid commands arrive here (the raid service lives with the lobby). */
+      onRaidCommand?: (ws: WebSocket, playerId: string, command: unknown) => void;
     },
   ) { // FIXED: Default param changed from 20 to 60
     this.sessionId = room.id;
@@ -575,6 +636,9 @@ export class GameSession {
         const player = this.players.get(playerId);
         return player ? { x: player.position.x, y: player.position.y, z: player.position.z } : undefined;
       },
+      onPlayerEmote: (playerId, emoteId) => this._setPlayerEmote(playerId, emoteId),
+      getPartyMemberIds: (playerId) => this.hooks?.getGroupMemberIds?.(playerId, 'party') ?? null,
+      getRaidMemberIds: (playerId) => this.hooks?.getGroupMemberIds?.(playerId, 'raid') ?? null,
     });
 
     // Phase 6: waypoint discovery ledger. Created here so it exists for the
@@ -955,6 +1019,19 @@ export class GameSession {
     const spawnResult = this.spawnSystem.spawnPlayer(player, 'player_v1', spawn);
     resetPlayerRuntimeState(spawnResult.player, spawn);
 
+    // Canonical RP identity from the character record (the server sheet wins
+    // over whatever the appearance payload carried — same rule as stats).
+    const joinedCharacter = this.characterForPlayer(player.id);
+    if (joinedCharacter) {
+      player.raceId = joinedCharacter.raceId;
+      player.vocationId = joinedCharacter.vocationId;
+      player.appearance = {
+        ...(player.appearance ?? {}),
+        raceId: joinedCharacter.raceId,
+        vocationId: joinedCharacter.vocationId,
+      };
+    }
+
     // Seed this character's GRID inventory with the class kit, for a character
     // who has none on disk yet.
     //
@@ -1240,16 +1317,538 @@ export class GameSession {
     });
   }
 
+  // ── RP (Fantasy-FiveM social layer) ─────────────────────────────────────
+
+  private _rpReply(ws: WebSocket, command: string, ok: boolean, message?: string, character?: unknown): void {
+    this._sendTo(ws, {
+      type: 'RP_RESULT',
+      command,
+      ok,
+      ...(message !== undefined ? { message } : {}),
+      ...(character !== undefined ? { character } : {}),
+    });
+  }
+
+  private _rpCooldownOk(key: string, cooldownMs: number, now: number): boolean {
+    const last = this.rpCooldowns.get(key) ?? 0;
+    if (now - last < cooldownMs) return false;
+    this.rpCooldowns.set(key, now);
+    return true;
+  }
+
+  private _distXZ(a: { x: number; z: number }, b: { x: number; z: number }): number {
+    const dx = a.x - b.x;
+    const dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+
+  /**
+   * Set a player's persistent RP emote (state + immediate pose broadcast).
+   * Vocation-gated poses refuse silently-false: begging is the beggar's
+   * bowl, praying the pilgrim's, the campfire sit the vagabond's — the
+   * other poses are everybody's. Returns false when refused or unknown.
+   */
+  private _setPlayerEmote(playerId: string, emoteIdRaw: string): boolean {
+    if (!isEmoteId(emoteIdRaw)) return false;
+    const player = this.players.get(playerId);
+    if (!player || player.dead) return false;
+    const emoteId: EmoteId = emoteIdRaw;
+    const vocation = player.vocationId ?? 'vagabond';
+    if (emoteId === 'beg' && vocation !== 'beggar') return false;
+    if (emoteId === 'pray' && vocation !== 'pilgrim') return false;
+    if (emoteId === 'campfire' && vocation !== 'vagabond') return false;
+    player.emoteId = emoteId;
+    this._syncPlayerEntity(playerId);
+    this.chatSystem.broadcastRpEmote(playerId, emoteId);
+    return true;
+  }
+
+  /**
+   * RP command surface. Every branch validates identity, vocation, range,
+   * gold and cooldown server-side; the client sends intents only. Returns
+   * true when the command was an RP command (handled or refused), so the
+   * generic dispatch never sees these names.
+   */
+  private _handleRpCommand(ws: WebSocket, actor: PlayerState, command: string, data: Record<string, unknown>): boolean {
+    const now = Date.now();
+    switch (command) {
+      case 'rp_emote_set': {
+        const emoteId = typeof data.emoteId === 'string' ? data.emoteId : '';
+        const ok = this._setPlayerEmote(actor.id, emoteId);
+        this._rpReply(ws, command, ok, ok ? undefined : 'That emote is not available to you.');
+        return true;
+      }
+      case 'rp_seat': {
+        const seat = AURELIA_SEATS.find((s) => s.id === data.seatId);
+        const seatPos = seat ? seatSitPosition(seat) : null;
+        if (!seat || !seatPos || this._distXZ(actor.position, seat) > 3.2) {
+          this._rpReply(ws, command, false, 'No bench within reach.');
+          return true;
+        }
+        actor.position.x = seatPos.x;
+        actor.position.z = seatPos.z;
+        actor.position.y = getAureliaWalkableSurfaceHeightAt(seatPos.x, seatPos.z);
+        actor.rotation.y = seat.facing;
+        actor.velocity = { x: 0, y: 0, z: 0 };
+        this._syncPlayerEntity(actor.id);
+        this._setPlayerEmote(actor.id, 'sit');
+        this._rpReply(ws, command, true, 'Seated.');
+        return true;
+      }
+      case 'rp_beg_donate': {
+        // Targetless form (`/donate`, the [E] prompt): resolve the nearest
+        // begging player to the actor server-side — the same 3 m rule the
+        // explicit form enforces, so the fallback cannot widen it.
+        let target = typeof data.targetSessionPlayerId === 'string' ? this.players.get(data.targetSessionPlayerId) : undefined;
+        if (!target) {
+          let bestDist = 3;
+          for (const candidate of this.players.values()) {
+            if (candidate.id === actor.id || candidate.emoteId !== 'beg' || candidate.dead) continue;
+            const d = this._distXZ(actor.position, candidate.position);
+            if (d <= bestDist) { target = candidate; bestDist = d; }
+          }
+        }
+        const amount = typeof data.amountGold === 'number' ? Math.floor(data.amountGold) : RP_BEG_DONATE_GOLD;
+        if (!target || target.id === actor.id) { this._rpReply(ws, command, false, 'No beggar there.'); return true; }
+        if (amount !== RP_BEG_DONATE_GOLD) { this._rpReply(ws, command, false, `The bowl takes ${RP_BEG_DONATE_GOLD} gold.`); return true; }
+        if (target.emoteId !== 'beg' || this._distXZ(actor.position, target.position) > 3) {
+          this._rpReply(ws, command, false, 'They are not begging here.');
+          return true;
+        }
+        if (!this._rpCooldownOk(`beg:${actor.id}:${target.id}`, 5_000, now)) {
+          this._rpReply(ws, command, false, 'You just gave. Wait a moment.');
+          return true;
+        }
+        if (!canAfford(actor.id, amount, this.goldPorts)) {
+          this._rpReply(ws, command, false, 'Not enough gold.');
+          return true;
+        }
+        // Credit first, then debit (see creditGold's atomicity rule): a
+        // failed credit leaves the donor untouched; a failed debit after a
+        // successful credit is refunded in the same synchronous block.
+        const credited = creditGold(target.id, amount, this.goldPorts);
+        if (!credited.ok) { this._rpReply(ws, command, false, 'Their bowl is full (inventory unavailable).'); return true; }
+        if (!spendGold(actor.id, amount, this.goldPorts).ok) {
+          // Debit failed after credit (only if the balance moved under us):
+          // take the credit straight back so the bowl never mints gold.
+          spendGold(target.id, amount, this.goldPorts);
+          this._rpReply(ws, command, false, 'Not enough gold.');
+          return true;
+        }
+        this.chatSystem.sendSystemMessageTo(actor.id, `You gave ${amount} gold.`);
+        this.chatSystem.sendSystemMessageTo(target.id, `${actor.name} gave you ${amount} gold. Thank you!`);
+        this._rpReply(ws, command, true, `Donated ${amount} gold.`);
+        return true;
+      }
+      case 'rp_wanted_action': {
+        // Targetless form (`/arrest`, `/ticket`, [E]): nearest wanted player
+        // inside the same 4.5 m rule the explicit form enforces below.
+        let target = typeof data.targetSessionPlayerId === 'string' ? this.players.get(data.targetSessionPlayerId) : undefined;
+        if (!target) {
+          let bestDist = 4.5;
+          for (const candidate of this.players.values()) {
+            if (candidate.id === actor.id || !(candidate.wantedLevel && candidate.wantedLevel > 0)) continue;
+            const d = this._distXZ(actor.position, candidate.position);
+            if (d <= bestDist) { target = candidate; bestDist = d; }
+          }
+        }
+        const action = data.action === 'ticket' ? 'ticket' : 'arrest';
+        if ((actor.vocationId ?? 'vagabond') !== 'constable') {
+          this._rpReply(ws, command, false, 'Only a constable may do that.');
+          return true;
+        }
+        if (!target || target.id === actor.id || !(target.wantedLevel && target.wantedLevel > 0)) {
+          this._rpReply(ws, command, false, 'No wanted player there.');
+          return true;
+        }
+        if (this._distXZ(actor.position, target.position) > 4.5) {
+          this._rpReply(ws, command, false, 'Too far.');
+          return true;
+        }
+        if (action === 'arrest') {
+          if (!this._rpCooldownOk(`arrest:${actor.id}`, WANTED_ARREST_COOLDOWN_MS, now)) {
+            this._rpReply(ws, command, false, 'The cuffs need a moment.');
+            return true;
+          }
+          target.cuffedUntilMs = now + WANTED_ARREST_DURATION_MS;
+          target.wantedLevel = 0;
+          this._syncPlayerEntity(target.id);
+          this.chatSystem.sendSystemMessageTo(target.id, `${actor.name} cuffed you!`);
+          this._rpReply(ws, command, true, `Arrested ${target.name}.`);
+        } else {
+          if (!this._rpCooldownOk(`ticket:${actor.id}`, 10_000, now)) {
+            this._rpReply(ws, command, false, 'Slow down with the tickets.');
+            return true;
+          }
+          const TICKET_GOLD = 25;
+          const balance = getGoldBalance(target.id, this.goldPorts);
+          const fine = balance.known ? Math.min(TICKET_GOLD, balance.total) : 0;
+          if (fine > 0 && spendGold(target.id, fine, this.goldPorts).ok) {
+            if (!creditGold(actor.id, fine, this.goldPorts).ok) creditGold(target.id, fine, this.goldPorts);
+          }
+          target.wantedLevel = Math.max(0, target.wantedLevel - 1);
+          this._syncPlayerEntity(target.id);
+          this.chatSystem.sendSystemMessageTo(target.id, `${actor.name} fined you ${fine} gold.`);
+          this._rpReply(ws, command, true, `Fined ${target.name} ${fine} gold.`);
+        }
+        return true;
+      }
+      case 'rp_campfire_place': {
+        if ((actor.vocationId ?? 'vagabond') !== 'vagabond') {
+          this._rpReply(ws, command, false, 'Only a vagabond builds campfires.');
+          return true;
+        }
+        const id = `cf_${actor.id}`;
+        this.rpCampfires.set(id, {
+          ownerId: actor.id,
+          x: actor.position.x,
+          y: actor.position.y,
+          z: actor.position.z,
+          expiresAtMs: now + RP_CAMPFIRE_DURATION_MS,
+        });
+        this._broadcastCampfires();
+        this._rpReply(ws, command, true, 'Campfire lit.');
+        return true;
+      }
+      case 'rp_notice_board_post': {
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        if (text.length === 0 || text.length > RP_NOTICE_BOARD_MAX_TEXT_LENGTH) {
+          this._rpReply(ws, command, false, `Posts are 1–${RP_NOTICE_BOARD_MAX_TEXT_LENGTH} characters.`);
+          return true;
+        }
+        if (!this._rpCooldownOk(`notice:${actor.id}`, 10_000, now)) {
+          this._rpReply(ws, command, false, 'One post at a time — wait a moment.');
+          return true;
+        }
+        this.rpNoticeBoard.push({
+          authorSessionPlayerId: actor.id,
+          authorName: actor.name,
+          text,
+          postedAtMs: now,
+        });
+        if (this.rpNoticeBoard.length > RP_NOTICE_BOARD_MAX_ENTRIES) {
+          this.rpNoticeBoard = this.rpNoticeBoard.slice(-RP_NOTICE_BOARD_MAX_ENTRIES);
+        }
+        this._broadcastAll({ type: 'RP_NOTICE_BOARD', entries: this.rpNoticeBoard });
+        this._rpReply(ws, command, true, 'Posted.');
+        return true;
+      }
+      case 'rp_notice_board_list': {
+        this._sendTo(ws, { type: 'RP_NOTICE_BOARD', entries: this.rpNoticeBoard });
+        return true;
+      }
+      case 'rp_informant_tip': {
+        if ((actor.vocationId ?? 'vagabond') !== 'beggar') {
+          this._rpReply(ws, command, false, 'Only a beggar works the informants.');
+          return true;
+        }
+        if (!this._rpCooldownOk(`tip:${actor.id}`, 60_000, now)) {
+          this._rpReply(ws, command, false, 'The informant needs time to forget you asked.');
+          return true;
+        }
+        const TIP_COST = 10;
+        if (!spendGold(actor.id, TIP_COST, this.goldPorts).ok) {
+          this._rpReply(ws, command, false, `The tip costs ${TIP_COST} gold.`);
+          return true;
+        }
+        // Deterministic rotation over the entry portals: repeatable
+        // inquiries walk the landmarks without a random source in the sim.
+        const portals = ALL_DUNGEON_PORTALS.filter((p) => p.maxPlayers <= 5);
+        const tip = portals.length > 0
+          ? portals[Math.floor(now / 60_000) % portals.length]
+          : null;
+        this.chatSystem.sendSystemMessageTo(
+          actor.id,
+          tip
+            ? `Psst… the ${tip.label} gate stands at (${Math.round(tip.x)}, ${Math.round(tip.z)}). Keep it quiet.`
+            : 'Psst… nothing worth selling today.',
+        );
+        this._rpReply(ws, command, true, 'Tip bought.');
+        return true;
+      }
+      case 'rp_vocation_switch': {
+        const nearNpc = AURELIA_NPCS.some((npc) => this._distXZ(actor.position, npc) <= 12);
+        if (!nearNpc) {
+          this._rpReply(ws, command, false, 'Seek the post at the Sunwell square to change your calling.');
+          return true;
+        }
+        const character = this.characterForPlayer(actor.id);
+        if (!character) {
+          this._rpReply(ws, command, false, 'No character sheet to change.');
+          return true;
+        }
+        const next = {
+          raceId: typeof data.raceId === 'string' ? sanitizeRaceId(data.raceId) : character.raceId,
+          vocationId: typeof data.vocationId === 'string' ? sanitizeVocationId(data.vocationId) : character.vocationId,
+          jobId: typeof data.jobId === 'string' ? sanitizeFrontierJobId(data.jobId) : character.jobId,
+        };
+        const result = characterStore.switchPillars(accountIdOfSessionPlayerId(actor.id), character.characterId, next, now);
+        if (!result.ok) {
+          this._rpReply(ws, command, false, result.reason === 'cooldown' ? 'Your calling was changed recently — the post refuses for now.' : 'No character sheet to change.');
+          return true;
+        }
+        if (result.changed) {
+          actor.raceId = result.character.raceId;
+          actor.vocationId = result.character.vocationId;
+          actor.appearance = {
+            ...(actor.appearance ?? {}),
+            raceId: result.character.raceId,
+            vocationId: result.character.vocationId,
+          };
+          this._syncPlayerEntity(actor.id);
+          this._broadcastOthers(actor.id, {
+            type: 'PLAYER_APPEARANCE',
+            playerId: actor.id,
+            appearance: actor.appearance,
+          });
+        }
+        // The full summary rides the reply so the actor's character screen
+        // can adopt the server sheet immediately (the lock path at join
+        // would otherwise be the only adoption point, weeks later).
+        this._rpReply(
+          ws,
+          command,
+          true,
+          result.changed ? `Calling changed: ${VOCATION_PROFILES[result.character.vocationId].label}.` : 'Already your calling.',
+          {
+            name: result.character.name,
+            archetypeId: result.character.archetypeId,
+            allocation: result.character.allocation,
+            hardcore: result.character.hardcore,
+            jobId: result.character.jobId,
+            gender: result.character.gender,
+            raceId: result.character.raceId,
+            vocationId: result.character.vocationId,
+          },
+        );
+        return true;
+      }
+      case 'raid_command': {
+        this.hooks?.onRaidCommand?.(ws, actor.id, data.raid ?? data);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  private _broadcastCampfires(): void {
+    const now = Date.now();
+    const campfires: Array<{ id: string; x: number; y: number; z: number; expiresAtMs: number }> = [];
+    for (const [id, fire] of this.rpCampfires) {
+      if (fire.expiresAtMs > now) campfires.push({ id, x: fire.x, y: fire.y, z: fire.z, expiresAtMs: fire.expiresAtMs });
+    }
+    this._broadcastAll({ type: 'RP_CAMPFIRE_STATE', campfires });
+  }
+
+  /**
+   * Mark this session as a raid-group instance and rescale its authored
+   * boss to the group size. Called by the lobby AFTER every member has
+   * provisioned (arming read 1 player), so the scale is the true headcount.
+   */
+  setRaidInstanceInfo(groupKey: string, expectedSize: number): void {
+    this.raidGroupKey = groupKey;
+    this.raidSize = Math.max(1, Math.floor(expectedSize));
+    this.frontierPackRuntime.scaleAuthoredBoss(raidBossHealthScale(this.raidSize));
+    this.raidNextSoakAtMs = Date.now() + 15_000;
+  }
+
+  /**
+   * Personal loot: every player present in the raid instance rolls their
+   * own copy of the boss table and is credited directly. No corpse race,
+   * no shared drops — the anti-lottery rule from the raid spec.
+   */
+  private _grantRaidPersonalLoot(death: FrontierMobDeath): void {
+    const archetype = PACK_ARCHETYPES_BY_ID.get(death.archetypeId);
+    if (!archetype) return;
+    const roller = createLootRoller(() => this.frontierPackRuntime.nextDropWorldObjectId());
+    const killer = death.killedByPlayerId ? this.players.get(death.killedByPlayerId) : undefined;
+    const at = killer?.position ?? death.position;
+    for (const player of this.players.values()) {
+      const drops = roller(archetype, at, () => this.frontierMobRandom());
+      for (const drop of drops) {
+        const metadata = sanitizeCreditedItemMetadata({
+          version: drop.version,
+          instanceId: drop.instanceId,
+          seed: drop.seed,
+          colorSeed: drop.colorSeed,
+          rarity: drop.rarity,
+          baseItemId: drop.baseItemId,
+          gasAffixes: drop.gasAffixes,
+          affixes: drop.affixes,
+          enhancementLevel: drop.enhancementLevel,
+          isCorrupted: drop.isCorrupted,
+          sourceTableId: drop.sourceTableId,
+        });
+        this._creditItemToPlayer(player.id, drop.itemId, drop.quantity, metadata);
+      }
+      this.chatSystem.sendSystemMessageTo(player.id, 'Boss defeated — your personal loot was credited.');
+    }
+  }
+
+  /**
+   * Soak mechanics: while the authored boss lives, two rune circles pulse
+   * on a 30 s cadence; each needs its headcount inside before expiry or
+   * the boss lands a raid-wide pulse. Coordination, not dodging — the
+   * telegraph is broadcast so the HUD can ring the circles.
+   */
+  private _processRaidSoak(now: number): void {
+    if (this.raidGroupKey === null) return;
+    const boss = this.frontierPackRuntime.findAuthoredBoss();
+    if (!boss) {
+      if (this.raidSoaks.length > 0) {
+        for (const soak of this.raidSoaks) {
+          this._broadcastAll({ type: 'BOSS_SOAK_RESOLVED', bossEntityId: soak.bossEntityId, satisfied: true });
+        }
+        this.raidSoaks = [];
+      }
+      return;
+    }
+    const bossEntityId = `boss_${boss.index}_${boss.generation}`;
+
+    if (this.raidSoaks.length === 0) {
+      if (now < this.raidNextSoakAtMs) return;
+      const required = this.raidSize >= 12 ? 3 : 2;
+      const expiresAtMs = now + 20_000;
+      this.raidSoaks = [-10, 10].map((offset) => ({
+        bossEntityId,
+        center: { x: boss.position.x + offset, y: boss.position.y, z: boss.position.z },
+        radiusM: 7,
+        requiredPlayers: required,
+        soakCount: 0,
+        expiresAtMs,
+      }));
+      for (const soak of this.raidSoaks) {
+        this._broadcastAll({ type: 'BOSS_SOAK_TELEGRAPH', telegraph: soak });
+      }
+      this.raidSoakBroadcastAtMs = now;
+      return;
+    }
+
+    let countsChanged = false;
+    for (const soak of this.raidSoaks) {
+      let count = 0;
+      for (const player of this.players.values()) {
+        if (player.dead) continue;
+        const dx = player.position.x - soak.center.x;
+        const dz = player.position.z - soak.center.z;
+        if (dx * dx + dz * dz <= soak.radiusM * soak.radiusM) count += 1;
+      }
+      if (count !== soak.soakCount) {
+        soak.soakCount = count;
+        countsChanged = true;
+      }
+    }
+    if (countsChanged && now - this.raidSoakBroadcastAtMs >= 1000) {
+      this.raidSoakBroadcastAtMs = now;
+      for (const soak of this.raidSoaks) {
+        this._broadcastAll({ type: 'BOSS_SOAK_TELEGRAPH', telegraph: soak });
+      }
+    }
+
+    const first = this.raidSoaks[0];
+    if (first && now >= first.expiresAtMs) {
+      for (const soak of this.raidSoaks) {
+        const satisfied = soak.soakCount >= soak.requiredPlayers;
+        this._broadcastAll({ type: 'BOSS_SOAK_RESOLVED', bossEntityId: soak.bossEntityId, satisfied });
+        if (!satisfied) {
+          for (const player of [...this.players.values()]) {
+            if (player.dead) continue;
+            this.applyDamage(player.id, Math.max(1, Math.round(player.maxHealth * 0.12)), soak.bossEntityId);
+          }
+        }
+      }
+      this.raidSoaks = [];
+      this.raidNextSoakAtMs = now + 30_000;
+    }
+  }
+
+  /**
+   * Per-tick RP auras, kept OUT of the shield/lifecycle module because they
+   * are social-layer boons, not base regeneration: campfire healing, the
+   * pilgrim pulse + blessing regen, wanted decay, and the arrest cuff's
+   * movement freeze. Runs inside the active-round tick beside shield regen.
+   */
+  private _processRpTick(now: number, step: number): void {
+    // Campfires: expire, then heal everyone standing in the warmth.
+    let campfireChanged = false;
+    for (const [id, fire] of this.rpCampfires) {
+      if (fire.expiresAtMs <= now) {
+        this.rpCampfires.delete(id);
+        campfireChanged = true;
+      }
+    }
+    if (campfireChanged) this._broadcastCampfires();
+
+    for (const player of this.players.values()) {
+      if (player.dead) continue;
+
+      // Arrest cuff: no input reaches the movement integrator.
+      if (player.cuffedUntilMs !== undefined && player.cuffedUntilMs > now) {
+        player.currentInput = createIdleInputState();
+        player.velocity.x = 0;
+        player.velocity.z = 0;
+      }
+
+      // Wanted decay: one level per two quiet minutes since the last offence.
+      if (player.wantedLevel && player.wantedLevel > 0 && player.lastOffenseAtMs && now - player.lastOffenseAtMs >= 120_000) {
+        player.wantedLevel -= 1;
+        player.lastOffenseAtMs = now;
+        this._syncPlayerEntity(player.id);
+      }
+
+      let heal = 0;
+      let nearCampfire = false;
+      for (const fire of this.rpCampfires.values()) {
+        if (this._distXZ(player.position, fire) <= 5) { heal += 2 * step; nearCampfire = true; break; }
+      }
+      // Travel warmth: keep the movement-status entry alive while in the
+      // fire's radius; it expires on its own two seconds after leaving.
+      if (nearCampfire) {
+        const statuses = player.activeMovementStatuses ?? [];
+        const warmth = statuses.find((s) => s.statusId === 'status_campfire_warmth');
+        if (warmth) warmth.expiresAt = now + 2000;
+        else statuses.push({ statusId: 'status_campfire_warmth', expiresAt: now + 2000 });
+        player.activeMovementStatuses = statuses;
+      }
+      if (player.blessingUntilMs !== undefined && player.blessingUntilMs > now) heal += 1 * step;
+      if (heal > 0 && player.health < player.maxHealth) {
+        player.health = Math.min(player.maxHealth, player.health + heal);
+        this._syncPlayerEntity(player.id);
+      }
+    }
+
+    // Pilgrim pulse at 1 Hz: praying refreshes the blessing on everyone near.
+    for (const pilgrim of this.players.values()) {
+      if (pilgrim.dead || pilgrim.emoteId !== 'pray' || (pilgrim.vocationId ?? 'vagabond') !== 'pilgrim') continue;
+      const last = this.rpBlessingPulseAt.get(pilgrim.id) ?? 0;
+      if (now - last < 1000) continue;
+      this.rpBlessingPulseAt.set(pilgrim.id, now);
+      for (const other of this.players.values()) {
+        if (other.dead) continue;
+        if (this._distXZ(pilgrim.position, other.position) <= RP_PILGRIM_BLESSING_RANGE_M) {
+          if (other.blessingUntilMs !== pilgrim.blessingUntilMs) {
+            other.blessingUntilMs = now + RP_PILGRIM_BLESSING_DURATION_MS;
+            this._syncPlayerEntity(other.id);
+          }
+        }
+      }
+    }
+  }
+
   handleGameplayCommand(ws: WebSocket, command: string, data: Record<string, unknown>): void {
     const actor = this.getPlayerByWs(ws);
     if (!actor) return;
+
+    if (this._handleRpCommand(ws, actor, command, data)) return;
 
     // F5: chat send — handled here rather than in executeGameplayCommand so the
     // generic command file stays map-agnostic.
     if (command === 'chat_send') {
       const channel = String(data.channel ?? 'global');
       const text = String(data.text ?? '');
-      this.chatSystem.handleChatSend(actor.id, channel as 'global' | 'local' | 'system', text, ws);
+      const rpChannel = typeof data.rpChannel === 'string' ? data.rpChannel : undefined;
+      this.chatSystem.handleChatSend(actor.id, channel as 'global' | 'local' | 'system', text, ws, rpChannel);
       return;
     }
 
@@ -1904,8 +2503,18 @@ export class GameSession {
     targetId: string,
     amount: number,
     sourceId: string,
-    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
+    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit; damageType?: string },
   ): boolean {
+    // Race immunity, resolved HERE at the one damage entry: automaton and
+    // undead bodies take no poison (the construct/skeleton has no blood to
+    // poison). Bleed has no damage channel in this engine (it is the
+    // downed life-state, not a damage-over-time), so poison is the whole
+    // honest surface of the trait today.
+    if (damage?.damageType === 'poison') {
+      const targetPlayer = this.players.get(targetId);
+      const race = targetPlayer?.raceId ? RACE_PROFILES[targetPlayer.raceId] : undefined;
+      if (race?.poisonBleedImmune) return false;
+    }
     const sourcePlayer = this.players.get(sourceId);
     const scaledAmount = sourcePlayer
       ? Math.max(0, Math.round(amount * sourcePlayer.damageMultiplier * 100) / 100)
@@ -1950,6 +2559,15 @@ export class GameSession {
         }
       },
     });
+
+    // Hub offence: a player kill in the persistent frontier marks the
+    // killer wanted (constables see it on nametags; it decays in the RP
+    // tick). Arena/dungeon kills are the game there, not offences.
+    if (killedBySource && sourcePlayer && sourceId !== targetId && this.isAureliaFrontierSession()) {
+      sourcePlayer.wantedLevel = Math.min(3, (sourcePlayer.wantedLevel ?? 0) + 1);
+      sourcePlayer.lastOffenseAtMs = Date.now();
+      this._syncPlayerEntity(sourceId);
+    }
 
     // A reviver who just went down mid-channel can no longer revive anyone.
     const sourceAfter = this.players.get(sourceId);
@@ -2180,6 +2798,12 @@ export class GameSession {
     const entry = vendor?.inventory.find((e) => e.id === entryId);
     if (!vendor || !entry) return refuse('Unknown vendor item.');
 
+    // Human merchant bonus (race trait): vendor prices discounted by the
+    // race profile's fraction. There is no sell-to-vendor path in this
+    // engine, so the bonus lives on the buy side where prices exist.
+    const merchantBonus = RACE_PROFILES[sanitizeRaceId(player.raceId)].merchantBonusFraction;
+    const price = Math.max(1, Math.ceil(entry.price * (1 - merchantBonus)));
+
     if (entry.kind === 'skill') {
       // Skills live on the CHARACTER RECORD (the persisted truth spendSkillPoint
       // also writes). Grantability is checked BEFORE any debit: unknown/no
@@ -2189,7 +2813,7 @@ export class GameSession {
       if (!character) return refuse('No character to teach.');
       if ((character.skills[skillId] ?? 0) > 0) return refuse('Skill already learned.');
 
-      if (!spendGold(playerId, entry.price, this.goldPorts).ok) {
+      if (!spendGold(playerId, price, this.goldPorts).ok) {
         return refuse('Not enough gold.');
       }
       characterStore.put({
@@ -2201,7 +2825,7 @@ export class GameSession {
       return { ok: true, reason: null, remainingGold: getGoldBalance(playerId, this.goldPorts).total };
     }
 
-    if (!spendGold(playerId, entry.price, this.goldPorts).ok) {
+    if (!spendGold(playerId, price, this.goldPorts).ok) {
       return refuse('Not enough gold.');
     }
 
@@ -2211,7 +2835,7 @@ export class GameSession {
       if (!granted.ok) {
         // Debit happened; grant failed — refund so a failed grant never
         // eats gold. (giveItem failure modes are inventory-unavailable.)
-        inventoryManager.giveItem(inventoryId, GOLD_ITEM_ID, entry.price);
+        inventoryManager.giveItem(inventoryId, GOLD_ITEM_ID, price);
         return refuse('Could not carry that item.');
       }
       this._sendTo(player.ws as WebSocket, {
@@ -2437,6 +3061,8 @@ export class GameSession {
         step,
         syncPlayerEntity: (playerId: string) => this._syncPlayerEntity(playerId),
       });
+      this._processRpTick(now, step);
+      this._processRaidSoak(now);
       this._updateBots(now);
       applyActivePlayerMovement({
         players: this.players.values(),
@@ -2862,12 +3488,22 @@ export class GameSession {
 
     if (!outcome.died) return;
 
-    for (const drop of outcome.drops) {
+    // Raid boss kills pay PERSONAL loot (credited in `_onFrontierMobKilled`),
+    // never world drops: sixteen people clicking one corpse is the lottery
+    // this rule exists to delete, and placing both would double-pay it.
+    const personalRaidBoss = outcome.authoredBoss === true && this.raidGroupKey !== null;
+    if (!personalRaidBoss) for (const drop of outcome.drops) {
       // Risk-mode gold: the multiplier applies at drop creation (server
       // rolls the quantity, so the prestigious loot is the loot).
+      // Campfire luck: a kill scored inside a campfire's warmth pays a
+      // quarter more gold — the road-event bonus the vagabond fire exists for.
+      const killer = this.players.get(sourcePlayerId);
+      const campfireLuck = killer && [...this.rpCampfires.values()].some((f) => this._distXZ(killer.position, f) <= 5);
       const quantity = this.dungeonRunModifier !== 'NORMAL' && isGoldItemId(drop.itemId)
-        ? Math.ceil(drop.quantity * RISK_MODE_GOLD_MULTIPLIER)
-        : drop.quantity;
+        ? Math.ceil(drop.quantity * RISK_MODE_GOLD_MULTIPLIER * (campfireLuck ? 1.25 : 1))
+        : isGoldItemId(drop.itemId) && campfireLuck
+          ? Math.ceil(drop.quantity * 1.25)
+          : drop.quantity;
       this._placeLootDrop(quantity === drop.quantity ? drop : { ...drop, quantity });
     }
 
@@ -2922,6 +3558,9 @@ export class GameSession {
       // or a zone boss-variant (`boss_…`, the client boss controller's
       // convention) died in a session without authored packs.
       if (!this.runCleared && (death.authoredBoss === true || death.archetypeId.startsWith('boss_'))) {
+        if (death.authoredBoss === true && this.raidGroupKey !== null) {
+          this._grantRaidPersonalLoot(death);
+        }
         this._completeDungeonRun(Date.now());
       }
     }
@@ -3002,6 +3641,11 @@ export class GameSession {
     if (!(amount > 0)) return;
     const player = this.players.get(playerId);
     if (!player) return;
+    // Pilgrim blessing: +5% XP while blessed. Applied HERE, the one shared
+    // award path, so quest and kill XP cannot disagree about the boon.
+    if (player.blessingUntilMs !== undefined && player.blessingUntilMs > Date.now()) {
+      amount = Math.max(1, Math.round(amount * 1.05));
+    }
     const record = this.characterForPlayer(player.id);
     if (record) {
       const result = characterStore.awardXp(record.characterId, amount);
@@ -3917,6 +4561,23 @@ export class GameSession {
       snapshots: this.snapshots,
       snapshotDiagnostics: this.snapshotDiagnostics,
       relevanceRadius: SNAPSHOT_RELEVANCE_RADIUS,
+      // The grid was built every tick and thrown away (never passed) — the
+      // scan list fell back to every entity. Passing it activates the
+      // designed narrowing; the 72 m distance test below it is unchanged.
+      aoi: this.aoiBroadcaster,
+      // Overworld interest management: strangers replicate within 160 m,
+      // nearest 32; party/raid members are priority at any distance.
+      ...(this.isAureliaFrontierSession() ? {
+        playerInterestRadiusM: PLAYER_INTEREST_RADIUS_M,
+        maxReplicatedRemotePlayers: MAX_REPLICATED_REMOTE_PLAYERS,
+        priorityPlayerIdsFor: (viewerId: string) => {
+          const party = this.hooks?.getGroupMemberIds?.(viewerId, 'party');
+          const raid = this.hooks?.getGroupMemberIds?.(viewerId, 'raid');
+          if (!party && !raid) return null;
+          return new Set([...(party ?? []), ...(raid ?? [])]);
+        },
+        aoiKnownByPlayer: this.aoiKnownByPlayer,
+      } : {}),
       canSendToPlayer: (player) => player.ws?.readyState === WebSocket.OPEN,
       sendToPlayer: (player, payload) => {
         if (player.ws) {
@@ -4112,6 +4773,13 @@ export class GameSession {
       ...(player.lifeState === 'DOWNED' && player.downedUntilMs !== null && player.downedUntilMs !== undefined
         ? { downedRemainingSec: Math.max(0, Math.ceil((player.downedUntilMs - Date.now()) / 1000)) }
         : {}),
+      // RP identity travels like lifeState: race/vocation constant per
+      // session (delta sends them once), emote/wanted only while meaningful.
+      raceId: player.raceId ?? 'human_male',
+      vocationId: player.vocationId ?? 'vagabond',
+      ...(player.emoteId && player.emoteId !== 'none' ? { emoteId: player.emoteId } : {}),
+      ...(player.wantedLevel ? { wantedLevel: player.wantedLevel } : {}),
+      ...(player.appearance ? { appearance: player.appearance } : {}),
       statusMovementModifier: player.statusMovementModifier ? cloneStatusMovementModifier(player.statusMovementModifier) : null,
        IS_PLAYER_CONTROLLED: player.isBot !== true,
     };
@@ -5018,6 +5686,8 @@ export class GameSession {
     getInventory: (playerId) => inventoryManager.get(this.inventoryIdFor(playerId)),
     removeItem: (playerId, itemId, quantity) =>
       inventoryManager.removeItem(this.inventoryIdFor(playerId), itemId, quantity).ok,
+    addItem: (playerId, itemId, quantity) =>
+      inventoryManager.giveItem(this.inventoryIdFor(playerId), itemId, quantity).ok,
   };
 
   private readonly tradePorts: TradePorts = {

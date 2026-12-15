@@ -56,7 +56,7 @@ function makeHarness(): Harness {
 function message(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
     id: 'm1',
-    sender: 'Alice',
+    senderName: 'Alice',
     senderId: 'p1',
     channel: 'local',
     text: 'draws a dagger',
@@ -163,7 +163,7 @@ describe('ChatBubbles — the cost and the exit', () => {
     harness.bubbles.showMessage(message());
     harness.advance(16);
     harness.advance(6_100); // p1 expires
-    harness.bubbles.showMessage(message({ id: 'm2', senderId: 'p2', sender: 'Bram', text: 'waves' }));
+    harness.bubbles.showMessage(message({ id: 'm2', senderId: 'p2', senderName: 'Bram', text: 'waves' }));
     harness.advance(16);
 
     expect((harness.bubbles.getDebugState().total as number)).toBe(1);

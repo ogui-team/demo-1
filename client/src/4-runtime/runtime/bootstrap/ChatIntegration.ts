@@ -65,6 +65,7 @@ export class ChatIntegration {
       {
         sendChat: (channel, text) => {
           if (this.routePartyCommand(text)) return;
+          if (this.routeRpCommand(text)) return;
           // 'chat_send' is the wire name the server's command union declares
           // (GameplayCommands.ts) and its switch matches exactly — the old
           // 'CHAT_SEND' casing fell into `default: break` and no chat message
@@ -138,13 +139,15 @@ export class ChatIntegration {
   }
 
   private wireGameBus(): void {
+    // broadcast:false — the network layer emitted these on the bus; receiving
+    // them back through `receive()`'s own emit would recurse (see ChatSystem).
     gameBus.on('CHAT_MESSAGE_RECEIVED', ({ message }) => {
-      this.chat.receive(message);
+      this.chat.receive(message, { broadcast: false });
     });
 
     gameBus.on(CHAT_HISTORY_SYNC, ({ messages }: { messages: ChatMessage[] }) => {
       for (const message of messages) {
-        this.chat.receive(message);
+        this.chat.receive(message, { broadcast: false });
       }
     });
   }
@@ -195,12 +198,71 @@ export class ChatIntegration {
     return false;
   }
 
+  /**
+   * RP channel + emote shortcuts. `/whisper`, `/shout`, `/say`, `/ooc`,
+   * `/party <text>`, `/raid <text>` select the RP channel (the server applies
+   * ITS range table — the wire channel here is only the legacy bucket the
+   * line lands in). `/beg`, `/pray`, `/cheer`, `/campfire` are the RP emotes
+   * the server slash parser does not know; they go straight to `rp_emote_set`.
+   */
+  private routeRpCommand(text: string): boolean {
+    const trimmed = text.trim();
+    const emote = /^\/(beg|pray|cheer|campfire)$/.exec(trimmed);
+    if (emote) {
+      this.multiplayerClient.sendGameplayCommand('rp_emote_set', { emoteId: emote[1] });
+      return true;
+    }
+    // Targetless RP verbs: the server resolves the nearest valid target
+    // (begging player / wanted player) under the same range rules.
+    if (trimmed === '/campfireplace') {
+      this.multiplayerClient.sendGameplayCommand('rp_campfire_place', {});
+      return true;
+    }
+    if (trimmed === '/donate') {
+      this.multiplayerClient.sendGameplayCommand('rp_beg_donate', { amountGold: 5 });
+      return true;
+    }
+    if (trimmed === '/arrest') {
+      this.multiplayerClient.sendGameplayCommand('rp_wanted_action', { action: 'arrest' });
+      return true;
+    }
+    if (trimmed === '/ticket') {
+      this.multiplayerClient.sendGameplayCommand('rp_wanted_action', { action: 'ticket' });
+      return true;
+    }
+    if (trimmed === '/board') {
+      this.multiplayerClient.sendGameplayCommand('rp_notice_board_list', {});
+      return true;
+    }
+    const switchMatch = /^\/(vocation|race|faction)\s+(\S+)$/.exec(trimmed);
+    if (switchMatch) {
+      const field = switchMatch[1] === 'vocation' ? 'vocationId' : switchMatch[1] === 'race' ? 'raceId' : 'jobId';
+      this.multiplayerClient.sendGameplayCommand('rp_vocation_switch', { [field]: switchMatch[2] });
+      return true;
+    }
+    const speech = /^\/(whisper|w|shout|say|ooc|party|raid)\s+(.+)$/s.exec(trimmed);
+    if (!speech) return false;
+    const word = speech[1]!;
+    const rpChannel = word === 'w' ? 'whisper' : word;
+    const wireChannel =
+      rpChannel === 'whisper' || rpChannel === 'say' || rpChannel === 'shout' ? 'local'
+      : rpChannel === 'party' || rpChannel === 'raid' ? 'lfg'
+      : 'global';
+    this.multiplayerClient.sendGameplayCommand('chat_send', {
+      channel: wireChannel,
+      rpChannel,
+      text: speech[2]!.trim(),
+    });
+    return true;
+  }
+
   /** Show a local system notice (command usage) in the chat window. */
   private showChatUsage(text: string): void {
     this.systemMessageSeq += 1;
     this.window.appendMessage({
       id: `system_${this.systemMessageSeq}`,
-      sender: 'System',
+      senderId: 'system',
+      senderName: 'System',
       channel: 'system',
       text,
       timestamp: Date.now(),

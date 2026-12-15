@@ -44,6 +44,10 @@ import {
   parseAvatarEmoteCommand,
   parseAvatarStatusCommand,
   parseChatCommand,
+  RP_CHAT_RANGES_M,
+  isRPChatChannel,
+  isEmoteId,
+  type RPChatChannel,
 } from '@shared/contracts';
 
 interface ChatSystemDeps {
@@ -52,6 +56,17 @@ interface ChatSystemDeps {
   sendTo: (ws: WebSocket, message: unknown) => void;
   broadcastOthers: (excludePlayerId: string, message: unknown) => void;
   getPlayerPosition: (playerId: string) => Vec3 | undefined;
+  /**
+   * Persistent RP emote state (`EmoteId` vocabulary). Called for `/sit`-style
+   * avatar commands that have an RP equivalent and for every `rp_emote_set`.
+   * The session owns the state (it replicates in the snapshot); chat only
+   * reports the intent — same split as ownership elsewhere.
+   */
+  onPlayerEmote?: (playerId: string, emoteId: string) => void;
+  /** Party roster by SESSION player id; null = not in a party. */
+  getPartyMemberIds?: (playerId: string) => readonly string[] | null;
+  /** Raid roster by SESSION player id; null = not in a raid. */
+  getRaidMemberIds?: (playerId: string) => readonly string[] | null;
 }
 
 export class ChatSystem {
@@ -60,6 +75,9 @@ export class ChatSystem {
   private readonly sendTo: (ws: WebSocket, message: unknown) => void;
   private readonly broadcastOthers: (excludePlayerId: string, message: unknown) => void;
   private readonly getPlayerPosition: (playerId: string) => Vec3 | undefined;
+  private readonly onPlayerEmote: ((playerId: string, emoteId: string) => void) | undefined;
+  private readonly getPartyMemberIds: ((playerId: string) => readonly string[] | null) | undefined;
+  private readonly getRaidMemberIds: ((playerId: string) => readonly string[] | null) | undefined;
   private readonly messageIdCounter: { value: number };
 
   constructor(deps: ChatSystemDeps) {
@@ -68,6 +86,9 @@ export class ChatSystem {
     this.sendTo = deps.sendTo;
     this.broadcastOthers = deps.broadcastOthers;
     this.getPlayerPosition = deps.getPlayerPosition;
+    this.onPlayerEmote = deps.onPlayerEmote;
+    this.getPartyMemberIds = deps.getPartyMemberIds;
+    this.getRaidMemberIds = deps.getRaidMemberIds;
     this.messageIdCounter = { value: 0 };
   }
 
@@ -81,7 +102,7 @@ export class ChatSystem {
   }
 
   /** Handle a client chat send intent. Returns true if accepted. */
-  handleChatSend(playerId: string, channel: ChatChannel, text: string, ws: WebSocket): boolean {
+  handleChatSend(playerId: string, channel: ChatChannel, text: string, ws: WebSocket, rpChannelRaw?: string): boolean {
     const player = this.players.get(playerId);
     if (!player) return false;
 
@@ -93,6 +114,9 @@ export class ChatSystem {
     const emoteId = parseAvatarEmoteCommand(text);
     if (emoteId) {
       this.broadcastEmote(playerId, emoteId);
+      // `/sit`, `/salute`, `/kneel` have persistent RP equivalents; the
+      // transient-only poses (wave/point/dance/lean) leave the state alone.
+      if (isEmoteId(emoteId)) this.onPlayerEmote?.(playerId, emoteId);
       return true;
     }
 
@@ -115,7 +139,29 @@ export class ChatSystem {
     if (parsed.type === 'empty-command') return false;
 
     const isEmote = parsed.type === 'emote';
-    const resolvedChannel: ChatChannel = isEmote ? 'local' : channel;
+
+    // RP channels resolve HERE, server-side: the range table is the
+    // contract's (`RP_CHAT_RANGES_M`), and a client-supplied channel name
+    // only selects WHICH row — it can never widen one, because the lookup
+    // below reads the range from the table, not from the wire. `/me` stays
+    // an emote line at legacy local range regardless of RP selection.
+    const rpChannel: RPChatChannel | undefined =
+      !isEmote && rpChannelRaw !== undefined && isRPChatChannel(rpChannelRaw) ? rpChannelRaw : undefined;
+    const rpRangeM = rpChannel !== undefined ? RP_CHAT_RANGES_M[rpChannel] : undefined;
+    const rpMemberIds: readonly string[] | null =
+      rpChannel === 'party' ? (this.getPartyMemberIds?.(playerId) ?? null)
+      : rpChannel === 'raid' ? (this.getRaidMemberIds?.(playerId) ?? this.getPartyMemberIds?.(playerId) ?? null)
+      : null;
+
+    const resolvedChannel: ChatChannel = isEmote
+      ? 'local'
+      : rpChannel === 'whisper' || rpChannel === 'say' || rpChannel === 'shout'
+        ? 'local'
+        : rpChannel === 'party' || rpChannel === 'raid'
+          ? 'lfg'
+          : rpChannel === 'ooc'
+            ? 'global'
+            : channel;
     const resolvedText = isEmote ? parsed.action : text;
     const kind: ChatMessageKind = isEmote ? 'emote' : 'say';
 
@@ -128,21 +174,35 @@ export class ChatSystem {
 
     const message: ChatMessage = {
       id: `chat_${Date.now()}_${++this.messageIdCounter.value}`,
-      sender: player.name ?? playerId,
+      senderId: playerId,
+      senderName: player.name ?? playerId,
       channel: resolvedChannel,
+      ...(rpChannel !== undefined ? { rpChannel } : {}),
       text: safeText,
       timestamp: Date.now(),
       kind,
     };
 
-    // Persist before broadcast so history is durable.
-    appendChatMessage(message);
+    // Persist before broadcast so history is durable — EXCEPT the channels
+    // that are speech, not record: a whisper replayed into the next joiner's
+    // history sync is a privacy leak wearing a persistence feature, and
+    // party/raid lines do not belong in the room-global file either.
+    const persist = rpChannel === undefined || rpChannel === 'say' || rpChannel === 'ooc';
+    if (persist) appendChatMessage(message);
 
     // Channel gating.
-    if (resolvedChannel === 'local') {
+    if (rpMemberIds !== null && rpMemberIds.length > 0) {
+      this.broadcastToPlayers(message, rpMemberIds);
+    } else if (rpRangeM !== undefined && Number.isFinite(rpRangeM)) {
+      this.broadcastToRange(message, playerId, rpRangeM);
+    } else if (rpChannel !== undefined && rpChannel !== 'ooc') {
+      // party/raid selected but no roster (no party): degrade to say-range
+      // speech rather than swallowing the line — the player still spoke.
+      this.broadcastToRange(message, playerId, RP_CHAT_RANGES_M.say);
+    } else if (resolvedChannel === 'local') {
       this.broadcastLocal(message, playerId);
     } else {
-      // global / system: broadcast to everyone.
+      // global / system / ooc: broadcast to everyone.
       this.broadcastAll({
         type: 'CHAT_MESSAGE',
         message,
@@ -154,24 +214,76 @@ export class ChatSystem {
 
   /** Broadcast a local / say message only to players within range. */
   private broadcastLocal(message: ChatMessage, senderId: string): void {
-    const senderPos = this.getPlayerPosition(senderId);
-    if (!senderPos) {
-      // Fall back to broadcasting to everyone if we can't locate the sender.
-      this.broadcastAll({ type: 'CHAT_MESSAGE', message });
-      return;
-    }
+    this.broadcastToRange(message, senderId, CHAT_LOCAL_RANGE_M);
+  }
 
-    const rangeSq = CHAT_LOCAL_RANGE_M * CHAT_LOCAL_RANGE_M;
+  /**
+   * Distance-gated delivery for the RP ranges. Unlike `broadcastLocal`'s
+   * legacy fallback, an unlocatable sender does NOT widen to everyone here:
+   * for a whisper that fallback would turn "only the person beside you"
+   * into room speech. The sender alone receives it (they spoke; swallowing
+   * their own line reads as a dropped session).
+   */
+  private broadcastToRange(message: ChatMessage, senderId: string, rangeM: number): void {
+    const raw = JSON.stringify({ type: 'CHAT_MESSAGE', message });
+    const senderPos = this.getPlayerPosition(senderId);
+    const rangeSq = rangeM * rangeM;
     for (const player of this.players.values()) {
       if (player.ws?.readyState !== WebSocket.OPEN) continue;
+      if (player.id === senderId) {
+        player.ws.send(raw);
+        continue;
+      }
+      if (!senderPos) continue;
       const pos = this.getPlayerPosition(player.id);
       if (!pos) continue;
       const dx = pos.x - senderPos.x;
       const dz = pos.z - senderPos.z;
       if (dx * dx + dz * dz <= rangeSq) {
-        player.ws.send(JSON.stringify({ type: 'CHAT_MESSAGE', message }));
+        player.ws.send(raw);
       }
     }
+  }
+
+  /** Roster-gated delivery (party/raid). Unknown ids are skipped, not errors. */
+  private broadcastToPlayers(message: ChatMessage, recipientIds: readonly string[]): void {
+    const raw = JSON.stringify({ type: 'CHAT_MESSAGE', message });
+    for (const id of recipientIds) {
+      const player = this.players.get(id);
+      if (player?.ws?.readyState === WebSocket.OPEN) player.ws.send(raw);
+    }
+  }
+
+  /**
+   * Broadcast a persistent RP emote pose (the `rp_emote_set` path). The pose
+   * id travels in the RP vocabulary; the client's pose table covers both
+   * vocabularies. The persistent state itself is owned by the session (the
+   * `onPlayerEmote` port) and replicates in the snapshot — this broadcast
+   * is only the immediate feedback.
+   */
+  broadcastRpEmote(playerId: string, emoteId: string): void {
+    this.sendToLocalRange(playerId, {
+      type: 'AVATAR_EMOTE',
+      playerId,
+      emoteId,
+      durationMs: 3000,
+    });
+  }
+
+  /** Targeted system line (donation confirmations, tips). Not persisted. */
+  sendSystemMessageTo(playerId: string, text: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws || player.ws.readyState !== WebSocket.OPEN) return;
+    const message: ChatMessage = {
+      id: `chat_sys_${Date.now()}_${++this.messageIdCounter.value}`,
+      senderId: 'system',
+      senderName: 'System',
+      channel: 'system',
+      text: htmlEscape(text),
+      timestamp: Date.now(),
+      kind: 'say',
+    };
+    player.ws.send(JSON.stringify({ type: 'CHAT_MESSAGE', message }));
   }
 
   /** Server-generated system message (e.g. "Player X discovered Sunwell Meadow"). */
@@ -232,7 +344,8 @@ export class ChatSystem {
   sendSystemMessage(text: string): void {
     const message: ChatMessage = {
       id: `chat_sys_${Date.now()}_${++this.messageIdCounter.value}`,
-      sender: 'System',
+      senderId: 'system',
+      senderName: 'System',
       channel: 'system',
       text: htmlEscape(text),
       timestamp: Date.now(),

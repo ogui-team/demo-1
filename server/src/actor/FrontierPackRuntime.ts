@@ -681,6 +681,29 @@ export class FrontierPackRuntime {
     return this.mobs.get(index);
   }
 
+  /** The authored pack boss, if one is alive in this session. */
+  findAuthoredBoss(): FrontierPackMob | undefined {
+    for (const mob of this.mobs.values()) {
+      if (mob.authoredBoss === true && mob.health > 0) return mob;
+    }
+    return undefined;
+  }
+
+  /**
+   * Rescale the authored boss to `scale` × its archetype health. Called by
+   * the session AFTER a raid group has fully provisioned — arming happens
+   * on the first member's entry, when the headcount is still 1, so scaling
+   * at spawn would always read the minimum.
+   */
+  scaleAuthoredBoss(scale: number): boolean {
+    const boss = this.findAuthoredBoss();
+    if (!boss) return false;
+    const archetype = PACK_ARCHETYPES_BY_ID.get(boss.archetypeId);
+    if (!archetype) return false;
+    boss.health = Math.round(archetype.maxHealth * Math.max(0.1, scale));
+    return true;
+  }
+
   listMobs(): FrontierPackMob[] {
     return [...this.mobs.values()];
   }

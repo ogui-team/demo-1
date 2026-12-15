@@ -123,6 +123,11 @@ class TestClient {
     return null;
   }
 
+  /** Every raw record for an id, in arrival order (delta stream view). */
+  entityStream(id: string): SnapshotEntity[] {
+    return this.snapshots.flatMap((s) => s.filter((e) => e.id === id));
+  }
+
   close(): void {
     this.socket.removeAllListeners();
     try { this.socket.close(); } catch { /* already closing */ }
@@ -334,6 +339,15 @@ describe('co-op downed/revive over real sockets (G4-T2)', () => {
     const aAfter = a.latestEntity(a.sessionPlayerId);
     expect(aAfter?.lifeState).toBeUndefined(); // ALIVE fields omitted from sparse records
     expect(aAfter?.dead ?? false).toBe(false); // sparse record: absent dead = alive
-    expect(aAfter?.health).toBeGreaterThan(0);
+    // Health rides DELTAS: the newest raw record is sparse (position only)
+    // once the revive tick has passed, so assert on the stream — the first
+    // health-carrying record AFTER the last DOWNED record must show the
+    // revived HP. (Reading only the newest raw record made this depend on
+    // snapshot timing rather than on the revive having restored HP.)
+    const stream = a.entityStream(a.sessionPlayerId);
+    const lastDownedIdx = stream.reduce((acc, e, i) => (e.lifeState === 'DOWNED' ? i : acc), -1);
+    expect(lastDownedIdx).toBeGreaterThanOrEqual(0);
+    const revivedHealth = stream.slice(lastDownedIdx + 1).find((e) => typeof e.health === 'number')?.health;
+    expect(revivedHealth).toBeGreaterThan(0);
   }, 300_000);
 });

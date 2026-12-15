@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { CHAT_LOCAL_RANGE_M } from '@shared/contracts';
+
+/**
+ * Nametags are a near-field RP surface: beyond 30 m the plate would be
+ * sub-pixel text anyway, and hiding it keeps the pooled sprites bounded.
+ * This REPLACES the old chat-range coupling (64 m, "readers are listeners")
+ * by owner spec for the RP layer — speech still carries to 64 m on the
+ * legacy channel; the NAMEPLATE is a near-field affordance now.
+ */
+export const NAMETAG_RANGE_M = 30;
 
 export interface PlayerNameplateTarget {
   readonly playerId: string;
@@ -8,6 +16,14 @@ export interface PlayerNameplateTarget {
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
   readonly headHeight: number;
   readonly status?: string;
+  /** Vocation title shown as `[Büttel] Name`; undefined = no prefix. */
+  readonly title?: string;
+  /** Accent colour for the title (the vocation's standard colour). */
+  readonly titleColor?: number;
+  /** Persistent emote label (`*betet*`); wins the status line. */
+  readonly emoteLabel?: string;
+  /** >0 marks the plate with the wanted diamond. */
+  readonly wantedLevel?: number;
 }
 
 export interface PlayerNameplatesConfig {
@@ -24,6 +40,10 @@ interface PlateState {
   name: string;
   dead: boolean;
   status: string | undefined;
+  title: string | undefined;
+  titleColor: number | undefined;
+  emoteLabel: string | undefined;
+  wantedLevel: number;
   paints: number;
   visible: boolean;
   active: boolean;
@@ -82,7 +102,7 @@ export class PlayerNameplates {
       const dx = player.position.x - camPos.x;
       const dz = player.position.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq > CHAT_LOCAL_RANGE_M * CHAT_LOCAL_RANGE_M) {
+      if (distSq > NAMETAG_RANGE_M * NAMETAG_RANGE_M) {
         tooFar += 1;
         const existing = this.plates.get(player.playerId);
         if (existing) {
@@ -111,11 +131,21 @@ export class PlayerNameplates {
       plate.active = true;
 
       const status = player.status?.trim();
-      const contentKey = `${name}|${player.dead}|${status ?? ''}`;
-      if (plate.name !== name || plate.dead !== player.dead || plate.status !== status) {
+      const title = player.title?.trim() || undefined;
+      const emoteLabel = player.emoteLabel?.trim() || undefined;
+      const wantedLevel = player.wantedLevel ?? 0;
+      if (
+        plate.name !== name || plate.dead !== player.dead || plate.status !== status
+        || plate.title !== title || plate.titleColor !== player.titleColor
+        || plate.emoteLabel !== emoteLabel || plate.wantedLevel !== wantedLevel
+      ) {
         plate.name = name;
         plate.dead = player.dead;
         plate.status = status;
+        plate.title = title;
+        plate.titleColor = player.titleColor;
+        plate.emoteLabel = emoteLabel;
+        plate.wantedLevel = wantedLevel;
         this.renderPlate(plate, name, status);
         plate.paints += 1;
       }
@@ -167,7 +197,7 @@ export class PlayerNameplates {
   }
 
   private createPlate(playerId: string): PlateState {
-    const texture = this.createTexture('', '');
+    const texture = this.createTexture('', undefined, undefined, undefined, undefined, 0);
     const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(material);
     sprite.name = `nameplate_${playerId}`;
@@ -182,13 +212,24 @@ export class PlayerNameplates {
       name: '',
       dead: false,
       status: undefined,
+      title: undefined,
+      titleColor: undefined,
+      emoteLabel: undefined,
+      wantedLevel: 0,
       paints: 0,
       visible: false,
       active: true,
     };
   }
 
-  private createTexture(name: string, status: string | undefined): THREE.CanvasTexture {
+  private createTexture(
+    name: string,
+    status: string | undefined,
+    title: string | undefined,
+    titleColor: number | undefined,
+    emoteLabel: string | undefined,
+    wantedLevel: number,
+  ): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 128;
@@ -196,15 +237,35 @@ export class PlayerNameplates {
     if (ctx) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
       ctx.fillRect(0, 0, 512, 128);
-      ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 28px sans-serif';
-      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(name, 256, 64);
-      if (status) {
+      // Wanted diamond + coloured vocation title ahead of the name, laid out
+      // as one centred block so the plate never drifts sideways when a
+      // prefix appears mid-session.
+      const wanted = wantedLevel > 0 ? '◆ ' : '';
+      const titleText = title ? `[${title}] ` : '';
+      const nameText = wanted + titleText + name;
+      const totalWidth = ctx.measureText(nameText).width;
+      let x = 256 - totalWidth / 2;
+      ctx.textAlign = 'left';
+      if (wanted) {
+        ctx.fillStyle = '#e8b13a';
+        ctx.fillText(wanted, x, 64);
+        x += ctx.measureText(wanted).width;
+      }
+      if (titleText) {
+        ctx.fillStyle = titleColor !== undefined ? `#${titleColor.toString(16).padStart(6, '0')}` : '#a0d0ff';
+        ctx.fillText(titleText, x, 64);
+        x += ctx.measureText(titleText).width;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(name, x, 64);
+      const statusLine = emoteLabel ?? status;
+      if (statusLine) {
         ctx.fillStyle = '#a0d0ff';
         ctx.font = '18px sans-serif';
-        ctx.fillText(status, 256, 96);
+        ctx.textAlign = 'center';
+        ctx.fillText(statusLine, 256, 96);
       }
     }
     return new THREE.CanvasTexture(canvas);
@@ -212,7 +273,7 @@ export class PlayerNameplates {
 
   private renderPlate(plate: PlateState, name: string, status: string | undefined): void {
     plate.texture.dispose();
-    plate.texture = this.createTexture(name, status);
+    plate.texture = this.createTexture(name, status, plate.title, plate.titleColor, plate.emoteLabel, plate.wantedLevel);
     plate.material.map = plate.texture;
     plate.material.needsUpdate = true;
   }

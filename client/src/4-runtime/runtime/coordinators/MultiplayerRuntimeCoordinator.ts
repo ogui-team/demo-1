@@ -1366,14 +1366,24 @@ export class MultiplayerRuntimeCoordinator {
   }
 
   private getLobbyJoinAppearance(): Record<string, unknown> {
+    // Race/vocation overlay from the canonical local profile mirror: the
+    // appearance state is written by the customize path and predates the
+    // pillar fields, so without this the join payload would silently omit
+    // them on every join (§3: right reader, installed after the consumer).
+    const profile = loadFrontierCharacterProfile();
+    const pillarOverlay = {
+      raceId: profile?.raceId ?? 'human_male',
+      vocationId: profile?.vocationId ?? 'vagabond',
+    };
     const lobbyAppearance = Engine.getStateManagerInstance()?.get('lobby.localPlayer.appearance');
     if (!lobbyAppearance || typeof lobbyAppearance !== 'object') {
-      return { ...this.playerModelSystem.getLocalAppearance() };
+      return { ...this.playerModelSystem.getLocalAppearance(), ...pillarOverlay };
     }
     const appearance = lobbyAppearance as Record<string, unknown>;
     const normalized = normalizeAvatarAppearance(appearance);
     return {
       ...normalized,
+      ...pillarOverlay,
       cosmeticProductId: typeof appearance.cosmeticProductId === 'string'
         ? appearance.cosmeticProductId
         : null,
@@ -1461,6 +1471,8 @@ export class MultiplayerRuntimeCoordinator {
           hardcore: profile.hardcore,
           jobId: profile.jobId,
           gender: profile.gender,
+          raceId: profile.raceId ?? 'human_male',
+          vocationId: profile.vocationId ?? 'vagabond',
         }),
       });
       // `historyApiFallback` serves index.html with HTTP 200 for every unknown path, so a 200
@@ -1526,7 +1538,7 @@ export class MultiplayerRuntimeCoordinator {
    * a cache: it destroys the local copy on the strength of a partial answer.
    */
   private adoptServerCharacter(
-    character: { name?: unknown; archetypeId?: unknown; allocation?: unknown; hardcore?: unknown; jobId?: unknown; gender?: unknown } | null | undefined,
+    character: { name?: unknown; archetypeId?: unknown; allocation?: unknown; hardcore?: unknown; jobId?: unknown; gender?: unknown; raceId?: unknown; vocationId?: unknown } | null | undefined,
     local: ReturnType<typeof loadFrontierCharacterProfile>,
   ): void {
     if (!character || !local) return;
@@ -1546,6 +1558,8 @@ export class MultiplayerRuntimeCoordinator {
       hardcore: typeof character.hardcore === 'boolean' ? character.hardcore : local.hardcore,
       jobId: typeof character.jobId === 'string' ? (character.jobId as typeof local.jobId) : local.jobId,
       gender: typeof character.gender === 'string' ? (character.gender as typeof local.gender) : local.gender,
+      raceId: typeof character.raceId === 'string' ? (character.raceId as NonNullable<typeof local.raceId>) : local.raceId,
+      vocationId: typeof character.vocationId === 'string' ? (character.vocationId as NonNullable<typeof local.vocationId>) : local.vocationId,
     };
 
     saveFrontierCharacterProfile(corrected);

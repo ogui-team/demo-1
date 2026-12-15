@@ -9,6 +9,41 @@
 export type ChatChannel = 'global' | 'local' | 'lfg' | 'system';
 
 /**
+ * The RP proximity channels — a SEPARATE vocabulary from `ChatChannel` above,
+ * on purpose. `ChatChannel` is the persistent lobby/history routing (global
+ * reaches the room, local reaches 64 m, everything lands in the JSONL file).
+ * These six are the in-world speech ranges, decided per line by the server:
+ * `whisper` only the person beside you hears, `party`/`raid` follow the group
+ * roster, `ooc` is room-wide but marked out-of-character.
+ *
+ * Mapping onto the wire: `say` rides the existing `local` channel (its range
+ * narrows from 64 m to `RP_CHAT_RANGES_M.say` — one range rule, moved here,
+ * rather than a second `say` test beside the `local` test). `emote` stays a
+ * `ChatMessageKind`, not a channel, for the reason documented there.
+ */
+export type RPChatChannel = 'say' | 'whisper' | 'shout' | 'party' | 'raid' | 'ooc';
+
+/**
+ * Reach of each RP channel in metres. `Infinity` means "not distance-gated":
+ * party/raid are roster-gated and ooc is room-gated, and encoding that as a
+ * huge number would silently become a distance rule the day someone compares
+ * against it. The check is `range === Infinity || dist <= range`.
+ */
+export const RP_CHAT_RANGES_M: Readonly<Record<RPChatChannel, number>> = {
+  whisper: 4,
+  say: 25,
+  shout: 60,
+  party: Number.POSITIVE_INFINITY,
+  raid: Number.POSITIVE_INFINITY,
+  ooc: Number.POSITIVE_INFINITY,
+};
+
+export function isRPChatChannel(channel: string): channel is RPChatChannel {
+  return channel === 'say' || channel === 'whisper' || channel === 'shout'
+    || channel === 'party' || channel === 'raid' || channel === 'ooc';
+}
+
+/**
  * How a line is MEANT TO BE READ, as opposed to who may read it.
  *
  *   `say`   someone said it              — Alice: Hello
@@ -33,12 +68,15 @@ export type ChatMessageKind = 'say' | 'emote';
 
 export interface ChatMessage {
   readonly id: string;
-  readonly sender: string;
-  readonly senderId?: string;
+  readonly senderId: string;
+  readonly senderName: string;
   readonly channel: ChatChannel;
+  /** The RP channel this line was spoken on, when the server routed it by
+   *  range (`say` = 25 m local, `whisper` = 4 m). Absent on legacy lines. */
+  readonly rpChannel?: RPChatChannel;
   readonly text: string;
   readonly timestamp: number;
-  /** Absent means `say` — see `ChatMessageKind`. */
+  /** Absent = `say` (see `ChatMessageKind` prose — legacy history lines). */
   readonly kind?: ChatMessageKind;
 }
 

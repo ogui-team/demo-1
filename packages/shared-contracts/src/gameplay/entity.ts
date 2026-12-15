@@ -31,6 +31,8 @@ export interface Vec3 {
  * environment-specific definitions (each environment may have its own PlayerInputState shape).
  */
 import type { PhysicalArmorProfile } from './physical-armor';
+import type { EmoteId } from './avatar-emote';
+import type { RaceId, VocationId } from './character-identity';
 
 export interface PlayerState {
   id: string;
@@ -168,6 +170,21 @@ export interface PlayerState {
   revivesCount?: number;
   /** Dungeon-exit anchor; set on entry, consumed + cleared on hub return. */
   returnAnchor?: WorldReturnAnchor | null;
+  /**
+   * RP identity/state (appended last — field order above is load-bearing).
+   * All optional: bots and legacy states simply have none. `raceId`/
+   * `vocationId` seed from the character record at join; `emoteId` is the
+   * persistent pose replicated like `lifeState`; `wantedLevel` derives from
+   * session offences (`wantedLevelForInfamy` tiers); `cuffedUntilMs` is the
+   * constable arrest hold; `blessingUntilMs` the pilgrim boon deadline.
+   */
+  raceId?: RaceId;
+  vocationId?: VocationId;
+  emoteId?: EmoteId;
+  wantedLevel?: number;
+  cuffedUntilMs?: number;
+  blessingUntilMs?: number;
+  lastOffenseAtMs?: number;
 }
 
 /**

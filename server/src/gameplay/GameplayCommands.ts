@@ -223,7 +223,7 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
     targetId: string,
     amount: number,
     sourceId: string,
-    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit },
+    damage?: { hitLocation?: HitLocation; physical?: PhysicalDamageSplit; damageType?: string },
   ) => boolean | void;
   /**
    * Where on the already-validated target the ray landed.
@@ -517,6 +517,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         options.applyDamage(hitId, rule.damage, actor.id, {
           hitLocation: zone ?? undefined,
           physical: rule.physical,
+          damageType: rule.damageType,
         });
         if (zone === 'limb') {
           options.applyMovementStatus?.(hitId, 'status_slowed', actor.id);

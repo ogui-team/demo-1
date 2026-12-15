@@ -109,3 +109,240 @@ export function sanitizeFrontierJobId(value: unknown): FrontierJobId {
     ? (value as FrontierJobId)
     : 'neutral';
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RACE (3-pillar character: race × class × vocation)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The character's RACE / body type — the first pillar, chosen beside class and
+ * vocation at creation and changeable later only through the spawn NPC respec
+ * path (server-authorised, cooldown-gated — see `VOCATION_SWITCH_COOLDOWN_MS`).
+ *
+ * DELIBERATELY PARALLEL to `CharacterGender`, not a replacement for it. Gender
+ * already carries the avatar builder's silhouette branches (including the
+ * `undead` skeleton), and years of appearances are stored against it.
+ * `raceGenderFor` below is the ONE mapping from race to that existing branch,
+ * so phase-2 mesh work has a single place to read "which silhouette does this
+ * race draw". A second reader of that mapping is a second owner.
+ */
+export type RaceId = 'human_male' | 'human_female' | 'automaton' | 'undead';
+
+export const RACE_IDS: readonly RaceId[] = ['human_male', 'human_female', 'automaton', 'undead'];
+
+/** The default every pre-race character migrates to — the old default silhouette. */
+export const DEFAULT_RACE_ID: RaceId = 'human_male';
+
+/**
+ * Small, fair flavour traits. DATA, not enforcement: the server systems that
+ * would honour `breathless`/`poisonBleedImmune` (a breath timer, damage-over-
+ * time) do not exist yet, so these fields state the design without pretending
+ * a reader exists. `merchantBonusFraction` is honoured by the vendor price
+ * path and reads +5 % for humans.
+ */
+export interface RaceProfile {
+  readonly id: RaceId;
+  readonly label: string;
+  readonly blurb: string;
+  /** The existing avatar-silhouette branch this race draws through. */
+  readonly gender: CharacterGender;
+  /** No breath/air meter to manage (trait data; no breath system exists yet). */
+  readonly breathless: boolean;
+  /** Fraction of shadow damage ignored, 0..1. */
+  readonly shadowResistance: number;
+  /** Immune to poison/bleed damage-over-time effects (none exist yet). */
+  readonly poisonBleedImmune: boolean;
+  /** Fraction added to vendor sell prices / reputation gains, 0..1. */
+  readonly merchantBonusFraction: number;
+}
+
+export const RACE_PROFILES: Readonly<Record<RaceId, RaceProfile>> = {
+  human_male: {
+    id: 'human_male',
+    label: 'Human Man',
+    blurb: 'Broad-shouldered settler of the frontier. +5% merchant prices.',
+    gender: 'masculine',
+    breathless: false,
+    shadowResistance: 0,
+    poisonBleedImmune: false,
+    merchantBonusFraction: 0.05,
+  },
+  human_female: {
+    id: 'human_female',
+    label: 'Human Woman',
+    blurb: 'Narrow-waisted settler of the frontier. +5% merchant prices.',
+    gender: 'feminine',
+    breathless: false,
+    shadowResistance: 0,
+    poisonBleedImmune: false,
+    merchantBonusFraction: 0.05,
+  },
+  automaton: {
+    id: 'automaton',
+    label: 'Automaton',
+    blurb: 'Brass-and-rivet construct. Immune to poison and bleeding.',
+    gender: 'neutral',
+    breathless: true,
+    shadowResistance: 0.1,
+    poisonBleedImmune: true,
+    merchantBonusFraction: 0,
+  },
+  undead: {
+    id: 'undead',
+    label: 'Undead',
+    blurb: 'Risen skeleton. Needs no breath; shadow passes through it.',
+    gender: 'undead',
+    breathless: true,
+    shadowResistance: 0.25,
+    poisonBleedImmune: true,
+    merchantBonusFraction: 0,
+  },
+};
+
+/** The avatar silhouette branch a race draws through — the one mapping, read once here. */
+export function raceGenderFor(raceId: RaceId): CharacterGender {
+  return RACE_PROFILES[raceId].gender;
+}
+
+/**
+ * Coerce anything to a race id. Unknown/absent/garbage become `human_male` —
+ * the same default-not-reject rule as gender, for the same reason: every
+ * character stored before this field existed migrates to the silhouette it
+ * already had, instead of losing its sheet over a cosmetic field.
+ */
+export function sanitizeRaceId(value: unknown): RaceId {
+  return typeof value === 'string' && (RACE_IDS as readonly string[]).includes(value)
+    ? (value as RaceId)
+    : DEFAULT_RACE_ID;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VOCATION (the RP calling — parallel to the Silkroad job above)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** RP actions a vocation unlocks. The server checks these; the client only offers them. */
+export type VocationActionId = 'arrest' | 'ticket' | 'beg' | 'pray' | 'campfire' | 'informant';
+
+/**
+ * The character's VOCATION — the third pillar, and the Fantasy-FiveM layer:
+ * what the character DOES in the hub world between fights.
+ *
+ * PARALLEL to `FrontierJobId` by decision: the three Silkroad factions
+ * (unsworn/hunter/thief) stay exactly as they are — anyone may still swear
+ * one — and a vocation is an independent calling on top. A hunter-constable
+ * and a thief-beggar are both legal characters.
+ */
+export type VocationId = 'vagabond' | 'pilgrim' | 'constable' | 'beggar';
+
+export const VOCATION_IDS: readonly VocationId[] = ['vagabond', 'pilgrim', 'constable', 'beggar'];
+
+/** The default every pre-vocation character migrates to: the uncommitted wanderer. */
+export const DEFAULT_VOCATION_ID: VocationId = 'vagabond';
+
+/**
+ * How long a vocation (or race) switch stays locked after the last one.
+ * 24 h of ENGINE time is not expressible here (contracts own no clock), so
+ * this is a duration in wall-clock milliseconds the server compares against
+ * its own stored `vocationChangedAtMs`. The spawn-NPC respec is the only
+ * writer; character creation writes the timestamp once at birth.
+ */
+export const VOCATION_SWITCH_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+export interface VocationProfile {
+  readonly id: VocationId;
+  readonly label: string;
+  /** Short title shown before the name, e.g. `[Büttel] Sir Kaelen`. */
+  readonly title: string;
+  /** Icon id the client maps to a glyph (contracts carry no rendering). */
+  readonly icon: string;
+  /** Standard accent colour for the nametag frame. */
+  readonly accentColor: number;
+  readonly blurb: string;
+  readonly allowedActions: readonly VocationActionId[];
+}
+
+export const VOCATION_PROFILES: Readonly<Record<VocationId, VocationProfile>> = {
+  vagabond: {
+    id: 'vagabond',
+    label: 'Vagabund',
+    title: 'Vagabund',
+    icon: 'compass',
+    accentColor: 0x7a9a5a,
+    blurb: 'Road-worn traveller. Plants a campfire that heals and hastens nearby travellers.',
+    allowedActions: ['campfire'],
+  },
+  pilgrim: {
+    id: 'pilgrim',
+    label: 'Pilger',
+    title: 'Pilger',
+    icon: 'sun',
+    accentColor: 0xe8d8a8,
+    blurb: 'Shrine pilgrim. Praying blesses nearby travellers with regeneration and +5% XP.',
+    allowedActions: ['pray'],
+  },
+  constable: {
+    id: 'constable',
+    label: 'Büttel',
+    title: 'Büttel',
+    icon: 'shield',
+    accentColor: 0x3a6fd8,
+    blurb: 'Town watch. Sees wanted players and can cuff or fine them (cooldown-gated).',
+    allowedActions: ['arrest', 'ticket'],
+  },
+  beggar: {
+    id: 'beggar',
+    label: 'Penner',
+    title: 'Penner',
+    icon: 'bowl',
+    accentColor: 0x8a7a5a,
+    blurb: 'Street beggar. Holds out a bowl for donations and deals with shady informants.',
+    allowedActions: ['beg', 'informant'],
+  },
+};
+
+/** Coerce anything to a vocation id. Unknown/absent/garbage become `vagabond` (see `sanitizeRaceId`). */
+export function sanitizeVocationId(value: unknown): VocationId {
+  return typeof value === 'string' && (VOCATION_IDS as readonly string[]).includes(value)
+    ? (value as VocationId)
+    : DEFAULT_VOCATION_ID;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WANTED
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Infamy at/above which a player is publicly wanted. MUST stay equal to the
+ * client's `FRONTIER_WANTED_THRESHOLD` (`FrontierContracts.ts`) — the shared
+ * value lives here so the server's nametag/compass gating and the client's
+ * job system read one number. The client keeps its constant as a re-export
+ * candidate; until it imports this one, this note is the contract.
+ */
+export const WANTED_INFAMY_THRESHOLD = 300;
+
+/** How long an arrest cuff holds the target still (server-enforced, client mirrors). */
+export const WANTED_ARREST_DURATION_MS = 4_000;
+
+/**
+ * Minimum gap between two arrests BY THE SAME constable — the anti-grief
+ * rule. Without it the cuff is a permanent stun-lock on any wanted player.
+ */
+export const WANTED_ARREST_COOLDOWN_MS = 30_000;
+
+export interface WantedState {
+  /** 0 = clear; 1..3 escalate with infamy. The constable sees level > 0. */
+  readonly level: number;
+  /** Epoch ms until which an arrest cuff holds, or null when not cuffed. */
+  readonly cuffedUntilMs: number | null;
+}
+
+export function wantedLevelForInfamy(infamy: number): number {
+  if (!Number.isFinite(infamy) || infamy < WANTED_INFAMY_THRESHOLD) return 0;
+  if (infamy >= WANTED_INFAMY_THRESHOLD * 3) return 3;
+  if (infamy >= WANTED_INFAMY_THRESHOLD * 2) return 2;
+  return 1;
+}
+
+export function createClearWantedState(): WantedState {
+  return { level: 0, cuffedUntilMs: null };
+}

@@ -6,6 +6,8 @@ export * from './archetypes';
 // a different question — see ability-movement.ts.
 export * from './ability-movement';
 export * from './chat';
+export * from './rp-interactions';
+export * from './raid';
 export * from './skillBuild';
 export * from './projectiles';
 export * from './social-mechanics';

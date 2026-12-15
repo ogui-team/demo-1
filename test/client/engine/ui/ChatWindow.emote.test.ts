@@ -26,7 +26,8 @@ function mountWindow(): ChatWindow {
 function message(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
     id: 'm1',
-    sender: 'Alice',
+    senderId: 'alice',
+    senderName: 'Alice',
     channel: 'local',
     text: 'sits by the fire',
     timestamp: Date.UTC(2026, 10, 18, 12, 0, 0),
@@ -95,7 +96,7 @@ describe('ChatWindow — emote rendering', () => {
     // guaranteed to have come through the server's chat path.
     const window = mountWindow();
     window.appendMessage(
-      message({ kind: 'emote', sender: '<img src=x onerror=1>', text: '<b>bows</b>' }),
+      message({ kind: 'emote', senderName: '<img src=x onerror=1>', text: '<b>bows</b>' }),
     );
 
     const el = document.querySelector('.chat-message')!;

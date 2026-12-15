@@ -10,6 +10,7 @@ import { getAureliaWalkableSurfaceHeightAt } from '@shared/contracts';
 import type { WorldReturnAnchor } from '@shared/contracts';
 import { LobbyManager } from './system/LobbyManager';
 import { PartyService, type PartyMemberProfile, type PartyResolvablePlayer } from './match/PartyService';
+import { RaidService } from './match/RaidService';
 import { DungeonInstanceService } from './match/DungeonInstanceService';
 import { getAccountDatabase } from './db/accountDatabase';
 import { importFileCharacterStore } from './auth/import-character-store';
@@ -26,7 +27,8 @@ import {
   withSimulationProfile,
 } from './system/CapacityConfig';
 import { resolveServerDataPath } from './system/DataPaths';
-import type { SimulationProfile, PartyCommand, PartyCommandResult } from '@shared/contracts';
+import type { SimulationProfile, PartyCommand, PartyCommandResult, RaidCommand } from '@shared/contracts';
+import { ALL_DUNGEON_PORTALS } from '@shared/contracts';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
 import {
@@ -288,6 +290,79 @@ const lobbyManager = new LobbyManager(BACKEND_FINGERPRINT);
 const partyService = new PartyService();
 
 /**
+ * Raid membership, beside the party it widens. Same placement reason: a raid
+ * outlives any one room, and the instance transfer below needs both.
+ */
+const raidService = new RaidService();
+
+/** Roster lookup for session-internal chat routing (party/raid channels). */
+function groupMemberIdsFor(playerId: string, kind: 'party' | 'raid'): readonly string[] | null {
+  if (kind === 'raid') return raidService.memberIdsOf(playerId);
+  const party = partyService.getPartyOf(playerId);
+  return party ? party.members.map((member) => member.playerId) : null;
+}
+
+/**
+ * One raid command from a socket: dispatch, typed error reply, and — for a
+ * start — the group transfer. The transfer reuses `provisionDungeonTransfer`
+ * per member with the raid's group key, so the second member's provision
+ * finds the first member's instance instead of minting a parallel one.
+ */
+function handleRaidSocketCommand(ws: WebSocket, playerId: string, commandRaw: unknown): void {
+  const actor = findPartyPlayerBySocket(ws) ?? findPartyPlayerById(playerId);
+  if (!actor || !actor.ws) return;
+  const command = commandRaw as RaidCommand | null;
+  if (!command || typeof command !== 'object' || typeof command.type !== 'string') return;
+
+  const result = raidService.handleCommand(
+    { ws, profile: actor.profile },
+    command,
+    findPartyPlayerById,
+    {
+      getPartyOf: (id) => partyService.getPartyOf(id),
+      disband: (id) => { partyService.disband(id); },
+    },
+  );
+  if (!result.ok) {
+    ws.send(JSON.stringify({ type: 'RAID_ERROR', reason: result.reason, message: result.message }));
+    return;
+  }
+
+  const allocation = result.startAllocation;
+  if (!allocation) return;
+  const portal = ALL_DUNGEON_PORTALS.find((p) => p.dungeonId === allocation.dungeonId);
+  const map = portal?.targetMap ?? allocation.dungeonId;
+  const seed = Array.from(allocation.dungeonId).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7) || 1234;
+  for (const member of allocation.members) {
+    const memberRoom = lobbyManager.getRoomForWs(member.ws);
+    const sourceSession = memberRoom ? sessions.get(memberRoom.id) : undefined;
+    lobbyManager.leaveRoom(member.ws);
+    sourceSession?.removePlayer(member.ws);
+    provisionDungeonTransfer(
+      {
+        ws: member.ws,
+        playerId: member.playerId,
+        portalId: '',
+        dungeonId: allocation.dungeonId,
+        map,
+        seed,
+        maxPlayers: 16,
+        groupKey: allocation.groupKey,
+      },
+      undefined,
+      '',
+    );
+  }
+  const room = dungeonInstanceService.findReusableForGroup({
+    dungeonId: allocation.dungeonId,
+    groupKey: allocation.groupKey,
+    maxPlayers: 16,
+  });
+  const raidSession = room ? sessions.get(room.id) : undefined;
+  raidSession?.setRaidInstanceInfo(allocation.groupKey, allocation.members.length);
+}
+
+/**
  * Dungeon instance allocation.
  *
  * A party that enters the same dungeon twice should land in the SAME instance,
@@ -408,6 +483,12 @@ interface DungeonTransferRequest {
   returnAnchor?: WorldReturnAnchor | null;
   /** Risk entry (×1.75 gold, seeded modifier). */
   riskMode?: boolean;
+  /**
+   * Raid group key: when set, allocation is the SHARED group instance
+   * (`findReusableForGroup`) instead of the individual per-player one.
+   * The individual rule is unchanged for every other caller.
+   */
+  groupKey?: string;
 }
 
 /**
@@ -449,7 +530,11 @@ function exitWipedPartyToOverworld(sourceSession: GameSession, playerIds: string
       capacityConfig.tickRateHz,
       (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
       (request) => provisionDungeonTransfer(request, undefined, targetRoom!.id),
-      { onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(targetSession!, ids) },
+      {
+        onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(targetSession!, ids),
+        getGroupMemberIds: (playerId, kind) => groupMemberIdsFor(playerId, kind),
+        onRaidCommand: (ws, playerId, command) => handleRaidSocketCommand(ws, playerId, command),
+      },
     );
     serverMetrics.registerSession(targetRoom.id);
     const ti = instrumentSessionTick(targetSession, targetRoom.id, serverMetrics);
@@ -538,11 +623,19 @@ function provisionDungeonTransfer(
   // Reuse THIS player's instance when one exists; otherwise create and register.
   // Instances are individual: another player entering the same dungeon gets a
   // different room. The hub keeps running for everyone still in it.
-  const reusable = dungeonInstanceService.findReusable({
-    dungeonId: request.dungeonId,
-    playerId: accountId,
-    maxPlayers: request.maxPlayers,
-  });
+  // Raid starts pass a groupKey instead: every member then reuses the ONE
+  // group instance (the second member's provision finds the first's room).
+  const reusable = request.groupKey
+    ? dungeonInstanceService.findReusableForGroup({
+        dungeonId: request.dungeonId,
+        groupKey: request.groupKey,
+        maxPlayers: request.maxPlayers,
+      })
+    : dungeonInstanceService.findReusable({
+        dungeonId: request.dungeonId,
+        playerId: accountId,
+        maxPlayers: request.maxPlayers,
+      });
   let room = reusable;
   let session = reusable ? sessions.get(reusable.id) : undefined;
   let createdNew = false;
@@ -560,7 +653,11 @@ function provisionDungeonTransfer(
       worldSeed: request.seed,
     });
     created.status = 'in_game';
-    dungeonInstanceService.register(created.id, request.dungeonId, accountId);
+    if (request.groupKey) {
+      dungeonInstanceService.registerGroup(created.id, request.dungeonId, request.groupKey);
+    } else {
+      dungeonInstanceService.register(created.id, request.dungeonId, accountId);
+    }
 
     const createdSession: GameSession = new GameSession(
       created,
@@ -570,6 +667,8 @@ function provisionDungeonTransfer(
       {
         onDungeonPartyWipe: (ids: string[]): boolean => exitWipedPartyToOverworld(createdSession, ids),
         onDungeonRunCleared: (record) => getLeaderboardStore().recordClear(record),
+        getGroupMemberIds: (playerId, kind) => groupMemberIdsFor(playerId, kind),
+        onRaidCommand: (ws, playerId, command) => handleRaidSocketCommand(ws, playerId, command),
       },
     );
     serverMetrics.registerSession(created.id);
@@ -1124,6 +1223,10 @@ lobbyManager.onGameStart((room) => {
     (sessionPlayerId, productId) => openCommerceLedgerStore()
       .hasCosmetic(accountIdOfSessionPlayerId(sessionPlayerId), productId),
     (request) => provisionDungeonTransfer(request, undefined, room.id),
+    {
+      getGroupMemberIds: (playerId, kind) => groupMemberIdsFor(playerId, kind),
+      onRaidCommand: (ws, playerId, command) => handleRaidSocketCommand(ws, playerId, command),
+    },
   );
   // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
   //
@@ -1944,6 +2047,10 @@ wss.on('connection', (ws: WebSocket, req) => {
               capacityConfig.tickRateHz,
               (sid, productId) => openCommerceLedgerStore().hasCosmetic(accountIdOfSessionPlayerId(sid), productId),
               (request) => provisionDungeonTransfer(request, authResult.context.identitySnapshot, targetRoom.id),
+              {
+                getGroupMemberIds: (playerId, kind) => groupMemberIdsFor(playerId, kind),
+                onRaidCommand: (ws, playerId, command) => handleRaidSocketCommand(ws, playerId, command),
+              },
             );
             serverMetrics.registerSession(targetRoom.id);
             const ti = instrumentSessionTick(targetSession, targetRoom.id, serverMetrics);
@@ -2150,6 +2257,8 @@ wss.on('connection', (ws: WebSocket, req) => {
           {
             onDungeonPartyWipe: (ids) => exitWipedPartyToOverworld(dungeonSession, ids),
             onDungeonRunCleared: (record) => getLeaderboardStore().recordClear(record),
+            getGroupMemberIds: (playerId, kind) => groupMemberIdsFor(playerId, kind),
+            onRaidCommand: (ws, playerId, command) => handleRaidSocketCommand(ws, playerId, command),
           },
         );
         serverMetrics.registerSession(dungeonRoom.id);
@@ -2423,6 +2532,7 @@ wss.on('connection', (ws: WebSocket, req) => {
     // remaining members — a ghost member would be allocated a dungeon seat
     // that no socket can occupy.
     partyService.handleDisconnect(ws);
+    raidService.handleDisconnect(ws);
     // The close code and reason are the difference between "the client hung
     // up" (1000/1001, clean) and "the connection died" (1006, abnormal) —
     // the log used to print only `unknown`, which made every join failure

@@ -379,8 +379,8 @@ export const FRONTIER_ARCHETYPE_IDS: readonly FrontierArchetypeId[] = ['vanguard
 // default appearance.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import type { CharacterGender, FrontierJobId } from './character-identity';
-import { sanitizeCharacterGender } from './character-identity';
+import type { CharacterGender, FrontierJobId, RaceId, VocationId } from './character-identity';
+import { sanitizeCharacterGender, sanitizeRaceId, sanitizeVocationId } from './character-identity';
 
 export type CharacterModelVariant = 'operator' | 'scout' | 'heavy';
 export type CharacterTextureStyle = 'flat' | 'checker' | 'stripes' | 'digital';
@@ -397,6 +397,13 @@ export interface CharacterAppearance {
   scaleY: number;
   scaleZ: number;
   gender?: CharacterGender;
+  /**
+   * The body type chosen at creation. OPTIONAL on the appearance because
+   * appearances are also built for preview/defaults paths that predate the
+   * field; the PROFILE below always carries one (migrated to
+   * `DEFAULT_RACE_ID`), and `raceGenderFor` derives the silhouette branch.
+   */
+  raceId?: RaceId;
   chestSize?: number;
   shoulderWidth?: number;
   armLength?: number;
@@ -535,6 +542,12 @@ export interface CharacterProfile {
   readonly classId: FrontierArchetypeId;
   readonly allocation: Readonly<FrontierAttributeAllocation>;
   readonly gender: CharacterGender;
+  /** Body type (pillar 1). REQUIRED here: every reader of a profile gets a
+   *  real race, because migration fills `DEFAULT_RACE_ID` for sheets stored
+   *  before the field existed — absence is data loss disguised as optionality. */
+  readonly raceId: RaceId;
+  /** RP calling (pillar 3), independent of `jobId` (the Silkroad faction). */
+  readonly vocationId: VocationId;
   readonly hardcore: boolean;
   readonly jobId: FrontierJobId;
   readonly name: string;
@@ -556,6 +569,8 @@ export function createDefaultCharacterProfile(
   sessionId: string,
   gender: CharacterGender = 'neutral',
   jobId: FrontierJobId = 'neutral',
+  raceId: RaceId = 'human_male',
+  vocationId: VocationId = 'vagabond',
 ): CharacterProfile {
   const definition = CHARACTER_CLASSES[classId];
   return {
@@ -563,6 +578,8 @@ export function createDefaultCharacterProfile(
     classId,
     allocation: { ...definition.baseAllocation },
     gender: sanitizeCharacterGender(gender),
+    raceId: sanitizeRaceId(raceId),
+    vocationId: sanitizeVocationId(vocationId),
     hardcore,
     jobId,
     name: definition.label,

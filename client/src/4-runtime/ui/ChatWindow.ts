@@ -128,7 +128,7 @@ function renderMessage(el: HTMLDivElement, message: ChatMessage): void {
   if (message.kind === 'emote') {
     const emoteDiv = document.createElement('div');
     emoteDiv.className = 'text emote';
-    emoteDiv.textContent = `* ${message.sender} ${message.text} *`;
+    emoteDiv.textContent = `* ${message.senderName} ${message.text} *`;
     emoteDiv.style.cssText = STYLE.text + ' ' + STYLE.emote;
     el.appendChild(tsSpan);
     el.appendChild(emoteDiv);
@@ -137,7 +137,7 @@ function renderMessage(el: HTMLDivElement, message: ChatMessage): void {
 
   const senderSpan = document.createElement('span');
   senderSpan.className = 'sender';
-  senderSpan.textContent = message.sender;
+  senderSpan.textContent = message.senderName;
   senderSpan.style.cssText = STYLE.sender;
 
   const textDiv = document.createElement('div');

@@ -10,6 +10,8 @@ import {
   resolveAuthoritativeCharacter,
   FRONTIER_ARCHETYPES,
   getFrontierPhysicalArmor,
+  sanitizeRaceId,
+  sanitizeVocationId,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type TropicalHorrorArchetypeId,
@@ -421,6 +423,16 @@ export function createPlayerState(options: CreatePlayerStateOptions): PlayerStat
     invulnerableUntilMs: null,
     revivesCount: 0,
     returnAnchor: null,
+    // RP identity seeds from the (already sanitized) appearance record; the
+    // session overrides both from the canonical character record when one
+    // exists. Absent/garbage appearance values read as the shared defaults.
+    raceId: sanitizeRaceId(options.appearance?.raceId),
+    vocationId: sanitizeVocationId(options.appearance?.vocationId),
+    emoteId: 'none',
+    wantedLevel: 0,
+    cuffedUntilMs: 0,
+    blessingUntilMs: 0,
+    lastOffenseAtMs: 0,
   };
 }
 
@@ -448,6 +460,11 @@ export function resetPlayerRuntimeState(player: PlayerState, spawn: Vec3): void 
   player.revivedByPlayerId = null;
   player.invulnerableUntilMs = null;
   player.lastMoveCommandAt = 0;
+  // Respawn clears the RP transient state: a cuff does not survive death,
+  // a blessing is spent, and nobody respawns mid-pose.
+  player.emoteId = 'none';
+  player.cuffedUntilMs = 0;
+  player.blessingUntilMs = 0;
 
   // The character sheet is forwarded EXPLICITLY, even though it would arrive
   // anyway.

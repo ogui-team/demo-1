@@ -115,6 +115,10 @@ export interface AuthoritativeWeaponRule {
   magazineSize: number;
   reserveAmmo: number;
   damage: number;
+  /** The weapon's damage channel (poison/fall/etc.) — carried server-side so
+   *  race immunities (automaton/undead vs poison) resolve on the same number
+   *  the client damage preview uses. */
+  damageType: WeaponDamageType;
   range: number;
   projectileSpeed: number | null;
   projectileLifetime: number | null;
@@ -1521,6 +1525,7 @@ export function getAuthoritativeWeaponRule(weaponId: string): AuthoritativeWeapo
     magazineSize: definition.magazineSize ?? -1,
     reserveAmmo: definition.initialReserveAmmo ?? definition.reserveAmmoCap ?? -1,
     damage: definition.damage * pellets,
+    damageType: definition.damageType ?? 'generic',
     range: resolveWeaponReach(definition),
     projectileSpeed: definition.projectile?.speed ?? null,
     projectileLifetime: definition.projectile?.lifetime ?? null,

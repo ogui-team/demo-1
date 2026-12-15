@@ -182,6 +182,19 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
   statusMovementModifiersEqual: (left: unknown, right: unknown) => boolean;
   cloneEntitySnapshot?: (entity: TEntity, cloneStatusMovementModifier: (modifier: unknown) => unknown) => Record<string, unknown> | null | undefined;
   includeEntityInSnapshot?: (entity: TEntity) => boolean;
+  /**
+   * Overworld interest management for remote PLAYERS. When
+   * `playerInterestRadiusM` is set, a remote player replicates only inside
+   * that XZ radius (plus priority members at any distance), further capped
+   * at `maxReplicatedRemotePlayers` nearest non-priority players. Absent =
+   * legacy roster behaviour (every visible player, any distance), which
+   * arena maps still rely on. `aoiKnownByPlayer` additionally turns set
+   * changes into PLAYER_ENTER_AOI/LEAVE_AOI messages.
+   */
+  playerInterestRadiusM?: number;
+  maxReplicatedRemotePlayers?: number;
+  priorityPlayerIdsFor?: (viewerPlayerId: string) => ReadonlySet<string> | null;
+  aoiKnownByPlayer?: Map<string, Set<string>>;
 }
 
 /**
@@ -410,6 +423,31 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       options.snapshots.set(player.id, snapshotStore);
     }
 
+    // Interest set for remote players (overworld sessions only — see the
+    // option's docblock). Priority members (party/raid) are exempt from
+    // both radius and cap; everyone else is nearest-first under the cap.
+    let aoiAllowedRemote: Set<string> | null = null;
+    if (options.playerInterestRadiusM !== undefined && relevanceIndex) {
+      const priority = options.priorityPlayerIdsFor?.(player.id) ?? null;
+      const radiusSq = options.playerInterestRadiusM * options.playerInterestRadiusM;
+      const cap = options.maxReplicatedRemotePlayers ?? 32;
+      const near: Array<{ id: string; distSq: number }> = [];
+      aoiAllowedRemote = new Set<string>();
+      for (const entity of playerEntities) {
+        if (entity.id === player.id) continue;
+        if (priority?.has(entity.id)) {
+          aoiAllowedRemote.add(entity.id);
+          continue;
+        }
+        const dx = entity.position.x - player.position.x;
+        const dz = entity.position.z - player.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (Number.isFinite(distSq) && distSq <= radiusSq) near.push({ id: entity.id, distSq });
+      }
+      near.sort((a, b) => a.distSq - b.distSq);
+      for (let i = 0; i < Math.min(cap, near.length); i += 1) aoiAllowedRemote.add(near[i]!.id);
+    }
+
     const relevantEntityIds = new Set<string>();
     const payloadEntities: Array<Record<string, unknown>> = [];
     /**
@@ -541,7 +579,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
         if (isLocalPlayer) {
           shouldInclude = true;
         } else if (PLAYER_VISIBILITY_GATE_OFF || !options.visibility) {
-          shouldInclude = true;
+          shouldInclude = aoiAllowedRemote === null || aoiAllowedRemote.has(entity.id);
         } else {
           const nowMs = options.visibility.nowMs?.() ?? options.timestamp;
           // An entity with no finite position cannot be raycast at. Included
@@ -553,12 +591,15 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
             && Number.isFinite(entity.position?.z);
           const hasLineOfSight = !probeable
             || options.visibility!.probe.hasLineOfSight(player.position, entity.position);
-          shouldInclude = options.visibility!.memory.isRevealed(
+          const revealed = options.visibility!.memory.isRevealed(
             player.id,
             entity.id,
             hasLineOfSight,
             nowMs,
           );
+          // Interest radius/cap AND visibility: the radius bounds strangers
+          // on the overworld, the gate still stops wallhack reveals inside it.
+          shouldInclude = revealed && (aoiAllowedRemote === null || aoiAllowedRemote.has(entity.id));
         }
       } else {
         // THE DISTANCE TEST, ONLY WHERE IT IS THE DECISION.
@@ -882,6 +923,45 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     options.sendToPlayer(player, encoded);
 
+    // Interest-set transitions → ENTER/LEAVE_AOI. Diffed against the last
+    // SENT set (this point is past validation), so a dropped frame retried
+    // next tick still emits exactly one enter per entry.
+    if (options.aoiKnownByPlayer && aoiAllowedRemote !== null) {
+      let known = options.aoiKnownByPlayer.get(player.id);
+      if (!known) {
+        known = new Set<string>();
+        options.aoiKnownByPlayer.set(player.id, known);
+      }
+      const currentRemote = new Set<string>();
+      for (const id of relevantEntityIds) {
+        if (id !== player.id && entityById.get(id) && (entityById.get(id) as SnapshotEntity).type === 'player') {
+          currentRemote.add(id);
+        }
+      }
+      for (const id of currentRemote) {
+        if (known.has(id)) continue;
+        const entered = entityById.get(id) as (SnapshotEntity & Record<string, unknown>) | undefined;
+        if (entered) {
+          options.sendToPlayer(player, JSON.stringify({
+            type: 'PLAYER_ENTER_AOI',
+            playerId: id,
+            name: typeof entered.name === 'string' ? entered.name : '',
+            appearance: (entered.appearance as Record<string, unknown> | null | undefined) ?? null,
+            visualEquipment: Array.isArray(entered.equipment) ? entered.equipment : [],
+            raceId: typeof entered.raceId === 'string' ? entered.raceId : 'human_male',
+            vocationId: typeof entered.vocationId === 'string' ? entered.vocationId : 'vagabond',
+          }));
+        }
+      }
+      for (const id of known) {
+        if (!currentRemote.has(id)) {
+          options.sendToPlayer(player, JSON.stringify({ type: 'PLAYER_LEAVE_AOI', playerId: id }));
+        }
+      }
+      known.clear();
+      for (const id of currentRemote) known.add(id);
+    }
+
     tickSnapshotBytes += bytes;
     tickDeltaEntities += payloadEntities.length;
     snapshotsSent += 1;
@@ -1017,6 +1097,13 @@ export function computeDelta<TEntity extends SnapshotEntity>(
     'reserveAmmo',
     'isReloading',
     'isPlayerControlled',
+    // RP identity (constant per session, sent once) + emote/wanted (sent on
+    // change). `appearance` is deliberately NOT comparable: it rides the
+    // first full record only and changes go through PLAYER_APPEARANCE.
+    'raceId',
+    'vocationId',
+    'emoteId',
+    'wantedLevel',
   ] as const;
 
   for (const key of comparableFields) {
