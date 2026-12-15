@@ -712,7 +712,10 @@ export class InMemoryCharacterStore {
       characterId,
       ownerUserId,
       ...parsed,
-      vocationChangedAtMs: now,
+      // 0, NOT now: the cooldown gates SWITCHES, and creation is not a
+      // switch. Stamping `now` here locked every new character out of the
+      // calling post for 24 h — including its very first, intended choice.
+      vocationChangedAtMs: 0,
       playedAt: null,
       createdAt: now,
       updatedAt: now,
