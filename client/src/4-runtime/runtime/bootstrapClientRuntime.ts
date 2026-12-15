@@ -2331,8 +2331,18 @@ void (async () => {
     // HERE, beside the chat integration they belong to, because this block
     // is the one place that already knows scene, camera, mpClient and the
     // player model system all exist.
+    const EMOTE_LABELS: Record<string, string> = {
+      beg: '*bettelt*', pray: '*betet*', sit: '*sitzt*', kneel: '*kniet*',
+      salute: '*salutiert*', cheer: '*jubelt*', campfire: '*am Lagerfeuer*',
+    };
+    let selfEmoteLabel: { text: string; untilMs: number } | undefined;
     const onAvatarEmote = ({ playerId, emoteId, durationMs }: { playerId: string; emoteId: string; durationMs: number }) => {
       playerModelSystem.playEmote(playerId, emoteId, durationMs);
+      const localIdNow = mpClient.playerId ?? worldRuntime.getActiveRuntimePlayerId();
+      if (playerId === localIdNow) {
+        const label = EMOTE_LABELS[emoteId];
+        selfEmoteLabel = label ? { text: label, untilMs: performance.now() + Math.max(durationMs, 30_000) } : undefined;
+      }
     };
     mpClient.on('avatar_emote', onAvatarEmote);
     runtimeTeardownRegistry.register({ dispose: () => mpClient.off('avatar_emote', onAvatarEmote) });
@@ -2349,10 +2359,6 @@ void (async () => {
       getCamera: () => Engine.getEngineCamera()!,
       getPlayerAnchor: getAnchor,
     });
-    const EMOTE_LABELS: Record<string, string> = {
-      beg: '*bettelt*', pray: '*betet*', sit: '*sitzt*', kneel: '*kniet*',
-      salute: '*salutiert*', cheer: '*jubelt*', campfire: '*am Lagerfeuer*',
-    };
     const playerNameplates = new PlayerNameplates({
       getScene: () => Engine.getEngineScene()!,
       getCamera: () => Engine.getEngineCamera(),
@@ -2372,6 +2378,33 @@ void (async () => {
             wantedLevel: target.wantedLevel,
           });
         });
+        // Own plate: remotes-only was the belief "you never see your own
+        // tag", which left solo testing blind (begging/praying/wanted state
+        // invisible on yourself) and guest players unsure who they are.
+        // The local tag mirrors the remote format 1:1.
+        const selfId = mpClient.playerId ?? worldRuntime.getActiveRuntimePlayerId();
+        if (selfId) {
+          const selfPos = playerModelSystem.getPlayerWorldPosition(selfId)
+            ?? worldRuntime.getLocalPlayerEntity()?.getPosition();
+          if (selfPos) {
+            const selfProfile = loadFrontierCharacterProfile();
+            const selfVocation = selfProfile?.vocationId
+              ? VOCATION_PROFILES[sanitizeVocationId(selfProfile.vocationId)]
+              : null;
+            const selfEntityId = worldRuntime.getLocalPlayerEntity()?.id;
+            const selfComp = selfEntityId ? healthSystem.get(selfEntityId) : undefined;
+            visit({
+              playerId: selfId,
+              name: selfProfile?.name?.trim() || 'Guest',
+              dead: selfComp ? !selfComp.isAlive : false,
+              position: { x: selfPos.x, y: selfPos.y, z: selfPos.z },
+              headHeight: 1.85,
+              title: selfVocation && selfVocation.id !== 'vagabond' ? selfVocation.title : undefined,
+              titleColor: selfVocation ? selfVocation.accentColor : undefined,
+              emoteLabel: selfEmoteLabel && performance.now() < selfEmoteLabel.untilMs ? selfEmoteLabel.text : undefined,
+            });
+          }
+        }
       },
     });
     // Speech bubbles listen on the bus the network layer emits into; the
