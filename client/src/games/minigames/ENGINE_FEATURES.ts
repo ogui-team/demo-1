@@ -182,6 +182,8 @@ const SPECS: readonly EngineFeatureSpec[] = [
     'The 0.6 s i-frame window is an engine combat rule, not a private field.'),
   spec('nes-sprite-batch-renderer', '@engine/2-systems/render/2d/SpriteBatch2D', 1,
     'The whole NES scene is one instanced sprite batch with a nearest-filtered pixel atlas.'),
+  spec('engine-environment-showcase', '@engine/engine/rendering/EnvironmentInitializer', 1,
+    'A tech-demo diorama runs the whole engine/ environment stack: sky, CSM, day/night, weather bridge, volumetric fog, biome terrain, foliage, water and tier materials.'),
 ];
 
 /** Feature id → spec. Derived from {@link SPECS} so the two cannot drift. */

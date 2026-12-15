@@ -66,7 +66,7 @@ const MINIGAMES_SRC = path.join(CLIENT_SRC, 'games', 'minigames');
  * difference. A list entry that is NOT a real wire is a detector bug — fix the
  * detector, never the number.
  */
-const EXPECTED_WIRED = 53;
+const EXPECTED_WIRED = 54;
 
 // ── Source-level helpers ─────────────────────────────────────────────────────
 
@@ -160,13 +160,13 @@ function gameImportsModule(gameFile: string, modulePath: string): boolean {
   return false;
 }
 
-// ── 1. Structural: 53 games, 53 unique, both directions covered ─────────────
+// ── 1. Structural: 54 games, 54 unique, both directions covered ─────────────
 
 describe('engine feature coverage — structure', () => {
-  it('declares a feature on all 53 games', () => {
+  it('declares a feature on all 54 games', () => {
     // Required field, but the compiler alone is not evidence that every
     // manifest actually fills it — a cast or an `as` would slip past.
-    expect(ALL_ACTION_52_GAMES).toHaveLength(53);
+    expect(ALL_ACTION_52_GAMES).toHaveLength(54);
     for (const entry of ALL_ACTION_52_GAMES) {
       expect(entry.feature, `${entry.id} has no feature`).toBeTruthy();
       expect(typeof entry.feature, entry.id).toBe('string');
@@ -183,7 +183,7 @@ describe('engine feature coverage — structure', () => {
     expect(
       unique.size,
       `duplicate feature(s): ${[...new Set(dups)].join(', ')}`,
-).toBe(53);
+).toBe(54);
   });
 
   it('knows every declared feature in the registry', () => {
@@ -205,7 +205,7 @@ describe('engine feature coverage — structure', () => {
       orphans.map((o) => o.id),
       'registry features claimed by no game',
     ).toEqual([]);
-    expect(ENGINE_FEATURE_LIST).toHaveLength(53);
+    expect(ENGINE_FEATURE_LIST).toHaveLength(54);
   });
 
   it('rejects an unknown feature id instead of defaulting to nothing', () => {
@@ -321,9 +321,9 @@ describe('engine feature coverage — registry honesty', () => {
     }
     const wave1 = ENGINE_FEATURE_LIST.filter((s) => s.wave === 1).length;
     const wave2 = ENGINE_FEATURE_LIST.filter((s) => s.wave === 2).length;
-    expect(wave1 + wave2).toBe(53);
+    expect(wave1 + wave2).toBe(54);
     // Recorded so a surprise in either direction is visible in a failure
     // rather than a number someone has to re-count by hand.
-    expect(wave1, 'wave-1 (already exists) count changed').toBe(19);
+    expect(wave1, 'wave-1 (already exists) count changed').toBe(20);
   });
 });

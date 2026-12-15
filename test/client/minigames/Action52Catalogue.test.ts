@@ -19,11 +19,11 @@ import { installAudioContextStub } from './audioContextStub';
 // Web Audio, so the stub must be installed before any game is constructed.
 installAudioContextStub();
 
-describe('the 53-game catalogue', () => {
-  it('holds 53 games with 53 unique ids', () => {
-    expect(ALL_ACTION_52_GAMES).toHaveLength(53);
-    expect(ALL_ACTION_52_GAME_IDS).toHaveLength(53);
-    expect(new Set(ALL_ACTION_52_GAME_IDS).size).toBe(53);
+describe('the 54-game catalogue', () => {
+  it('holds 54 games with 54 unique ids', () => {
+    expect(ALL_ACTION_52_GAMES).toHaveLength(54);
+    expect(ALL_ACTION_52_GAME_IDS).toHaveLength(54);
+    expect(new Set(ALL_ACTION_52_GAME_IDS).size).toBe(54);
   });
 
   it('keeps each quadrant\u2019s ids inside that quadrant', () => {
@@ -58,7 +58,7 @@ describe('the 53-game catalogue', () => {
 
   it('registers every catalogue id in one registry', () => {
     const registry = createAction52Registry();
-    expect(registry.size).toBe(53);
+    expect(registry.size).toBe(54);
     for (const id of ALL_ACTION_52_GAME_IDS) {
       expect(registry.has(id), id).toBe(true);
       expect(registry.create(id).id).toBe(id);
@@ -67,7 +67,7 @@ describe('the 53-game catalogue', () => {
 
   it('sets up, ticks and disposes every game, leaving its container empty', () => {
     // Disposal ownership: the harness owns the group, the game owns what it adds
-    // to it. A game that leaks a mesh across the 53 swaps is invisible until the
+    // to it. A game that leaks a mesh across the 54 swaps is invisible until the
     // player has played enough of them.
     for (const entry of ALL_ACTION_52_GAMES) {
       const group = new THREE.Group();
