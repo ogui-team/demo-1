@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AURELIA_WORLD_HALF } from './AureliaFrontierTerrain';
+import { AURELIA_TERRAIN_CHUNKS_PER_SIDE, AURELIA_WORLD_HALF } from './AureliaFrontierTerrain';
 
 interface InstanceTransform {
   x: number;
@@ -235,6 +235,18 @@ export class AureliaInstancedProps {
    */
   private readonly euler = new THREE.Euler();
   private built = false;
+  /**
+   * Streamed-terrain gate state. When armed, a batch renders only where its
+   * terrain chunk has actually streamed in (see {@link armTerrainGate}) —
+   * implemented through `userData.forceHidden`, the flag the cull pass
+   * already honors, so this composes with (never replaces) frustum and
+   * distance culling. Ungated by default: editor and test builds behave
+   * exactly as before.
+   */
+  private terrainGateArmed = false;
+  private readonly revealedTerrainChunks = new Set<string>();
+  private readonly meshesByPropChunk = new Map<string, THREE.InstancedMesh[]>();
+  private readonly terrainKeysByPropChunk = new Map<string, readonly string[]>();
 
   addBox(
     name: string,
@@ -534,7 +546,90 @@ export class AureliaInstancedProps {
       mesh.userData.instanceCount = batch.transforms.length;
       parent.add(mesh);
       this.meshes.push(mesh);
+      // Terrain-gate bookkeeping: remember which prop chunk this mesh serves
+      // and which terrain chunks overlap it, then apply the current gate
+      // state (batches born into an armed gate start hidden until their
+      // terrain streams in).
+      mesh.userData.propChunkKey = batch.chunkKey;
+      this.terrainKeysByPropChunk.set(batch.chunkKey, this.terrainKeysForPropChunk(batch.chunkKey));
+      const bucket = this.meshesByPropChunk.get(batch.chunkKey) ?? [];
+      bucket.push(mesh);
+      this.meshesByPropChunk.set(batch.chunkKey, bucket);
+      if (this.terrainGateArmed) {
+        mesh.userData.forceHidden = !this.propChunkRevealed(batch.chunkKey);
+      }
     }
+  }
+
+  /**
+   * Arm the streamed-terrain gate: from now on a batch is `forceHidden`
+   * until at least one terrain chunk overlapping it has been revealed via
+   * {@link revealTerrainChunk}. Order vs {@link build} does not matter —
+   * arming before build hides batches at creation; arming after build hides
+   * them in place (same synchronous tick, before any frame renders).
+   *
+   * WHY: terrain streams in progressively (near chunks first, the rest in
+   * the background), but prop batches existed everywhere from the first
+   * frame — thousands of trees rendering over skybox/void where no ground
+   * had loaded yet. The gate makes prop visibility follow terrain presence
+   * chunk-for-chunk; frustum and distance culling still decide within
+   * revealed territory.
+   */
+  armTerrainGate(): void {
+    this.terrainGateArmed = true;
+    for (const mesh of this.meshes) {
+      const chunkKey = mesh.userData.propChunkKey as string;
+      mesh.userData.forceHidden = !this.propChunkRevealed(chunkKey);
+    }
+  }
+
+  /**
+   * Mark one terrain chunk present (builder coords: 0..perSide-1 per axis)
+   * and un-hide every batch overlapping it. Monotonic: streamed chunks are
+   * never unloaded mid-session, so reveals only accumulate.
+   */
+  revealTerrainChunk(chunkX: number, chunkZ: number): void {
+    const key = `${chunkX},${chunkZ}`;
+    if (this.revealedTerrainChunks.has(key)) return;
+    this.revealedTerrainChunks.add(key);
+    if (!this.terrainGateArmed) return;
+    for (const [propChunk, meshes] of this.meshesByPropChunk) {
+      if (!this.terrainKeysByPropChunk.get(propChunk)?.includes(key)) continue;
+      for (const mesh of meshes) mesh.userData.forceHidden = false;
+    }
+  }
+
+  private propChunkRevealed(chunkKey: string): boolean {
+    const keys = this.terrainKeysByPropChunk.get(chunkKey);
+    return keys ? keys.some((key) => this.revealedTerrainChunks.has(key)) : false;
+  }
+
+  /** Terrain chunk keys ("x,z", builder coords) overlapped by one prop chunk cell. */
+  private terrainKeysForPropChunk(chunkKey: string): readonly string[] {
+    const match = /^chunk_(\d+)_(\d+)$/.exec(chunkKey);
+    if (!match) return [];
+    const row = Number(match[1]);
+    const col = Number(match[2]);
+    const terrainMetres = (AURELIA_WORLD_HALF * 2) / AURELIA_TERRAIN_CHUNKS_PER_SIDE;
+    const minX = -AURELIA_WORLD_HALF + col * PROP_CHUNK_SIZE;
+    const minZ = -AURELIA_WORLD_HALF + row * PROP_CHUNK_SIZE;
+    const col0 = Math.max(0, Math.floor((minX + AURELIA_WORLD_HALF) / terrainMetres));
+    const col1 = Math.min(
+      AURELIA_TERRAIN_CHUNKS_PER_SIDE - 1,
+      Math.floor((minX + PROP_CHUNK_SIZE - 1e-6 + AURELIA_WORLD_HALF) / terrainMetres),
+    );
+    const row0 = Math.max(0, Math.floor((minZ + AURELIA_WORLD_HALF) / terrainMetres));
+    const row1 = Math.min(
+      AURELIA_TERRAIN_CHUNKS_PER_SIDE - 1,
+      Math.floor((minZ + PROP_CHUNK_SIZE - 1e-6 + AURELIA_WORLD_HALF) / terrainMetres),
+    );
+    const keys: string[] = [];
+    for (let rz = row0; rz <= row1; rz += 1) {
+      for (let cx = col0; cx <= col1; cx += 1) {
+        keys.push(`${cx},${rz}`);
+      }
+    }
+    return keys;
   }
 
   /**
@@ -548,6 +643,10 @@ export class AureliaInstancedProps {
     }
     this.meshes.length = 0;
     this.batches.clear();
+    this.meshesByPropChunk.clear();
+    this.terrainKeysByPropChunk.clear();
+    this.revealedTerrainChunks.clear();
+    this.terrainGateArmed = false;
     // `mesh.dispose()` disposes the shared materials handed out by
     // `sharedMaterial()`, so drop both caches: a later `sharedMaterial()`
     // call must generate a fresh shared material, never the disposed one.

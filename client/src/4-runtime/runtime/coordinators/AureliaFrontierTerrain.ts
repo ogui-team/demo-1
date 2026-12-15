@@ -32,6 +32,14 @@ export {
   AURELIA_ROADS,
 } from '@shared/contracts';
 
+/**
+ * Terrain chunks per side (16×16 = 256 chunks over the 10 km world).
+ * The single definition both lattice consumers read: terrain mesh streaming
+ * (`AureliaFrontierWorldBuilder.terrain`) and the instanced-prop terrain
+ * gate (`AureliaInstancedProps`), which keys prop batches off the same grid.
+ */
+export const AURELIA_TERRAIN_CHUNKS_PER_SIDE = 16;
+
 // The terrain MATHEMATICS is headless and now lives in shared-contracts, which
 // is what lets the server answer "what is the ground at (x, z)" instead of
 // guessing. What is left in this file is the client-side LAYER: the build-scope

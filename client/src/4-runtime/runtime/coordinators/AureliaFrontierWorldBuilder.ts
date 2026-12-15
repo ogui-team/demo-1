@@ -648,6 +648,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       setRaycastLayers(chunkMesh, ['world', 'noninteractive']);
       root.add(chunkMesh);
       addedChunkKeys.add(key);
+      // Reveal this chunk's prop batches (terrain gate on instancedProps).
+      instancedProps.revealTerrainChunk(chunk.chunkX, chunk.chunkZ);
     };
 
     const spawnX = AURELIA_STARTING_SPAWN.x;
@@ -3193,6 +3195,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   }
 
   instancedProps.build(root);
+  // Terrain gate: prop batches render only where their terrain chunk has
+  // streamed in (same-tick arming, before any frame renders the ungated
+  // state). `addChunkMesh` reveals each chunk as it lands.
+  instancedProps.armTerrainGate();
   // `build()` keeps the meshes attached; only teardown calls `dispose()`.
   instancedProps.releaseSources();
   await report('Waking the frontier', 0.95);

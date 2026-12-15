@@ -5,12 +5,14 @@
 
 import * as THREE from 'three';
 import type { WorldBuildContext } from './AureliaFrontierWorldBuilderContext';
-import { AURELIA_WORLD_HALF, AURELIA_WORLD_SIZE } from './AureliaFrontierTerrain';
+import { AURELIA_TERRAIN_CHUNKS_PER_SIDE, AURELIA_WORLD_HALF, AURELIA_WORLD_SIZE } from './AureliaFrontierTerrain';
 import { setRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { TerrainWorkerClient } from '../../../workers/TerrainWorkerClient';
 
 const TERRAIN_SEGMENTS = 512;
-const TERRAIN_CHUNKS = 16;
+// Sourced from AureliaFrontierTerrain (the one definition the prop terrain
+// gate also reads) — a second literal here is how the two lattices drift.
+const TERRAIN_CHUNKS = AURELIA_TERRAIN_CHUNKS_PER_SIDE;
 
 export function buildTerrain(ctx: WorldBuildContext): Promise<void> {
   const terrainMaterial = new THREE.MeshLambertMaterial({
