@@ -62,6 +62,7 @@ async function readState(page) {
       remotes,
       downedOverlay: bodyText.includes('DOWNED') && bodyText.includes('Hold to Respawn'),
       health: healthMatch ? { cur: Number(healthMatch[1]), max: Number(healthMatch[2]) } : null,
+      movementLocked: Engine?.getPlayController?.()?.isMovementInputLocked?.() ?? null,
     };
   });
 }
@@ -112,6 +113,7 @@ async function dragTurnBy(page, radTurn) {
 }
 
 async function steerTo(page, target, { stopDist = 2, timeoutMs = 120_000, label = 'steer' } = {}) {
+  await page.bringToFront().catch(() => {});
   await page.keyboard.down('w');
   const deadline = Date.now() + timeoutMs;
   let lastPos = null;
@@ -130,11 +132,22 @@ async function steerTo(page, target, { stopDist = 2, timeoutMs = 120_000, label 
       if (lastPos && Math.hypot(st.local.x - lastPos.x, st.local.z - lastPos.z) < 0.15) {
         stuckChecks += 1;
         if (stuckChecks >= 8) {
-          await dragTurnBy(page, 0.7);
+          // Back off, then turn hard — turning in place against a wall the
+          // capsule is wedged on does not free it; reversing out does.
+          await page.keyboard.up('w').catch(() => {});
+          await page.keyboard.down('s');
+          await page.waitForTimeout(700);
+          await page.keyboard.up('s').catch(() => {});
+          await dragTurnBy(page, 1.1);
+          await page.keyboard.down('w');
           stuckChecks = 0;
-          console.log(`[${label}] watchdog turn at ${st.local.x.toFixed(1)},${st.local.z.toFixed(1)} dist=${dist.toFixed(1)}`);
+          console.log(`[${label}] watchdog escape at ${st.local.x.toFixed(1)},${st.local.z.toFixed(1)} dist=${dist.toFixed(1)}`);
         }
       } else stuckChecks = 0;
+      if (!steerTo._lastLog || Date.now() - steerTo._lastLog > 5000) {
+        steerTo._lastLog = Date.now();
+        console.log(`[steer ${label}] pos=${st.local.x.toFixed(1)},${st.local.z.toFixed(1)} yaw=${st.yaw?.toFixed(2)} dist=${dist.toFixed(1)}`);
+      }
       lastPos = st.local;
       await page.waitForTimeout(300);
     }
