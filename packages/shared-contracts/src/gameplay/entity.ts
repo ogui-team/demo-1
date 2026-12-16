@@ -195,6 +195,8 @@ export interface PlayerState {
   cuffedUntilMs?: number;
   blessingUntilMs?: number;
   lastOffenseAtMs?: number;
+  /** The character instance this session player is currently playing (session-local). */
+  characterId?: string;
 }
 
 /**

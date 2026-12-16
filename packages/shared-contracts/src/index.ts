@@ -107,3 +107,5 @@ export * from './items/ItemContracts';
 // TOME_TAG_TO_SKILL_ID (skillBuild) with Frontier attribute/level gates, and
 // the pure rank/upgrade scaling the client bridge and server authority share.
 export * from './skills/TomeContracts';
+
+export * from './social/guild';

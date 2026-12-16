@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, isNightTime, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, GALLOP_SPEED_MULT, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, isNightTime, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, GALLOP_SPEED_MULT, getMountVariantStats, getMountGear, type GuildDef, type VaultItem, type GuildRank } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -200,6 +200,7 @@ import { DEFAULT_WAGON_STATS, CARAVAN_ROUTE_WAYPOINTS, resolveWaypointById, isRo
 import { createGatheringState, gather, getProgress, grantGatheringXp, AURELIA_GATHERING_NODES, getNode, type GatheringSkillState } from '@shared/contracts';
 import { CraftingService } from '../gameplay/CraftingService';
 import { AuctionHouseService } from '../gameplay/AuctionHouseService';
+import { GuildService } from '../gameplay/GuildService';
 import { sqliteAccountDatabase } from '../db/SQLiteAccountDatabase';
 import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, isBestiaryVariantId, type BestiaryState } from '@shared/contracts';
 import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
@@ -936,6 +937,97 @@ export class GameSession {
     creditGold: (accountId, amount) => inventoryManager.giveItem(accountId, GOLD_ITEM_ID, amount).ok,
     now: () => Date.now(),
     newListingId: () => `ah_${Date.now().toString(36)}_${(this.auctionListingSeq += 1)}`,
+  });
+
+  /** E5: guild invite id sequence. */
+  private guildInviteSeq = 0;
+
+  /** E5: guilds over the accounts DB + account-keyed inventories. */
+  private readonly guildService = new GuildService({
+    getMemberGuild: (characterId) => sqliteAccountDatabase.findMemberGuild(characterId),
+    getGuild: (guildId) => {
+      const row = sqliteAccountDatabase.findGuild(guildId);
+      if (!row) return null;
+      return {
+        id: row.id, name: row.name, tag: row.tag, createdBy: row.createdBy,
+        createdAt: row.createdAt, level: row.level, xp: row.xp,
+        maxMembers: row.maxMembers, bannerColor: row.bannerColor,
+      } as GuildDef;
+    },
+    getGuildByName: (name) => sqliteAccountDatabase.findGuildByName(name),
+    getGuildByTag: (tag) => sqliteAccountDatabase.findGuildByTag(tag),
+    getMembers: (guildId) =>
+      sqliteAccountDatabase.findMembersByGuild(guildId).map((m) => ({
+        characterId: m.characterId, id: m.characterId, name: m.characterName, rank: m.rank as GuildRank,
+        joinedAt: m.joinedAt, contributedXP: m.contributedXp, contributedGold: m.contributedGold,
+      })),
+    getVault: (guildId) =>
+      sqliteAccountDatabase.findVaultByGuild(guildId).map((v) => ({
+        slot: v.slot, itemId: v.itemId, itemName: v.itemName, quantity: v.quantity,
+        depositedBy: v.depositedBy, depositedAt: v.depositedAt,
+      })),
+    getCharacterGold: (characterId) => this._countInventoryItem(characterId, GOLD_ITEM_ID),
+    spendCharacterGold: (characterId, amount) =>
+      inventoryManager.removeItem(characterId, GOLD_ITEM_ID, amount).ok,
+    creditCharacterGold: (characterId, amount) =>
+      inventoryManager.giveItem(characterId, GOLD_ITEM_ID, amount).ok,
+    getCharacterItemCount: (characterId, itemId) => this._countInventoryItem(characterId, itemId),
+    removeCharacterItem: (characterId, itemId, count) =>
+      inventoryManager.removeItem(characterId, itemId, count).ok,
+    giveCharacterItem: (characterId, itemId, count) =>
+      inventoryManager.giveItem(characterId, itemId, count).ok,
+    getInvites: (): ReadonlyArray<{ id: string; inviterId: string; targetCharacterId: string; expiresAt: number }> => [],
+    createInvite: (guildId, inviterId, targetCharacterId, expiresAt) => {
+      const id = `gi_${Date.now().toString(36)}_${(this.guildInviteSeq += 1)}`;
+      sqliteAccountDatabase.createGuildInvite({
+        id, guildId, inviterId, targetCharacterId, expiresAt,
+      });
+      return id;
+    },
+    consumeInvite: (inviteId) => {
+      const row = sqliteAccountDatabase.findGuildInvite(inviteId);
+      if (!row || row.expiresAt < Date.now()) return null;
+      sqliteAccountDatabase.deleteGuildInvite(inviteId);
+      return row;
+    },
+    removeInvite: (inviteId) => sqliteAccountDatabase.deleteGuildInvite(inviteId),
+    persistGuild: (guild) =>
+      sqliteAccountDatabase.upsertGuild({
+        id: guild.id, name: guild.name, tag: guild.tag, createdBy: guild.createdBy,
+        createdAt: guild.createdAt, level: guild.level, xp: guild.xp,
+        maxMembers: guild.maxMembers, bannerColor: guild.bannerColor,
+      }),
+    persistMember: (guildId, member) =>
+      sqliteAccountDatabase.upsertGuildMember(guildId, {
+        characterId: member.characterId, characterName: member.name, rank: member.rank,
+        joinedAt: member.joinedAt, contributedXp: member.contributedXP,
+        contributedGold: member.contributedGold,
+      }),
+    removeMemberRow: (guildId, characterId) =>
+      sqliteAccountDatabase.deleteGuildMember(guildId, characterId),
+    persistVaultSlot: (guildId, slot, item) =>
+      sqliteAccountDatabase.upsertGuildVaultSlot(guildId, slot, item ?? null),
+    appendAudit: (entry) =>
+      sqliteAccountDatabase.insertGuildAudit({
+        guildId: entry.guildId, actorId: entry.actorId, action: entry.action,
+        targetId: entry.targetId, detail: entry.detail, at: entry.at,
+      }),
+    broadcastToGuild: (guildId, message) => {
+      for (const m of sqliteAccountDatabase.findMembersByGuild(guildId)) {
+        const player = [...this.players.values()].find((p) => p.characterId === m.characterId);
+        if (player?.ws) this._sendTo(player.ws, message);
+      }
+    },
+    sendToCharacter: (characterId, message) => {
+      const player = [...this.players.values()].find((p) => p.characterId === characterId);
+      if (player?.ws) {
+        this._sendTo(player.ws, message);
+        return true;
+      }
+      return false;
+    },
+    now: () => Date.now(),
+    newId: () => `gid_${Date.now().toString(36)}_${(this.guildInviteSeq += 1)}`,
   });
 
   private _countInventoryItem(inventoryId: string, itemId: string): number {
@@ -2299,6 +2391,166 @@ export class GameSession {
     if (upper === 'AUCTION_LISTINGS') {
       const listings = sqliteAccountDatabase.getActiveMarketplaceListings(50, 0);
       if (actor.ws) this._sendTo(actor.ws, { type: 'AUCTION_LISTINGS', listings });
+      return;
+    }
+    // ─── E5: guilds ─────────────────────────────────────────────────────
+    if (upper === 'GUILD_CREATE') {
+      const characterId = actor.characterId;
+      if (!characterId) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'create', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.createGuild({
+        name: String(data.name ?? '').trim(),
+        tag: String(data.tag ?? '').trim(),
+        founderCharacterId: characterId,
+        founderName: actor.name,
+      });
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'create', ...result });
+      if (result.ok && result.guild) {
+        this._broadcastGuildSnapshot(result.guild.id, actor.id);
+      }
+      return;
+    }
+    if (upper === 'GUILD_INVITE') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'invite', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.inviteMember(
+        String(data.guildId ?? '').trim(), character.characterId, String(data.targetCharacterId ?? '').trim(),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'invite', ...result });
+      return;
+    }
+    if (upper === 'GUILD_ACCEPT') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'accept', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.acceptInvite(character.characterId, String(data.inviteId ?? '').trim());
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'accept', ...result });
+      if (result.ok && result.guild) {
+        this._broadcastGuildSnapshot(result.guild.id, actor.id);
+      }
+      return;
+    }
+    if (upper === 'GUILD_KICK') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'kick', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.kickMember(
+        String(data.guildId ?? '').trim(), character.characterId, String(data.targetCharacterId ?? '').trim(),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'kick', ...result });
+      if (result.ok && result.guild) {
+        this._broadcastGuildSnapshot(result.guild.id, actor.id);
+      }
+      return;
+    }
+    if (upper === 'GUILD_SET_RANK') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'set_rank', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.setRank(
+        String(data.guildId ?? '').trim(), character.characterId,
+        String(data.targetCharacterId ?? '').trim(), String(data.rank ?? '').trim(),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'set_rank', ...result });
+      if (result.ok && result.guild) {
+        this._broadcastGuildSnapshot(result.guild.id, actor.id);
+      }
+      return;
+    }
+    if (upper === 'GUILD_VAULT_DEPOSIT') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_deposit', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.vaultDeposit(
+        String(data.guildId ?? '').trim(), character.characterId,
+        String(data.itemId ?? '').trim(), String(data.itemName ?? '').trim(),
+        Math.floor(Number(data.quantity ?? 0)),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_deposit', ...result });
+      return;
+    }
+    if (upper === 'GUILD_VAULT_WITHDRAW') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_withdraw', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.vaultWithdraw(
+        String(data.guildId ?? '').trim(), character.characterId,
+        Math.floor(Number(data.slot ?? -1)),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_withdraw', ...result });
+      return;
+    }
+    if (upper === 'GUILD_VAULT_AUDIT') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_audit', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const guild = sqliteAccountDatabase.findMemberGuild(character.characterId);
+      if (!guild) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_audit', ok: false, reason: 'not_in_guild' });
+        return;
+      }
+      const audit = sqliteAccountDatabase.findAuditByGuild(guild.guildId);
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'vault_audit', ok: true, guildId: guild.guildId, entries: audit });
+      return;
+    }
+    if (upper === 'GUILD_SET_BANNER') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'set_banner', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const result = this.guildService.setBannerColor(
+        String(data.guildId ?? '').trim(), character.characterId, String(data.color ?? '').trim(),
+      );
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'set_banner', ...result });
+      if (result.ok && result.guild) {
+        this._broadcastGuildSnapshot(result.guild.id, actor.id);
+      }
+      return;
+    }
+    if (upper === 'GUILD_CHAT') {
+      const character = this._sessionCharacter(actor.id);
+      if (!character) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'guild_chat', ok: false, reason: 'member_not_found' });
+        return;
+      }
+      const membership = sqliteAccountDatabase.findMemberGuild(character.characterId);
+      if (!membership) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'guild_chat', ok: false, reason: 'not_in_guild' });
+        return;
+      }
+      const text = String(data.text ?? '').trim();
+      if (!text) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'guild_chat', ok: false, reason: 'invalid_rank' });
+        return;
+      }
+      for (const m of sqliteAccountDatabase.findMembersByGuild(membership.guildId)) {
+        const player = [...this.players.values()].find((p) => p.characterId === m.characterId);
+        if (player?.ws) {
+          this._sendTo(player.ws, {
+            type: 'CHAT', channel: 'guild', sender: character.name, actorId: character.characterId,
+            text, at: Date.now(),
+          });
+        }
+      }
+      if (actor.ws) this._sendTo(actor.ws, { type: 'GUILD_RESULT', action: 'guild_chat', ok: true });
       return;
     }
     if (upper === 'MOUNT_GALLOP') {
@@ -5634,6 +5886,41 @@ export class GameSession {
       wagonHp: convoy.wagonHp,
       wagonMaxHp: convoy.wagonMaxHp,
     });
+  }
+
+  /** E5: the character backing a session player (one character per session). */
+  private _sessionCharacter(playerId: string): { characterId: string; name: string } | null {
+    const player = this.players.get(playerId);
+    if (!player || !player.characterId) return null;
+    return { characterId: player.characterId, name: player.name };
+  }
+
+  /** E5: push the full guild snapshot to every online member of a guild. */
+  private _broadcastGuildSnapshot(guildId: string, excludeActorId?: string): void {
+    const guild = sqliteAccountDatabase.findGuild(guildId);
+    if (!guild) return;
+    const members = sqliteAccountDatabase.findMembersByGuild(guildId).map((m) => ({
+      characterId: m.characterId, id: m.characterId, name: m.characterName, rank: m.rank,
+      joinedAt: m.joinedAt, contributedXp: m.contributedXp, contributedGold: m.contributedGold,
+    }));
+    const vault = sqliteAccountDatabase.findVaultByGuild(guildId).map((v) => ({
+      slot: v.slot, itemId: v.itemId, itemName: v.itemName, quantity: v.quantity,
+      depositedBy: v.depositedBy, depositedAt: v.depositedAt,
+    }));
+    const payload = {
+      type: 'GUILD_STATE',
+      guild: {
+        id: guild.id, name: guild.name, tag: guild.tag, createdBy: guild.createdBy,
+        createdAt: guild.createdAt, level: guild.level, xp: guild.xp,
+        maxMembers: guild.maxMembers, bannerColor: guild.bannerColor,
+      },
+      members, vault,
+    } as const;
+    for (const m of members) {
+      if (m.characterId === excludeActorId) continue;
+      const player = [...this.players.values()].find((p) => p.characterId === m.characterId);
+      if (player?.ws) this._sendTo(player.ws, payload);
+    }
   }
 
   /**

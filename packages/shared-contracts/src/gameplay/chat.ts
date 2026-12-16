@@ -6,7 +6,7 @@
  * gating; the client owns rendering and input focus.
  */
 
-export type ChatChannel = 'global' | 'local' | 'lfg' | 'system';
+export type ChatChannel = 'global' | 'local' | 'lfg' | 'guild' | 'system';
 
 /**
  * The RP proximity channels — a SEPARATE vocabulary from `ChatChannel` above,

@@ -20,6 +20,11 @@
 import Database from 'better-sqlite3';
 import * as path from 'node:path';
 import { resolveServerDataPath } from '../system/DataPaths';
+import {
+  type GuildDef,
+  type MemberDef,
+  type VaultItem,
+} from '@shared/contracts';
 
 export type AccountId = string;
 export type CharacterId = string;
@@ -98,6 +103,51 @@ export interface MarketplaceListingRow {
   readonly itemMetadata: string | null;
 }
 
+export interface GuildRow {
+  readonly id: string;
+  readonly name: string;
+  readonly tag: string;
+  readonly createdBy: string;
+  readonly createdAt: number;
+  readonly level: number;
+  readonly xp: number;
+  readonly maxMembers: number;
+  readonly bannerColor: string;
+}
+
+export interface GuildMemberRow {
+  readonly characterId: string;
+  readonly characterName: string;
+  readonly rank: string;
+  readonly joinedAt: number;
+  readonly contributedXp: number;
+  readonly contributedGold: number;
+}
+
+export interface GuildInviteRow {
+  readonly id: string;
+  readonly guildId: string;
+  readonly inviterId: string;
+  readonly targetCharacterId: string;
+  readonly expiresAt: number;
+}
+
+export interface GuildVaultRow {
+  readonly slot: number;
+  readonly itemId: string;
+  readonly itemName: string;
+  readonly quantity: number;
+  readonly depositedBy: string;
+  readonly depositedAt: number;
+}
+
+export interface GuildAuditRow {
+  readonly action: string;
+  readonly actorId: string;
+  readonly detail: string;
+  readonly at: number;
+}
+
 export type DatabaseWriteResult = 'recorded' | 'duplicate' | 'error';
 
 function assertText(value: string, field: string): void {
@@ -138,7 +188,7 @@ function migrateAccountDatabase(database: Database.Database): void {
     const current = database
       .prepare('SELECT MAX(version) AS version FROM schema_migrations')
       .get() as { version: number | null };
-    if ((current.version ?? 0) > 7) {
+    if ((current.version ?? 0) > 8) {
       throw new Error(
         `[SQLiteAccountDatabase] Database schema version ${current.version} is newer than this server supports`,
       );
@@ -278,6 +328,65 @@ function migrateAccountDatabase(database: Database.Database): void {
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, Date.now());
     }
+
+    if ((current.version ?? 0) < 8) {
+      // Guilds (E5): membership, vault and audit ledger. Membership is keyed
+      // by character id (one guild per character); vault slots are per guild.
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS guilds (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          tag TEXT NOT NULL UNIQUE,
+          created_by TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          level INTEGER NOT NULL DEFAULT 1,
+          xp INTEGER NOT NULL DEFAULT 0,
+          max_members INTEGER NOT NULL DEFAULT 50,
+          banner_color TEXT NOT NULL DEFAULT '#ffffff'
+        );
+        CREATE TABLE IF NOT EXISTS guild_members (
+          guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+          character_id TEXT NOT NULL,
+          character_name TEXT NOT NULL,
+          rank TEXT NOT NULL DEFAULT 'initiate',
+          joined_at INTEGER NOT NULL,
+          contributed_xp INTEGER NOT NULL DEFAULT 0,
+          contributed_gold INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (guild_id, character_id)
+        );
+        CREATE TABLE IF NOT EXISTS guild_invites (
+          id TEXT PRIMARY KEY,
+          guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+          inviter_id TEXT NOT NULL,
+          target_character_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS guild_vault (
+          guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+          slot INTEGER NOT NULL,
+          item_id TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+          deposited_by TEXT NOT NULL,
+          deposited_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, slot)
+        );
+        CREATE TABLE IF NOT EXISTS guild_audit (
+          id TEXT PRIMARY KEY,
+          guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+          actor_id TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target_id TEXT,
+          detail TEXT NOT NULL,
+          at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_guild_members_character ON guild_members(character_id);
+        CREATE INDEX IF NOT EXISTS idx_guild_vault_guild ON guild_vault(guild_id);
+        CREATE INDEX IF NOT EXISTS idx_guild_audit_guild ON guild_audit(guild_id, at);
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, Date.now());
+    }
   });
   migration.immediate();
 }
@@ -323,6 +432,27 @@ export class SQLiteAccountDatabase {
   private readonly updateListingStatusStmt: Database.Statement;
   private readonly markListingSoldIfActiveStmt: Database.Statement;
   private readonly markListingCancelledIfActiveStmt: Database.Statement;
+  // ─── Guild statements (E5) ─────────────────────────────────────────────
+  private readonly insertGuildStmt: Database.Statement;
+  private readonly findGuildStmt: Database.Statement;
+  private readonly findGuildByNameStmt: Database.Statement;
+  private readonly findGuildByTagStmt: Database.Statement;
+  private readonly upsertGuildStmt: Database.Statement;
+  private readonly upsertGuildMemberStmt: Database.Statement;
+  private readonly deleteGuildMemberStmt: Database.Statement;
+  private readonly findMembersByGuildStmt: Database.Statement;
+  private readonly findMemberGuildStmt: Database.Statement;
+  private readonly createGuildInviteStmt: Database.Statement;
+  private readonly findGuildInviteStmt: Database.Statement;
+  private readonly deleteGuildInviteStmt: Database.Statement;
+  private readonly deleteExpiredInvitesStmt: Database.Statement;
+  private readonly upsertGuildVaultSlotStmt: Database.Statement;
+  private readonly clearGuildVaultSlotStmt: Database.Statement;
+  private readonly findVaultByGuildStmt: Database.Statement;
+  private readonly insertGuildAuditStmt: Database.Statement;
+  private readonly findAuditByGuildStmt: Database.Statement;
+  /** Monotonic audit-id sequence (no unseeded randomness in persistence). */
+  private guildAuditSeq = 0;
 
   constructor(databasePath?: string) {
     const resolvedPath = databasePath ?? path.join(resolveServerDataPath('accounts'), 'accounts.sqlite');
@@ -466,6 +596,63 @@ export class SQLiteAccountDatabase {
       `);
       this.markListingCancelledIfActiveStmt = this.database.prepare(`
         UPDATE marketplace_listings SET status = 'cancelled' WHERE listing_id = @listingId AND status = 'active'
+      `);
+
+      // ─── Guild statements (E5) ─────────────────────────────────────────
+      this.insertGuildStmt = this.database.prepare(`
+        INSERT INTO guilds (id, name, tag, created_by, created_at, level, xp, max_members, banner_color)
+        VALUES (@id, @name, @tag, @createdBy, @createdAt, @level, @xp, @maxMembers, @bannerColor)
+      `);
+      this.findGuildStmt = this.database.prepare(`
+        SELECT id, name, tag, created_by AS createdBy, created_at AS createdAt, level, xp, max_members AS maxMembers, banner_color AS bannerColor FROM guilds WHERE id = ?
+      `);
+      this.findGuildByNameStmt = this.database.prepare(`SELECT id FROM guilds WHERE name = ?`);
+      this.findGuildByTagStmt = this.database.prepare(`SELECT id FROM guilds WHERE tag = ?`);
+      this.upsertGuildStmt = this.database.prepare(`
+        INSERT INTO guilds (id, name, tag, created_by, created_at, level, xp, max_members, banner_color)
+        VALUES (@id, @name, @tag, @createdBy, @createdAt, @level, @xp, @maxMembers, @bannerColor)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, tag=excluded.tag, level=excluded.level, xp=excluded.xp, max_members=excluded.max_members, banner_color=excluded.banner_color
+      `);
+      this.upsertGuildMemberStmt = this.database.prepare(`
+        INSERT INTO guild_members (guild_id, character_id, character_name, rank, joined_at, contributed_xp, contributed_gold)
+        VALUES (@guildId, @characterId, @characterName, @rank, @joinedAt, @contributedXp, @contributedGold)
+        ON CONFLICT(guild_id, character_id) DO UPDATE SET character_name=excluded.character_name, rank=excluded.rank, joined_at=excluded.joined_at, contributed_xp=excluded.contributed_xp, contributed_gold=excluded.contributed_gold
+      `);
+      this.deleteGuildMemberStmt = this.database.prepare(`
+        DELETE FROM guild_members WHERE guild_id = @guildId AND character_id = @characterId
+      `);
+      this.findMembersByGuildStmt = this.database.prepare(`
+        SELECT character_id AS characterId, character_name AS characterName, rank, joined_at AS joinedAt, contributed_xp AS contributedXp, contributed_gold AS contributedGold FROM guild_members WHERE guild_id = ?
+      `);
+      this.findMemberGuildStmt = this.database.prepare(`
+        SELECT guild_id AS guildId, rank, character_name AS name FROM guild_members WHERE character_id = ?
+      `);
+      this.createGuildInviteStmt = this.database.prepare(`
+        INSERT INTO guild_invites (id, guild_id, inviter_id, target_character_id, created_at, expires_at)
+        VALUES (@id, @guildId, @inviterId, @targetCharacterId, @createdAt, @expiresAt)
+      `);
+      this.findGuildInviteStmt = this.database.prepare(`
+        SELECT id, guild_id AS guildId, inviter_id AS inviterId, target_character_id AS targetCharacterId, expires_at AS expiresAt FROM guild_invites WHERE id = ?
+      `);
+      this.deleteGuildInviteStmt = this.database.prepare(`DELETE FROM guild_invites WHERE id = ?`);
+      this.deleteExpiredInvitesStmt = this.database.prepare(`DELETE FROM guild_invites WHERE expires_at < ?`);
+      this.upsertGuildVaultSlotStmt = this.database.prepare(`
+        INSERT INTO guild_vault (guild_id, slot, item_id, item_name, quantity, deposited_by, deposited_at)
+        VALUES (@guildId, @slot, @itemId, @itemName, @quantity, @depositedBy, @depositedAt)
+        ON CONFLICT(guild_id, slot) DO UPDATE SET item_id=excluded.item_id, item_name=excluded.item_name, quantity=excluded.quantity, deposited_by=excluded.deposited_by, deposited_at=excluded.deposited_at
+      `);
+      this.clearGuildVaultSlotStmt = this.database.prepare(`
+        DELETE FROM guild_vault WHERE guild_id = @guildId AND slot = @slot
+      `);
+      this.findVaultByGuildStmt = this.database.prepare(`
+        SELECT slot, item_id AS itemId, item_name AS itemName, quantity, deposited_by AS depositedBy, deposited_at AS depositedAt FROM guild_vault WHERE guild_id = ? ORDER BY slot
+      `);
+      this.insertGuildAuditStmt = this.database.prepare(`
+        INSERT INTO guild_audit (id, guild_id, actor_id, action, target_id, detail, at)
+        VALUES (@id, @guildId, @actorId, @action, @targetId, @detail, @at)
+      `);
+      this.findAuditByGuildStmt = this.database.prepare(`
+        SELECT action, actor_id AS actorId, detail, at FROM guild_audit WHERE guild_id = ? ORDER BY at DESC
       `);
     } catch (error) {
       this.database.close();
@@ -833,6 +1020,148 @@ export class SQLiteAccountDatabase {
     assertText(listingId, 'listingId');
     const result = this.markListingCancelledIfActiveStmt.run({ listingId });
     return result.changes > 0;
+  }
+
+  // ─── Guild operations (E5) ──────────────────────────────────────────────
+
+  createGuild(guild: GuildRow): DatabaseWriteResult {
+    assertText(guild.id, 'id');
+    assertText(guild.name, 'name');
+    assertText(guild.tag, 'tag');
+    const result = this.insertGuildStmt.run({
+      id: guild.id, name: guild.name, tag: guild.tag, createdBy: guild.createdBy,
+      createdAt: guild.createdAt, level: guild.level, xp: guild.xp,
+      maxMembers: guild.maxMembers, bannerColor: guild.bannerColor,
+    });
+    return result.changes > 0 ? 'recorded' : 'duplicate';
+  }
+
+  findGuild(guildId: string): GuildRow | null {
+    assertText(guildId, 'guildId');
+    const row = this.findGuildStmt.get(guildId) as GuildRow | undefined;
+    return row ?? null;
+  }
+
+  findGuildByName(name: string): string | null {
+    assertText(name, 'name');
+    const row = this.findGuildByNameStmt.get(name) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  findGuildByTag(tag: string): string | null {
+    assertText(tag, 'tag');
+    const row = this.findGuildByTagStmt.get(tag) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  upsertGuild(guild: GuildRow): boolean {
+    assertText(guild.id, 'id');
+    const result = this.upsertGuildStmt.run({
+      id: guild.id, name: guild.name, tag: guild.tag, createdBy: guild.createdBy,
+      createdAt: guild.createdAt, level: guild.level, xp: guild.xp,
+      maxMembers: guild.maxMembers, bannerColor: guild.bannerColor,
+    });
+    return result.changes > 0;
+  }
+
+  upsertGuildMember(guildId: string, member: GuildMemberRow & { characterId: string }): boolean {
+    assertText(guildId, 'guildId');
+    assertText(member.characterId, 'characterId');
+    const result = this.upsertGuildMemberStmt.run({
+      guildId, characterId: member.characterId, characterName: member.characterName,
+      rank: member.rank, joinedAt: member.joinedAt,
+      contributedXp: member.contributedXp, contributedGold: member.contributedGold,
+    });
+    return result.changes > 0;
+  }
+
+  deleteGuildMember(guildId: string, characterId: string): boolean {
+    assertText(guildId, 'guildId');
+    assertText(characterId, 'characterId');
+    const result = this.deleteGuildMemberStmt.run({ guildId, characterId });
+    return result.changes > 0;
+  }
+
+  findMembersByGuild(guildId: string): GuildMemberRow[] {
+    assertText(guildId, 'guildId');
+    const rows = this.findMembersByGuildStmt.all(guildId) as GuildMemberRow[];
+    return rows;
+  }
+
+  findMemberGuild(characterId: string): { guildId: string; rank: string; name: string } | null {
+    assertText(characterId, 'characterId');
+    const row = this.findMemberGuildStmt.get(characterId) as { guildId: string; rank: string; name: string } | undefined;
+    return row ?? null;
+  }
+
+  createGuildInvite(invite: GuildInviteRow): string {
+    assertText(invite.id, 'id');
+    assertText(invite.guildId, 'guildId');
+    assertText(invite.inviterId, 'inviterId');
+    assertText(invite.targetCharacterId, 'targetCharacterId');
+    this.createGuildInviteStmt.run({
+      id: invite.id, guildId: invite.guildId, inviterId: invite.inviterId,
+      targetCharacterId: invite.targetCharacterId, createdAt: Date.now(),
+      expiresAt: invite.expiresAt,
+    });
+    return invite.id;
+  }
+
+  findGuildInvite(inviteId: string): GuildInviteRow | null {
+    assertText(inviteId, 'id');
+    const row = this.findGuildInviteStmt.get(inviteId) as GuildInviteRow | undefined;
+    return row ?? null;
+  }
+
+  deleteGuildInvite(inviteId: string): boolean {
+    assertText(inviteId, 'id');
+    const result = this.deleteGuildInviteStmt.run({ id: inviteId });
+    return result.changes > 0;
+  }
+
+  deleteExpiredInvites(before: number): void {
+    assertTimestamp(before);
+    this.deleteExpiredInvitesStmt.run(before);
+  }
+
+  upsertGuildVaultSlot(guildId: string, slot: number, item: GuildVaultRow | null): boolean {
+    assertText(guildId, 'guildId');
+    if (item) {
+      const result = this.upsertGuildVaultSlotStmt.run({
+        guildId, slot, itemId: item.itemId, itemName: item.itemName, quantity: item.quantity,
+        depositedBy: item.depositedBy, depositedAt: item.depositedAt,
+      });
+      return result.changes > 0;
+    }
+    const result = this.clearGuildVaultSlotStmt.run({ guildId, slot });
+    return result.changes > 0;
+  }
+
+  findVaultByGuild(guildId: string): GuildVaultRow[] {
+    assertText(guildId, 'guildId');
+    const rows = this.findVaultByGuildStmt.all(guildId) as GuildVaultRow[];
+    return rows;
+  }
+
+  insertGuildAudit(entry: {
+    guildId: string; actorId: string; action: string; targetId: string | null; detail: string; at: number;
+  }): string {
+    assertText(entry.guildId, 'guildId');
+    assertText(entry.actorId, 'actorId');
+    assertText(entry.action, 'action');
+    assertText(entry.detail, 'detail');
+    const id = `ga_${Date.now().toString(36)}_${(this.guildAuditSeq += 1)}`;
+    this.insertGuildAuditStmt.run({
+      id, guildId: entry.guildId, actorId: entry.actorId, action: entry.action,
+      targetId: entry.targetId, detail: entry.detail, at: entry.at,
+    });
+    return id;
+  }
+
+  findAuditByGuild(guildId: string): GuildAuditRow[] {
+    assertText(guildId, 'guildId');
+    const rows = this.findAuditByGuildStmt.all(guildId) as GuildAuditRow[];
+    return rows;
   }
 
   /** Ban an account. */
