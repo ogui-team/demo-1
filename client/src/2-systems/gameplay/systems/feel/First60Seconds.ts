@@ -53,9 +53,9 @@ export interface ChatFilterRule {
 
 /** Rules applied to outgoing chat before it is broadcast. */
 export const CHAT_FILTER_RULES: readonly ChatFilterRule[] = [
-  { pattern: /\b\w*\w*(discord\.gg|discord\.com\/invite)\w*\b/i, reason: 'invite_link' },
+  { pattern: /\bdiscord\.(?:gg|com\/invite)\S*/i, reason: 'invite_link' },
   { pattern: /\b(?:http|https):\/\/\S+/, reason: 'url' },
-  { pattern: /\b\w*@(?:everyone|here)\b/i, reason: 'mention_ping' },
+  { pattern: /(?:^|\s)@(?:everyone|here)\b/i, reason: 'mention_ping' },
 ];
 
 export interface ChatFilterResult {
