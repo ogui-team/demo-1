@@ -1,6 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 
-export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted' | 'status_slowed' | 'status_campfire_warmth';
+export type MovementStatusId = 'status_rooted' | 'status_chilled' | 'status_electrocuted' | 'status_slowed' | 'status_campfire_warmth' | 'status_torch_warmth';
 
 export interface PlayerMovementStatus {
   statusId: MovementStatusId;
@@ -135,6 +135,8 @@ export const MOVEMENT_STATUS_DURATIONS_MS: Readonly<Record<MovementStatusId, num
   // Campfire warmth is refreshed every tick by the session aura while in
   // radius; this duration is only the fallback for direct application.
   status_campfire_warmth: 2000,
+  // Torch warmth (E2): same aura-refresh contract as the campfire.
+  status_torch_warmth: 2000,
 };
 
 export const ABILITY_STATUS_APPLICATIONS: Readonly<Partial<Record<string, AbilityStatusApplicationProfile>>> = {

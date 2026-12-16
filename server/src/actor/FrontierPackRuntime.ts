@@ -53,6 +53,8 @@ import {
   type PackMobArchetype,
   type PackMobSkillId,
   type PackMobState,
+  type WorldWeather,
+  nightSpawnEliteBonus,
 } from '@shared/contracts';
 
 export { MAX_FRONTIER_PACK_ACTORS, PACK_ARCHETYPES, PACK_ARCHETYPES_BY_ID };
@@ -192,6 +194,14 @@ export interface FrontierPackRuntimePorts {
    * fixture that relies on the default proves nothing about the gate.
    */
   aiInterestRadiusMetres?: number;
+  /**
+   * World clock + weather for the night/storm spawn rules (E2). OPTIONAL:
+   * absent means noon/clear, which is exactly the pre-E2 behaviour every
+   * existing fixture and non-Aurelia zone relies on. The session wires the
+   * authoritative `TimeOfDaySystem` in; the runtime never owns a clock.
+   */
+  getWorldTimeOfDay?: () => number;
+  getWorldWeather?: () => WorldWeather;
 }
 
 /** GAS affix on a loot drop (shared shape). */
@@ -1054,7 +1064,18 @@ export class FrontierPackRuntime {
     // a difficulty curve, it is a wall. The cap is 25%: past that the tier
     // expresses itself through which COMMON band spawns, and by tier 6 that
     // band is almost always `high` — `pack_common_high` or its matrix twins.
-    const eliteChance = zone.tier <= 2 ? 0 : Math.min(0.25, (zone.tier - 2) * 0.05);
+    const tierEliteChance = zone.tier <= 2 ? 0 : Math.min(0.25, (zone.tier - 2) * 0.05);
+    // Night & storm harden the wilds (E2): the bonus is ADDED to the tier
+    // ramp and the total is capped at 0.5, so a tier-12 zone at a stormy
+    // midnight is dangerous but not elite-only. No clock port => noon/clear
+    // => bonus 0 => the pre-E2 rates, unchanged.
+    const eliteChance = Math.min(
+      0.5,
+      tierEliteChance + nightSpawnEliteBonus(
+        this.ports.getWorldTimeOfDay?.() ?? 12,
+        this.ports.getWorldWeather?.() ?? 'clear',
+      ),
+    );
     if (roll < eliteChance) {
       return PACK_ARCHETYPES_BY_ID.get('pack_elite')!;
     }

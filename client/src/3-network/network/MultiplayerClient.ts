@@ -674,7 +674,7 @@ type EventMap = {
   rp_campfire_state: { campfires: unknown[] };
   rp_result: { command: string; ok: boolean; message?: string; character?: unknown };
   tick_sync: { tick: number; timestamp: number; tickRate: number };
- environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; timestamp: number };
+  environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; weather?: string; timestamp: number };
   combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
   entity_registry_teardown: { timestamp: number };
   /**
@@ -3453,6 +3453,7 @@ switch (msg.type) {
           moonAzimuth: msg.moonAzimuth,
           moonElevation: msg.moonElevation,
           moonPhase: msg.moonPhase,
+          weather: msg.weather,
           timestamp: msg.timestamp,
         });
         break;

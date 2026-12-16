@@ -1,4 +1,5 @@
 import type { DungeonRunModifier, DungeonRunRank, PerkId } from '../gameplay/dungeonRun';
+import type { WorldWeather } from '../world/time-of-day';
 import type { PlayerLifeState } from '../gameplay/lifeState';
 import type { RoundState } from '../gameplay/session';
 import type { AuthProvider } from '../sdk/auth-contracts';
@@ -241,6 +242,12 @@ export interface EnvironmentSyncEvent {
   moonAzimuth: number;
   moonElevation: number;
   moonPhase: number;
+  /**
+   * Server-authoritative weather (E2). OPTIONAL: a server built before E2
+   * does not send it, and the client then keeps its local sky preset instead
+   * of inventing weather. Absence must never read as 'clear'.
+   */
+  weather?: WorldWeather;
   timestamp: number;
 }
 

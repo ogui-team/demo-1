@@ -44,6 +44,18 @@ describe('StatusRuntime', () => {
     expect(modifier?.blockMovement).toBeUndefined()
   })
 
+  // E2: torch warmth is its own status with the campfire magnitude (1.15),
+  // multiplied like the mount so it composes instead of overwriting.
+  it('applies torch warmth as a 1.15 travel multiplier', () => {
+    player.activeMovementStatuses = [
+      { statusId: 'status_torch_warmth', expiresAt: Date.now() + 1000 },
+    ]
+    const modifier = buildStatusMovementModifier(player)
+
+    expect(modifier?.speedMultiplier).toBeCloseTo(1.15, 6)
+    expect(modifier?.blockMovement).toBeUndefined()
+  })
+
   it('applies electrocuted status with impulse override', () => {
     player.activeMovementStatuses = [
       { statusId: 'status_electrocuted', expiresAt: Date.now() + 1000 },

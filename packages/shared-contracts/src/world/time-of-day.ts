@@ -129,3 +129,59 @@ export const DAYLIGHT_HOUR: Hour = 12;
 
 /** The hour that represents full night (midnight). */
 export const MIDNIGHT_HOUR: Hour = 0;
+
+// ── World clock & weather (E2) ──────────────────────────────────────────────
+//
+// The server owns the clock (`TimeOfDaySystem`) and the weather; these helpers
+// are the ONE place both sides read "what does this hour mean" from. Night is
+// 21:00–05:00 everywhere it is asked — spawn rules, lanterns, torch warmth —
+// so the boundary lives here once, not per consumer.
+
+/** Authoritative world time in hours, 0..24 (fractional). */
+export type WorldTimeOfDay = number;
+
+/** Wrap any hour value into 0..24; non-finite reads as noon (the safe default). */
+export function normalizeWorldTimeOfDay(hours: number): WorldTimeOfDay {
+  if (!Number.isFinite(hours)) return 12;
+  return ((hours % 24) + 24) % 24;
+}
+
+/** Night window: 21:00 through 05:00 (the E2 spawn/lantern/torch rule). */
+export const NIGHT_START_HOUR = 21;
+export const NIGHT_END_HOUR = 5;
+
+export function isNightTime(hours: WorldTimeOfDay): boolean {
+  const h = normalizeWorldTimeOfDay(hours);
+  return h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR;
+}
+
+export type DayPhase = 'dawn' | 'day' | 'dusk' | 'night';
+
+export function getDayPhase(hours: WorldTimeOfDay): DayPhase {
+  const h = normalizeWorldTimeOfDay(hours);
+  if (h >= 6 && h < 8) return 'dawn';
+  if (h >= 8 && h < 19) return 'day';
+  if (h >= 19 && h < 21) return 'dusk';
+  return 'night';
+}
+
+/** Server-authoritative weather. The client maps these onto its sky presets. */
+export type WorldWeather = 'clear' | 'overcast' | 'rain' | 'storm';
+
+export const WORLD_WEATHERS: readonly WorldWeather[] = ['clear', 'overcast', 'rain', 'storm'];
+
+export function isWorldWeather(value: unknown): value is WorldWeather {
+  return typeof value === 'string' && (WORLD_WEATHERS as readonly string[]).includes(value);
+}
+
+/**
+ * Extra elite-spawn chance the wilds gain in hard weather/night (E2): night
+ * +0.15, storm +0.10 on top of the tier ramp (callers cap the total). Pure —
+ * the pack runtime adds it to its existing elite roll.
+ */
+export function nightSpawnEliteBonus(hours: WorldTimeOfDay, weather: WorldWeather): number {
+  let bonus = 0;
+  if (isNightTime(hours)) bonus += 0.15;
+  if (weather === 'storm') bonus += 0.1;
+  return bonus;
+}

@@ -883,11 +883,23 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   // (0 = midnight, 0.5 = noon), so the conversion happens once, here, at the
   // boundary.
   let dayVisibilityMeters: number | null = null;
-  mpClient.on('environment_sync', (data: { timeOfDay?: number } | undefined) => {
+  mpClient.on('environment_sync', (data: { timeOfDay?: number; weather?: string } | undefined) => {
     const hours = data?.timeOfDay;
     if (typeof hours !== 'number' || !Number.isFinite(hours)) return;
     const fraction = hours / 24;
     getAtmosphericSkyControl().setTimeOfDay(fraction);
+    // E2: server-authoritative weather drives the sky preset. Absent weather
+    // (pre-E2 server) leaves the local preset untouched — absence is not
+    // 'clear'. Rain has no sky preset of its own; it rides the overcast dome
+    // and WeatherVFX reads the same id for precipitation.
+    const skyControl = getAtmosphericSkyControl();
+    switch (data?.weather) {
+      case 'storm': skyControl.setWeather('storm_front'); break;
+      case 'rain': skyControl.setWeather('overcast_mist'); break;
+      case 'overcast': skyControl.setWeather('overcast_mist'); break;
+      case 'clear': skyControl.setWeather(fraction > 0.25 && fraction < 0.75 ? 'clear_day' : 'clear_night'); break;
+      default: break;
+    }
     // Also drive the frontier environment controller directly. It owns the
     // rendered frontier fog/lights; when the world tandem is not the active
     // writer in this boot (scene timing / report wiring), server time would

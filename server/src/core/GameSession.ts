@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, isNightTime, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -580,6 +580,9 @@ export class GameSession {
       getWalkableSurfaceHeightAt: getAureliaWalkableSurfaceHeightAt,
       applyDamageToPlayer: (playerId, amount, sourceId) => this.applyDamage(playerId, amount, sourceId),
       rollLoot: createLootRoller(() => this.frontierPackRuntime.nextDropWorldObjectId()),
+      // E2: the pack's night/storm spawn rules read the authoritative clock.
+      getWorldTimeOfDay: () => this.timeOfDaySystem.getState().timeOfDay,
+      getWorldWeather: () => this.timeOfDaySystem.getWeather(),
     });
 
     // Phase 5: the quest authority. Every port is a thin wrapper over something
@@ -658,7 +661,19 @@ export class GameSession {
         return positions;
       },
       isAureliaFrontier: () => this.isAureliaFrontierSession(),
-      getWeather: () => ({ type: 'clear' as const, intensity: 0 }),
+      // E2: the audio engine reads the SAME authoritative weather the sky
+      // sync carries — a stubbed 'clear' here would keep rain silent forever.
+      getWeather: () => {
+        // The audio engine owns its own weather vocabulary ('cloudy'/'rainy'/
+        // 'stormy'); map at this boundary instead of leaking the world's.
+        switch (this.timeOfDaySystem.getWeather()) {
+          case 'storm': return { type: 'stormy' as const, intensity: 1 };
+          case 'rain': return { type: 'rainy' as const, intensity: 0.6 };
+          case 'overcast': return { type: 'cloudy' as const, intensity: 0.3 };
+          case 'clear': return { type: 'clear' as const, intensity: 0 };
+          default: return { type: 'clear' as const, intensity: 0 };
+        }
+      },
       getTimeOfDay: () => this.timeOfDaySystem.getState().timeOfDay / 24,
     });
 
@@ -1809,6 +1824,20 @@ export class GameSession {
         const warmth = statuses.find((s) => s.statusId === 'status_campfire_warmth');
         if (warmth) warmth.expiresAt = now + 2000;
         else statuses.push({ statusId: 'status_campfire_warmth', expiresAt: now + 2000 });
+        player.activeMovementStatuses = statuses;
+      }
+      // Torch warmth (E2): holding a torch at night grants the same travel
+      // warmth the campfire does. The held item is the SESSION's record
+      // (`heldItemIds`, set only for owned toolbar items), never the client's
+      // claim — and the status expires on its own two seconds after either
+      // condition stops holding, exactly like the campfire aura above.
+      const holdingTorchAtNight = this.heldItemIds.get(player.id) === 'torch'
+        && isNightTime(this.timeOfDaySystem.getState().timeOfDay);
+      if (holdingTorchAtNight) {
+        const statuses = player.activeMovementStatuses ?? [];
+        const torchWarmth = statuses.find((s) => s.statusId === 'status_torch_warmth');
+        if (torchWarmth) torchWarmth.expiresAt = now + 2000;
+        else statuses.push({ statusId: 'status_torch_warmth', expiresAt: now + 2000 });
         player.activeMovementStatuses = statuses;
       }
       if (player.blessingUntilMs !== undefined && player.blessingUntilMs > now) heal += 1 * step;

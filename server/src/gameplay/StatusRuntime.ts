@@ -70,6 +70,12 @@ export function buildStatusMovementModifier(
       case 'status_campfire_warmth':
         speedMultiplier *= 1.15;
         break;
+      // Torch warmth (E2): holding a torch at night keeps the traveller warm
+      // and moving — the same magnitude as campfire warmth, a distinct id so
+      // the two aurae are refreshed (and expire) independently.
+      case 'status_torch_warmth':
+        speedMultiplier *= 1.15;
+        break;
       default:
         break;
     }

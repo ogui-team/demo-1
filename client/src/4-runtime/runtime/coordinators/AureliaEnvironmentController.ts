@@ -156,6 +156,8 @@ export class AureliaEnvironmentController {
   private ambient: THREE.Light | null = null;
   private hemisphere: THREE.Light | null = null;
   private sun: THREE.Light | null = null;
+  /** Camp lantern point lights (E2), resolved by name with the other lights. */
+  private lanterns: THREE.PointLight[] = [];
 
   /**
    * Density that was last written, so a restore can be detected as a no-op.
@@ -220,6 +222,9 @@ export class AureliaEnvironmentController {
   reportTandemDarkness(darkness: number): void {
     this.darkness = clamp01(darkness);
     this._tandemActive = true;
+    // Lanterns are NOT tandem-owned values (the tandem owns sun/ambient/fog),
+    // so they still switch with reported darkness in tandem mode.
+    this.driveLanterns(this.darkness);
   }
 
   /**
@@ -255,6 +260,8 @@ export class AureliaEnvironmentController {
     this.resolveLights(scene);
 
     const t = this.darkness;
+
+    this.driveLanterns(t);
 
     if (this.ambient) this.ambient.intensity = lerp(DAY_AMBIENT, NIGHT_AMBIENT, t);
     if (this.hemisphere) this.hemisphere.intensity = lerp(DAY_HEMISPHERE, NIGHT_HEMISPHERE, t);
@@ -298,10 +305,35 @@ export class AureliaEnvironmentController {
    * the sliders still do something sensible in the flat test map instead of
    * silently no-opping.
    */
+  /** Pooled key-light cap for lanterns (E2): past this many, lanterns stay dark. */
+  static readonly LANTERN_LIGHT_CAP = 8;
+
+  /**
+   * Switch camp lanterns with darkness: off by day, authored intensity at
+   * full night, and never more than LANTERN_LIGHT_CAP burning lights however
+   * many lantern meshes the world carries (the glow meshes still read as lit;
+   * the POINT lights are the cost). Resolves lazily like the other lights.
+   */
+  private driveLanterns(darkness: number): void {
+    if (this.lanterns.length === 0) {
+      const scene = getSceneSafe();
+      if (!scene) return;
+      this.resolveLights(scene);
+      if (this.lanterns.length === 0) return;
+    }
+    const cap = AureliaEnvironmentController.LANTERN_LIGHT_CAP;
+    for (let index = 0; index < this.lanterns.length; index += 1) {
+      const light = this.lanterns[index];
+      const base = typeof light.userData.baseIntensity === 'number' ? light.userData.baseIntensity : light.intensity;
+      light.intensity = index < cap ? base * darkness : 0;
+    }
+  }
+
   private resolveLights(scene: THREE.Scene): void {
     let ambient: THREE.Light | null = null;
     let hemisphere: THREE.Light | null = null;
     let sun: THREE.Light | null = null;
+    const lanterns: THREE.PointLight[] = [];
 
     scene.traverse((object) => {
       const light = object as THREE.Light & { isHemisphereLight?: boolean };
@@ -312,12 +344,15 @@ export class AureliaEnvironmentController {
         hemisphere = light;
       } else if (object.name === 'aurelia_sun' && !sun) {
         sun = light;
+      } else if (object.name === 'aurelia_lantern_light' && (object as THREE.PointLight).isPointLight) {
+        lanterns.push(object as THREE.PointLight);
       }
     });
 
     if (ambient) this.ambient = ambient;
     if (hemisphere) this.hemisphere = hemisphere;
     if (sun) this.sun = sun;
+    if (lanterns.length > 0) this.lanterns = lanterns;
   }
 }
 

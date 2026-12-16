@@ -3,6 +3,8 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { ObjectPool } from '@engine/1-kernel/core/public-api';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
 import { addToViewModelLayer, isViewModelLayerOccupied, viewModelScene } from '@engine/2-systems/render/ViewModelLayer';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
+import { isNightTime } from '@shared/contracts';
 import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
 import {
   normalizeSilhouetteKey,
@@ -1877,9 +1879,13 @@ export class WeaponPresentationSystem {
 
     const torchSelected = this.getToolbarSystem()?.getActiveSlot()?.itemId === 'torch';
     // A small permanent body light is always on; it grows into the torch's large
-    // light when the torch is held.
-    const distance = torchSelected ? 24 : 6;
-    const intensity = torchSelected ? 20 : 4;
+    // light when the torch is held. At night (E2, the shared 21–05 window read
+    // from the sky control the server sync drives) the held torch reaches
+    // further — the server grants the matching warmth status for the same
+    // condition, from its own held-item record.
+    const night = isNightTime(getAtmosphericSkyControl().getTimeOfDay() * 24);
+    const distance = torchSelected ? (night ? 34 : 24) : 6;
+    const intensity = torchSelected ? (night ? 28 : 20) : 4;
     this.torchWorldLight.distance = distance;
     this.torchWorldLight.intensity = intensity;
 

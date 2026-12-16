@@ -8,7 +8,8 @@
  * Deterministic: given same start time and cycle config, all servers produce
  * identical celestial positions. No Math.random().
  */
-import type { ServerToClientMessage } from '@shared/contracts';
+import type { ServerToClientMessage, WorldWeather } from '@shared/contracts';
+import { isWorldWeather } from '@shared/contracts';
 
 export interface TimeOfDayConfig {
   /** Length of a full day in milliseconds. Default: 24 minutes real time. */
@@ -32,6 +33,8 @@ export interface CelestialState {
   moonAzimuth: number;     // degrees
   moonElevation: number;   // degrees
   moonPhase: number;       // 0..1 (0 = new, 0.5 = full)
+  /** Server-authoritative weather (E2); 'clear' unless setWeather ran. */
+  weather: WorldWeather;
   tick: number;
 }
 
@@ -54,6 +57,8 @@ export class TimeOfDaySystem {
   private lastBroadcastTick = -1;
   private lastTick = 0;
   private currentState: CelestialState;
+  private weather: WorldWeather = 'clear';
+  private weatherExpiresAtTick: number | null = null;
 
   constructor(config: Partial<TimeOfDayConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -63,6 +68,10 @@ export class TimeOfDaySystem {
   /** Advance simulation by one tick (called from GameSession._gameTick). */
   tick(currentTick: number): CelestialState | null {
     this.lastTick = currentTick;
+    if (this.weatherExpiresAtTick !== null && currentTick >= this.weatherExpiresAtTick) {
+      this.weather = 'clear';
+      this.weatherExpiresAtTick = null;
+    }
     if (this.startTick === null) {
       this.startTick = currentTick;
     }
@@ -88,6 +97,29 @@ export class TimeOfDaySystem {
     this.currentState = this.computeState(this.lastTick, this.lastTick);
     this.lastBroadcastTick = -1;
     return this.currentState;
+  }
+
+  /**
+   * Set the authoritative weather (E2). `durationTicks` bounds it when
+   * finite and positive; anything else means "until changed". Unknown values
+   * are refused rather than folded into 'clear' — a typo'd storm must stay
+   * observable, not silently become sunshine (black-hole classifier rule).
+   * Forces a broadcast so clients pick the change up on the next tick.
+   */
+  setWeather(weather: WorldWeather, durationTicks?: number): boolean {
+    if (!isWorldWeather(weather)) return false;
+    this.weather = weather;
+    this.weatherExpiresAtTick = durationTicks !== undefined && Number.isFinite(durationTicks) && durationTicks > 0
+      ? this.lastTick + Math.floor(durationTicks)
+      : null;
+    this.currentState = { ...this.currentState, weather };
+    this.lastBroadcastTick = -1;
+    return true;
+  }
+
+  /** Current authoritative weather. */
+  getWeather(): WorldWeather {
+    return this.weather;
   }
 
   /** Get current state without advancing. */
@@ -142,6 +174,7 @@ export class TimeOfDaySystem {
       moonAzimuth,
       moonElevation,
       moonPhase,
+      weather: this.weather,
       tick: currentTick,
     };
   }
@@ -157,12 +190,15 @@ export class TimeOfDaySystem {
       moonAzimuth: s.moonAzimuth,
       moonElevation: s.moonElevation,
       moonPhase: s.moonPhase,
+      weather: s.weather,
       timestamp: Date.now(),
     };
   }
 
   /** Reset cycle (e.g., on new round/map). */
   reset(newStartHours?: number): void {
+    this.weather = 'clear';
+    this.weatherExpiresAtTick = null;
     this.startTick = null;
     if (typeof newStartHours === 'number') {
       this.config.startTimeHours = newStartHours;
