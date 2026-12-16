@@ -15,6 +15,7 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import * as THREE from 'three';
 import { selectLore, type FanfareProfile } from './spawnFanfareLore';
+import { spawnHintText } from '../../2-systems/gameplay/systems/feel/First60Seconds';
 import { type FrontierArchetypeId } from '@shared/contracts';
 
 /** How long the crawl runs, seconds. Short enough to respect the player's time. */
@@ -53,7 +54,7 @@ let savedCamera:
 let driftDestination: { readonly x: number; readonly z: number } | null = null;
 
 /** Build the blurred backdrop and the scrolling text node. */
-function buildOverlay(lore: string): HTMLElement {
+function buildOverlay(lore: string, hintText: string): HTMLElement {
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.inset = '0';
@@ -98,7 +99,7 @@ function buildOverlay(lore: string): HTMLElement {
   hint.style.opacity = '0.7';
   hint.style.letterSpacing = '0.12em';
   hint.style.textTransform = 'uppercase';
-  hint.textContent = 'arriving at sunwell meadow';
+  hint.textContent = hintText;
   container.appendChild(hint);
 
   root = container;
@@ -182,6 +183,7 @@ function finish(resolve: () => void): void {
 export async function showSpawnFanfare(
   archetypeId: string | null,
   destination?: { readonly x: number; readonly z: number },
+  opts?: { readonly hintText?: string; readonly sunwellSpawn?: boolean },
 ): Promise<void> {
   console.info('[SpawnFanfare] entering, archetypeId =', archetypeId);
   driftDestination = destination ?? null;
@@ -204,7 +206,7 @@ export async function showSpawnFanfare(
     fov: camera.fov,
   };
 
-  root = buildOverlay(lore);
+  root = buildOverlay(lore, opts?.hintText ?? spawnHintText({ archetypeId, destination, sunwellSpawn: opts?.sunwellSpawn }));
   document.body.appendChild(root);
   startTime = performance.now();
   rafId = requestAnimationFrame(tick);
