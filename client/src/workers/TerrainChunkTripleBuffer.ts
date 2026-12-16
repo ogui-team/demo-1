@@ -27,12 +27,10 @@ export class TerrainChunkTripleBuffer {
   private readonly buffers: ChunkPayload[][];
   private readonly writeIndex = new Int32Array(1);
   private readonly head = new Int32Array(1);
-  private readonly capacity: number;
 
   constructor(payloadCount: number, options: ChunkTripleBufferOptions = {}) {
     const count = options.bufferCount ?? 3;
     if (!Number.isInteger(payloadCount) || payloadCount <= 0) throw new Error('capacity must be positive');
-    this.capacity = payloadCount;
     const empty = (): ChunkPayload => ({
       positions: new Float32Array(0),
       colors: new Float32Array(0),
