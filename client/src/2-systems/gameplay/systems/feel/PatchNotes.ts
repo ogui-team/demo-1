@@ -21,10 +21,10 @@ export const PATCH_NOTES: readonly PatchNoteEntry[] = [
   {
     version: '0.3.2',
     date: '2026-12-16',
-    title: 'Aurelia Frontier',
+    title: 'Frontier',
     bullets: [
       'Weapon soul kill chronicle and awakened weapon tiers',
-      'Aurelia Herald chronicle and escrowed mercenary contracts',
+      'Herald chronicle and escrowed mercenary contracts',
       'Community event DSL with 5 templates, polls and GM panic reset',
       'Glider, factions, guild vault, mythic+ scaling and more',
     ],
