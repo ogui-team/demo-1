@@ -3088,6 +3088,27 @@ function clientIp(req: { ip?: string; socket?: { remoteAddress?: string } }): st
 // The drain (E17) stops accepting and closes sockets; this snapshots the worlds
 // so a restart does not lose the frontier. It runs before process.exit.
 
+// ─── E16: hot-reloadable balance overrides ──────────────────────────────────
+// One instance read by the reload endpoint; a bad file keeps the last good set.
+import { BalanceRuntime } from './gameplay/BalanceRuntime';
+
+const balanceRuntime = new BalanceRuntime(
+  {
+    readFile: (p) => fs.readFileSync(p, 'utf8'),
+    writeFile: (p, data) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); },
+  },
+  path.join(resolveServerDataPath(), 'balance-overrides.json'),
+);
+// Best-effort initial load; the admin reload re-reads on demand. If the file is
+// invalid the runtime keeps defaults (never a negative/partial value).
+void balanceRuntime.reload().catch((err) => console.warn('[BalanceRuntime] initial load failed:', err));
+
+/** Admin reloads balance overrides from disk (no restart). */
+app.post('/api/admin/balance/reload', requireAdminApi, async (_req, res) => {
+  const result = await balanceRuntime.reload();
+  res.status(result.ok ? 200 : 400).json({ ok: result.ok, reason: result.reason, active: balanceRuntime.current });
+});
+
 app.post('/runtime-metrics', (req, res) => {
   const body = req.body as Partial<RuntimeMetricsSample> | undefined;
   if (!body) {
