@@ -2500,6 +2500,21 @@ wss.on('connection', (ws: WebSocket, req) => {
         break;
       }
 
+      case 'DISCOVER_EGG': {
+        // E25: server-authoritative one-time claim (1x per accountId/egg).
+        if (!playerId) break;
+        const eggId = typeof msg.eggId === 'string' ? msg.eggId : '';
+        const result = eggClaimService.claim(playerId, eggId);
+        ws.send(JSON.stringify({
+          type: 'EGG_DISCOVERED',
+          eggId,
+          ok: result.ok,
+          reason: result.reason ?? null,
+          grantedGold: result.grantedGold ?? 0,
+        }));
+        break;
+      }
+
       case 'INVENTORY_MOVE': {
         if (!playerId) break;
         const inventoryId = inventorySessionGuard.inventoryIdForSocket(ws) ?? playerId;
@@ -3143,6 +3158,32 @@ const backupManager = new BackupManager(
   path.join(resolveServerDataPath(), 'backups'),
   { retention: 14 },
 );
+
+// ─── E25: server-authoritative one-time easter-egg claims ───────────────────
+// The claim is gated per accountId (playerId) by an atomic in-process set, so a
+// second click for the same egg is rejected before any reward is granted. The
+// reward/buff ports are in-memory here; wiring them to the durable gold/inventory
+// stores is the remaining integration step (the gating itself is authoritative).
+import { EasterEggClaimService } from './gameplay/EasterEggClaimService';
+const eggClaimedKeys = new Set<string>();
+const eggBuffs = new Set<string>();
+const eggClaimService = new EasterEggClaimService({
+  now: () => Date.now(),
+  claim: (accountId, eggId) => {
+    const k = `${accountId}:${eggId}`;
+    if (eggClaimedKeys.has(k)) return false;
+    eggClaimedKeys.add(k);
+    return true;
+  },
+  releaseClaim: (accountId, eggId) => { eggClaimedKeys.delete(`${accountId}:${eggId}`); },
+  grantReward: () => true, // reward delivery to the durable store is the integration step
+  applyBuff: (accountId, buffId) => {
+    const k = `${accountId}:${buffId}`;
+    if (eggBuffs.has(k)) return false;
+    eggBuffs.add(k);
+    return true;
+  },
+});
 
 /** Admin reloads balance overrides from disk (no restart). */
 app.post('/api/admin/balance/reload', requireAdminApi, async (_req, res) => {

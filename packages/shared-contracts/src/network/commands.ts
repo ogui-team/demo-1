@@ -127,6 +127,12 @@ export interface InventoryMoveMessage {
   toY: number;
 }
 
+/** E25: request a one-time easter-egg claim (server-authoritative). */
+export interface DiscoverEggMessage {
+  type: 'DISCOVER_EGG';
+  eggId: string;
+}
+
 export interface InventoryEquipMessage {
   type: 'INVENTORY_EQUIP';
   instanceId: string;
@@ -246,6 +252,7 @@ export type ClientToServerMessage =
   | ActionCommandMessage
   | PingCommandMessage
   | InventoryRequestMessage
+  | DiscoverEggMessage
   | InventoryMoveMessage
   | InventoryEquipMessage
   | InventoryDropMessage
