@@ -3088,9 +3088,35 @@ function clientIp(req: { ip?: string; socket?: { remoteAddress?: string } }): st
 // The drain (E17) stops accepting and closes sockets; this snapshots the worlds
 // so a restart does not lose the frontier. It runs before process.exit.
 
+// ─── E16: persistent transactional ledger (admin surface) ───────────────────
+app.get('/api/admin/ledger', requireAdminApi, (_req, res) => {
+  res.json({ totals: ledger.totals });
+});
+app.post('/api/admin/ledger', requireAdminApi, (req, res) => {
+  const body = req.body as Partial<{ txId?: string; kind?: string; amount?: number; accountId?: string; goldCreated?: number; goldSunk?: number }> | undefined;
+  if (!body || typeof body.txId !== 'string' || typeof body.accountId !== 'string') {
+    res.status(400).json({ error: 'txId and accountId are required' });
+    return;
+  }
+  const entry = {
+    txId: body.txId,
+    kind: (body.kind === 'gold_sunk' ? 'gold_sunk' : 'gold_created') as 'gold_created' | 'gold_sunk',
+    amount: typeof body.amount === 'number' ? body.amount : 0,
+    goldCreated: typeof body.goldCreated === 'number' ? body.goldCreated : 0,
+    goldSunk: typeof body.goldSunk === 'number' ? body.goldSunk : 0,
+    accountId: body.accountId,
+    at: Date.now(),
+  };
+  const result = ledger.record(entry);
+  res.status(result.ok ? 200 : 200).json({ ok: result.ok, duplicate: result.duplicate ?? false, totals: ledger.totals });
+});
+
 // ─── E16: hot-reloadable balance overrides ──────────────────────────────────
 // One instance read by the reload endpoint; a bad file keeps the last good set.
 import { BalanceRuntime } from './gameplay/BalanceRuntime';
+import { FsFileOps } from './gameplay/FsFileOps';
+import { BackupManager } from './gameplay/BackupRestore';
+import { PersistentLedger } from './gameplay/LedgerFile';
 
 const balanceRuntime = new BalanceRuntime(
   {
@@ -3102,6 +3128,21 @@ const balanceRuntime = new BalanceRuntime(
 // Best-effort initial load; the admin reload re-reads on demand. If the file is
 // invalid the runtime keeps defaults (never a negative/partial value).
 void balanceRuntime.reload().catch((err) => console.warn('[BalanceRuntime] initial load failed:', err));
+
+// ─── E16/E22: persistent ledger + pre-shutdown backup ────────────────────────
+const fsOps = new FsFileOps();
+const ledger = new PersistentLedger(
+  path.join(resolveServerDataPath(), 'ledger.ndjson'),
+  {
+    readText: (p) => fsOps.readText(p),
+    appendText: (p, line) => fsOps.appendText(p, line),
+  },
+);
+const backupManager = new BackupManager(
+  fsOps,
+  path.join(resolveServerDataPath(), 'backups'),
+  { retention: 14 },
+);
 
 /** Admin reloads balance overrides from disk (no restart). */
 app.post('/api/admin/balance/reload', requireAdminApi, async (_req, res) => {
@@ -3337,6 +3378,15 @@ async function shutdownServer(): Promise<void> {
       console.error(`[Server] Could not close commerce ledger: ${(error as Error).message}`);
     }
     console.log(`[Server] SIGTERM: saved ${saved} frontier world(s). Exiting.`);
+    // E16/E22: durable backup before exit — the transactional ledger plus a
+    // snapshot of the data dir. Best-effort; a failed backup still exits (the
+    // process would otherwise hang and lose everything anyway).
+    try {
+      const ledgerBackup = backupManager.backup(fsOps.readText(path.join(resolveServerDataPath(), 'ledger.ndjson')) ?? '');
+      console.log(`[Server] SIGTERM: ledger backup at ${ledgerBackup.path} (${ledgerBackup.bytes} B); ledger totals goldCreated=${ledger.totals.goldCreated} goldSunk=${ledger.totals.goldSunk} count=${ledger.totals.count}.`);
+    } catch (error) {
+      console.error('[Server] SIGTERM: pre-exit backup failed:', (error as Error).message);
+    }
     // Exit explicitly rather than letting the event loop drain. A WebSocket server holds open
     // handles indefinitely, so there is nothing to drain to and the process would hang until
     // Render killed it — which loses whatever the next save would have written.

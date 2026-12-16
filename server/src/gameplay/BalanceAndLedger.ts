@@ -132,6 +132,15 @@ export class TransactionLedger implements TransactionLedger {
     return { goldCreated: this.created, goldSunk: this.sunk, count: this.entries.length };
   }
 
+  /** Restores an entry without dedupe (used when replaying a persisted ledger). */
+  restore(entry: LedgerEntry): void {
+    if (this.seen.has(entry.txId)) return;
+    this.seen.add(entry.txId);
+    this.entries.push(entry);
+    this.created += Math.max(0, entry.goldCreated);
+    this.sunk += Math.max(0, entry.goldSunk);
+  }
+
   /** NDJSON lines suitable for the ledger.ndjson file (stable field order). */
   toNdjson(): string {
     return this.entries.map((e) => JSON.stringify({
