@@ -121,11 +121,11 @@ interface ApplyPlayerMovementStepOptions<TPlayer extends MovementRuntimePlayer> 
 
 /**
  * Ceiling for a status speed multiplier. The legitimate maximum is a mounted
- * strider (`baseSpeedMult` 3.2 in the shared mount table) under a hurry status
- * (1.15): 3.68. 4.0 leaves headroom for a future faster mount without letting
- * a corrupt or hand-edited modifier turn into a teleport.
+ * strider (`baseSpeedMult` 3.2 in the shared mount table) galloping
+ * (`GALLOP_SPEED_MULT` 1.5): 4.8. 5.0 leaves headroom for a future faster
+ * mount without letting a corrupt or hand-edited modifier turn into a teleport.
  */
-export const MAX_STATUS_SPEED_MULTIPLIER = 4;
+export const MAX_STATUS_SPEED_MULTIPLIER = 5;
 
 /**
  * The multiplier exactly as the movement step may consume it: a finite number

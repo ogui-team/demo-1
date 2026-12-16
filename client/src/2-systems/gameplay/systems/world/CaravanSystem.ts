@@ -100,6 +100,7 @@ export class CaravanSystem {
     const convoy: CaravanInstance = {
       id: convoyId,
       ownerId,
+      seats: { 0: ownerId },
       state: 'idle',
       currentWaypointIndex: 0,
       wagonHp: stats.maxHp,

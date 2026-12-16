@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId, SimulationProfile, PhysicalDamageSplit } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, isNightTime, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, CHARACTER_GENDERS, RACE_IDS, VOCATION_IDS, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, sanitizeFrontierCreditedItemMetadata, sanitizeFrontierAllocation, FRONTIER_ARCHETYPES, isNightTime, type TomePlayerSnapshot, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, GALLOP_SPEED_MULT, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -450,11 +450,14 @@ export class GameSession {
   private activeSummons: Map<string, Array<{ abilityId: string; expiresAt: number }>> = new Map();
   /** Player mount states keyed by playerId. */
   private playerMountStates: Map<string, {
+    status: 'casting' | 'active';
+    castUntilMs?: number;
     instanceId: string;
     variantId: MountVariantId;
     position: { x: number; y: number; z: number };
     rotation: number;
     stamina: number;
+    maxStamina: number;
     isGalloping: boolean;
     gear: Partial<Record<MountGearSlot, string>>;
     ownerId: string;
@@ -462,6 +465,12 @@ export class GameSession {
   }> = new Map();
   /** Player mount cooldowns keyed by cooldownKey. */
   private playerMountCooldowns: Map<string, number> = new Map();
+  /** Last tick at which mount cast/stamina/gallop were advanced, for delta-time stamina math. */
+  private _lastMountUpdateMs: number | null = null;
+  /** Convoy reputation points per player (E4), server-owned. */
+  private readonly convoyReputation = new Map<string, number>();
+  /** Next ambush tick per convoy id (E4). */
+  private readonly caravanAmbushAt = new Map<string, number>();
   private worldObjectSequence = 0;
   /** Counters surfaced by the diagnostics dump; see `getDiagnostics()`. */
   private readonly worldObjectCommandStats = { accepted: 0, rejected: 0, clamped: 0 };
@@ -2292,6 +2301,78 @@ export class GameSession {
       if (actor.ws) this._sendTo(actor.ws, { type: 'AUCTION_LISTINGS', listings });
       return;
     }
+    if (upper === 'MOUNT_GALLOP') {
+      const mountState = this.playerMountStates?.get(actor.id);
+      if (!mountState || mountState.status !== 'active') {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'MOUNT_GALLOP_RESULT', ok: false, reason: 'no-mount' });
+        return;
+      }
+      if (mountState.stamina <= 0) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'MOUNT_GALLOP_RESULT', ok: false, reason: 'no-stamina' });
+        return;
+      }
+      mountState.isGalloping = !mountState.isGalloping;
+      actor.mountGalloping = mountState.isGalloping;
+      if (actor.ws) {
+        this._sendTo(actor.ws, {
+          type: 'MOUNT_GALLOP_RESULT',
+          ok: true,
+          galloping: mountState.isGalloping,
+          stamina: mountState.stamina,
+        });
+      }
+      return;
+    }
+    if (upper === 'CARAVAN_BOARD') {
+      const convoyId = String(data.convoyId ?? '').trim();
+      const seatIndex = Math.floor(Number(data.seatIndex ?? -1));
+      const convoy = this.caravans.get(convoyId);
+      if (!convoy) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'convoy_not_found' });
+        return;
+      }
+      if (!Number.isFinite(seatIndex) || seatIndex < 0 || seatIndex > 3) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'invalid_seat' });
+        return;
+      }
+      if (convoy.seats[seatIndex] !== undefined) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'seat_taken' });
+        return;
+      }
+      // E4: passengers must be at the wagon to climb aboard.
+      if (this._distXZ(actor.position, convoy) > 12) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'too_far' });
+        return;
+      }
+      // A player cannot occupy two seats on the same wagon.
+      if (Object.values(convoy.seats).some((pid) => pid === actor.id)) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'already_aboard' });
+        return;
+      }
+      convoy.seats[seatIndex] = actor.id;
+      convoy.updatedAt = Date.now();
+      this._caravanBroadcast(convoy);
+      if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: true, convoyId, seatIndex });
+      return;
+    }
+    if (upper === 'CARAVAN_ALIGHT') {
+      const convoyId = String(data.convoyId ?? '').trim();
+      const convoy = this.caravans.get(convoyId);
+      if (!convoy) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'convoy_not_found' });
+        return;
+      }
+      const seatIndex = Object.entries(convoy.seats).find(([, pid]) => pid === actor.id)?.[0];
+      if (seatIndex === undefined) {
+        if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: false, reason: 'not_aboard' });
+        return;
+      }
+      delete convoy.seats[Number(seatIndex)];
+      convoy.updatedAt = Date.now();
+      this._caravanBroadcast(convoy);
+      if (actor.ws) this._sendTo(actor.ws, { type: 'CARAVAN_RESULT', ok: true, convoyId, seatIndex: Number(seatIndex) });
+      return;
+    }
     if (upper === 'BESTIARY_STATE') {
       this._handleBestiaryState(actor.id);
       return;
@@ -2661,6 +2742,17 @@ export class GameSession {
     const scaledAmount = sourcePlayer
       ? Math.max(0, Math.round(amount * sourcePlayer.damageMultiplier * 100) / 100)
       : amount;
+    // E4: taking damage aborts an in-progress mount summon cast. Damage still
+    // lands — getting smacked while casting hurts — but the mount never
+    // appears and the forced-dismount cooldown applies.
+    const now = Date.now();
+    const castMount = this.playerMountStates?.get(targetId);
+    if (castMount?.status === 'casting') {
+      this.playerMountStates.delete(targetId);
+      this._broadcastAll({ type: 'MOUNT_DISMISSED', playerId: targetId });
+      if (!this.playerMountCooldowns) this.playerMountCooldowns = new Map();
+      this.playerMountCooldowns.set(`mount_forced_${targetId}`, now);
+    }
     // Kill seam for callers that reward the lethal hit (tome kill XP): the
     // damage core credits kills through `awardKillXp`, so observe that
     // callback for THIS source instead of re-deriving death after the fact.
@@ -3277,6 +3369,7 @@ export class GameSession {
           this.frontierPackRuntime.tick(step);
           this.frontierPackRuntime.syncSoaFromMobs();
           this._broadcastPackSnapshot(now);
+          this._tickCaravans(now);
         }
         this.serverAudioEngine?.tick(step);
 
@@ -4242,7 +4335,7 @@ export class GameSession {
   /**
    * Phase 7: world map — mount summon.
    */
-  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; cooldownMs?: number; reason?: string; mountId?: string } {
+  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; cooldownMs?: number; reason?: string; mountId?: string; castUntilMs?: number } {
     if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
 
     // Validate variant
@@ -4276,26 +4369,27 @@ export class GameSession {
       return { ok: false, reason: 'forced-dismount-cooldown', cooldownMs: remaining };
     }
 
-    // Create mount instance
+    // E4: summon is a CAST, not an instant spawn. The mount appears only after
+    // `MOUNT_SUMMON_CONFIG.castTimeSeconds` elapse without interruption; any
+    // damage taken while casting aborts it (handled in `applyDamage` below).
+    const existing = this.playerMountStates?.get(playerId);
+    if (existing) {
+      return { ok: false, reason: existing.status === 'casting' ? 'already-summoning' : 'already-mounted' };
+    }
+
     const variantStats = getMountVariantStats(variantId as MountVariantId)!;
     const mountId = `mount_${playerId}_${now}`;
+    const castUntilMs = now + MOUNT_SUMMON_CONFIG.castTimeSeconds * 1000;
 
-    // The mount spawns where the SERVER says the player is.
-    //
-    // `claimedPosition` is the client's own x/y/z from the summon message, and
-    // it is an intent hint — as with every other client-reported position, the
-    // authoritative PlayerState is the placement source. Trusting the claim
-    // would let a client summon a mount into another district; the mount is a
-    // real object whose state is broadcast to every client, so its position is
-    // the server's to choose. (The client sends its position anyway, because
-    // the command protocol reports where the player believes it stands.)
-    void claimedPosition;
     const mountState = {
+      status: 'casting' as const,
+      castUntilMs,
       instanceId: mountId,
       variantId: variantId as MountVariantId,
       position: { ...player.position },
       rotation: player.rotation.y,
       stamina: variantStats.maxStamina,
+      maxStamina: variantStats.maxStamina,
       isGalloping: false,
       gear: {} as Partial<Record<MountGearSlot, string>>,
       ownerId: playerId,
@@ -4303,18 +4397,19 @@ export class GameSession {
     };
     this.playerMountStates.set(playerId, mountState);
 
-    // Record summon time for cooldown
+    // Record summon time for cooldown (blocks re-summon during the cast too)
     if (!this.playerMountCooldowns) this.playerMountCooldowns = new Map();
     this.playerMountCooldowns.set(cooldownKey, now);
 
-    // Broadcast mount state to all clients
+    // Broadcast the casting mount so clients can show the cast bar; the mount
+    // is not rideable until `status` flips to `active` in the tick below.
     this._broadcastAll({
       type: 'MOUNT_STATE',
       playerId,
       mount: mountState,
     });
 
-    return { ok: true, mountId };
+    return { ok: true, mountId, castUntilMs };
   }
 
   /**
@@ -4824,19 +4919,32 @@ export class GameSession {
   }
 
   private _updatePlayerStatusMovementModifiers(now: number): void {
+    const stepSec = this._lastMountUpdateMs === null ? 0 : (now - this._lastMountUpdateMs) / 1000;
+    this._lastMountUpdateMs = now;
     for (const player of this.players.values()) {
-      // THE MOUNT'S SPEED, refreshed every tick from the authoritative mount
-      // state.
-      //
-      // `playerMountStates` is the same source the `MOUNT_STATE` broadcast
-      // reads, so the player's movement and the mount's snapshot can never
-      // disagree about whether they are riding. It is refreshed here rather
-      // than set in `_handleMountSummon`/`_handleMountDismiss` because a mount
-      // that is force-dismissed by anything else (death, session end, a later
-      // reclaim) would leave a stale multiplier on a player with no mount —
-      // riding a speed they no longer have.
       const mountState = this.playerMountStates?.get(player.id);
-      player.mountVariantId = mountState ? mountState.variantId : null;
+      // E4: summon cast flips to active once its timer elapses; the mount is
+      // rideable (and its multiplier applies) only then.
+      if (mountState?.status === 'casting' && mountState.castUntilMs !== undefined && now >= mountState.castUntilMs) {
+        mountState.status = 'active';
+        mountState.castUntilMs = undefined;
+        this._syncPlayerEntity(player.id);
+      }
+      const riding = mountState?.status === 'active';
+      player.mountVariantId = riding ? mountState.variantId : null;
+      // Gallop: toggled by `mount_gallop`, drained while galloping, regen when idle.
+      if (riding && stepSec > 0) {
+        const variantStats = getMountVariantStats(mountState.variantId);
+        const gallopCost = variantStats?.gallopStaminaCostPerSec ?? 20;
+        const regen = variantStats?.staminaRegenPerSec ?? 15;
+        if (mountState.isGalloping) {
+          mountState.stamina = Math.max(0, mountState.stamina - gallopCost * stepSec);
+          if (mountState.stamina <= 0) mountState.isGalloping = false;
+        } else {
+          mountState.stamina = Math.min(mountState.maxStamina, mountState.stamina + regen * stepSec);
+        }
+      }
+      player.mountGalloping = riding && mountState.isGalloping;
 
       if (refreshPlayerStatusMovementModifier(player, now)) {
         this._syncPlayerEntity(player.id);
@@ -5410,6 +5518,7 @@ export class GameSession {
     const convoy: CaravanInstance = {
       id: convoyId,
       ownerId: playerId,
+      seats: { 0: playerId },
       state: 'idle',
       currentWaypointIndex: 0,
       wagonHp: DEFAULT_WAGON_STATS.maxHp,
@@ -5494,15 +5603,27 @@ export class GameSession {
       return;
     }
     const owner = this.players.get(playerId);
-    if (owner?.ws) {
-      this._sendTo(owner.ws, {
-        type: 'CARAVAN_LOOT',
-        convoyId,
-        gold: DEFAULT_WAGON_STATS.cargoGold,
-        xp: DEFAULT_WAGON_STATS.cargoXp,
-        x: convoy.x,
-        z: convoy.z,
-      });
+    // E4: everyone aboard an intact wagon that reaches the destination is paid
+    // — driver and passengers alike — plus reputation for the convoy run.
+    const aboard = Object.values(convoy.seats).filter((pid): pid is string => !!pid);
+    const rewardGold = DEFAULT_WAGON_STATS.cargoGold;
+    const rewardXp = DEFAULT_WAGON_STATS.cargoXp;
+    for (const passengerId of aboard) {
+      const passenger = this.players.get(passengerId);
+      if (passenger?.ws) {
+        this._sendTo(passenger.ws, {
+          type: 'CARAVAN_LOOT',
+          convoyId,
+          gold: rewardGold,
+          xp: passengerId === playerId ? rewardXp : 0,
+          x: convoy.x,
+          z: convoy.z,
+        });
+      }
+      // Convoy reputation (E4): persists beyond the session as the player's
+      // caravan standing; kept server-side so it cannot be client-forged.
+      const key = `convoy_rep_${passengerId}`;
+      this.convoyReputation.set(key, (this.convoyReputation.get(key) ?? 0) + (passengerId === playerId ? 200 : 100));
     }
     this.caravans.delete(convoyId);
     this._broadcastAll({
@@ -5513,6 +5634,46 @@ export class GameSession {
       wagonHp: convoy.wagonHp,
       wagonMaxHp: convoy.wagonMaxHp,
     });
+  }
+
+  /**
+   * E4: bandit ambushes roll against moving convoys outside settlements.
+   * Deterministic (seeded RNG), server-owned: clients only get the broadcast
+   * after the mobs are already spawned.
+   */
+  private _tickCaravans(now: number): void {
+    for (const convoy of this.caravans.values()) {
+      if (convoy.state !== 'moving') continue;
+      const nextAmbush = this.caravanAmbushAt.get(convoy.id) ?? now + 15000;
+      if (now < nextAmbush) continue;
+      this.caravanAmbushAt.set(convoy.id, now + 15000 + Math.floor(this.frontierMobRandom() * 30000));
+      const waypoint = CARAVAN_ROUTE_WAYPOINTS[convoy.currentWaypointIndex];
+      if (waypoint?.settlement) continue;
+      const archetype =
+        PACK_ARCHETYPES_BY_ID.get('pack_bandit') ??
+        PACK_ARCHETYPES_BY_ID.get('pack_common_mid') ??
+        PACK_ARCHETYPES_BY_ID.get('pack_elite');
+      if (!archetype) continue;
+      const count = 2 + Math.floor(this.frontierMobRandom() * 2);
+      for (let i = 0; i < count; i += 1) {
+        const angle = this.frontierMobRandom() * Math.PI * 2;
+        const radius = 8 + this.frontierMobRandom() * 12;
+        this.frontierPackRuntime.spawnAuthoredMob(
+          archetype.id,
+          { x: convoy.x + Math.cos(angle) * radius, y: 0, z: convoy.z + Math.sin(angle) * radius },
+          'caravan_ambush',
+          1,
+          false,
+        );
+      }
+      this._broadcastAll({
+        type: 'CARAVAN_AMBUSH',
+        convoyId: convoy.id,
+        x: convoy.x,
+        z: convoy.z,
+        banditCount: count,
+      });
+    }
   }
 
   // ── W8: Gathering ────────────────────────────────────────────────────────

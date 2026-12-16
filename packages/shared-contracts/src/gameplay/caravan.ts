@@ -44,6 +44,10 @@ export interface CaravanInstance {
   vx: number;
   vz: number;
   updatedAt: number;
+  /** Seat assignments: seatIndex -> playerId or null. Seat 0 is the driver's
+   *  seat; a convoy can only start with a driver seated. Passengers may fight
+   *  normally from their seats. */
+  seats: Record<number, string | null>;
 }
 
 export interface CaravanStartRequest {
@@ -82,6 +86,8 @@ export interface CaravanLootRequest {
  */
 export const CARAVAN_COMMANDS = {
   start: 'caravan_start',
+  board: 'caravan_board',
+  alight: 'caravan_alight',
   waypoint: 'caravan_waypoint',
   attack: 'caravan_attack',
   loot: 'caravan_loot',
@@ -89,6 +95,17 @@ export const CARAVAN_COMMANDS = {
 } as const;
 
 export type CaravanCommand = (typeof CARAVAN_COMMANDS)[keyof typeof CARAVAN_COMMANDS];
+
+export interface CaravanBoardRequest {
+  convoyId: string;
+  playerId: string;
+  seatIndex: number;
+}
+
+export interface CaravanAlightRequest {
+  convoyId: string;
+  playerId: string;
+}
 
 /** Caravan route: Castle → Aurelia Frontier (~800-1000m). Authored once, read by both sides. */
 export const CARAVAN_ROUTE_WAYPOINTS: readonly CaravanWaypoint[] = [

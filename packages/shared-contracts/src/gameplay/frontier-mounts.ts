@@ -344,3 +344,8 @@ export function isMountGearId(id: string): boolean {
 
 /** Default starting mount for new players. */
 export const DEFAULT_MOUNT_VARIANT: MountVariantId = 'frontier-strider';
+
+/** Gallop speed multiplier on top of the mounted base speed. Held while the
+ * gallop input is pressed and stamina lasts. Reads from the same table on
+ * both sides so client prediction and server authority agree. */
+export const GALLOP_SPEED_MULT = 1.5;

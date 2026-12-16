@@ -1,5 +1,5 @@
 import { type Vec3 } from '../sessionContracts';
-import { getMountedSpeedMultiplier } from '@shared/contracts';
+import { getMountedSpeedMultiplier, GALLOP_SPEED_MULT } from '@shared/contracts';
 import {
   type PlayerDebugStatusOverride,
   type PlayerMovementStatus,
@@ -22,6 +22,12 @@ export interface StatusTrackedPlayer {
    * mount state, which is the same source the `MOUNT_STATE` broadcast reads.
    */
   mountVariantId?: string | null;
+  /**
+   * Whether this player's mount is galloping right now. Set by the session
+   * each tick from `playerMountStates[].isGalloping`; composed below like
+   * the mount multiplier itself.
+   */
+  mountGalloping?: boolean;
 }
 
 export function refreshPlayerStatusMovementModifier(player: StatusTrackedPlayer, now: number): boolean {
@@ -39,12 +45,11 @@ export function refreshPlayerStatusMovementModifier(player: StatusTrackedPlayer,
 }
 
 export function buildStatusMovementModifier(
-  player: Pick<StatusTrackedPlayer, 'activeMovementStatuses' | 'debugStatusOverride' | 'rotation' | 'mountVariantId'>,
+  player: Pick<StatusTrackedPlayer, 'activeMovementStatuses' | 'debugStatusOverride' | 'rotation' | 'mountVariantId' | 'mountGalloping'>,
 ): PlayerStatusMovementModifier | null {
   let blockMovement = false;
   let speedMultiplier = 1;
   let impulseOverride: Vec3 | undefined;
-
   for (const status of player.activeMovementStatuses ?? []) {
     switch (status.statusId) {
       case 'status_rooted':
@@ -122,11 +127,13 @@ export function buildStatusMovementModifier(
   // Read through the shared helper so the client prediction multiplies by the
   // same number from the same table — see `getMountedSpeedMultiplier`.
   //
-  // NO GALLOP TERM. `mount_gallop` does not exist as a command, so predicting a
-  // gallop speed here would be a multiplier the client applies and the server
-  // does not: the classic two-numbers-that-agree bug. It joins when the command
-  // does.
-  const finalSpeedMultiplier = speedMultiplier * getMountedSpeedMultiplier(player.mountVariantId);
+  // Gallop joins here (E4): `mount_gallop` now exists as a command, so the
+  // server applies the same multiplier the client predicts from its own mount
+  // snapshot — one read of `GALLOP_SPEED_MULT`, composed after status
+  // reductions like the mount multiplier itself.
+  const mounted = getMountedSpeedMultiplier(player.mountVariantId);
+  const galloping = player.mountGalloping ? GALLOP_SPEED_MULT : 1;
+  const finalSpeedMultiplier = speedMultiplier * mounted * galloping;
 
   // "Did anything change" is now a band AROUND 1, not a floor.
   //

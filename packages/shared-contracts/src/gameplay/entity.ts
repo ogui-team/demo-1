@@ -95,6 +95,16 @@ export interface PlayerState {
    * Not on the wire: each side derives it from its own mount state.
    */
   mountVariantId?: string | null;
+  /**
+   * Whether this player's mount is currently galloping.
+   *
+   * Derived per tick from `playerMountStates[].isGalloping` on the server and
+   * from the client's own mount snapshot for prediction — never on the wire.
+   * Composed into `statusMovementModifier.speedMultiplier` by
+   * `buildStatusMovementModifier` (multiplied AFTER status reductions, like
+   * the mount multiplier itself).
+   */
+  mountGalloping?: boolean;
   health: number;
   maxHealth: number;
   armor: number;
