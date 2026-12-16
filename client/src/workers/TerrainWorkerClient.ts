@@ -74,6 +74,8 @@ interface ReadyMsg {
 
 type WorkerMessage = ChunkReadyMsg | ReadyMsg | ErrorMsg;
 
+import { TerrainChunkTripleBuffer, type ChunkPayload } from './TerrainChunkTripleBuffer';
+
 export class TerrainWorkerClient {
   private worker: Worker | null = null;
   private workerReady = false;
@@ -84,6 +86,8 @@ export class TerrainWorkerClient {
   private worldSize = 0;
   private readonly pendingChunks = new Map<string, { resolve: (chunk: ChunkData) => void; reject: (reason?: any) => void }>();
   private readonly chunkCache = new Map<string, ChunkData>();
+  // E24: per-chunk triple buffer so a consumer never sees a half-built chunk.
+  private readonly chunkBuffers = new Map<string, TerrainChunkTripleBuffer>();
 
   constructor() {
     // `new URL(..., import.meta.url)` lets webpack emit the worker as its own
@@ -116,13 +120,33 @@ export class TerrainWorkerClient {
         const key = `${event.data.chunkX},${event.data.chunkZ}`;
         const pending = this.pendingChunks.get(key);
         if (pending) {
-          const chunk: ChunkData = {
-            chunkX: event.data.chunkX,
-            chunkZ: event.data.chunkZ,
+          const payload: ChunkPayload = {
             positions: event.data.positions,
             colors: event.data.colors,
             uvs: event.data.uvs,
             indices: event.data.indices,
+          };
+          // E24: publish through a 3-buffer rotation so the consumer (and any
+          // renderer that reads between messages) sees a complete chunk only.
+          let buffer = this.chunkBuffers.get(key);
+          if (!buffer) {
+            buffer = new TerrainChunkTripleBuffer(1);
+            this.chunkBuffers.set(key, buffer);
+          }
+          const slot = buffer.beginWrite();
+          if (slot >= 0) {
+            buffer.write(slot, payload);
+          }
+          // Serve the latest stable snapshot (after our own write, which is the
+          // newest complete one) to the awaiting caller.
+          const stable = buffer.read() ?? payload;
+          const chunk: ChunkData = {
+            chunkX: event.data.chunkX,
+            chunkZ: event.data.chunkZ,
+            positions: stable.positions,
+            colors: stable.colors,
+            uvs: stable.uvs,
+            indices: stable.indices as Uint32Array,
           };
           this.chunkCache.set(key, chunk);
           pending.resolve(chunk);
