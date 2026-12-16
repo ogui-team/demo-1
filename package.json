@@ -37,6 +37,7 @@
     "validate:architecture": "node scripts/validate-layer-boundaries.mjs && node scripts/validate-domain-leakage.mjs && node scripts/validate-template-literals.mjs && node scripts/validate-agent-doctrine.mjs && node scripts/validate-zero-allocation.mjs && node scripts/validate-console-usage.mjs",
     "validate:console": "node scripts/validate-console-usage.mjs",
     "test:integration": "npx vitest run --config test/vitest.config.ts test/client/runtime",
+    "sim:economy": "node scripts/sim-economy.mjs",
     "validate:network": "npm run validate:streaming",
     "profile:spawn": "npm run perf:showcase",
     "audit:replication": "npm run scorecard:multiplayer",
