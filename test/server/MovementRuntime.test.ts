@@ -1,8 +1,10 @@
 import {
+  MAX_STATUS_SPEED_MULTIPLIER,
   applyPlayerMovementStep,
   clampHorizontalMagnitude,
   createIdleInputState,
   sanitizePlayerInput,
+  sanitizeSpeedMultiplier,
   type MovementRuntimePlayer,
 } from '../../server/src/movement/MovementRuntime'
 
@@ -444,6 +446,65 @@ describe('MovementRuntime', () => {
 
     expect(Math.abs(player.velocity.x)).toBeLessThan(5 * 0.3)
     expect(syncPlayerEntity).toHaveBeenCalledWith('player1')
+  })
+
+  // E1 regression: the mount multiplier is ABOVE 1 (up to 3.2 in the shared
+  // table) and must reach the authoritative speed. The step used to apply the
+  // multiplier only when < 1, so server movement silently ignored mounts and
+  // only client prediction ever travelled at mount speed.
+  it('applies a mount speed multiplier above 1 to authoritative movement', () => {
+    const run = (speedMultiplier: number) => {
+      const p: MovementRuntimePlayer = {
+        ...player,
+        position: { x: 0, y: 0, z: 0 },
+        velocity: { x: 0, y: 0, z: 0 },
+        isAirborne: false,
+        groundHeight: 0,
+        currentInput: { ...player.currentInput, forward: true },
+        statusMovementModifier: { speedMultiplier },
+      }
+      applyPlayerMovementStep({
+        player: p,
+        tick: 1,
+        step: 0.5,
+        now: 100,
+        config: {
+          playerMoveSpeed: 5,
+          playerMoveAcceleration: 1000,
+          playerJumpImpulse: 10,
+          playerGravity: 9.81,
+          playerJumpBufferSeconds: 0.2,
+          playerCoyoteTimeSeconds: 0.1,
+          playerAirControlFactor: 0.5,
+          playerCollisionRadius: 0.5,
+          playerCrouchHalfHeight: 0.5,
+          playerStandingHalfHeight: 1.8,
+          maxCorrectionDistance: 50,
+        },
+        syncPlayerEntity: () => undefined,
+        resolveMovement: (_id, position, desired) => ({
+          x: position.x + desired.x,
+          y: position.y + desired.y,
+          z: position.z + desired.z,
+        }),
+        refreshPlayerStatusMovementModifier: () => undefined,
+      })
+      return Math.hypot(p.velocity.x, p.velocity.z)
+    }
+
+    expect(run(1)).toBeCloseTo(5, 1)
+    expect(run(2.5)).toBeCloseTo(12.5, 1)
+    // The ceiling: a corrupt modifier cannot become a teleport.
+    expect(run(99)).toBeLessThanOrEqual(5 * MAX_STATUS_SPEED_MULTIPLIER + 0.001)
+  })
+
+  it('sanitizes speed multipliers at the one consumption boundary', () => {
+    expect(sanitizeSpeedMultiplier(2.5)).toBe(2.5)
+    expect(sanitizeSpeedMultiplier(0)).toBe(0)
+    expect(sanitizeSpeedMultiplier(-3)).toBe(0)
+    expect(sanitizeSpeedMultiplier(99)).toBe(MAX_STATUS_SPEED_MULTIPLIER)
+    expect(sanitizeSpeedMultiplier(Number.NaN)).toBe(1)
+    expect(sanitizeSpeedMultiplier(undefined)).toBe(1)
   })
 
   it('applies impulse override from status movement modifier', () => {

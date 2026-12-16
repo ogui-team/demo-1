@@ -25,11 +25,17 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  FIRST_START_CALIBRATION_STORAGE_KEY,
   QUALITY_TIER_PROFILES,
   QualityTierController,
+  calibrateQualityTierFromFrameTimes,
+  completeFirstStartCalibration,
   getQualityTier,
   getQualityTierProfile,
+  hasCompletedFirstStartCalibration,
+  markFirstStartCalibrationDone,
   qualityTierController,
+  type CalibrationStorageLike,
   type QualityTier,
 } from '@engine/2-systems/render/QualityTier';
 
@@ -103,5 +109,49 @@ describe('the quality tier controller', () => {
     qualityTierController.setTier('high');
     expect(getQualityTier()).toBe('high');
     expect(getQualityTierProfile().label).toBe(QUALITY_TIER_PROFILES.high.label);
+  });
+});
+
+// E1 first-start calibration: a ONE-TIME pick from measured frame times.
+// It must never become the deleted applyAdaptive loop (guarded above): once
+// fired — or once the player chooses — it never moves the tier again.
+describe('first-start calibration', () => {
+  function fakeStorage(initial: Record<string, string> = {}): CalibrationStorageLike & { map: Map<string, string> } {
+    const map = new Map(Object.entries(initial));
+    return {
+      map,
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => { map.set(key, value); },
+    };
+  }
+
+  afterEach(() => {
+    qualityTierController.setTier('medium');
+    window.localStorage.removeItem(FIRST_START_CALIBRATION_STORAGE_KEY);
+  });
+
+  it('picks low for a slow machine, medium otherwise, by median not mean', () => {
+    expect(calibrateQualityTierFromFrameTimes([40, 42, 38, 41])).toBe('low');
+    expect(calibrateQualityTierFromFrameTimes([16, 17, 16, 18])).toBe('medium');
+    // One compile spike must not sentence a fast machine to low.
+    expect(calibrateQualityTierFromFrameTimes([16, 16, 16, 400])).toBe('medium');
+    expect(calibrateQualityTierFromFrameTimes([])).toBe('medium');
+    expect(calibrateQualityTierFromFrameTimes([Number.NaN])).toBe('medium');
+  });
+
+  it('fires exactly once, then leaves the player tier alone', () => {
+    const storage = fakeStorage();
+    expect(completeFirstStartCalibration([40, 40, 40], storage)).toBe('low');
+    expect(qualityTierController.getTier()).toBe('low');
+    qualityTierController.setTier('high');
+    expect(completeFirstStartCalibration([40, 40, 40], storage)).toBeNull();
+    expect(qualityTierController.getTier()).toBe('high');
+  });
+
+  it('an explicit player choice marks calibration done', () => {
+    const storage = fakeStorage();
+    markFirstStartCalibrationDone('high', storage);
+    expect(hasCompletedFirstStartCalibration(storage)).toBe(true);
+    expect(completeFirstStartCalibration([40, 40], storage)).toBeNull();
   });
 });

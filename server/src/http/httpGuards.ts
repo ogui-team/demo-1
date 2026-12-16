@@ -17,6 +17,11 @@ export type RateLimitKey =
   | 'INVENTORY_REQUEST'
   | 'INVENTORY_MUTATION'
   | 'VOICE_SIGNAL'
+  | 'CHAT'
+  | 'TRADE'
+  | 'AUCTION'
+  | 'CRAFTING'
+  | 'GM_ACTION'
   | 'DEFAULT';
 
 interface RateLimitRule {
@@ -125,6 +130,15 @@ const RATE_LIMIT_RULES: Readonly<Record<RateLimitKey, RateLimitRule>> = {
   // and it is bounded per socket, so one abusive client cannot exhaust the
   // quota of anybody else.
   VOICE_SIGNAL: { limit: 120, windowMs: 1000 },
+  // SECOND-LEVEL buckets (E1), keyed by the sub-command inside GAMEPLAY_COMMAND
+  // — the envelope bucket alone cannot tell a chat flood from combat commands.
+  // Chat is the tightest: nobody sends 6 chat messages a second legitimately,
+  // and the bucket is per socket so it cannot starve anybody else's chat.
+  CHAT: { limit: 6, windowMs: 1000 },
+  TRADE: { limit: 10, windowMs: 1000 },
+  AUCTION: { limit: 10, windowMs: 1000 },
+  CRAFTING: { limit: 10, windowMs: 1000 },
+  GM_ACTION: { limit: 10, windowMs: 1000 },
   DEFAULT: { limit: 40, windowMs: 1000 },
 };
 
@@ -190,6 +204,27 @@ export function classifyRateLimitKey(type: string): RateLimitKey {
       // to it. The evidence has to be code in that window, not prose about it.
       return 'DEFAULT';
   }
+}
+
+/**
+ * Second-level classification for the sub-command inside a `GAMEPLAY_COMMAND`
+ * envelope (`msg.command`). Returns `null` for ordinary commands, which stay
+ * metered by the envelope bucket alone; the named families get their own
+ * buckets so one abusive client floods only its own quota. Unknown input
+ * stays observable via the envelope path's unknown-type reporting.
+ */
+export function classifyGameplayCommandKey(command: string | undefined | null): RateLimitKey | null {
+  if (!command) return null;
+  const name = command.trim().toLowerCase();
+  if (name === 'chat_send' || name.startsWith('rp_chat') || name.startsWith('chat_')) return 'CHAT';
+  if (name.startsWith('trade_')) return 'TRADE';
+  if (name.startsWith('auction_') || name.startsWith('ah_')) return 'AUCTION';
+  if (name.startsWith('craft_') || name.startsWith('crafting_')) return 'CRAFTING';
+  if (
+    name.startsWith('gm_') || name.startsWith('admin_') || name.startsWith('debug_')
+    || name === 'spawn_army' || name === 'set_time' || name === 'flush_geometry'
+  ) return 'GM_ACTION';
+  return null;
 }
 
 export function consumeRateLimit(ws: WebSocket, guard: SocketGuardState, key: RateLimitKey): boolean {

@@ -37,7 +37,8 @@ export type RaidErrorCode =
   | 'self_target'
   | 'invalid_role'
   | 'invalid_subgroup'
-  | 'no_ready_check';
+  | 'no_ready_check'
+  | 'unknown_command';
 
 export interface RaidMemberState {
   readonly playerId: string;

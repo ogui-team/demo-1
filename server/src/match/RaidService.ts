@@ -82,6 +82,7 @@ const ERROR_MESSAGES: Record<RaidErrorCode, string> = {
   invalid_role: 'Unknown raid role.',
   invalid_subgroup: 'Subgroups are 0 to 3.',
   no_ready_check: 'No ready check is running.',
+  unknown_command: 'Unknown raid command.',
 };
 
 const VALID_ROLES: readonly string[] = ['tank', 'healer', 'dps'];
@@ -157,7 +158,8 @@ export class RaidService {
       case 'RAID_LEAVE':
         return this.leave(actor.ws, actor.profile.playerId);
       default:
-        return this.fail('not_found');
+        console.warn('[RaidService] Unknown raid command, rejected', { type: (command as { type: string }).type });
+        return this.fail('unknown_command');
     }
   }
 

@@ -558,6 +558,51 @@ export interface CharacterProfile {
   readonly appearance: Readonly<CharacterAppearance>;
 }
 
+/**
+ * The persisted client sheet (v2), as the ONE boundary shape this conversion
+ * reads. The client owns the localStorage format (see the file header); this
+ * package owns what a sheet MEANS once it crosses into shared/server logic,
+ * so the conversion — and only the conversion — lives here.
+ */
+export interface PersistedCharacterSheetV2 {
+  readonly name: string;
+  readonly archetypeId: FrontierArchetypeId;
+  readonly allocation: Readonly<FrontierAttributeAllocation>;
+  readonly hardcore: boolean;
+  readonly jobId: FrontierJobId;
+  readonly gender: CharacterGender;
+  /** Optional in the persisted format; absent migrates to the defaults below. */
+  readonly raceId?: RaceId;
+  readonly vocationId?: VocationId;
+  readonly createdAtMs: number;
+  readonly sessionId: string;
+}
+
+/**
+ * Convert a persisted v2 sheet to the canonical v3 `CharacterProfile` — the
+ * single migration rule for the two shapes. Absent pillars take the defaults
+ * (`human_male` / `vagabond`) through the same sanitisers creation uses, so a
+ * pre-pillar save loads as a valid character instead of an undefined one, and
+ * appearance comes from the class table (the persisted sheet never carried it).
+ */
+export function characterProfileFromPersistedSheet(sheet: PersistedCharacterSheetV2): CharacterProfile {
+  const definition = CHARACTER_CLASSES[sheet.archetypeId];
+  return {
+    version: 3,
+    classId: sheet.archetypeId,
+    allocation: { ...sheet.allocation },
+    gender: sanitizeCharacterGender(sheet.gender),
+    raceId: sanitizeRaceId(sheet.raceId),
+    vocationId: sanitizeVocationId(sheet.vocationId),
+    hardcore: sheet.hardcore,
+    jobId: sheet.jobId,
+    name: sheet.name,
+    createdAtMs: sheet.createdAtMs,
+    sessionId: sheet.sessionId,
+    appearance: { ...definition.appearance },
+  };
+}
+
 /** Storage key for the v3 character sheet. Old v1/v2 keys are ignored. */
 export const CHARACTER_PROFILE_STORAGE_KEY_V3 = 'aurelia.character.v3';
 

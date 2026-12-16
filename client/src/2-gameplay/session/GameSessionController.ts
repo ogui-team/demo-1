@@ -16,6 +16,7 @@ import { DeterministicTimeLoop } from '@engine/1-kernel/time/DeterministicTimeLo
 import { SceneStateMachine, type SceneId, type TransitionResult } from '@engine/1-kernel/world/SceneStateMachine';
 import { CameraSystemCore, type CameraInput, type CameraObstacle } from '@engine/1-kernel/camera/CameraSystemCore';
 import { InputMappingCore, type RawInputEvent } from '@engine/1-kernel/input/InputMappingCore';
+import { GamepadPoller } from '@engine/1-kernel/input/GamepadPoller';
 import { CombatInputBuffer } from '@engine/1-kernel/gameplay/CombatInputBuffer';
 
 export type GameSessionState = 'menu' | 'loading' | 'playing' | 'paused' | 'respawning' | 'quit';
@@ -33,6 +34,8 @@ export interface GameSessionConfig {
   readonly inputBufferWindowMs?: number;
   /** Input recovery window ms. Default 400. */
   readonly inputRecoveryWindowMs?: number;
+  /** Gamepad source. Default: a poller over `navigator.getGamepads()`. */
+  readonly gamepadPoller?: GamepadPoller;
 }
 
 export interface RespawnInfo {
@@ -58,6 +61,7 @@ export class GameSessionController {
   private readonly camera: CameraSystemCore;
   private readonly inputMapper: InputMappingCore;
   private readonly inputBuffer: CombatInputBuffer;
+  private readonly gamepadPoller: GamepadPoller;
 
   private sessionState: GameSessionState = 'menu';
   private isPaused = false;
@@ -83,6 +87,7 @@ export class GameSessionController {
     });
 
     this.inputMapper = new InputMappingCore();
+    this.gamepadPoller = config.gamepadPoller ?? new GamepadPoller();
     this.inputBuffer = new CombatInputBuffer({
       bufferWindowMs: config.inputBufferWindowMs ?? 300,
       recoveryWindowMs: config.inputRecoveryWindowMs ?? 400,
@@ -162,6 +167,14 @@ export class GameSessionController {
 
     if (input) {
       this.inputMapper.processEvent(input);
+    } else {
+      // No caller-supplied event this tick: poll the gamepad (E1) and feed
+      // every transition/axis it produced. With no pad connected this is a
+      // single null check, so the keyboard path pays nothing for it.
+      const { events } = this.gamepadPoller.pollOnce(nowMs);
+      for (const event of events) {
+        this.inputMapper.processEvent(event);
+      }
     }
 
     if (!this.isPaused) {
@@ -288,6 +301,7 @@ export class GameSessionController {
   quit(nowMs: number): void {
     this.sessionState = 'quit';
     this.isPaused = true;
+    this.gamepadPoller.dispose();
     this.emit('session_quit', { at: nowMs });
   }
 

@@ -119,6 +119,26 @@ interface ApplyPlayerMovementStepOptions<TPlayer extends MovementRuntimePlayer> 
   syncPlayerEntity: (playerId: string) => void;
 }
 
+/**
+ * Ceiling for a status speed multiplier. The legitimate maximum is a mounted
+ * strider (`baseSpeedMult` 3.2 in the shared mount table) under a hurry status
+ * (1.15): 3.68. 4.0 leaves headroom for a future faster mount without letting
+ * a corrupt or hand-edited modifier turn into a teleport.
+ */
+export const MAX_STATUS_SPEED_MULTIPLIER = 4;
+
+/**
+ * The multiplier exactly as the movement step may consume it: a finite number
+ * clamped into `0..MAX_STATUS_SPEED_MULTIPLIER`, where anything else reads as
+ * the unmodified `1`. One sanitiser, called at the one consumption site, so
+ * "absent", "NaN" and "negative" can never disagree about meaning — and a
+ * multiplier ABOVE 1 (a mount) is a real speed, not a reduction to discard.
+ */
+export function sanitizeSpeedMultiplier(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.min(MAX_STATUS_SPEED_MULTIPLIER, Math.max(0, value));
+}
+
 export function createIdleInputState(): PlayerInputState {
   return {
     forward: false,
@@ -186,8 +206,17 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
   const analogMagnitude = typeof input.moveMagnitude === 'number' && Number.isFinite(input.moveMagnitude)
     ? Math.min(1, Math.max(0, input.moveMagnitude))
     : 1;
-  const movementSpeed = config.playerMoveSpeed * crouchSpeedMultiplier * analogMagnitude;
-  const movementAcceleration = config.playerMoveAcceleration * crouchSpeedMultiplier * analogMagnitude;
+  // The status modifier is refreshed BEFORE the speed is derived, and the
+  // multiplier is folded into the speed itself. It used to be applied after
+  // the wish-velocity clamp, and only when < 1 — so a mount multiplier above 1
+  // was silently discarded here and only the client's prediction ever moved a
+  // mounted player at mount speed (server authority disagreed by design).
+  // Folding it in makes the clamp, the acceleration and the displacement all
+  // agree on the one effective speed, for reductions and mounts alike.
+  options.refreshPlayerStatusMovementModifier(player, now);
+  const speedMultiplier = sanitizeSpeedMultiplier(player.statusMovementModifier?.speedMultiplier);
+  const movementSpeed = config.playerMoveSpeed * crouchSpeedMultiplier * analogMagnitude * speedMultiplier;
+  const movementAcceleration = config.playerMoveAcceleration * crouchSpeedMultiplier * analogMagnitude * Math.max(speedMultiplier, 0.0001);
   if (input.forward) { wishVelocity.x -= Math.sin(input.yaw) * movementSpeed; wishVelocity.z -= Math.cos(input.yaw) * movementSpeed; }
   if (input.backward) { wishVelocity.x += Math.sin(input.yaw) * movementSpeed; wishVelocity.z += Math.cos(input.yaw) * movementSpeed; }
   if (input.left) { wishVelocity.x -= Math.cos(input.yaw) * movementSpeed; wishVelocity.z += Math.sin(input.yaw) * movementSpeed; }
@@ -236,15 +265,13 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
     player.pendingMovementIntent = null;
   }
 
-  options.refreshPlayerStatusMovementModifier(player, now);
   const statusMovementModifier = player.statusMovementModifier;
   if (statusMovementModifier?.blockMovement) {
     nextVelocity.x = 0;
     nextVelocity.z = 0;
-  } else if (typeof statusMovementModifier?.speedMultiplier === 'number' && statusMovementModifier.speedMultiplier < 1) {
-    nextVelocity.x *= statusMovementModifier.speedMultiplier;
-    nextVelocity.z *= statusMovementModifier.speedMultiplier;
   }
+  // No post-clamp multiplication: the multiplier already shaped
+  // `movementSpeed` above, so multiplying again here would apply it twice.
   if (statusMovementModifier?.impulseOverride) {
     nextVelocity.x = statusMovementModifier.impulseOverride.x;
     nextVelocity.z = statusMovementModifier.impulseOverride.z;

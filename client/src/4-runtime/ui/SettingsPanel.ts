@@ -45,7 +45,7 @@ import {
   setUiScale,
   type MotionPreference,
 } from '@engine/2-systems/render/ui/AccessibilityPreferences';
-import { QualityTier, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
+import { QualityTier, getQualityTier, markFirstStartCalibrationDone, qualityTierController } from '@engine/2-systems/render/QualityTier';
 import {
   getActiveAdaptiveQualityState,
   setActiveAdaptiveQualityEnabled,
@@ -529,6 +529,9 @@ export class SettingsPanel {
         (value) => {
           this.updateState({ qualityTier: value });
           qualityTierController.setTier(value);
+          // An explicit player choice ends first-start calibration for good:
+          // the one-time auto-pick must never override a tier the player set.
+          markFirstStartCalibrationDone(value);
         },
         (value) => qualityTierController.getProfile().label,
       ));

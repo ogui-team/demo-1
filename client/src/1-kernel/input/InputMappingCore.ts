@@ -32,7 +32,9 @@ export type InputAction =
   | 'interact'
   | 'inventory'
   | 'character'
-  | 'map';
+  | 'map'
+  | 'mount'
+  | 'ping';
 
 export type InputAxis = 'move_x' | 'move_y' | 'look_x' | 'look_y';
 

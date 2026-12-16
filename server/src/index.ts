@@ -81,13 +81,13 @@ import {
   PROTOCOL_VERSION,
 } from '@shared/contracts';
 import { createRoomProtocol, rejectProtocolMismatch, rejectSocket, validateClientProtocol } from './ws/protocolGate';
-import { ALLOWED_ORIGINS, classifyRateLimitKey, consumeRateLimit, isAllowedOrigin, resolveCorsOrigin } from './http/httpGuards';
+import { ALLOWED_ORIGINS, classifyGameplayCommandKey, classifyRateLimitKey, consumeRateLimit, isAllowedOrigin, resolveCorsOrigin } from './http/httpGuards';
 import type { RateLimitKey, SocketGuardState, SocketRateLimitState } from './http/httpGuards';
 import { relayVoiceSignal } from './ws/voiceRelay';
 
 // Re-exported for existing importers (tests import these mirrors from the
 // composition root); the implementations live in their owning modules.
-export { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, consumeRateLimit } from './http/httpGuards';
+export { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, classifyGameplayCommandKey, consumeRateLimit } from './http/httpGuards';
 export { validateClientProtocol } from './ws/protocolGate';
 export { relayVoiceSignal } from './ws/voiceRelay';
 
@@ -243,6 +243,12 @@ app.use('/api/commerce/webhooks', createCommerceWebhookRouter(() => openCommerce
 app.use(express.json({ limit: HTTP_JSON_LIMIT }));
 app.use(sessionMiddleware);
 app.use('/auth', oauthRouter);
+// Canonical mount (E1): `/api/auth/discord` alongside the legacy `/auth/discord`
+// the shipped clients already call. Both are the same router; which one a
+// client uses is a URL choice, not a second implementation. When the provider
+// env vars are absent the routes answer 503 and guest/password login is the
+// fallback (see auth/oauth-routes.ts) — this mount changes nothing there.
+app.use('/api/auth', oauthRouter);
 app.post('/auth/mqtt-credential', async (req, res) => {
   const identity = req.authContext?.identitySnapshot;
   if (!identity) {
@@ -1839,6 +1845,14 @@ wss.on('connection', (ws: WebSocket, req) => {
       }
 
       case 'GAMEPLAY_COMMAND': {
+        // Second-level bucket (E1): chat/trade/auction/crafting/GM sub-commands
+        // are metered separately from the envelope, so a chat flood trips its
+        // own quota instead of the shared command bucket (or vice versa).
+        const commandName = typeof msg.command === 'string' ? msg.command : undefined;
+        const actionKey = classifyGameplayCommandKey(commandName);
+        if (actionKey && !consumeRateLimit(ws, socketGuard, actionKey)) {
+          break;
+        }
         const session = sessions.get(sessionId);
         if (session) {
           session.handleGameplayCommand(ws, msg.command as string, messageData);
@@ -1896,6 +1910,7 @@ wss.on('connection', (ws: WebSocket, req) => {
             result = partyService.disband(actor.profile.playerId);
             break;
           default:
+            console.warn('[Server] Unknown party command, ignored', { type: (command as unknown as { type: string }).type });
             break;
         }
 

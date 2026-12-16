@@ -8,7 +8,7 @@ import {
   type RenderBudgetSample,
   type RenderBudgetViolation,
 } from '@engine/1-kernel/core/PerformanceBudgets';
-import { qualityTierController, type QualityTier } from './QualityTier';
+import { FirstStartCalibrator, qualityTierController, type QualityTier } from './QualityTier';
 import { getCamera, getProjectionPolicyConfig } from './Camera';
 import { beginGpuFrame, endGpuFrame } from './GpuTimer';
 import type { RenderOriginShift } from './world/RenderOriginShift';
@@ -525,6 +525,10 @@ export class PS1RenderingPipeline {
   private scaleAuthority: 'auto' | 'suspended' | 'manual' | 'off' = 'auto';
   private resumeCountdown = 0;
   private unregisterTierConsumer: (() => void) | null = null;
+  // E1 first-start calibration: collects the first frames and picks the
+  // starting tier once. Owned here because this is the render path that
+  // already measures frame times; disposed with the pipeline.
+  private readonly firstStartCalibrator = new FirstStartCalibrator();
 
   // The frame-time measurement.
   private lastFrameStartMs: number | null = null;
@@ -783,6 +787,8 @@ export class PS1RenderingPipeline {
     // walk the scale to the floor for a reason that has nothing to do with
     // the machine's speed.
     if (frameTimeMs > MAX_PLAUSIBLE_FRAME_MS) return;
+
+    this.firstStartCalibrator.submit(frameTimeMs);
 
     if (this.scaleAuthority === 'manual' || this.scaleAuthority === 'off') return;
 
@@ -1405,6 +1411,7 @@ export class PS1RenderingPipeline {
     // targets were disposed.
     this.unregisterTierConsumer?.();
     this.unregisterTierConsumer = null;
+    this.firstStartCalibrator.dispose();
   }
 }
 
