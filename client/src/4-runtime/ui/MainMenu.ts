@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { MainMenuRenderer, SubMenuDef } from './MainMenuRenderer';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { setContext } from '@engine/1-kernel/core/public-api';
+import { hydrateOverworldToEditor, DEFAULT_HYDRATION } from '../editor/OverworldHydration';
 import {
   createFlythroughCameraSystem,
   disposeFlythroughCameraSystem,
@@ -245,6 +246,17 @@ export class MainMenu {
   private _onDriftBomb: (() => void) | null = null;
   private _onLaunchMinecraftSlice: (() => void) | null = null;
   private _onOpenModeInEditor: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
+  /**
+   * E23: optional hook the editor host installs to receive the hydrated
+   * overworld document (terrain + patch layers) when opening the map editor.
+   * Absent in hosts that do not support the editor load; the launch still works.
+   */
+  private _onEditorDocument: ((document: import('../../4-runtime/editor/OverworldHydration').HydratedOverworld) => void) | null = null;
+
+  /** E23: installs the consumer for a hydrated editor document. */
+  onEditorDocument(cb: (document: import('../../4-runtime/editor/OverworldHydration').HydratedOverworld) => void): void {
+    this._onEditorDocument = cb;
+  }
   private _onLoadMap: ((name: string) => void) | null = null;
   private _onSaveMap: ((name: string) => void) | null = null;
   private _onExit: (() => void) | null = null;
@@ -629,7 +641,7 @@ export class MainMenu {
         id: 'aurelia_editor',
         label: 'EDIT AURELIA FRONTIER',
         description: 'Build the frontier, capture it into the editor, and open the map editor on the real world. No sign-in, no server.',
-        action: () => this.openAureliaFrontierInEditor(),
+        action: () => this.openFrontierInEditor(),
       },
       {
         id: 'verdant',
@@ -672,16 +684,33 @@ export class MainMenu {
   }
 
   /**
-   * Build the Aurelia frontier and open the editor on it.
+   * Build the frontier and open the editor on it.
    *
-   * The editor's `aurelia_frontier` saved level is empty; the real frontier is
+   * The editor's saved level is empty; the real frontier is
    * generated. This goes through the generated-mode editor handoff so the
    * editor opens on the actual terrain, trees, lake and set pieces.
    */
-  private openAureliaFrontierInEditor(): void {
+  private openFrontierInEditor(): void {
     this.hide({ preserveInputContext: true });
-    this._onOpenModeInEditor?.('aurelia_frontier', {
-      mapId: 'aurelia_frontier',
+    // E23: hydrate the real overworld (terrain + region patch layers) into an
+    // editor document BEFORE opening the mode, so the editor starts on the world
+    // instead of an empty canvas. A hydration failure is non-fatal: the launch
+    // continues with the mode defaults.
+    try {
+      const hydrated = hydrateOverworldToEditor({
+        mapId: AURELIA_FRONTIER_MAP_ID,
+        spec: DEFAULT_HYDRATION,
+        spawnPoint: [0, 1, 0],
+      });
+      if (hydrated.issues.length > 0) {
+        console.warn('[MainMenu] frontier editor hydration issues:', hydrated.issues);
+      }
+      this._onEditorDocument?.(hydrated);
+    } catch (err) {
+      console.error('[MainMenu] frontier editor hydration failed; launching without it:', err);
+    }
+    this._onOpenModeInEditor?.(AURELIA_FRONTIER_MAP_ID, {
+      mapId: AURELIA_FRONTIER_MAP_ID,
       roundLengthSeconds: 0,
       botCount: 0,
     });

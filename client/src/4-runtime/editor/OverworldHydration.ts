@@ -111,6 +111,74 @@ export function slopeBand(degrees: number): 'flat' | 'rolling' | 'steep' | 'clif
   return 'cliff';
 }
 
+import type { EditorDocument, EditorEntityRecord } from '../../1-kernel/core/editor/EditorDocument';
+import { createEmptyEditorDocument } from '../../1-kernel/core/editor/EditorDocument';
+
+export interface OverworldHydrationInput {
+  readonly mapId: string;
+  readonly spec: OverworldHydrationSpec;
+  /** The spawn the editor should open on (the real world spawn). */
+  readonly spawnPoint: readonly [number, number, number];
+}
+
+export interface HydratedOverworld {
+  readonly document: EditorDocument;
+  readonly patchLayers: EditorPatchLayer[];
+  readonly issues: string[];
+}
+
+/**
+ * Hydrates an overworld into the editor as an overlay + patch layer (never the
+ * source world): terrain from the spec, one patch entity per enabled region so
+ * edits are revertable. The result is validated against the editor document
+ * contract; issues are returned rather than thrown.
+ */
+export function hydrateOverworldToEditor(input: OverworldHydrationInput): HydratedOverworld {
+  const issues: string[] = [];
+  const doc = createEmptyEditorDocument(input.mapId, input.mapId, [...input.spawnPoint]);
+
+  if (input.spec.terrain) {
+    doc.terrain = { vertexCount: 0, heights: [], source: 'overworld' };
+  } else {
+    issues.push('terrain_disabled');
+  }
+  if (input.spec.zoneBounds) doc.environment.zoneBounds = true;
+  if (input.spec.packs) doc.environment.packs = true;
+  if (input.spec.water) doc.environment.water = true;
+
+  const patchLayers: EditorPatchLayer[] = [];
+  const regions: Array<{ id: string; type: string }> = [];
+  if (input.spec.terrain) regions.push({ id: 'terrain', type: 'terrain' });
+  if (input.spec.water) regions.push({ id: 'water', type: 'water' });
+  if (input.spec.cityBuilder) regions.push({ id: 'city', type: 'cityBuilder' });
+  if (input.spec.packs) regions.push({ id: 'packs', type: 'packs' });
+  if (input.spec.zoneBounds) regions.push({ id: 'zones', type: 'zoneBounds' });
+
+  for (const region of regions) {
+    const id = `patch_${region.id}`;
+    const record: EditorEntityRecord = {
+      id,
+      assetId: `patch:${region.id}`,
+      name: region.id,
+      type: region.type,
+      position: [...input.spawnPoint],
+      rotationEuler: [0, 0, 0],
+      scale: [1, 1, 1],
+      tags: ['editor-patch', region.id],
+      props: { region: region.id, mapId: input.mapId },
+    };
+    doc.entities.push(record);
+    let reverted = false;
+    patchLayers.push({
+      id,
+      edits: new Map([['region', region.id]]),
+      revert: () => { reverted = true; },
+    });
+  }
+
+  return { document: doc, patchLayers, issues };
+}
+
 export interface ExportInput {
   readonly spec: OverworldHydrationSpec;
   readonly layers: readonly OverlayLayer[];

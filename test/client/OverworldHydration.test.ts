@@ -3,11 +3,12 @@ import {
   DIORAMA_CAMERA,
   DisposableOverlaySet,
   FLY_CAMERA,
+  hydrateOverworldToEditor,
   validateOverworldExport,
   slopeBand,
   type EditorPatchLayer,
   type OverlayLayer,
-} from '../../client/src/4-runtime/editor/AureliaOverworldLoad';
+} from '../../client/src/4-runtime/editor/OverworldHydration';
 
 function layer(id: string, enabled = true): OverlayLayer & { disposed: boolean } {
   let disposed = false;
@@ -28,6 +29,33 @@ function patch(id: string): EditorPatchLayer {
     revert: () => { reverted = true; },
   } as EditorPatchLayer;
 }
+
+describe('hydrateOverworldToEditor (E23)', () => {
+  it('builds a document with terrain + one patch layer per enabled region', () => {
+    const r = hydrateOverworldToEditor({
+      mapId: 'aurelia_frontier',
+      spec: { terrain: true, water: true, cityBuilder: true, packs: true, zoneBounds: true },
+      spawnPoint: [0, 1, 0],
+    });
+    expect(r.document.levelId).toBe('aurelia_frontier');
+    expect(r.document.terrain).not.toBeNull();
+    expect(r.patchLayers.length).toBe(5);
+    expect(r.issues).toEqual([]);
+    // each patch layer reverts without throwing
+    for (const p of r.patchLayers) expect(() => p.revert()).not.toThrow();
+  });
+
+  it('omits disabled regions and reports terrain disabled', () => {
+    const r = hydrateOverworldToEditor({
+      mapId: 'm',
+      spec: { terrain: false, water: true, cityBuilder: false, packs: false, zoneBounds: false },
+      spawnPoint: [1, 2, 3],
+    });
+    expect(r.document.terrain).toBeNull();
+    expect(r.patchLayers.length).toBe(1); // water only
+    expect(r.issues).toContain('terrain_disabled');
+  });
+});
 
 describe('Aurelia overworld load / diorama topo (E23)', () => {
   it('disposes every pooled overlay and reports zero leaks', () => {
