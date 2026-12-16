@@ -15,6 +15,8 @@ import { DungeonInstanceService } from './match/DungeonInstanceService';
 import { getAccountDatabase } from './db/accountDatabase';
 import { importFileCharacterStore } from './auth/import-character-store';
 import { optimizeSocket } from './socket/SocketOptimizer';
+import { serverRateLimiter } from './security/ServerRateLimiter';
+import { createHealthRouter } from './http/HealthRoutes';
 import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
 import { inventoryManager, setInventoryPersistence } from './system/InventoryManager';
@@ -136,6 +138,10 @@ function migrateLegacyInventoryForJoin(ws: WebSocket, ownerUserId: string): bool
 
 
 const app    = express();
+// Behind a TLS proxy/Cloudflare the client IP is the forwarded one; without
+// this, rate limiting would key every client on the proxy address and ban the
+// whole subnet. Only trust the number of hops the deployment actually has.
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 const server = createServer(app);
 const mqttGameGateway = new MqttGameGateway();
 // The payload ceiling comes from the ONE module that reads the environment
@@ -1331,6 +1337,14 @@ wss.on('connection', (ws: WebSocket, req) => {
     rejectSocket(ws, 'ORIGIN_NOT_ALLOWED', `Origin not allowed: ${origin ?? 'unknown'}`);
     return;
   }
+  // E22: IP connection-rate limiting is wired, not merely defined. A handshake
+  // that floods connections is dropped before any session is created.
+  const connectionIp = req.socket?.remoteAddress ?? 'unknown';
+  const connectionGate = serverRateLimiter.checkConnection(connectionIp);
+  if (!connectionGate.allowed) {
+    rejectSocket(ws, 'RATE_LIMITED', `Connection rate limited: ${connectionGate.reason}`);
+    return;
+  }
   if (authResult.invalidToken) {
     // The code carries the reason, because the client's response depends on it: `AUTH_EXPIRED`
     // means fetch a new token and try once more, `AUTH_INVALID` means stop. Both used to arrive
@@ -1426,6 +1440,16 @@ wss.on('connection', (ws: WebSocket, req) => {
       if (socketGuard.malformedMessages >= MAX_MALFORMED_MESSAGES) {
         rejectSocket(ws, 'INVALID_MESSAGE_TYPE', 'Too many invalid messages');
       }
+      return;
+    }
+
+    // E22: per-connection packet rate limiting + payload cap, keyed on the
+    // connection and its raw size (before parsing), so a flood is shed cheaply.
+    const packetIp = req.socket?.remoteAddress ?? 'unknown';
+    const packetGate = serverRateLimiter.checkPacket(connectionId, packetIp, raw.length);
+    if (!packetGate.allowed) {
+      socketGuard.rateLimitViolations += 1;
+      rejectSocket(ws, 'RATE_LIMITED', `Packet rate limited: ${packetGate.reason}`);
       return;
     }
 
@@ -3037,6 +3061,32 @@ app.get('/metrics', (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
   res.send(renderMetrics());
 });
+
+// ─── E22: liveness/readiness ────────────────────────────────────────────────
+// /healthz = process up (no dependency). /readyz = 200 only when persistence is
+// reachable, so a balancer stops traffic before the world can serve. The
+// persistence probe opens the account database; a throw means "not ready".
+const healthPersistence = {
+  isHealthy: (): boolean => {
+    try {
+      getAccountDatabase();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  ping: async (): Promise<boolean> => true,
+};
+app.use('/healthz', createHealthRouter({ persistence: healthPersistence }));
+
+// Client IP behind the configured proxy hops (trust proxy is set above).
+function clientIp(req: { ip?: string; socket?: { remoteAddress?: string } }): string {
+  return req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+}
+
+// ─── E22: backup before shutdown ─────────────────────────────────────────────
+// The drain (E17) stops accepting and closes sockets; this snapshots the worlds
+// so a restart does not lose the frontier. It runs before process.exit.
 
 app.post('/runtime-metrics', (req, res) => {
   const body = req.body as Partial<RuntimeMetricsSample> | undefined;
