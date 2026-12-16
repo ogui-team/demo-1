@@ -115,3 +115,4 @@ export * from './social/glider';
 export * from './social/communityEvents';
 export * from './content/cultUniques';
 export * from './gameplay/gameCartridge';
+export * from './gameplay/easterEggs';
