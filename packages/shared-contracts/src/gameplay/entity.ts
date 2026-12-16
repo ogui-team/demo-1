@@ -197,6 +197,8 @@ export interface PlayerState {
   lastOffenseAtMs?: number;
   /** The character instance this session player is currently playing (session-local). */
   characterId?: string;
+  /** E11: is the player currently gliding (server-authoritative). */
+  isGliding?: boolean;
 }
 
 /**
