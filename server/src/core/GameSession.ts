@@ -201,6 +201,7 @@ import { createGatheringState, gather, getProgress, grantGatheringXp, AURELIA_GA
 import { CraftingService } from '../gameplay/CraftingService';
 import { AuctionHouseService } from '../gameplay/AuctionHouseService';
 import { GuildService } from '../gameplay/GuildService';
+import { FactionService } from '../gameplay/FactionService';
 import { sqliteAccountDatabase } from '../db/SQLiteAccountDatabase';
 import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, isBestiaryVariantId, type BestiaryState } from '@shared/contracts';
 import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
@@ -1030,6 +1031,33 @@ export class GameSession {
     newId: () => `gid_${Date.now().toString(36)}_${(this.guildInviteSeq += 1)}`,
   });
 
+  /** E6: faction reputation + arrest/bounty loop. */
+  private readonly factionService = new FactionService({
+    getMemberFaction: (characterId) => sqliteAccountDatabase.findFactionByCharacter(characterId),
+    persistFactionState: (characterId, factionId, reputation) =>
+      sqliteAccountDatabase.upsertFactionState(characterId, factionId, reputation),
+    getCharacterGold: (characterId) => this._countInventoryItem(characterId, GOLD_ITEM_ID),
+    spendCharacterGold: (characterId, amount) =>
+      inventoryManager.removeItem(characterId, GOLD_ITEM_ID, amount).ok,
+    creditCharacterGold: (characterId, amount) =>
+      inventoryManager.giveItem(characterId, GOLD_ITEM_ID, amount).ok,
+    getCharacterItemCount: (characterId, itemId) => this._countInventoryItem(characterId, itemId),
+    removeCharacterItem: (characterId, itemId, count) =>
+      inventoryManager.removeItem(characterId, itemId, count).ok,
+    giveCharacterItem: (characterId, itemId, count) =>
+      inventoryManager.giveItem(characterId, itemId, count).ok,
+    sendToCharacter: (characterId, message) => {
+      const player = [...this.players.values()].find((p) => p.characterId === characterId);
+      if (player?.ws) {
+        this._sendTo(player.ws, message);
+        return true;
+      }
+      return false;
+    },
+    now: () => Date.now(),
+    newId: () => `fid_${Date.now().toString(36)}_${(this.guildInviteSeq += 1)}`,
+  });
+
   private _countInventoryItem(inventoryId: string, itemId: string): number {
     const inv = inventoryManager.get(inventoryId);
     if (!inv) return 0;
@@ -1633,7 +1661,18 @@ export class GameSession {
             return true;
           }
           target.cuffedUntilMs = now + WANTED_ARREST_DURATION_MS;
+          const wantedBefore = target.wantedLevel;
           target.wantedLevel = 0;
+          // E6: the constable is paid a bounty scaling with the wanted level and
+          // the target's shadow-veil standing rises; the constable's city_guard
+          // standing gains. `onArrest` credits the gold server-side.
+          const outcome = this.factionService.onArrest(actor.id, target.id, wantedBefore);
+          if (outcome.ok) {
+            this.chatSystem.sendSystemMessageTo(target.id, `You were arrested! ${outcome.bountyGold}g bounty paid to ${actor.name}.`);
+            this._rpReply(ws, command, true, `Arrested ${target.name} and claimed ${outcome.bountyGold}g bounty.`);
+          } else {
+            this._rpReply(ws, command, true, `Arrested ${target.name}.`);
+          }
           this._syncPlayerEntity(target.id);
           this.chatSystem.sendSystemMessageTo(target.id, `${actor.name} cuffed you!`);
           this._rpReply(ws, command, true, `Arrested ${target.name}.`);

@@ -109,3 +109,4 @@ export * from './items/ItemContracts';
 export * from './skills/TomeContracts';
 
 export * from './social/guild';
+export * from './social/factions';

@@ -188,7 +188,7 @@ function migrateAccountDatabase(database: Database.Database): void {
     const current = database
       .prepare('SELECT MAX(version) AS version FROM schema_migrations')
       .get() as { version: number | null };
-    if ((current.version ?? 0) > 8) {
+    if ((current.version ?? 0) > 9) {
       throw new Error(
         `[SQLiteAccountDatabase] Database schema version ${current.version} is newer than this server supports`,
       );
@@ -387,6 +387,18 @@ function migrateAccountDatabase(database: Database.Database): void {
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, Date.now());
     }
+
+    if ((current.version ?? 0) < 9) {
+      // E6: per-character faction state (one faction slot per character).
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS faction_state (
+          character_id TEXT PRIMARY KEY,
+          faction_id TEXT NOT NULL,
+          reputation INTEGER NOT NULL
+        );
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(9, Date.now());
+    }
   });
   migration.immediate();
 }
@@ -451,6 +463,8 @@ export class SQLiteAccountDatabase {
   private readonly findVaultByGuildStmt: Database.Statement;
   private readonly insertGuildAuditStmt: Database.Statement;
   private readonly findAuditByGuildStmt: Database.Statement;
+  private readonly findFactionByCharacterStmt: Database.Statement;
+  private readonly upsertFactionStateStmt: Database.Statement;
   /** Monotonic audit-id sequence (no unseeded randomness in persistence). */
   private guildAuditSeq = 0;
 
@@ -653,6 +667,14 @@ export class SQLiteAccountDatabase {
       `);
       this.findAuditByGuildStmt = this.database.prepare(`
         SELECT action, actor_id AS actorId, detail, at FROM guild_audit WHERE guild_id = ? ORDER BY at DESC
+      `);
+      this.findFactionByCharacterStmt = this.database.prepare(`
+        SELECT faction_id AS factionId, reputation FROM faction_state WHERE character_id = ?
+      `);
+      this.upsertFactionStateStmt = this.database.prepare(`
+        INSERT INTO faction_state (character_id, faction_id, reputation)
+        VALUES (@characterId, @factionId, @reputation)
+        ON CONFLICT(character_id) DO UPDATE SET faction_id=excluded.faction_id, reputation=excluded.reputation
       `);
     } catch (error) {
       this.database.close();
@@ -1162,6 +1184,22 @@ export class SQLiteAccountDatabase {
     assertText(guildId, 'guildId');
     const rows = this.findAuditByGuildStmt.all(guildId) as GuildAuditRow[];
     return rows;
+  }
+
+  // ─── Faction state (E6) ────────────────────────────────────────────────
+
+  findFactionByCharacter(characterId: string): { factionId: string; reputation: number } | null {
+    assertText(characterId, 'characterId');
+    const row = this.findFactionByCharacterStmt.get(characterId) as { factionId: string; reputation: number } | undefined;
+    return row ?? null;
+  }
+
+  upsertFactionState(characterId: string, factionId: string, reputation: number): boolean {
+    assertText(characterId, 'characterId');
+    assertText(factionId, 'factionId');
+    if (!Number.isSafeInteger(reputation)) return false;
+    const result = this.upsertFactionStateStmt.run({ characterId, factionId, reputation });
+    return result.changes > 0;
   }
 
   /** Ban an account. */
