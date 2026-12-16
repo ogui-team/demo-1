@@ -110,3 +110,4 @@ export * from './skills/TomeContracts';
 
 export * from './social/guild';
 export * from './social/factions';
+export * from './social/pvpZone';
