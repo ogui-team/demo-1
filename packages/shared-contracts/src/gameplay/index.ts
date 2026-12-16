@@ -109,6 +109,7 @@ export * from './bestiary';
 export * from './bank';
 export * from './player-trading';
 export * from './gathering-skills';
+export * from './crafting';
 export * from './social-list';
 // Party membership — the server-owned group an instanced dungeon is keyed on.
 export * from './party';

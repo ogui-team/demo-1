@@ -185,6 +185,22 @@ const ITEM_IDS = [
   'perk_vampiric_edge',
   'voxel_block_pack',
   'hub_trophy',
+  // ── E3 gathering materials & crafted goods (2026-12-15) ─────────────────
+  // Shared-contracts item-catalog rows; each keeps its own frame so the
+  // gathering UI, recipes and the auction house do not collapse to one gray box.
+  'silver_bass',
+  'gold_carp',
+  'cursed_eel',
+  'iron_ore',
+  'starsteel_shard',
+  'sunroot',
+  'moonflower',
+  'tonic_robust',
+  'draught_arcane',
+  'stew_bodo',
+  'elixir_night_hunter',
+  'whetstone_starsteel',
+  'polish_prismatic',
 ] as const;
 
 const aliasMap: Record<string, string> = {

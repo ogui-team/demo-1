@@ -197,7 +197,10 @@ import { depositFromInventory, withdrawToInventory } from '../gameplay/bankTrans
 import { createBankState, deposit, withdraw, getSlots, type BankState } from '@shared/contracts';
 import { createTradeState, createTrade, acceptTrade, declineTrade, cancelTrade, getPending, type TradeState, type TradePorts, type TradeOfferedItem } from '@shared/contracts';
 import { DEFAULT_WAGON_STATS, CARAVAN_ROUTE_WAYPOINTS, resolveWaypointById, isRouteComplete, type CaravanInstance } from '@shared/contracts';
-import { createGatheringState, gather, getProgress, type GatheringSkillState } from '@shared/contracts';
+import { createGatheringState, gather, getProgress, grantGatheringXp, AURELIA_GATHERING_NODES, getNode, type GatheringSkillState } from '@shared/contracts';
+import { CraftingService } from '../gameplay/CraftingService';
+import { AuctionHouseService } from '../gameplay/AuctionHouseService';
+import { sqliteAccountDatabase } from '../db/SQLiteAccountDatabase';
 import { createBestiaryState, onFirstSight, onFirstKill, isUnlocked, isBestiaryVariantId, type BestiaryState } from '@shared/contracts';
 import { createSocialListState, addFriend, addIgnore, removeFriend, removeIgnore, listEntries, type SocialListState } from '@shared/contracts';
 import { resolveSocialMechanic, isValidSocialMechanicId, type SocialMechanicId } from '@shared/contracts';
@@ -886,8 +889,51 @@ export class GameSession {
   private tradeState: TradeState = createTradeState();
   /** W3: server-authoritative caravan ledger (convoyId -> authoritative instance). */
   private readonly caravans = new Map<string, CaravanInstance>();
-  /** W8: server-side gathering skill state. */
-  private gatheringState: GatheringSkillState = createGatheringState([]);
+  /** W8/E3: server-side gathering state, seeded with the authored Aurelia nodes. */
+  private gatheringState: GatheringSkillState = createGatheringState(AURELIA_GATHERING_NODES);
+
+  /** E3: crafting over the gathering/inventory ports above. */
+  private readonly craftingService = new CraftingService({
+    getSkillLevel: (playerId, skillId) => getProgress(this.gatheringState, playerId, skillId).level,
+    getItemCount: (playerId, itemId) => this._countInventoryItem(this.inventoryIdFor(playerId), itemId),
+    getGold: (playerId) => this._countInventoryItem(this.inventoryIdFor(playerId), GOLD_ITEM_ID),
+    spendGold: (playerId, amount) => inventoryManager.removeItem(this.inventoryIdFor(playerId), GOLD_ITEM_ID, amount).ok,
+    creditGold: (playerId, amount) => inventoryManager.giveItem(this.inventoryIdFor(playerId), GOLD_ITEM_ID, amount).ok,
+    removeItem: (playerId, itemId, count) => inventoryManager.removeItem(this.inventoryIdFor(playerId), itemId, count).ok,
+    giveItem: (playerId, itemId, count) => inventoryManager.giveItem(this.inventoryIdFor(playerId), itemId, count).ok,
+    grantXp: (playerId, skillId, xp) => {
+      const granted = grantGatheringXp(this.gatheringState, playerId, skillId, xp);
+      this.gatheringState = granted.nextState;
+      return granted.level;
+    },
+  });
+
+  /** E3: auction listing id sequence (ids are not simulation, but the
+   *  determinism rule still bans unseeded randomness in this file's paths). */
+  private auctionListingSeq = 0;
+
+  /** E3: auction house over the accounts DB + account-keyed inventories. */
+  private readonly auctionHouseService = new AuctionHouseService({
+    createListing: (listing) => sqliteAccountDatabase.createMarketplaceListing(listing),
+    getListing: (listingId) => sqliteAccountDatabase.getMarketplaceListingById(listingId),
+    markSoldIfActive: (listingId) => sqliteAccountDatabase.markListingSoldIfActive(listingId),
+    markCancelledIfActive: (listingId) => sqliteAccountDatabase.markListingCancelledIfActive(listingId),
+    updateListingStatus: (listingId, status) => sqliteAccountDatabase.updateListingStatus(listingId, status),
+    countItem: (accountId, itemId) => this._countInventoryItem(accountId, itemId),
+    removeItem: (accountId, itemId, count) => inventoryManager.removeItem(accountId, itemId, count).ok,
+    giveItem: (accountId, itemId, count) => inventoryManager.giveItem(accountId, itemId, count).ok,
+    getGold: (accountId) => this._countInventoryItem(accountId, GOLD_ITEM_ID),
+    spendGold: (accountId, amount) => inventoryManager.removeItem(accountId, GOLD_ITEM_ID, amount).ok,
+    creditGold: (accountId, amount) => inventoryManager.giveItem(accountId, GOLD_ITEM_ID, amount).ok,
+    now: () => Date.now(),
+    newListingId: () => `ah_${Date.now().toString(36)}_${(this.auctionListingSeq += 1)}`,
+  });
+
+  private _countInventoryItem(inventoryId: string, itemId: string): number {
+    const inv = inventoryManager.get(inventoryId);
+    if (!inv) return 0;
+    return inv.items.filter((i) => i.itemId === itemId).reduce((sum, i) => sum + (i.quantity || 0), 0);
+  }
   /** W8: per-player bestiary unlock state. */
   private bestiaryStates: Map<string, BestiaryState> = new Map();
   /** W8: per-player social (friend/ignore) lists. */
@@ -2177,6 +2223,73 @@ export class GameSession {
     }
     if (upper === 'GATHER') {
       this._handleGather(actor.id, String(data.nodeId ?? '').trim());
+      return;
+    }
+    if (upper === 'CRAFT') {
+      const recipeId = String(data.recipeId ?? '').trim();
+      const result = this.craftingService.craft(actor.id, recipeId);
+      if (actor.ws) {
+        this._sendTo(actor.ws, { type: 'CRAFT_RESULT', ...result });
+        if (result.ok) {
+          this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
+        }
+      }
+      return;
+    }
+    if (upper === 'AUCTION_LIST') {
+      const accountId = accountIdOfSessionPlayerId(actor.id);
+      const metadata = data.metadata && typeof data.metadata === 'object' && !Array.isArray(data.metadata)
+        ? (data.metadata as Record<string, unknown>)
+        : null;
+      const result = this.auctionHouseService.listItem({
+        sellerAccountId: accountId,
+        sellerCharacterId: this.characterForPlayer(actor.id)?.characterId ?? null,
+        itemId: String(data.itemId ?? '').trim(),
+        quantity: Math.floor(Number(data.quantity ?? 1)),
+        priceGold: Math.floor(Number(data.priceGold ?? 0)),
+        metadata,
+      });
+      if (actor.ws) {
+        this._sendTo(actor.ws, { type: 'AUCTION_RESULT', action: 'list', ...result });
+        if (result.ok) {
+          this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
+        }
+      }
+      return;
+    }
+    if (upper === 'AUCTION_BUY') {
+      const accountId = accountIdOfSessionPlayerId(actor.id);
+      const result = this.auctionHouseService.buyItem(accountId, String(data.listingId ?? '').trim());
+      if (actor.ws) {
+        this._sendTo(actor.ws, { type: 'AUCTION_RESULT', action: 'buy', ...result });
+        if (result.ok) {
+          this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
+        }
+      }
+      return;
+    }
+    if (upper === 'AUCTION_CANCEL') {
+      const accountId = accountIdOfSessionPlayerId(actor.id);
+      const result = this.auctionHouseService.cancelListing(accountId, String(data.listingId ?? '').trim());
+      if (actor.ws) {
+        this._sendTo(actor.ws, { type: 'AUCTION_RESULT', action: 'cancel', ...result });
+        if (result.ok) {
+          this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(this.inventoryIdFor(actor.id)) });
+        }
+      }
+      return;
+    }
+    if (upper === 'AUCTION_CLAIM') {
+      // Proceeds were credited to the persistent inventory at sale time (the
+      // offline claim); this reports the claimable balance honestly.
+      const accountId = accountIdOfSessionPlayerId(actor.id);
+      const gold = this._countInventoryItem(accountId, GOLD_ITEM_ID);
+      if (actor.ws) this._sendTo(actor.ws, { type: 'AUCTION_RESULT', action: 'claim', ok: true, gold });
+      return;
+    }
+    if (upper === 'AUCTION_LISTINGS') {
+      const listings = sqliteAccountDatabase.getActiveMarketplaceListings(50, 0);
+      if (actor.ws) this._sendTo(actor.ws, { type: 'AUCTION_LISTINGS', listings });
       return;
     }
     if (upper === 'BESTIARY_STATE') {
@@ -5405,7 +5518,25 @@ export class GameSession {
   // ── W8: Gathering ────────────────────────────────────────────────────────
   private _handleGather(playerId: string, nodeId: string): { ok: boolean; reason?: string; yields?: readonly { itemId: string; count: number }[] } {
     const player = this.players.get(playerId);
-    const { result, nextState } = gather(this.gatheringState, playerId, nodeId, Date.now());
+    // E3: the node must be a place the player is actually standing at. The
+    // shared `gather` proves cooldown/level/night; the SESSION proves place,
+    // because only it knows where the player is.
+    const node = getNode(this.gatheringState, nodeId);
+    if (node && player) {
+      const dx = player.position.x - node.x;
+      const dz = player.position.z - node.z;
+      if (dx * dx + dz * dz > 100) {
+        if (player.ws) this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: false, reason: 'too-far' });
+        return { ok: false, reason: 'too-far' };
+      }
+    }
+    const { result, nextState } = gather(
+      this.gatheringState,
+      playerId,
+      nodeId,
+      Date.now(),
+      this.timeOfDaySystem.getState().timeOfDay,
+    );
     if (!result.ok) {
       if (player?.ws) this._sendTo(player.ws, { type: 'GATHER_RESULT', ok: false, reason: result.reason });
       return { ok: false, reason: result.reason };

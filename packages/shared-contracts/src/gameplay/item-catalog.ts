@@ -979,6 +979,88 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: '+15% success chance on one enhancement attempt.',
     color: '#2e1a2e', symbol: 'CAT',
   },
+  // ── E3 gathering materials & crafted goods ─────────────────────────────
+  // One shared vocabulary for nodes, recipes and the auction house: the
+  // nodes PAY these ids, the recipes SPEND them, traders LIST them. A second
+  // spelling anywhere is the two-builders bug with an item id attached.
+  {
+    id: 'silver_bass', label: 'Silver Bass', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'A silvery lake fish. The base of every tonic worth drinking.',
+    color: '#9db8c4', symbol: 'SB',
+  },
+  {
+    id: 'gold_carp', label: 'Gold Carp', type: 'material',
+    gridW: 1, gridH: 2, maxStack: 10,
+    description: 'A golden carp from the deep water. Bodo pays well for these.',
+    color: '#c4a137', symbol: 'GC',
+  },
+  {
+    id: 'cursed_eel', label: 'Cursed Eel', type: 'material',
+    gridW: 1, gridH: 2, maxStack: 10,
+    description: 'Only bites after dark. Cold, slick, and faintly humming.',
+    color: '#3a4a5a', symbol: 'CE',
+  },
+  {
+    id: 'iron_ore', label: 'Iron Ore', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'Raw iron from the ridge veins. Heavy, honest work.',
+    color: '#8a6a4a', symbol: 'IO',
+  },
+  {
+    id: 'starsteel_shard', label: 'Starsteel Shard', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 10,
+    description: 'A splinter of fallen star-metal. It rings when dropped.',
+    color: '#b8c4e0', symbol: 'SS',
+  },
+  {
+    id: 'sunroot', label: 'Sunroot', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'A bitter yellow root. The backbone of healing tonics.',
+    color: '#c4b037', symbol: 'SR',
+  },
+  {
+    id: 'moonflower', label: 'Moonflower', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'Blooms only at night and in storms. Pale, cold, valuable.',
+    color: '#c9d4e8', symbol: 'MF',
+  },
+  {
+    id: 'tonic_robust', label: 'Robust Healing Tonic', type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 3,
+    description: 'Restores 80 HP. Brewed, not bottled by a factory.',
+    color: '#7a2e12', symbol: 'RT', stats: { heal: 80 },
+  },
+  {
+    id: 'draught_arcane', label: 'Arcane Draught', type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 3,
+    description: 'Restores 60 MP. Tastes faintly of lightning.',
+    color: '#123a5a', symbol: 'AD', stats: { mana: 60 },
+  },
+  {
+    id: 'stew_bodo', label: "Bodo's Raid Stew", type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 2,
+    description: 'Party feast: +15% max HP for 20 minutes.',
+    color: '#8a5a1e', symbol: 'ST', stats: { hp_pct: 15 },
+  },
+  {
+    id: 'elixir_night_hunter', label: 'Night Hunter Elixir', type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 2,
+    description: 'Night sight and a killer instinct for 15 minutes.',
+    color: '#1e2e4a', symbol: 'NH', stats: { heal: 20 },
+  },
+  {
+    id: 'whetstone_starsteel', label: 'Starsteel Whetstone', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Hone a blade on star-metal: +12% weapon damage for 15 minutes.',
+    color: '#9aa8c4', symbol: 'WS',
+  },
+  {
+    id: 'polish_prismatic', label: 'Prismatic Polish', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Brings a soulstone setting or blade to a prismatic shine.',
+    color: '#c4a8e0', symbol: 'PP',
+  },
   {
     id: 'material_soulstone', label: 'Soulstone', type: 'material',
     gridW: 1, gridH: 1, maxStack: 5,

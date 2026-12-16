@@ -94,6 +94,8 @@ export interface MarketplaceListingRow {
   readonly status: 'active' | 'sold' | 'cancelled' | 'expired';
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** JSON per-instance metadata (tomeState/weaponAppearance), null when none. */
+  readonly itemMetadata: string | null;
 }
 
 export type DatabaseWriteResult = 'recorded' | 'duplicate' | 'error';
@@ -136,7 +138,7 @@ function migrateAccountDatabase(database: Database.Database): void {
     const current = database
       .prepare('SELECT MAX(version) AS version FROM schema_migrations')
       .get() as { version: number | null };
-    if ((current.version ?? 0) > 6) {
+    if ((current.version ?? 0) > 7) {
       throw new Error(
         `[SQLiteAccountDatabase] Database schema version ${current.version} is newer than this server supports`,
       );
@@ -265,6 +267,17 @@ function migrateAccountDatabase(database: Database.Database): void {
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, Date.now());
     }
+
+    if ((current.version ?? 0) < 7) {
+      // Per-instance listing metadata (E3): tomeState / weaponAppearance ride
+      // through a sale instead of evaporating at the stack boundary. Stored
+      // as JSON text beside the row — the same posture as character_sheets:
+      // metadata shape evolves without a schema migration per field.
+      database.exec(`
+        ALTER TABLE marketplace_listings ADD COLUMN item_metadata TEXT;
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, Date.now());
+    }
   });
   migration.immediate();
 }
@@ -308,6 +321,8 @@ export class SQLiteAccountDatabase {
   private readonly findActiveListingsStmt: Database.Statement;
   private readonly findListingsBySellerStmt: Database.Statement;
   private readonly updateListingStatusStmt: Database.Statement;
+  private readonly markListingSoldIfActiveStmt: Database.Statement;
+  private readonly markListingCancelledIfActiveStmt: Database.Statement;
 
   constructor(databasePath?: string) {
     const resolvedPath = databasePath ?? path.join(resolveServerDataPath('accounts'), 'accounts.sqlite');
@@ -422,26 +437,35 @@ export class SQLiteAccountDatabase {
       this.insertMarketplaceListingStmt = this.database.prepare(`
         INSERT INTO marketplace_listings
           (listing_id, seller_account_id, seller_character_id, item_id, item_type,
-           price_minor, currency, quantity, status, created_at, expires_at)
+           price_minor, currency, quantity, status, created_at, expires_at, item_metadata)
         VALUES (@listingId, @sellerAccountId, @sellerCharacterId, @itemId, @itemType,
-                @priceMinor, @currency, @quantity, @status, @createdAt, @expiresAt)
+                @priceMinor, @currency, @quantity, @status, @createdAt, @expiresAt, @itemMetadata)
       `);
       this.findMarketplaceListingByIdStmt = this.database.prepare(`
-        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt FROM marketplace_listings WHERE listing_id = ?
+        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt, item_metadata AS itemMetadata FROM marketplace_listings WHERE listing_id = ?
       `);
       this.findActiveListingsStmt = this.database.prepare(`
-        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt FROM marketplace_listings
+        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt, item_metadata AS itemMetadata FROM marketplace_listings
         WHERE status = 'active' AND expires_at > ?
         ORDER BY created_at DESC
         LIMIT ? OFFSET ?
       `);
       this.findListingsBySellerStmt = this.database.prepare(`
-        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt FROM marketplace_listings
+        SELECT listing_id AS listingId, seller_account_id AS sellerAccountId, seller_character_id AS sellerCharacterId, item_id AS itemId, item_type AS itemType, price_minor AS priceMinor, currency, quantity, status, created_at AS createdAt, expires_at AS expiresAt, item_metadata AS itemMetadata FROM marketplace_listings
         WHERE seller_account_id = ?
         ORDER BY created_at DESC
       `);
       this.updateListingStatusStmt = this.database.prepare(`
         UPDATE marketplace_listings SET status = @status WHERE listing_id = @listingId
+      `);
+      // The double-buy lock (E3): only an ACTIVE row can transition to sold,
+      // in one statement. Two buyers racing the same listing cannot both win —
+      // the second UPDATE matches zero rows.
+      this.markListingSoldIfActiveStmt = this.database.prepare(`
+        UPDATE marketplace_listings SET status = 'sold' WHERE listing_id = @listingId AND status = 'active'
+      `);
+      this.markListingCancelledIfActiveStmt = this.database.prepare(`
+        UPDATE marketplace_listings SET status = 'cancelled' WHERE listing_id = @listingId AND status = 'active'
       `);
     } catch (error) {
       this.database.close();
@@ -734,6 +758,8 @@ export class SQLiteAccountDatabase {
     currency: string;
     quantity: number;
     expiresAt: number;
+    /** JSON per-instance metadata; null/omitted = plain stack item. */
+    itemMetadata?: string | null;
   }): DatabaseWriteResult {
     assertText(listing.listingId, 'listingId');
     assertText(listing.sellerAccountId, 'sellerAccountId');
@@ -760,6 +786,7 @@ export class SQLiteAccountDatabase {
         status: 'active',
         createdAt: Date.now(),
         expiresAt: listing.expiresAt,
+        itemMetadata: listing.itemMetadata ?? null,
       });
       return 'recorded' as const;
     });
@@ -788,6 +815,23 @@ export class SQLiteAccountDatabase {
   updateListingStatus(listingId: MarketplaceListingId, status: 'active' | 'sold' | 'cancelled' | 'expired'): boolean {
     assertText(listingId, 'listingId');
     const result = this.updateListingStatusStmt.run({ listingId, status });
+    return result.changes > 0;
+  }
+
+  /**
+   * Atomically sell an ACTIVE listing. Returns false when the row was already
+   * sold/cancelled/expired — the second buyer loses here, before any gold moves.
+   */
+  markListingSoldIfActive(listingId: MarketplaceListingId): boolean {
+    assertText(listingId, 'listingId');
+    const result = this.markListingSoldIfActiveStmt.run({ listingId });
+    return result.changes > 0;
+  }
+
+  /** Atomically cancel an ACTIVE listing (same one-winner rule as the sale). */
+  markListingCancelledIfActive(listingId: MarketplaceListingId): boolean {
+    assertText(listingId, 'listingId');
+    const result = this.markListingCancelledIfActiveStmt.run({ listingId });
     return result.changes > 0;
   }
 

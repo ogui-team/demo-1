@@ -12,8 +12,12 @@
  *
  * Import-free: no engine, no THREE, no clock. `nowMs` is injected so a test
  * can pin the respawn boundary. Item grants and XP awards are returned as
- * data; the caller applies them to its inventory/character.
+ * data; the caller applies them to its inventory/character. The one import
+ * is the shared night window (`isNightTime`) — the boundary lives there once
+ * so "night" cannot mean two different hour ranges on two sides of the wire.
  */
+
+import { isNightTime } from '../world/time-of-day';
 
 export type GatheringSkillId =
   | 'woodcutting'
@@ -51,6 +55,13 @@ export interface ResourceNode {
   readonly respawnMs: number;
   /** What the node pays out on a successful gather. */
   readonly yields: readonly ResourceYield[];
+  /**
+   * E2: night-only nodes (cursed eel, moonflower) can be gathered only in
+   * the shared 21:00–05:00 window. The caller passes the authoritative world
+   * hour; without one the gather REFUSES — a night node that yields at noon
+   * when the clock is unknown is the failure, not the refusal.
+   */
+  readonly nightOnly?: boolean;
 }
 
 /** One player's progress in one skill. */
@@ -114,6 +125,7 @@ export type GatherRejection =
   | 'unknown-node'
   | 'node-on-cooldown'
   | 'level-too-low'
+  | 'night-only'
   | 'invalid-skill';
 
 export interface GatherResult {
@@ -138,6 +150,7 @@ export function gather(
   playerId: string,
   nodeId: string,
   nowMs: number,
+  worldHour?: number,
 ): { result: GatherResult; nextState: GatheringSkillState } {
   const entry = state.nodes.get(nodeId);
   if (!entry) {
@@ -147,6 +160,22 @@ export function gather(
     };
   }
   const { node } = entry;
+  if (node.nightOnly) {
+    const hour = typeof worldHour === 'number' && Number.isFinite(worldHour) ? worldHour : Number.NaN;
+    const atNight = Number.isFinite(hour) && isNightTime(hour);
+    if (!atNight) {
+      return {
+        result: {
+          ok: false,
+          reason: 'night-only',
+          yields: [],
+          xpGained: 0,
+          level: getProgress(state, playerId, node.skillId).level,
+        },
+        nextState: state,
+      };
+    }
+  }
   if (nowMs < entry.availableAt) {
     return {
       result: {
@@ -206,3 +235,55 @@ export function gather(
   };
   return { result, nextState };
 }
+
+/**
+ * Grant XP to a skill outside a node gather (crafting, E3). Same copy-on-write
+ * state transition as `gather`, so there is exactly one place progression
+ * arithmetic lives.
+ */
+export function grantGatheringXp(
+  state: GatheringSkillState,
+  playerId: string,
+  skillId: GatheringSkillId,
+  xpGained: number,
+): { nextState: GatheringSkillState; level: number; experience: number } {
+  const progress = getProgress(state, playerId, skillId);
+  const safeXp = Number.isFinite(xpGained) && xpGained > 0 ? Math.floor(xpGained) : 0;
+  const experience = progress.experience + safeXp;
+  const level = levelForXP(experience);
+
+  const nextProgressByPlayer = new Map(state.progress);
+  let bySkill = nextProgressByPlayer.get(playerId);
+  if (!bySkill) {
+    bySkill = new Map();
+    nextProgressByPlayer.set(playerId, bySkill);
+  }
+  bySkill.set(skillId, { skillId, level, experience });
+  return {
+    nextState: { progress: nextProgressByPlayer, nodes: state.nodes },
+    level,
+    experience,
+  };
+}
+
+// ── Authored Aurelia nodes (E3) ─────────────────────────────────────────────
+//
+// Positions anchor on real authored places: the lake fishing spots at the
+// spec'd AureliaLake point (-140, 320), the mining veins by the Bergkloster
+// mountain waypoint (180, 940), the herb meadows by Willowmere (-318, 268)
+// and Verdant Hollow (356, 292). The server validates distance to the node
+// before gathering, so these are places a player must actually stand at.
+
+export const AURELIA_GATHERING_NODES: readonly ResourceNode[] = [
+  { id: 'node_lake_bass_1', x: -140, z: 320, skillId: 'fishing', levelRequired: 1, respawnMs: 30_000, yields: [{ itemId: 'silver_bass', count: 2 }] },
+  { id: 'node_lake_bass_2', x: -126, z: 338, skillId: 'fishing', levelRequired: 1, respawnMs: 30_000, yields: [{ itemId: 'silver_bass', count: 2 }] },
+  { id: 'node_lake_bass_3', x: -154, z: 306, skillId: 'fishing', levelRequired: 1, respawnMs: 30_000, yields: [{ itemId: 'silver_bass', count: 3 }] },
+  { id: 'node_lake_carp', x: -140, z: 320, skillId: 'fishing', levelRequired: 3, respawnMs: 120_000, yields: [{ itemId: 'gold_carp', count: 1 }] },
+  { id: 'node_lake_eel', x: -146, z: 326, skillId: 'fishing', levelRequired: 2, respawnMs: 180_000, nightOnly: true, yields: [{ itemId: 'cursed_eel', count: 1 }] },
+  { id: 'node_ridge_iron_1', x: 196, z: 952, skillId: 'mining', levelRequired: 1, respawnMs: 45_000, yields: [{ itemId: 'iron_ore', count: 2 }] },
+  { id: 'node_ridge_iron_2', x: 184, z: 944, skillId: 'mining', levelRequired: 1, respawnMs: 45_000, yields: [{ itemId: 'iron_ore', count: 3 }] },
+  { id: 'node_ridge_starsteel', x: 168, z: 928, skillId: 'mining', levelRequired: 3, respawnMs: 300_000, yields: [{ itemId: 'starsteel_shard', count: 1 }] },
+  { id: 'node_meadow_sunroot_1', x: -306, z: 280, skillId: 'woodcutting', levelRequired: 1, respawnMs: 40_000, yields: [{ itemId: 'sunroot', count: 2 }] },
+  { id: 'node_meadow_sunroot_2', x: -330, z: 256, skillId: 'woodcutting', levelRequired: 1, respawnMs: 40_000, yields: [{ itemId: 'sunroot', count: 3 }] },
+  { id: 'node_hollow_moonflower', x: 368, z: 304, skillId: 'woodcutting', levelRequired: 2, respawnMs: 240_000, nightOnly: true, yields: [{ itemId: 'moonflower', count: 2 }] },
+];

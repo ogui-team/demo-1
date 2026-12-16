@@ -1474,11 +1474,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       lantern.add(glow);
 
       const light = new THREE.PointLight(0xffcc66, 1.8, 10, 2.0);
-      // E2: named so AureliaEnvironmentController can switch lanterns with
-      // darkness (off by day, pooled-key cap by night) instead of burning
-      // every point light around the clock. Base intensity is the authored
-      // value the controller scales.
-      light.name = 'aurelia_lantern_light';
+      // E2: switches lanterns with darkness (off by day, pooled-key cap by
+      // night) instead of burning every point light around the clock. Base
+      // intensity is the authored value the controller scales.
+      light.name = 'lantern_light';
       light.userData.baseIntensity = 1.8;
       light.position.set(0, 2.02, 0);
       light.castShadow = false;

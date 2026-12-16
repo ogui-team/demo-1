@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { WeaponPresentationSystem } from '../../client/src/2-systems/gameplay/game/WeaponPresentationSystem';
 import { VFXMaker } from '../../client/src/2-systems/gameplay/systems/rendering/VFXMaker';
+import { getAtmosphericSkyControl } from '@engine/2-systems/render/sky/AtmosphericSkyControl';
 
 describe('toolbar torch presentation', () => {
   it('draws the selected torch and grows the always-on body light while held', () => {
+    // Deterministic daytime so the torch reads its authored (non-night)
+    // reach/intensity; the night widening is covered by the shared contract
+    // test for isNightTime and by the server's warmth status.
+    getAtmosphericSkyControl().setTimeOfDay(0.5);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(75, 1.6, 0.1, 500);
     scene.add(camera);
