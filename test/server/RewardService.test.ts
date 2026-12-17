@@ -42,6 +42,14 @@ describe('RewardService (E25/E16 durable delivery)', () => {
     expect(inv.items?.some((i) => i.itemId === 'gold_coin' && i.quantity >= 50)).toBe(true);
   });
 
+  it('grants the easter-egg item (tide_toast) that the catalog defines', () => {
+    // E25: egg_drowned_boathook rewards tide_toast; it must be a real catalog id
+    // or the egg would pay out an item the client cannot resolve.
+    const r = grantReward('p4', { itemId: 'tide_toast' });
+    expect(r.ok).toBe(true);
+    expect(r.itemGranted).toBe('tide_toast');
+  });
+
   it('is additive across multiple grants (no overwrite)', () => {
     grantReward('p3', { gold: 10 });
     grantReward('p3', { gold: 20 });

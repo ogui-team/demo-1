@@ -82,6 +82,17 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#06b6d4', symbol: 'SW',
   },
 
+  // E25: the drowned-boat easter egg rewards this; it was referenced by the egg
+  // but missing from the catalog, which would have paid out an item the client
+  // could not render/resolve.
+  {
+    id: 'tide_toast', label: 'Tide Toast', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'A toasted catch from the deep. Restores a little health and flavor.',
+    stats: { hp: 25 },
+    color: '#2563eb', symbol: 'TT',
+  },
+
   // ── Weapons ──────────────────────────────────────────────────────────────
   // `equipment: 'weapon'` on every one of these, for the same reason the armor
   // block below carries `equipment`: `InventoryManager.toggleEquip` reads that
