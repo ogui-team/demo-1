@@ -3108,7 +3108,7 @@ app.get('/api/admin/ledger', requireAdminApi, (_req, res) => {
   res.json({ totals: ledger.totals });
 });
 app.post('/api/admin/ledger', requireAdminApi, (req, res) => {
-  const body = req.body as Partial<{ txId?: string; kind?: string; amount?: number; accountId?: string; goldCreated?: number; goldSunk?: number }> | undefined;
+  const body = req.body as Partial<{ txId?: string; kind?: string; amount?: number; accountId?: string; goldCreated?: number; goldSunk?: number; itemId?: string; payOut?: boolean }> | undefined;
   if (!body || typeof body.txId !== 'string' || typeof body.accountId !== 'string') {
     res.status(400).json({ error: 'txId and accountId are required' });
     return;
@@ -3123,7 +3123,15 @@ app.post('/api/admin/ledger', requireAdminApi, (req, res) => {
     at: Date.now(),
   };
   const result = ledger.record(entry);
-  res.status(result.ok ? 200 : 200).json({ ok: result.ok, duplicate: result.duplicate ?? false, totals: ledger.totals });
+  // E16: when a ledger entry is a payout (and not a duplicate), deliver the gold
+  // and optional item into the owner's real inventory. A duplicate txId must
+  // never pay twice, so payout only runs on the accepting branch.
+  let payout: { ok: boolean; reason?: string; goldGranted?: number } | undefined;
+  if (result.ok && body.payOut === true && (entry.goldCreated > 0 || !!body.itemId)) {
+    const grant = grantReward(body.accountId, { gold: entry.goldCreated, itemId: body.itemId });
+    payout = { ok: grant.ok, reason: grant.reason, goldGranted: grant.goldGranted };
+  }
+  res.status(result.ok ? 200 : 200).json({ ok: result.ok, duplicate: result.duplicate ?? false, totals: ledger.totals, payout });
 });
 
 // ─── E16: hot-reloadable balance overrides ──────────────────────────────────
@@ -3165,6 +3173,7 @@ const backupManager = new BackupManager(
 // reward/buff ports are in-memory here; wiring them to the durable gold/inventory
 // stores is the remaining integration step (the gating itself is authoritative).
 import { EasterEggClaimService } from './gameplay/EasterEggClaimService';
+import { grantReward } from './gameplay/RewardService';
 const eggClaimedKeys = new Set<string>();
 const eggBuffs = new Set<string>();
 const eggClaimService = new EasterEggClaimService({
@@ -3176,7 +3185,9 @@ const eggClaimService = new EasterEggClaimService({
     return true;
   },
   releaseClaim: (accountId, eggId) => { eggClaimedKeys.delete(`${accountId}:${eggId}`); },
-  grantReward: () => true, // reward delivery to the durable store is the integration step
+  // Durable delivery: the reward lands in the owner's real inventory (gold as
+  // gold_coin, optional item by catalog id), persisted on mutation.
+  grantReward: (accountId, egg) => grantReward(accountId, { gold: egg.rewardGold, itemId: egg.rewardItemId }).ok,
   applyBuff: (accountId, buffId) => {
     const k = `${accountId}:${buffId}`;
     if (eggBuffs.has(k)) return false;
