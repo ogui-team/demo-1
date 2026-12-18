@@ -3711,6 +3711,31 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     caravanSystem.startConvoy('convoy_1', localId, 'castle_gate');
   }
 
+  // ── Durable player spawn point (the buffer must carry a spawn-tagged entity) ──
+  // WorldBuildService.hasSpawnCandidate looks for a PlayerSpawnPoint entity or a
+  // `gameplay.markerType === 'player_spawn'` component; without it the launch
+  // warns and falls back to the editor camera / default ring, which is how the
+  // player ends up spawning in the hub or at the wrong place. Place it at the
+  // real starting spawn so the play path resolves the same ground the builders use.
+  try {
+    const spawnX = AURELIA_STARTING_SPAWN.x;
+    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    const spawnY = getAureliaTerrainHeight(spawnX, spawnZ);
+    const spawnEntity = entityManager?.createEntity('PlayerSpawnPoint', {
+      position: { x: spawnX, y: spawnY, z: spawnZ },
+      rotation: { x: 0, y: 0, z: 0 },
+    });
+    spawnEntity?.addComponent({
+      name: 'prefab',
+      data: {
+        metadata: { gameplay: { markerType: 'player_spawn' } },
+        spawnPointId: 'aurelia_frontier_start',
+      },
+    });
+  } catch (err) {
+    console.warn('[AureliaFrontierWorldBuilder] Failed to place player spawn point', err);
+  }
+
   // Vertex AO is already baked into each model at build time (mesh()/meshAO()
   // in shared.ts call applyVertexAO per geometry). Applying it again here
   // darkens everything a second time — trees, signs, and merchants turn pitch
