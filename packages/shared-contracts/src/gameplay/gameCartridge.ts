@@ -10,11 +10,24 @@
 export interface CartridgeWorld {
   readonly id: string;
   readonly terrainProvider: { readonly heightAt: (x: number, z: number) => number };
+  /** E1: optional world build config (ignored by cartridges that don't use it). */
+  readonly terrainConfig?: unknown;
+  readonly zones?: readonly unknown[];
+  readonly waterBodies?: readonly unknown[];
+  readonly roads?: readonly unknown[];
+  readonly atmosphereDefaults?: unknown;
 }
 
 export interface CartridgeGameplay {
   readonly tickBudgetMs: number;
   readonly entityCapacity: number;
+  /** E1: optional gameplay data bundles (ignored by cartridges that don't use them). */
+  readonly attributesSchema?: unknown;
+  readonly items?: readonly unknown[];
+  readonly skills?: readonly unknown[];
+  readonly factions?: readonly unknown[];
+  readonly vocations?: readonly unknown[];
+  readonly quests?: readonly unknown[];
 }
 
 export interface CartridgeRuntimeHooks {
@@ -22,6 +35,10 @@ export interface CartridgeRuntimeHooks {
   readonly onResource: (teardown: () => void) => void;
   /** Called on hot-swap away; must release everything. */
   readonly disposeAll: () => void;
+  /** E1: optional factory hooks (a cartridge may provide them or not). */
+  readonly createWorldBuilder?: () => unknown;
+  readonly createHudAdapter?: () => unknown;
+  readonly createServerHandlers?: () => unknown;
 }
 
 export interface GameCartridgeDefinition {

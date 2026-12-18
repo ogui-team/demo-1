@@ -117,6 +117,38 @@ describe('validate-layer-boundaries', () => {
     })
   })
 
+  describe('sealed layers must not import Aurelia cartridge logic (P1.5)', () => {
+    it('flags a 0-foundation file importing client game/ cartridge logic', () => {
+      const rules = rulesFor('0-foundation/foundation/Bad.ts', [
+        "import { x } from '../game/aurelia/AureliaGameCartridge';",
+      ])
+      expect(rules).toContain('SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE')
+    })
+
+    it('flags a 1-kernel file importing an Aurelia prefab path', () => {
+      const rules = rulesFor('1-kernel/core/Bad.ts', [
+        "import { p } from '../../assets/prefabs/aurelia_prefab.ts';",
+      ])
+      expect(rules).toContain('SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE')
+    })
+
+    it('does NOT flag a 4-runtime file importing game/ cartridge logic (allowed)', () => {
+      // 4-runtime is the layer that consumes cartridges/prefabs; only the
+      // sealed foundation layers are prohibited.
+      const rules = rulesFor('4-runtime/runtime/Bad.ts', [
+        "import { x } from '../game/aurelia/AureliaGameCartridge';",
+      ])
+      expect(rules).not.toContain('SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE')
+    })
+
+    it('does NOT flag a 0-foundation file importing 1-kernel (not Aurelia)', () => {
+      const rules = rulesFor('0-foundation/foundation/Good.ts', [
+        "import { x } from '@engine/1-kernel/core/Entity';",
+      ])
+      expect(rules).not.toContain('SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE')
+    })
+  })
+
   describe('the real tree', () => {
     it('reports zero violations', () => {
       const { violations } = scanLayerBoundaries()

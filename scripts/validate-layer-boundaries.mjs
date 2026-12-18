@@ -147,6 +147,23 @@ export function collectClientFileFindings(filePath, content) {
       }
     }
 
+    // E1 (P1.5): sealed foundation layers (0-foundation / 1-kernel) must never
+    // pull Aurelia cartridge logic in. The cartridge logic lives under
+    // client/src/game/** and Aurelia prefabs under client/src/assets/prefabs/;
+    // reaching for it would bypass the GameCartridgeDefinition/DI boundary.
+    if (currentLevel === 0 || currentLevel === 1) {
+      const p = importPath.replace(/\\/g, '/');
+      if (/(^|\/)client\/src\/game\/|\/game\/aurelia\/|aurelia[\-\_]prefab/i.test(p)) {
+        findings.push({
+          file: path.relative(ROOT_DIR, filePath),
+          line: index + 1,
+          importPath,
+          rule: 'SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE',
+          detail: 'Sealed layers (0-foundation/1-kernel) must not import Aurelia cartridge/prefab logic; use GameCartridgeDefinition/DI.',
+        });
+      }
+    }
+
     // Check for direct server imports inside client. Runs for EVERY client
     // file, layered or not.
     if (importPath.includes('/server/') || importPath.startsWith('server/')) {

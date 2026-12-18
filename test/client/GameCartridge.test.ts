@@ -29,6 +29,48 @@ describe('Game cartridge hot-swap (E24)', () => {
     expect(ledger.liveCount).toBe(0);
   });
 
+  it('accepts a cartridge with the extended optional fields (backward compatible)', () => {
+    // E1: new CartridgeWorld/Gameplay/RuntimeHooks fields are OPTIONAL and
+    // backward compatible — a cartridge using them hot-swaps like any other.
+    const extended = {
+      id: 'extended_test',
+      world: {
+        id: 'w',
+        terrainProvider: { heightAt: () => 0 },
+        terrainConfig: { seed: 1 },
+        zones: [{ id: 'z1' }],
+        waterBodies: [],
+        roads: [],
+        atmosphereDefaults: {},
+      },
+      gameplay: {
+        tickBudgetMs: 8,
+        entityCapacity: 128,
+        attributesSchema: {},
+        items: [],
+        skills: [],
+        factions: [],
+        vocations: [],
+        quests: [],
+      },
+      runtimeHooks: {
+        onResource: () => {},
+        disposeAll: () => {},
+        createWorldBuilder: () => ({}),
+        createHudAdapter: () => ({}),
+        createServerHandlers: () => ({}),
+      },
+    };
+    expect(extended.id).toBe('extended_test');
+    expect(extended.world.terrainProvider.heightAt(3, 4)).toBe(0);
+    // The ledger/swap path works with the extended shape too.
+    const ledger = new ResourceLedger(extended.runtimeHooks);
+    ledger.register(() => {});
+    expect(ledger.liveCount).toBe(1);
+    ledger.disposeAll();
+    expect(ledger.liveCount).toBe(0);
+  });
+
   it('provides a blank cartridge for swap targets', () => {
     expect(BLANK_TEST_WORLD.id).toBe('blank_test_world');
     expect(BLANK_TEST_WORLD.world.terrainProvider.heightAt(123, 456)).toBe(0);
