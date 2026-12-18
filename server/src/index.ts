@@ -3174,17 +3174,13 @@ const backupManager = new BackupManager(
 // stores is the remaining integration step (the gating itself is authoritative).
 import { EasterEggClaimService } from './gameplay/EasterEggClaimService';
 import { grantReward } from './gameplay/RewardService';
-const eggClaimedKeys = new Set<string>();
 const eggBuffs = new Set<string>();
 const eggClaimService = new EasterEggClaimService({
   now: () => Date.now(),
-  claim: (accountId, eggId) => {
-    const k = `${accountId}:${eggId}`;
-    if (eggClaimedKeys.has(k)) return false;
-    eggClaimedKeys.add(k);
-    return true;
-  },
-  releaseClaim: (accountId, eggId) => { eggClaimedKeys.delete(`${accountId}:${eggId}`); },
+  // Durable: the one-time claim lives in SQLite (easter_eggs_claimed, migration
+  // v10) and survives restarts; INSERT OR IGNORE is the atomic gate.
+  claim: (accountId, eggId) => getAccountDatabase().claimEgg(accountId, eggId),
+  releaseClaim: (accountId, eggId) => { getAccountDatabase().releaseEggClaim(accountId, eggId); },
   // Durable delivery: the reward lands in the owner's real inventory (gold as
   // gold_coin, optional item by catalog id), persisted on mutation.
   grantReward: (accountId, egg) => grantReward(accountId, { gold: egg.rewardGold, itemId: egg.rewardItemId }).ok,

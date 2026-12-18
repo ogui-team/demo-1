@@ -188,7 +188,7 @@ function migrateAccountDatabase(database: Database.Database): void {
     const current = database
       .prepare('SELECT MAX(version) AS version FROM schema_migrations')
       .get() as { version: number | null };
-    if ((current.version ?? 0) > 9) {
+    if ((current.version ?? 0) > 10) {
       throw new Error(
         `[SQLiteAccountDatabase] Database schema version ${current.version} is newer than this server supports`,
       );
@@ -398,6 +398,19 @@ function migrateAccountDatabase(database: Database.Database): void {
         );
       `);
       database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(9, Date.now());
+    }
+
+    if ((current.version ?? 0) < 10) {
+      // E25: durable one-time easter-egg claims (survive restarts; was in-memory).
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS easter_eggs_claimed (
+          account_id TEXT NOT NULL,
+          egg_id TEXT NOT NULL,
+          claimed_at INTEGER NOT NULL,
+          PRIMARY KEY (account_id, egg_id)
+        );
+      `);
+      database.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(10, Date.now());
     }
   });
   migration.immediate();
@@ -1200,6 +1213,35 @@ export class SQLiteAccountDatabase {
     if (!Number.isSafeInteger(reputation)) return false;
     const result = this.upsertFactionStateStmt.run({ characterId, factionId, reputation });
     return result.changes > 0;
+  }
+
+  // ─── E25: durable one-time easter-egg claims (survive restarts) ────────────
+  /** Atomically claims an egg for an account. True only for the first claim. */
+  claimEgg(accountId: string, eggId: string, now: number = Date.now()): boolean {
+    assertText(accountId, 'accountId');
+    assertText(eggId, 'eggId');
+    const info = this.database
+      .prepare('INSERT OR IGNORE INTO easter_eggs_claimed (account_id, egg_id, claimed_at) VALUES (?, ?, ?)')
+      .run(accountId, eggId, now);
+    return info.changes > 0;
+  }
+
+  hasClaimedEgg(accountId: string, eggId: string): boolean {
+    assertText(accountId, 'accountId');
+    assertText(eggId, 'eggId');
+    const row = this.database
+      .prepare('SELECT 1 FROM easter_eggs_claimed WHERE account_id = ? AND egg_id = ?')
+      .get(accountId, eggId);
+    return row !== undefined;
+  }
+
+  /** Releases a claim (only on a failed reward, so a retry is possible). */
+  releaseEggClaim(accountId: string, eggId: string): void {
+    assertText(accountId, 'accountId');
+    assertText(eggId, 'eggId');
+    this.database
+      .prepare('DELETE FROM easter_eggs_claimed WHERE account_id = ? AND egg_id = ?')
+      .run(accountId, eggId);
   }
 
   /** Ban an account. */
