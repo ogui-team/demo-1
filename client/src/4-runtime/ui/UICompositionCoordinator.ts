@@ -1,4 +1,5 @@
 import type { Group } from 'three';
+import { reduceGliderView, type GliderViewState } from '../../2-systems/gameplay/systems/feel/GliderClientView';
 import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
@@ -291,6 +292,10 @@ export class UICompositionCoordinator {
   private serverBrowserPromise: Promise<ServerBrowser> | null = null;
   private inGameModePanelPromise: Promise<{ toggle(): void; destroy(): void; setCurrentMode(mode: InGamePlayerMode): void; attachClient(client: MultiplayerClient, isHost?: boolean): void; }> | null = null;
   private pendingInGameMode: InGamePlayerMode = 'play';
+  // E11 (client): the last reduced glide view, fed from the authoritative
+  // GlideState by the runtime and read by the HUD/avatar. Pure producer; the
+  // runtime supplies the state + launch-key/air-height.
+  private gliderView: GliderViewState = reduceGliderView(null, { holdingLaunchKey: false });
   private pendingHostStatus = false;
   private suppressNextEscapeKeyupOpen = false;
   private pendingEscapeMenuOpen = false;
@@ -1021,6 +1026,21 @@ export class UICompositionCoordinator {
   /** Installed by the runtime overlay coordinator to hide the gameplay HUD. */
   setGameplayHudHider(fn: (() => void) | null): void {
     this.hideGameplayHudFn = fn;
+  }
+
+  // ─── E11 (client): glide view ───────────────────────────────────────────────
+  /**
+   * Feeds the authoritative GlideState (from the server/netcode) plus the local
+   * launch-key/air-height into the pure reducer; the HUD/avatar read
+   * getGliderView(). The runtime calls this each frame (or on state change).
+   */
+  setGlideState(state: { isGliding: boolean; sinkRateMs: number; forwardSpeedMs: number; timeMs: number; staminaRemaining: number } | null, options: { holdingLaunchKey: boolean }): void {
+    this.gliderView = reduceGliderView(state, options);
+  }
+
+  /** Current reduced glide view (isGliding / hudText / staminaText / showLaunchHint). */
+  getGliderView(): GliderViewState {
+    return this.gliderView;
   }
 
   public async openEditor(options: { preserveActiveLevel?: boolean; restoreFromBuffer?: boolean } = {}): Promise<void> {
