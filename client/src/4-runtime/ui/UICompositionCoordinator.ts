@@ -1,5 +1,6 @@
 import type { Group } from 'three';
 import { reduceGliderView, type GliderViewState } from '../../2-systems/gameplay/systems/feel/GliderClientView';
+import { checkWorldPresence, type WorldPresenceSnapshot, type WorldPresenceReport } from '../diagnostics/debug/worldPresence';
 import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
@@ -296,6 +297,12 @@ export class UICompositionCoordinator {
   // GlideState by the runtime and read by the HUD/avatar. Pure producer; the
   // runtime supplies the state + launch-key/air-height.
   private gliderView: GliderViewState = reduceGliderView(null, { holdingLaunchKey: false });
+  // E6 (P6): last world-presence snapshot fed to the F8 overlay by the runtime.
+  private worldPresence: WorldPresenceSnapshot = {
+    cityBuildings: 0, waterBodies: 0, npcs: 0,
+    mountsAvailable: false, gliderAvailable: false, mobMeshFactory: false,
+    crossOriginIsolated: typeof globalThis !== 'undefined' && globalThis.crossOriginIsolated === true,
+  };
   private pendingHostStatus = false;
   private suppressNextEscapeKeyupOpen = false;
   private pendingEscapeMenuOpen = false;
@@ -1041,6 +1048,17 @@ export class UICompositionCoordinator {
   /** Current reduced glide view (isGliding / hudText / staminaText / showLaunchHint). */
   getGliderView(): GliderViewState {
     return this.gliderView;
+  }
+
+  // ─── E6 (P6): world presence (F8 overlay) ──────────────────────────────────
+  /** Feeds the live presence snapshot; the F8 overlay reads getWorldPresenceReport(). */
+  setWorldPresenceSnapshot(snapshot: WorldPresenceSnapshot): void {
+    this.worldPresence = snapshot;
+  }
+
+  /** Report against the default frontier-hub expectations (ok + named missing). */
+  getWorldPresenceReport(): WorldPresenceReport {
+    return checkWorldPresence(this.worldPresence);
   }
 
   public async openEditor(options: { preserveActiveLevel?: boolean; restoreFromBuffer?: boolean } = {}): Promise<void> {
