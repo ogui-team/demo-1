@@ -13,36 +13,37 @@ interface TerrainHeightGrid {
   sampleDirect: ((x: number, z: number) => number | null) | null;
 }
 
-let baseHeightProvider: ((x: number, z: number) => number) | null = null;
-let activeMeshGrid: TerrainHeightGrid | null = null;
-
-function smoothstep(value: number): number {
-  const t = Math.max(0, Math.min(1, value));
-  return t * t * (3 - 2 * t);
-}
-
-const TERRAIN_GRID_RESOLUTION = 64;
-
 /**
- * Shared terrain height source for movement collision, RTS camera queries,
- * and editor terrain edits. Runtime worlds register a cheap analytic provider;
- * the editor terrain pen registers a sampled mesh grid after modifying vertices.
+ * E1 (P1.3): terrain height source as an injectable, per-instance service.
+ *
+ * The class holds the analytic base provider and the optional baked mesh grid
+ * (with the floating-origin refusal enforced). `TerrainHeightProvider` is a
+ * default instance for backwards compatibility; callers wanting isolation
+ * (tests, a cartridge with its own terrain) construct their own instance instead
+ * of mutating process-global state.
  */
-export const TerrainHeightProvider = {
+export class TerrainHeightProviderService {
+  private baseHeightProvider: ((x: number, z: number) => number) | null = null;
+  private activeMeshGrid: TerrainHeightGrid | null = null;
+
+  constructor(baseProvider?: ((x: number, z: number) => number) | null) {
+    this.baseHeightProvider = baseProvider ?? null;
+  }
+
   setBaseProvider(provider: ((x: number, z: number) => number) | null): void {
-    baseHeightProvider = provider;
-  },
+    this.baseHeightProvider = provider;
+  }
 
   getBaseProvider(): ((x: number, z: number) => number) | null {
-    return baseHeightProvider;
-  },
+    return this.baseHeightProvider;
+  }
 
   sample(x: number, z: number, fallback = 0): number {
-    const meshHeight = sampleGrid(activeMeshGrid, x, z);
+    const meshHeight = sampleGrid(this.activeMeshGrid, x, z);
     if (meshHeight !== null) return meshHeight;
-    const baseHeight = baseHeightProvider?.(x, z);
+    const baseHeight = this.baseHeightProvider?.(x, z);
     return typeof baseHeight === 'number' && Number.isFinite(baseHeight) ? baseHeight : fallback;
-  },
+  }
 
   /**
    * Canonical placement query. Every world builder, the movement floor, and
@@ -50,8 +51,8 @@ export const TerrainHeightProvider = {
    * placement and collision can never disagree.
    */
   getHeightAt(x: number, z: number, fallback = 0): number {
-    return TerrainHeightProvider.sample(x, z, fallback);
-  },
+    return this.sample(x, z, fallback);
+  }
 
   /**
    * Bake a mesh's vertices into a world-space sampling grid.
@@ -76,7 +77,7 @@ export const TerrainHeightProvider = {
    */
   setActiveMesh(mesh: THREE.Mesh | null): void {
     if (!mesh) {
-      activeMeshGrid = null;
+      this.activeMeshGrid = null;
       return;
     }
     if (hasFloatingOriginOffset(mesh)) {
@@ -87,21 +88,31 @@ export const TerrainHeightProvider = {
         + 'world XZ. The grid cannot be corrected at query time because the offset moves on every '
         + 'rebase. Using the base height provider instead.',
       );
-      activeMeshGrid = null;
+      this.activeMeshGrid = null;
       return;
     }
-    activeMeshGrid = buildMeshGrid(mesh);
-  },
+    this.activeMeshGrid = buildMeshGrid(mesh);
+  }
 
   hasActiveMesh(): boolean {
-    return activeMeshGrid?.hasMesh === true;
-  },
+    return this.activeMeshGrid?.hasMesh === true;
+  }
 
   dispose(): void {
-    baseHeightProvider = null;
-    activeMeshGrid = null;
-  },
-};
+    this.baseHeightProvider = null;
+    this.activeMeshGrid = null;
+  }
+}
+
+/** Default singleton — keeps every existing call site working unchanged. */
+export const TerrainHeightProvider = new TerrainHeightProviderService();
+
+function smoothstep(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+const TERRAIN_GRID_RESOLUTION = 64;
 
 /**
  * Is any ancestor of `mesh` carrying a non-identity translation?
