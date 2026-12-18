@@ -41,6 +41,19 @@ describe('TerrainChunkTripleBuffer (E24)', () => {
     expect(b.read()!.positions[0]).toBe(2);
   });
 
+  it('works in the non-atomic fallback path (no crossOriginIsolated)', () => {
+    const b = new TerrainChunkTripleBuffer(1, { atomic: false });
+    const slot = b.beginWrite();
+    expect(slot).toBeGreaterThanOrEqual(0);
+    b.write(slot, payload(9));
+    expect(b.read()!.positions[0]).toBe(9);
+    // rotation still works in the simple path
+    const slot2 = b.beginWrite();
+    if (slot2 >= 0) b.write(slot2, payload(11));
+    expect(b.read()!.positions[0]).toBe(11);
+    expect(b.filledSlots).toBeGreaterThanOrEqual(1);
+  });
+
   it('dispose clears buffers', () => {
     const b = new TerrainChunkTripleBuffer(1);
     const slot = b.beginWrite();

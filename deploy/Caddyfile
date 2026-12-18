@@ -30,6 +30,16 @@
 ogui.duckdns.org {
 	encode gzip
 
+	# E2 (P2.2): COOP/COEP so the client runs cross-origin isolated
+	# (crossOriginIsolated === true), which is what the worker/SharedArrayBuffer
+	# paths and the high-performance tiers assume. Discord OAuth is a top-level
+	# redirect navigation, so same-origin COOP does not break it; require-corp
+	# needs every subresource to be CORP-tagged (the client bundle is served by
+	# this same origin, so it is). If a third-party embed is ever added, either
+	# tag it or relax to `credentialless` — do not remove the header globally.
+	header Cross-Origin-Opener-Policy "same-origin"
+	header Cross-Origin-Embedder-Policy "require-corp"
+
 	# THE CLIENT BUNDLE. This is the line the three-day outage was about.
 	# It MUST be the directory `deploy/deploy.sh` writes into, which is
 	# `<release-dir>/client/dist` with the default release dir of
