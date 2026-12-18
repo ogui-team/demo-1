@@ -12,6 +12,7 @@ vi.mock('express', () => {
     use: vi.fn(),
     get: vi.fn(),
     post: vi.fn(),
+    set: vi.fn(),
     static: vi.fn(() => app),
   }
   const express: any = vi.fn(() => app)
