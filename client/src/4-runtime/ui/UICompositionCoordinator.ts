@@ -257,6 +257,29 @@ interface UICompositionCoordinatorConfig {
   };
 }
 
+export interface EditorOpenOptions {
+  /** Keep the active generated level (the "OPEN IN EDITOR" handoff). */
+  preserveActiveLevel?: boolean;
+  /** Restore the last active world buffer (default true). Set false for a clean editor. */
+  restoreFromBuffer?: boolean;
+}
+
+/**
+ * Pure decision: does the editor restore the last active world buffer, or show
+ * the neutral flat preview?
+ *
+ * The bug this prevents: "Map Editor" (no preserve) used to ALWAYS restore the
+ * last active buffer — which could be the hub after a hub session — so
+ * the editor opened on the hub and "Play" spawned the player there instead of in
+ * a clean scene. Preserving the active level (handoff) or a clean editor
+ * (`restoreFromBuffer: false`) both skip the restore.
+ */
+export function shouldRestoreEditorWorld(options: EditorOpenOptions): boolean {
+  if (options.preserveActiveLevel === true) return false;
+  if (options.restoreFromBuffer === false) return false;
+  return true;
+}
+
 export class UICompositionCoordinator {
   private readonly config: UICompositionCoordinatorConfig;
   private readonly builtInMaps: Set<string>;
@@ -1000,7 +1023,7 @@ export class UICompositionCoordinator {
     this.hideGameplayHudFn = fn;
   }
 
-  public async openEditor(options: { preserveActiveLevel?: boolean } = {}): Promise<void> {
+  public async openEditor(options: { preserveActiveLevel?: boolean; restoreFromBuffer?: boolean } = {}): Promise<void> {
     this.transitionGuard.arm(500);
     // Play → Editor: level time ends here. The loop itself is NOT stopped —
     // the editor viewport renders through it — so the freeze is the time
@@ -1070,9 +1093,14 @@ export class UICompositionCoordinator {
       this.config.mainMenu.stopMusic();
       const t1 = performance.now();
       if (!preserve) {
-        const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
+        const restoreFromBuffer = this.shouldRestoreBuffer(options);
+        const restoredFromBuffer = restoreFromBuffer
+          ? await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false))
+          : false;
         const t2 = performance.now();
-        if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
+        if (!restoredFromBuffer) {
+          // No buffered world to restore (or the caller asked for a clean editor):
+          // show the neutral flat preview instead of a stale/hub world.
           this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
         }
       }
@@ -1109,6 +1137,21 @@ export class UICompositionCoordinator {
 
   private primeGameplayPointerCapture(): void {
     this.config.keyboard.requestPlayPointerCapture?.();
+  }
+
+  /**
+   * Decides whether the editor should show the restored active world buffer or
+   * fall back to the neutral flat preview.
+   *
+   * The bug this prevents: "Map Editor" (no preserve) used to ALWAYS restore the
+   * last active buffer — which could be the hub after a hub session — so
+   * the editor opened on the hub and "Play" spawned the player there instead of
+   * in a clean scene. When the caller asked for a clean editor
+   * (`restoreFromBuffer: false`), or the buffer restore failed and no level is
+   * active, we build the neutral preview.
+   */
+  private shouldRestoreBuffer(options: EditorOpenOptions): boolean {
+    return shouldRestoreEditorWorld(options);
   }
 
   private async toggleEditorPlay(): Promise<void> {

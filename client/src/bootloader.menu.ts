@@ -765,9 +765,13 @@ export async function bootloader() {
 
         // Open an EMPTY editor by default so the user can build the world
         // themselves. The Aurelia frontier is generated only by the per-mode
-        // "OPEN IN EDITOR" action (onOpenModeInEditor) — NOT here.
+        // "OPEN IN EDITOR" action (onOpenModeInEditor) — NOT here. Crucially we
+        // do NOT restore the last active world buffer here: if the previous
+        // session ended in the Aurelia hub, restoring it would open the editor
+        // on the hub and "Play" would spawn the player there instead of in the
+        // gameplay scene. A clean editor gets the neutral preview instead.
         setLoadingProgress({ label: 'Preparing empty editor', progress: 0.8 });
-        await overlay.openEditor();
+        await overlay.openEditor({ restoreFromBuffer: false });
         markEditorBootPhase('overlay_open');
       } catch (e) {
         console.error('[Bootloader] Failed to open editor:', e);
