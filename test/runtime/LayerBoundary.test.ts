@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import path from 'node:path'
 import {
   collectClientFileFindings,
+  collectArchitectureWarnings,
   scanLayerBoundaries,
 // @ts-ignore -- the validator is plain ESM JavaScript with no declarations.
 } from '../../scripts/validate-layer-boundaries.mjs'
@@ -147,6 +148,36 @@ describe('validate-layer-boundaries', () => {
       ])
       expect(rules).not.toContain('SEALED_LAYER_IMPORTING_AURELIA_CARTRIDGE')
     })
+  })
+
+  describe('P6 architecture warnings (non-blocking)', () => {
+    const ROOT = process.cwd();
+    const hostAbs = (rel: string) => path.join(ROOT, rel);
+    const readFile = (p: string) => (p === hostAbs('client/src/4-runtime/runtime/bootstrapClientRuntime.ts') ? '\n'.repeat(500) : 'const x = 1;');
+
+    it('warns on an over-cap host file (LOC)', () => {
+      const warnings = collectArchitectureWarnings([hostAbs('client/src/4-runtime/runtime/bootstrapClientRuntime.ts')], [], readFile)
+        .map((w: { rule: string }) => w.rule);
+      expect(warnings).toContain('HOST_LOC_CAP');
+    });
+
+    it('warns on a raw key hardcode outside the input/keybinding owner', () => {
+      const warnings = collectArchitectureWarnings(
+        [hostAbs('client/src/4-runtime/runtime/Thing.ts')],
+        [],
+        () => "const map = { code: 'KeyM' };",
+      ).map((w: { rule: string }) => w.rule);
+      expect(warnings).toContain('KEY_HARDCODE_OUTSIDE_INPUT');
+    });
+
+    it('does NOT flag a key hardcode inside the keybinding owner', () => {
+      const warnings = collectArchitectureWarnings(
+        [hostAbs('client/src/0-foundation/foundation/KeybindingStore.ts')],
+        [],
+        () => "const code = 'KeyM';",
+      ).map((w: { rule: string }) => w.rule);
+      expect(warnings).not.toContain('KEY_HARDCODE_OUTSIDE_INPUT');
+    });
   })
 
   describe('the real tree', () => {

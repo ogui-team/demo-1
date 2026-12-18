@@ -238,8 +238,72 @@ export function scanLayerBoundaries() {
   return { violations, clientFiles, serverFiles, sharedFiles };
 }
 
+/**
+ * P6 (Ph6): additional architecture WARNINGS (non-blocking by default) for the
+ * two known hosts that are still over the LOC cap and for raw Key* hardcodes
+ * outside the input/keybinding owners. These are reported so the Ph1/Ph6
+ * refactors are tracked, but they do NOT fail the gate while the extraction is
+ * in flight — once a host is under its cap and hardcodes move into
+ * InputController/KeybindingManager, the corresponding check can be escalated
+ * to a violation.
+ *
+ * Pure: takes file contents so tests can feed synthetic source.
+ */
+const HOST_LOC_CAP = 450;
+const HOST_FILES = new Set([
+  'client/src/4-runtime/runtime/bootstrapClientRuntime.ts',
+  'server/src/index.ts',
+]);
+
+// Raw key codes that belong in the input/keybinding owners, not scattered UI.
+const KEY_HARDCODE_RE = /(?:code\s*:\s*['"](?:KeyM|KeyN|KeyV|KeyZ|KeyI|KeyT|KeyP|KeyO|KeyK|Space)['"]|\.addEventListener\([^)]*['"](?:keydown|keyup)['"][^)]*?(?:KeyM|KeyN|KeyV|KeyZ|KeyI|KeyT|KeyP|KeyO|KeyK|Space)['"])/;
+
+export function collectArchitectureWarnings(clientFiles, serverFiles, readFile) {
+  const warnings = [];
+  for (const filePath of [...clientFiles, ...serverFiles]) {
+    const rel = path.relative(ROOT_DIR, filePath).split(path.sep).join('/');
+    let content = '';
+    try { content = readFile(filePath, 'utf-8'); } catch { continue; }
+    const lines = content.split('\n');
+    if (HOST_FILES.has(rel) && lines.length > HOST_LOC_CAP) {
+      warnings.push({
+        file: rel,
+        rule: 'HOST_LOC_CAP',
+        detail: `${rel} is ${lines.length} LOC (cap ${HOST_LOC_CAP}); extract Aurelia/cartridge handlers to thin the host.`,
+      });
+    }
+    // Raw key codes belong in the input/keybinding owners, not scattered UI.
+    // Owner = any path containing an input/ keybinding/ inputcontroller/ keyinput
+    // segment (folder or filename), or the keybinding store itself.
+    const isKeyOwner = /(?:input|keybinding|keyinput|inputcontroller|keybindingstore)/i.test(rel);
+    if (!isKeyOwner) {
+      lines.forEach((line, index) => {
+        if (KEY_HARDCODE_RE.test(line)) {
+          warnings.push({
+            file: rel,
+            line: index + 1,
+            rule: 'KEY_HARDCODE_OUTSIDE_INPUT',
+            detail: `raw key code hardcode outside the input/keybinding owner: ${line.trim().slice(0, 80)}`,
+          });
+        }
+      });
+    }
+  }
+  return warnings;
+}
+
 function main() {
   const { violations, clientFiles, serverFiles, sharedFiles } = scanLayerBoundaries();
+
+  // P6: report host-size/key-hardcode warnings (non-blocking while refactors run).
+  const warnings = collectArchitectureWarnings(clientFiles, serverFiles, (p, enc) => fs.readFileSync(p, enc));
+  if (warnings.length > 0) {
+    console.log(`\n⚠️  ARCHITECTURE WARNINGS (${warnings.length}) — non-blocking, track to completion:`);
+    warnings.forEach((w) => {
+      const loc = w.line ? `:${w.line}` : '';
+      console.log(`   ⚠️  [${w.rule}] ${w.file}${loc} — ${w.detail}`);
+    });
+  }
 
   console.log('====================================================');
   console.log('🏛️ LAYER BOUNDARY & ARCHITECTURE AUDIT REPORT');
