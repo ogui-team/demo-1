@@ -36,7 +36,7 @@ describe('Game cartridge hot-swap (E24)', () => {
       id: 'extended_test',
       world: {
         id: 'w',
-        terrainProvider: { heightAt: () => 0 },
+        terrainProvider: { heightAt: (_x: number, _z: number) => 0 },
         terrainConfig: { seed: 1 },
         zones: [{ id: 'z1' }],
         waterBodies: [],
