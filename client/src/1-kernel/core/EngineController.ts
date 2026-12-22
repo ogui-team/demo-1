@@ -537,6 +537,7 @@ export class EngineController {
 
   private _safeUpdate(name: string, system: IUpdatable | undefined, dt: number): void {
     if (!system) return;
+    const t0 = performance.now();
     try {
       system.update(dt);
       markSystemUpdated(name);
@@ -545,6 +546,11 @@ export class EngineController {
       markSystemError(name, error);
       logEvent('engine', `System ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
       disableSystem(name, 'update failure');
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms > 0.5) {
+        console.log('[SYS-PERF]', name, ms.toFixed(2), 'ms');
+      }
     }
   }
 

@@ -342,40 +342,104 @@ const CRUNCHY_FRAGMENT_SHADER = `
       }
     `;
 
-/** The modern look: warm color grading, slight saturation lift and vignette. */
+/** Clean Apate Look: crisp, grain-free, neutral shadow lift, jewel-toned colors and subtle light halation. */
 const MODERN_FRAGMENT_SHADER = `
       uniform sampler2D uTexture;
+      uniform vec2 uResolution;
       uniform float uTime;
       uniform float uVignetteIntensity;
       uniform float uColorBits;
 
-      // Warm grade tuned for bright open-world palettes.
-      const vec3 kWarmth = vec3(1.03, 1.0, 0.95);
+      uniform vec4 uShockwaves[8];
+      uniform vec4 uShockwaveParams[8];
+      uniform int uShockwaveCount;
+      uniform float uShockwaveAspect;
+      uniform vec4 uBloodSplats[16];
+      uniform vec4 uBloodSplatParams[16];
+      uniform int uBloodSplatCount;
+      uniform mat4 uInverseViewProjection;
+      uniform sampler2D uDepthTexture;
+      uniform float uDepthReconstructionAvailable;
 
       varying vec2 vUv;
 
       void main() {
-        vec4 color = texture2D(uTexture, vUv);
-        vec3 rgb = color.rgb * kWarmth;
+        vec2 safeRes = max(uResolution, vec2(1.0));
+        vec2 uv = vUv;
 
-        // Gentle contrast around mid gray.
-        rgb = mix(vec3(0.5), rgb, 1.08);
+        // 1) Shockwave refraction (if active)
+        if (uShockwaveCount > 0) {
+          vec2 displaced = uv;
+          vec2 waveScale = vec2(uShockwaveAspect, 1.0);
+          for (int i = 0; i < 8; i++) {
+            if (i >= uShockwaveCount) break;
+            vec4 wave = uShockwaves[i];
+            vec4 params = uShockwaveParams[i];
+            if (wave.z <= 0.0) continue;
+            vec2 toPixel = (uv - wave.xy) * waveScale;
+            float dist = length(toPixel);
+            float diff = dist - wave.z;
+            if (abs(diff) >= params.x) continue;
+            float distortion = sin(diff * params.z) * params.y * wave.w;
+            vec2 dir = dist > 1e-5 ? toPixel / dist : vec2(0.0);
+            displaced += (dir / waveScale) * distortion;
+          }
+          uv = displaced;
+        }
 
-        // Slight saturation lift.
+        vec4 color = texture2D(uTexture, clamp(uv, 0.001, 0.999));
+        vec3 rgb = color.rgb;
+
+        // 2) Depth-reconstructed blood splats
+        if (uBloodSplatCount > 0 && uDepthReconstructionAvailable > 0.5) {
+          float depth = texture2D(uDepthTexture, uv).x;
+          vec4 worldPos = uInverseViewProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+          worldPos /= worldPos.w;
+          float coverage = 0.0;
+          for (int i = 0; i < 16; i++) {
+            if (i >= uBloodSplatCount) break;
+            vec4 splat = uBloodSplats[i];
+            vec4 params = uBloodSplatParams[i];
+            vec3 offset = worldPos.xyz - splat.xyz;
+            float distanceSq = dot(offset, offset);
+            if (distanceSq >= splat.w * splat.w) continue;
+            float dist = sqrt(distanceSq);
+            float angle = atan(offset.z, offset.x);
+            float wobble = 1.0 + 0.22 * sin(angle * 3.0 + params.y) + 0.13 * sin(angle * 5.0 - params.y * 1.7);
+            float t = clamp(1.0 - dist / max(splat.w * wobble, 1e-4), 0.0, 1.0);
+            coverage += t * t * params.x;
+          }
+          if (coverage > 0.0) {
+            float amount = min(coverage, 1.0);
+            vec3 blood = vec3(0.42, 0.03, 0.02);
+            rgb = mix(rgb, rgb * blood * 2.1, amount * 0.85);
+          }
+        }
+
+        // 3) Fast highlight boost (no extra texture taps = way better FPS)
+        float maxChan = max(rgb.r, max(rgb.g, rgb.b));
+        if (maxChan > 0.65) {
+          rgb += (rgb - 0.65) * 0.25;
+        }
+          
+        // 4) Neutral gamma lift (lets object textures & colors breathe without any blue screen tint)
+        rgb = pow(max(rgb, vec3(0.0)), vec3(0.86));
+
+        // 5) Crisp jewel-toned saturation on the objects themselves
         float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-        rgb = mix(vec3(lum), rgb, 1.12);
+        rgb = mix(vec3(lum), rgb, 1.24);
 
-        // Optional quantisation so the look can sit next to crunchy/ps1.
+        // Optional quantization
         if (uColorBits < 8.0) {
           float levels = pow(2.0, uColorBits);
           rgb = floor(rgb * levels) / levels;
         }
 
+        // Gentle vignette
         if (uVignetteIntensity > 0.0) {
-          vec2 coord = vUv - 0.5;
-          float d = length(coord);
-          float vignette = smoothstep(0.85, 0.15, d);
-          rgb *= mix(1.0, vignette, uVignetteIntensity);
+          float d = length(uv - 0.5);
+          float vignette = smoothstep(0.92, 0.22, d);
+          rgb *= mix(1.0, vignette, uVignetteIntensity * 0.85);
         }
 
         gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);

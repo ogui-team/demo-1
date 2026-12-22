@@ -19,7 +19,7 @@ import { spawnHintText } from '../../2-systems/gameplay/systems/feel/First60Seco
 import { type FrontierArchetypeId } from '@shared/contracts';
 
 /** How long the crawl runs, seconds. Short enough to respect the player's time. */
-const DURATION_SECONDS = 6;
+const DURATION_SECONDS = 1;
 
 /** Root overlay z-index: above the game canvas, above the loading overlay (12000). */
 const Z_INDEX = 12100;
@@ -64,7 +64,6 @@ function buildOverlay(lore: string, hintText: string): HTMLElement {
   container.style.alignItems = 'center';
   container.style.justifyContent = 'center';
   container.style.background = 'radial-gradient(circle at center, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0.75) 100%)';
-  container.style.backdropFilter = 'blur(14px)';
   container.style.color = '#ffffff';
   container.style.fontFamily = 'ui-sans-serif, system-ui, sans-serif';
   container.style.textAlign = 'center';

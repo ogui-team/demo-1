@@ -44,7 +44,7 @@ import { readFrontierItemMetadata } from '../frontier/FrontierLootContract';
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const SLOT_COUNT   = 5;
-const CELL_SIZE    = 52;           // px, width & height
+const CELL_SIZE    = 48;           // px, width & height
 const CELL_GAP     = 4;            // px between cells
 const PHYSGUN_ITEM = 'physgun_tool';
 /**
@@ -82,7 +82,7 @@ const HOTKEY_DEBOUNCE_MS = 150;
  * bottom 18px of the viewport. The number is here rather than inline so this
  * file and the hotkey strip cannot drift into overlapping.
  */
-const TOOLBAR_BOTTOM = '26px';
+const TOOLBAR_BOTTOM = '34px';
 
 /**
  * The catalog id of the gold bag the player throws.
@@ -1200,15 +1200,16 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       Object.assign(cell.style, {
         width:       `${CELL_SIZE}px`,
         height:      `${CELL_SIZE}px`,
-        background:  OGUI.bgBase,
-        border:      `1px solid ${OGUI.border}`,
+        background:  'linear-gradient(180deg, #1d1914 0%, #0d0b09 100%)',
+        border:      '2px solid #5c4b2e',
+        boxShadow:   'inset 0 0 8px rgba(0,0,0,0.9)',
         boxSizing:   'border-box',
         position:    'relative',
         display:     'flex',
         alignItems:  'center',
         justifyContent: 'center',
-        borderRadius: OGUI_RADIUS.none,
-        fontFamily:  OGUI.font,
+        borderRadius: '2px',
+        fontFamily:  'Georgia, "Times New Roman", serif',
         pointerEvents: 'auto',
         cursor:      'pointer',
         transition: `transform ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}, box-shadow ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
@@ -1791,20 +1792,20 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
       // lighter background, which is invisible until you are already looking
       // for it — and the whole point of the hotbar is that you do not have to.
       cell.style.border     = active
-        ? `1px solid ${OGUI.borderSel}`
+        ? '2px solid #e2b857'
         : hovered
-          ? `1px dashed ${OGUI.borderSel}`
-          : `1px solid ${OGUI.border}`;
+          ? '2px dashed #c89b3c'
+          : '2px solid #5c4b2e';
       cell.style.background = active
-        ? OGUI.bgPanel
+        ? 'linear-gradient(180deg, #2d2316 0%, #14100b 100%)'
         : hovered
-          ? OGUI.bgSelected
-          : OGUI.bgBase;
+          ? 'linear-gradient(180deg, #241d15 0%, #110e0b 100%)'
+          : 'linear-gradient(180deg, #1a1612 0%, #0c0a08 100%)';
       cell.style.boxShadow  = active
-        ? `0 -1px 0 ${OGUI.textAct}, 0 4px 14px rgba(0, 0, 0, 0.45)`
+        ? '0 0 12px rgba(226, 184, 87, 0.45), inset 0 0 10px rgba(226, 184, 87, 0.2)'
         : hovered
-          ? `0 0 0 1px rgba(255,255,255,0.12)`
-          : 'none';
+          ? '0 0 0 1px rgba(226, 184, 87, 0.35)'
+          : 'inset 0 0 8px rgba(0,0,0,0.9)';
       // A 1px lift on the active cell: small enough to read as "raised"
       // rather than as a size change, which would shift the whole bar.
       cell.style.transform  = active ? 'translateY(-2px)' : 'none';

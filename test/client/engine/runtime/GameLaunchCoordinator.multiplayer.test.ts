@@ -10,7 +10,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Depth, not existence — this file sits four levels below the root, so the old
 // `../../` resolved into `test/client/src/…`. The coordinator was there.
-import { GameLaunchCoordinator } from '../../../../client/src/4-runtime/runtime/GameLaunchCoordinator'
+import {
+  HUB_MUSIC_TRACK_ID,
+  HUB_MUSIC_VOLUME,
+  GameLaunchCoordinator,
+} from '../../../../client/src/4-runtime/runtime/GameLaunchCoordinator'
 import { AURELIA_STARTING_SPAWN } from '@shared/contracts'
 
 function makeConfig(overrides: Record<string, unknown> = {}) {
@@ -36,6 +40,7 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
     configureFeatures: () => {},
     enableMultiplayerFeature: () => record('enableMultiplayerFeature'),
     stopMusic: () => {},
+    playMusic: (...a: unknown[]) => record('playMusic', ...a),
     isInGame: () => true,
     isMultiplayerConnected: () => true,
     disconnectMultiplayerSession: () => record('disconnectMultiplayerSession'),
@@ -580,6 +585,24 @@ describe('startAureliaHub', () => {
     expect(result.calls[gateIndex].args[0]).toEqual({ confirmExistingCharacter: true })
     expect(stopMusicIndex).toBeGreaterThan(gateIndex)
     expect(buildIndex).toBeGreaterThan(stopMusicIndex)
+  })
+
+  it('starts the hub music bed locally after the build (the launch stops music up front and must restart it)', async () => {
+    const result = makeConfig({
+      showGameplayUi: () => {},
+      setHudMode: () => {},
+    })
+    const coordinator = makeCoordinator(result.config)
+
+    await coordinator.startAureliaHub()
+
+    const playMusic = result.calls.find((call) => call.name === 'playMusic')
+    expect(playMusic?.args).toEqual([HUB_MUSIC_TRACK_ID, HUB_MUSIC_VOLUME])
+    // And it fires after the hub build, not before it: a playMusic issued
+    // while the loading overlay is up would be parked, not heard.
+    const buildIndex = result.calls.findIndex((call) => call.name === 'setActiveLevelGroup')
+    const playIndex = result.calls.findIndex((call) => call.name === 'playMusic')
+    expect(playIndex).toBeGreaterThan(buildIndex)
   })
 
   it('does not build or enter the hub when character selection is cancelled', async () => {

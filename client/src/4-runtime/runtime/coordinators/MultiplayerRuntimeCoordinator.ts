@@ -503,6 +503,10 @@ export class MultiplayerRuntimeCoordinator {
     const movementInput = Engine.getPlayController()?.getMovementInput();
     if (!movementInput) {
       this.networkSyncSystem.clearLiveLocalInput();
+      // Keep the camera glued to the player even with no input — otherwise
+      // it freezes at its last position while the player drifts from server
+      // reconciliation or physics.
+      this.worldRuntime.syncCameraToLocalPlayerEntity();
       return;
     }
 
@@ -562,8 +566,13 @@ export class MultiplayerRuntimeCoordinator {
     while (this.inputSendAccumulator >= 0.05) {
       this.inputSendAccumulator -= 0.05;
       this.networkSyncSystem.queueLocalInput(movementInput);
-      this.worldRuntime.syncCameraToLocalPlayerEntity();
     }
+    // The camera sync is a per-frame placement, not a per-input-tick one.
+    // Calling it inside the queue loop re-ran it N times per frame (N =
+    // accumulated/50ms) and each call re-built THREE vectors/lines and
+    // re-applied the camera snapshot — measured at 3–14 ms/frame, spiking to
+    // 83 ms when the accumulator crossed the threshold more than once.
+    this.worldRuntime.syncCameraToLocalPlayerEntity();
   }
 
   resetSessionTimestamps(): void {

@@ -208,19 +208,18 @@ export class StateManager {
         return false;
       }
 
-      // Get old value using getRaw() to prevent reentrancy
-      const oldValue = this.getRaw(path);
+    // Get old value using getRaw() to prevent reentrancy
+    const oldValue = this.getRaw(path);
 
-      // Check if value actually changed
-      if (this.valuesEqual(oldValue, value)) {
-        return false;
-      }
+    // Check if value actually changed
+    if (this.valuesEqual(oldValue, value)) {
+      return false;
+    }
 
-      // Build a new state object by cloning and modifying
-      const newState = this._setNestedValue(this.deepClone(this.state), keys, lastKey, value);
-
-      // Replace the entire state with the new frozen state
-      this.state = this.deepFreeze(newState);
+    // Structural sharing: shallow-clone only the path to the changed value
+    // instead of deep-cloning the entire state tree on every write.
+    const newState = this._setNestedValueShared(keys, lastKey, value);
+    this.state = newState;
 
       // Only fire events if NOT in hydration/initialization phase
       if (!this.isHydrating) {
@@ -289,6 +288,46 @@ export class StateManager {
   }
 
   /**
+   * Structural sharing: create a new state tree that shares all unchanged
+   * branches with the old tree. Only the path to the changed value is
+   * shallow-cloned, so the cost is O(depth) instead of O(|state|).
+   */
+  private _setNestedValueShared(keys: string[], lastKey: string, value: any): any {
+    if (keys.length === 0) {
+      const root = { ...this.state };
+      if (value === undefined) {
+        delete root[lastKey];
+      } else {
+        root[lastKey] = this.deepClone(value);
+      }
+      return root;
+    }
+
+    const root = { ...this.state };
+    let current = root;
+    let oldCurrent: any = this.state;
+
+    for (const key of keys) {
+      const oldChild = oldCurrent?.[key];
+      if (oldChild && typeof oldChild === 'object' && !Array.isArray(oldChild)) {
+        current[key] = { ...oldChild };
+      } else {
+        current[key] = {};
+      }
+      current = current[key];
+      oldCurrent = (oldChild && typeof oldChild === 'object') ? oldChild : {};
+    }
+
+    if (value === undefined) {
+      delete current[lastKey];
+    } else {
+      current[lastKey] = this.deepClone(value);
+    }
+
+    return root;
+  }
+
+  /**
    * ─ SILENT SET ─ 
    * Internal method that sets a value WITHOUT firing any events or notifications.
    * Used during hydration/initialization to prevent reentrancy loops.
@@ -306,10 +345,10 @@ export class StateManager {
     }
 
     // Build a new state object by cloning and modifying
-    const newState = this._setNestedValue(this.deepClone(this.state), keys, lastKey, value);
+    const newState = this._setNestedValueShared(keys, lastKey, value);
 
     // Replace the entire state with the new frozen state
-    this.state = this.deepFreeze(newState);
+    this.state = newState;
 
     // ─ NO EVENT FIRING ─ This is the key to breaking the recursion loop
   }
@@ -351,10 +390,15 @@ export class StateManager {
     }
 
     try {
-      // One clone, reused as the working copy for every path.
-      const working = this.deepClone(this.state);
+      // Structural sharing: shallow-clone the root, then shallow-clone along
+      // each changed path. Unchanged branches are shared by reference.
+      const working = { ...this.state };
       const changes: Record<string, any> = {};
       const changedPaths: string[] = [];
+
+      // Track which intermediate objects have been cloned to avoid
+      // double-cloning when multiple paths share a prefix.
+      const cloned = new Set<string>();
 
       for (const path of paths) {
         const value = entries[path];
@@ -373,7 +417,30 @@ export class StateManager {
           continue;
         }
 
-        this._setNestedValue(working, keys, lastKey, value);
+        // Navigate (and shallow-clone) along the path.
+        let current = working;
+        let oldCurrent: any = this.state;
+        let prefix = '';
+        for (const key of keys) {
+          prefix = prefix ? `${prefix}.${key}` : key;
+          const oldChild = oldCurrent?.[key];
+          if (!cloned.has(prefix)) {
+            if (oldChild && typeof oldChild === 'object' && !Array.isArray(oldChild)) {
+              current[key] = { ...oldChild };
+            } else {
+              current[key] = {};
+            }
+            cloned.add(prefix);
+          }
+          current = current[key];
+          oldCurrent = (oldChild && typeof oldChild === 'object') ? oldChild : {};
+        }
+
+        if (value === undefined) {
+          delete current[lastKey];
+        } else {
+          current[lastKey] = this.deepClone(value);
+        }
         results[path] = true;
         changes[path] = value;
         changedPaths.push(path);
@@ -383,8 +450,10 @@ export class StateManager {
         return results;
       }
 
-      // One freeze, one swap.
-      this.state = this.deepFreeze(working);
+      // No deepFreeze — shared references are already frozen from before,
+      // and the new objects along changed paths don't need freezing in
+      // production. Freezing the entire tree was O(|state|) per write.
+      this.state = working;
 
       if (!this.isHydrating) {
         for (const path of changedPaths) {

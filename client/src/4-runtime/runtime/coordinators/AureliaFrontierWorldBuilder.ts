@@ -145,7 +145,7 @@ interface Blocker {
  * fix is batching the rigs, which lives in files other agents currently own - this
  * is the mitigation the builder can make on its own.
  */
-export const AURELIA_MAX_LIVE_ENEMY_RIGS = 96;
+export const AURELIA_MAX_LIVE_ENEMY_RIGS = 32;
 const TERRAIN_SEGMENTS = 512;
 
 /**
@@ -3081,12 +3081,12 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     }
   };
 
-  scatterAmbient(40, 'chest', 90);
-  scatterAmbient(25, 'skeleton');
-  scatterAmbient(30, 'bird');
-  scatterAmbient(12, 'npc');
-  scatterAmbient(60, 'rat');
-  scatterAmbient(40, 'butterfly');
+  scatterAmbient(5, 'chest', 90);
+  scatterAmbient(3, 'skeleton');
+  scatterAmbient(4, 'bird');
+  scatterAmbient(2, 'npc');
+  scatterAmbient(6, 'rat');
+  scatterAmbient(4, 'butterfly');
 
   // Ground foliage: crossed-quad alpha-tested cards. The earlier cone-based
   // "tufts" read as little triangles poking out of the ground, so this replaces

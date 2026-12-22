@@ -627,17 +627,17 @@ interface FamilyRecipe {
  * toward white again — the exact bug this library is fixing.
  */
 const RECIPES: Record<SurfaceTextureFamily, FamilyRecipe> = {
-  wood: { base: '#6b4f34', mottle: '#8a6a45', paint: drawWood },
-  crate: { base: '#7a5c3a', mottle: '#9a7748', paint: drawCrate },
-  plaster: { base: '#b9b3a4', mottle: '#d2cdbe', paint: drawPlaster },
-  stone: { base: '#7d7a72', mottle: '#9a978e', paint: drawStone },
-  stone_path: { base: '#7d7a72', mottle: '#9a978e', paint: drawStonePath },
-  brick: { base: '#8a4a38', mottle: '#a9604a', paint: drawBrick },
-  metal: { base: '#6a727c', mottle: '#868f9b', paint: drawMetal },
-  roof: { base: '#8a4230', mottle: '#a85a42', paint: drawRoof },
-  ground: { base: '#4e442e', mottle: '#6b5c3c', paint: drawGround },
-  fabric: { base: '#6d5f52', mottle: '#8a7a68', paint: drawFabric },
-  water: { base: '#3a6ec4', mottle: '#3364b4', paint: drawWater },
+  wood: { base: '#593e28', mottle: '#785638', paint: drawWood },
+  crate: { base: '#6b4c2e', mottle: '#8c673e', paint: drawCrate },
+  plaster: { base: '#a89f8d', mottle: '#c4bba6', paint: drawPlaster },
+  stone: { base: '#6b6965', mottle: '#8a867e', paint: drawStone },
+  stone_path: { base: '#6b6965', mottle: '#8a867e', paint: drawStonePath },
+  brick: { base: '#7a392c', mottle: '#9c4e3d', paint: drawBrick },
+  metal: { base: '#58626e', mottle: '#768291', paint: drawMetal },
+  roof: { base: '#752826', mottle: '#993c36', paint: drawRoof },
+  ground: { base: '#463c27', mottle: '#5e5134', paint: drawGround },
+  fabric: { base: '#5e4a44', mottle: '#7a6058', paint: drawFabric },
+  water: { base: '#1b4965', mottle: '#14384f', paint: drawWater },
 };
 
 function isSurfaceTextureFamily(value: string): value is SurfaceTextureFamily {
@@ -727,17 +727,17 @@ const canvasCache = new Map<string, HTMLCanvasElement>();
  * site drifts from the recipe the first time someone retunes the paint.
  */
 const SURFACE_SWATCHES: Record<SurfaceTextureFamily, number> = {
-  wood: 0x6b4f34,
-  crate: 0x7a5c3a,
-  plaster: 0xb9b3a4,
-  stone: 0x7d7a72,
-  stone_path: 0x7d7a72,
-  brick: 0x8a4a38,
-  metal: 0x6a727c,
-  roof: 0x8a4230,
-  ground: 0x4e442e,
-  fabric: 0x6d5f52,
-  water: 0x3a6ec4,
+  wood: 0x593e28,
+  crate: 0x6b4c2e,
+  plaster: 0xa89f8d,
+  stone: 0x6b6965,
+  stone_path: 0x6b6965,
+  brick: 0x7a392c,
+  metal: 0x58626e,
+  roof: 0x752826,
+  ground: 0x463c27,
+  fabric: 0x5e4a44,
+  water: 0x1b4965,
 };
 
 /**
@@ -796,10 +796,9 @@ function paintSurface(options: SurfaceTextureOptions): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(size);
   paintBase(ctx, size, recipe.base, recipe.mottle, rand);
   recipe.paint(ctx, size, rand, options.variant);
-  if (options.detail) drawDetail(ctx, size, rand);
+  drawDetail(ctx, size, rand);
   return canvas;
 }
-
 /**
  * The generated canvas for a surface, cached. Use when you need to draw the
  * texture somewhere other than a 3D material (an inventory swatch, an icon).

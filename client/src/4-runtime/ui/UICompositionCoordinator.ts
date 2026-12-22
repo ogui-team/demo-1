@@ -1192,6 +1192,39 @@ export class UICompositionCoordinator {
     return shouldRestoreEditorWorld(options);
   }
 
+  /**
+   * True when the current session is one of the play-only frontier modes, read
+   * from the ENGINE's game mode (authoritative, every launch path writes it via
+   * `activateGameMode`) with a fallback to the remembered id for hosts that do
+   * not provide it, plus a belt-and-suspenders check for a live frontier
+   * multiplayer session when the engine mode has momentarily not settled (a
+   * reconnect or a mode flicker mid-session).
+   *
+   * WHY NOT `activeGameModeId` ALONE: that field is only written by
+   * `menu.onLaunchMode`, but several launch paths enter the runtime directly
+   * (`startLaunchMode` / `startMultiplayerMatch` / `resumeGameMode`) and never
+   * touch it. After one of those — in particular the shared-hub / multiplayer
+   * frontier join, which lands through `runMultiplayerMatchLaunch` — it can be
+   * stale or null while the ENGINE is plainly in the frontier mode. The P
+   * toggle then failed to recognise the play-only mode and fell through to
+   * `openEditor()`, which restores the frontier buffer into the editor and
+   * shows the generated world WITH its zone rings and spawner gizmos.
+   *
+   * `getCurrentGameMode()` reads the engine's own `game.mode`, which every
+   * launch path writes (`activateGameMode`), so it is authoritative. The
+   * remembered id stays as a fallback for hosts that do not provide it.
+   */
+  private isPlayOnlyFrontierMode(): boolean {
+    const engineMode = this.config.mainMenu.getCurrentGameMode?.() ?? null;
+    if (engineMode === 'aurelia_frontier' || engineMode === 'aurelia_hub') return true;
+    try {
+      if (this.config.inGamePanel?.client?.isFrontierSessionActive?.() === true) return true;
+    } catch {
+      // the MP client may not be constructed in every host; fall through
+    }
+    return false;
+  }
+
   private async toggleEditorPlay(): Promise<void> {
     if (this.config.inGamePanel?.client?.connected === true) {
       return;
@@ -1200,12 +1233,14 @@ export class UICompositionCoordinator {
       return;
     }
 
-    // Aurelia Frontier is a play-only gamemode: the editor has no authoring
-    // surface for it (the world is procedurally generated), so the P toggle is
-    // disabled while it is active. Pressing P during an Aurelia session does
-    // nothing — the player stays in play.
-    if (this.activeGameModeId === 'aurelia_frontier') {
-      this.config.mainMenu.log('[App] Editor toggle blocked: Aurelia Frontier is play-only');
+    // The frontier and the persistent hub are play-only gamemodes: the editor
+    // has no authoring surface for a procedurally generated world, so the P
+    // toggle is disabled while one is active. Pressing P does nothing — the
+    // player stays in play. The mode is read from the ENGINE (see
+    // `isPlayOnlyFrontierMode`), not from a field that some launch paths never
+    // update, so the toggle cannot be slipped past by a stale value.
+    if (this.isPlayOnlyFrontierMode()) {
+      this.config.mainMenu.log('[App] Editor toggle blocked: the Aurelia frontier/hub is play-only');
       return;
     }
 

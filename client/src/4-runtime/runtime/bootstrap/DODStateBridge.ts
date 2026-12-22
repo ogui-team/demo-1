@@ -100,20 +100,24 @@ export class DODStateBridge {
     const ammo = Math.max(0, Math.floor(kernel.inventories.getAmmo(dense)));
     const itemId = Math.max(0, Math.floor(kernel.inventories.getItemId(dense)));
 
-    // Use SCHEMA_PATHS constants — no hardcoded strings in the sync loop.
-    this.stateManager.set(SCHEMA_PATHS.healthHp(playerId), health);
-    this.stateManager.set(SCHEMA_PATHS.healthMaxHp(playerId), maxHealth);
-    this.stateManager.set(SCHEMA_PATHS.PLAYERS_LOCAL_HEALTH, health);
-    this.stateManager.set(SCHEMA_PATHS.PLAYERS_LOCAL_MAX_HEALTH, maxHealth);
-    this.stateManager.set(SCHEMA_PATHS.DIAGNOSTICS_AMMO_CURRENT, ammo);
-    this.stateManager.set(SCHEMA_PATHS.DIAGNOSTICS_AMMO_ITEM_ID, itemId);
-    this.stateManager.set(SCHEMA_PATHS.playerInventoryKernel(playerId), {
-      handle,
-      dense,
-      ammo,
-      itemId,
-      source,
-      timestamp: Engine.time.now(),
+    // Batch all writes into a single clone+freeze (setMany) instead of 7
+    // separate set() calls — each set() deep-clones + deep-freezes the
+    // entire state tree, so 7 calls = 7 full clones per sync.
+    this.stateManager.update({
+      [SCHEMA_PATHS.healthHp(playerId)]: health,
+      [SCHEMA_PATHS.healthMaxHp(playerId)]: maxHealth,
+      [SCHEMA_PATHS.PLAYERS_LOCAL_HEALTH]: health,
+      [SCHEMA_PATHS.PLAYERS_LOCAL_MAX_HEALTH]: maxHealth,
+      [SCHEMA_PATHS.DIAGNOSTICS_AMMO_CURRENT]: ammo,
+      [SCHEMA_PATHS.DIAGNOSTICS_AMMO_ITEM_ID]: itemId,
+      [SCHEMA_PATHS.playerInventoryKernel(playerId)]: {
+        handle,
+        dense,
+        ammo,
+        itemId,
+        source,
+        timestamp: Engine.time.now(),
+      },
     });
   }
 }

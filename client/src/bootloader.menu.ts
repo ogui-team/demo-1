@@ -17,6 +17,7 @@
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
+import type { ICharacterProfile } from './2-systems/gameplay/systems/frontier/FrontierContracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { GameModeLaunchOptions } from './4-runtime/ui/MainMenu';
 import './4-runtime/runtime/UpdateManager';
@@ -709,14 +710,35 @@ export async function bootloader() {
         }
       })();
     });
-    // In the code-split flow, ENTER/HOST AURELIA HUB load the full runtime
-    // and enter the game directly. The multiplayer join is available from the
-    // extended runtime's menu once the game is running.
-    menu.onJoinCharacter(() => {
-      void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
+    // In the code-split flow, ENTER/HOST AURELIA HUB and PLAY ONLINE join the
+    // SHARED multiplayer frontier (not a local singleplayer copy). The old code
+    // ran `startLaunchMode('aurelia_frontier')` here, which boots the local
+    // singleplayer world — that is why "play online" built the whole map
+    // locally instead of joining the room, and why it was slow. After the full
+    // runtime is bootstrapped we hand the character join to the multiplayer path
+    // via the runtime's MP hook, which is the same path the extended runtime
+    // menu's character sheet uses. Both join and host go to the shared room (it
+    // hosts when empty), so neither builds a local world.
+    const startAureliaMultiplayer = (profile: ICharacterProfile): Promise<void> => {
+      (window as any).__phase1MenuHandoff = true;
+      return (async () => {
+        const { bootstrapExtendedRuntime } = await import(/* webpackChunkName: "game-runtime", webpackMode: "lazy-once" */ './4-runtime/runtime/bootstrapClientRuntime');
+        await bootstrapExtendedRuntime();
+        menu.hide();
+        const name = profile?.name ?? 'Guest';
+        const join = (window as any).__joinSharedRoomOnline;
+        if (typeof join === 'function') {
+          await join(name);
+        } else {
+          console.error('[Bootloader] MP frontier hook missing after bootstrap');
+        }
+      })();
+    };
+    menu.onJoinCharacter((profile) => {
+      void startAureliaMultiplayer(profile);
     });
-    menu.onHostCharacter(() => {
-      void startGame({ modeId: AURELIA_FRONTIER_MAP_ID, options: { mapId: AURELIA_FRONTIER_MAP_ID, roundLengthSeconds: 0, botCount: 0 } });
+    menu.onHostCharacter((profile) => {
+      void startAureliaMultiplayer(profile);
     });
     menu.onOpenMultiplayer(startGame);
     // NOTE: `menu.onOpenEditor` is a single-slot setter (MainMenu.onOpenEditor),

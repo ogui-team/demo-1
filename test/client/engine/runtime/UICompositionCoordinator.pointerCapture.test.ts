@@ -76,6 +76,68 @@ describe('UICompositionCoordinator play capture handoff', () => {
   });
 });
 
+describe('UICompositionCoordinator P-toggle play-only guard', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  // Builds a coordinator in play with a given ENGINE gamemode and a stale
+  // remembered id, and returns a spy that observes whether the REAL `openEditor`
+  // ran (the thing the guard must prevent). `toggleEditorPlay` calls the method,
+  // not a config stub, so the spy has to sit on the prototype.
+  function setup(engineMode: string | null, remembered: string | null) {
+    const openEditor = vi.spyOn(UICompositionCoordinator.prototype as any, 'openEditor')
+      .mockImplementation(() => Promise.resolve());
+    const coordinator = Object.create(UICompositionCoordinator.prototype) as any;
+    coordinator.activeGameModeId = remembered;
+    coordinator.config = {
+      inGamePanel: { client: { connected: false, isFrontierSessionActive: () => false } },
+      keyboard: { isInGame: () => true, isPlayInEditor: () => false, requestPlayPointerCapture: vi.fn(), setEngineMode: vi.fn() },
+      mainMenu: new Proxy({
+        log: vi.fn(),
+        getCurrentGameMode: () => engineMode,
+        getCurrentMode: () => 'play',
+      }, { get: (t, p) => (p in t ? (t as any)[p] : (() => undefined)) }),
+      rendererRebind: { bindSceneRootToViewport: vi.fn(() => Promise.resolve()) },
+      dockLayout: { setEditorMode: vi.fn() },
+      hide: vi.fn(),
+    };
+    coordinator.transitionGuard = { isActive: () => false, arm: vi.fn(), releaseInputLock: vi.fn() };
+    coordinator.isMenuVisible = () => false;
+    return { coordinator, openEditor };
+  }
+
+  // The hub/multiplayer frontier join lands through `runMultiplayerMatchLaunch`
+  // and never writes `activeGameModeId` (only `menu.onLaunchMode` does). The
+  // engine is still in `aurelia_frontier`. The P toggle must block using the
+  // ENGINE's mode, not the stale remembered one — otherwise it opens the editor
+  // on the frontier buffer with the zone rings and spawner gizmos visible.
+  it('blocks P when the ENGINE is in aurelia_frontier even though the remembered id is stale', async () => {
+    const { coordinator, openEditor } = setup('aurelia_frontier', null);
+    await coordinator.toggleEditorPlay();
+    expect(openEditor).not.toHaveBeenCalled();
+  });
+
+  it('blocks P for the persistent hub mode too', async () => {
+    const { coordinator, openEditor } = setup('aurelia_hub', 'freeplay');
+    await coordinator.toggleEditorPlay();
+    expect(openEditor).not.toHaveBeenCalled();
+  });
+
+  it('blocks P when the engine mode flickers to null but a frontier MP session is active', async () => {
+    const { coordinator, openEditor } = setup('aurelia_frontier', null);
+    // Simulate the mode not being readable while a frontier MP session is live.
+    (coordinator.config.mainMenu as any).getCurrentGameMode = () => null;
+    coordinator.config.inGamePanel.client.isFrontierSessionActive = () => true;
+    await coordinator.toggleEditorPlay();
+    expect(openEditor).not.toHaveBeenCalled();
+  });
+
+  it('still allows P into the editor for a non-Aurelia mode', async () => {
+    const { coordinator, openEditor } = setup('freeplay', 'freeplay');
+    await coordinator.toggleEditorPlay();
+    expect(openEditor).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('UICompositionCoordinator character-host lobby handoff', () => {
   afterEach(() => document.body.replaceChildren());
 
@@ -186,5 +248,28 @@ describe('UICompositionCoordinator character-host lobby handoff', () => {
     // clamps that to 1 and a zeroed `roundDurationSec` to 30, so a host asking for
     // "no limit" would get an arena that ended on the first kill.
     expect(payload.config.persistent).toBe(true);
+  });
+
+  // The phase-1 bootloader and the runtime bootstrap must agree on the MP handoff
+  // hook name. If they drift, the bootloader's `startAureliaMultiplayer` finds no
+  // `__joinSharedRoomOnline` after bootstrapping and silently logs "hook missing"
+  // — which would put the player back on the LOCAL singleplayer build (the exact
+  // "play online is slow and not the shared room" bug). This reads both sources
+  // and pins the shared name.
+  it('phase-1 bootloader and runtime bootstrap share the MP handoff hook name', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const root = path.resolve(__dirname, '../../../../');
+    const bootloader = fs.readFileSync(path.join(root, 'client/src/bootloader.menu.ts'), 'utf8');
+    const bootstrap = fs.readFileSync(
+      path.join(root, 'client/src/4-runtime/runtime/bootstrapClientRuntime.ts'),
+      'utf8',
+    );
+    expect(bootloader).toContain('__joinSharedRoomOnline');
+    expect(bootstrap).toContain('__joinSharedRoomOnline');
+    // And the bootloader must NOT route the character join back to the local
+    // singleplayer launch (that is the original bug: "play online" built the
+    // frontier locally instead of joining the shared room).
+    expect(bootloader).not.toMatch(/onJoinCharacter[\s\S]{0,400}startLaunchMode\(['"]aurelia_frontier['"]/);
   });
 });

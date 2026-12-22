@@ -82,6 +82,15 @@ const GROUND_RAY_MAX_DISTANCE = 1000;
  * single-player and survival modes get it; competitive and parity-sensitive modes
  * would not. Add a mode here to grant it, remove it to revoke.
  */
+/**
+ * The hub's music track id — the SAME id the server broadcasts in its
+ * `music_swap` at round start (`GameSession.startRound`), so the locally
+ * started hub bed and the server-pushed one are one track, not two
+ * competing loops. Volume matches that broadcast (0.3).
+ */
+export const HUB_MUSIC_TRACK_ID = 'ambient_aurelia_drone';
+export const HUB_MUSIC_VOLUME = 0.3;
+
 const PHYSGUN_ENABLED_MODES: ReadonlySet<string> = new Set([
   'freeplay',
   'frontier',
@@ -135,6 +144,11 @@ export interface GameLaunchCoordinatorConfig {
   configureFeatures: (config: Record<string, boolean>) => void;
   enableMultiplayerFeature: () => void;
   stopMusic: () => void;
+  /**
+   * Start a (synthesized, registered-on-demand) music track locally.
+   * Optional: harnesses without an audio manager simply stay silent.
+   */
+  playMusic?: (trackId: string, volume?: number) => void;
   isInGame: () => boolean;
   // `isMultiplayerConnected` is declared once, further down with the comment
   // explaining why it is read at the END of a launch rather than the start.
@@ -1559,6 +1573,13 @@ export class GameLaunchCoordinator {
       // so there is no {0,1,0} flash. The fanfare owns the full screen for its
       // duration; the loading screen is no longer needed once the world is built.
       hideLoadingScreen();
+      // Start the hub bed locally, now that loading has ended (music
+      // requested during loading is parked by GameAudioManager and resumes
+      // on hide — but this launch also stops music up front and, when the
+      // server is unreachable, no `music_swap` ever arrives, so the hub
+      // must ask for its own track). Same id/volume as the server's
+      // broadcast; a later server swap to the same track restarts it once.
+      this.config.playMusic?.(HUB_MUSIC_TRACK_ID, HUB_MUSIC_VOLUME);
       // Spawn fanfare: fly over the world with scrolling lore before the player
       // arrives. Skipped if the fly-through cannot start.
       await showSpawnFanfare(character?.archetypeId ?? null, spawnPosition);

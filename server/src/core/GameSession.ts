@@ -1309,6 +1309,11 @@ export class GameSession {
       const character = this.characterForPlayer(id);
       if (character) this.questRuntime.restoreProgress(id, character.questProgress);
       this._pushQuestState(id);
+      // Late joiners (the persistent hub's normal case) join long after the
+      // one broadcast `music_swap`/`ambient_start`, so re-send the active
+      // beds to this socket only. Without this the hub is silent for every
+      // player except whoever was connected when the session started.
+      this.serverAudioEngine?.sendActiveAudioTo((message) => this._sendTo(ws, message));
     }
 
     // Push an immediate bootstrap packet so late joiners do not depend on the

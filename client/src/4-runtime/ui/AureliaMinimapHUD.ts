@@ -31,7 +31,9 @@
  *     (18 gutter + 190 map + 18 gap). Job and faction data is gameplay
  *     information; a map drawn over it is not an improvement.
  *   - The tracker button and the health panel keep the bottom-left to
- *     themselves now that the map has left.
+ *     themselves now that the map has left. (The tracker button now sits at
+ *     `bottom:132px`, above the taller health/orb panel whose gutter it
+ *     shares — at the old 96px it painted over the orbs.)
  *
  * Top-right is not an option and never was: `NetGraph` occupies
  * `top:46px right:14px`, the player roster owns `top:14px right:14px`, and the

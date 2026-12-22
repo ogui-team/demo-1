@@ -7,7 +7,7 @@ function makeEngine(opts: {
   playerCount?: number;
   weather?: { type: 'clear' | 'cloudy' | 'rainy' | 'stormy'; intensity: number };
   timeOfDay?: number;
-}): { engine: ServerAudioEngine; broadcast: ReturnType<typeof vi.fn> } {
+}): { engine: ServerAudioEngine; broadcast: ReturnType<typeof vi.fn>; positions: Map<string, { x: number; y: number; z: number }> } {
   const broadcast = vi.fn();
   const positions = new Map<string, { x: number; y: number; z: number }>();
   for (let i = 0; i < (opts.playerCount ?? 1); i += 1) {
@@ -21,7 +21,7 @@ function makeEngine(opts: {
     getWeather: () => opts.weather ?? { type: 'clear', intensity: 0 },
     getTimeOfDay: () => opts.timeOfDay ?? 0.5,
   });
-  return { engine, broadcast };
+  return { engine, broadcast, positions };
 }
 
 function stripTimestamp(e: unknown): unknown {
@@ -43,6 +43,21 @@ describe('ServerAudioEngine (Aurelia Frontier Mode)', () => {
       engine.tick(1);
     }
     expect(collectAudioEvents(broadcast)).toHaveLength(0);
+  });
+
+  it('schedules wind in seconds, not ticks: no gust in the first 10 s of clear weather at 60 Hz', () => {
+    // Regression: intervals were tick counts authored for a ~20 Hz tick but
+    // the session ticks at 60 Hz, so clear-weather wind fired every 2–5 s —
+    // the rhythmic bloop heard at hub spawn. At step=1/60 the first gust
+    // must not arrive before 22 s.
+    const { engine, broadcast } = makeEngine({ isAureliaFrontier: true });
+    for (let i = 0; i < 600; i += 1) engine.tick(1 / 60); // 10 seconds
+    const windEvents = collectAudioEvents(broadcast).filter((e) => (e as any).subType === 'wind');
+    expect(windEvents).toHaveLength(0);
+
+    // ...and it does eventually arrive once the clear-weather window opens.
+    for (let i = 0; i < 60 * 40; i += 1) engine.tick(1 / 60);
+    expect(collectAudioEvents(broadcast).filter((e) => (e as any).subType === 'wind').length).toBeGreaterThan(0);
   });
 
   it('emits ambient_start after 600 ticks in aurelia mode', () => {
@@ -133,16 +148,25 @@ describe('ServerAudioEngine (Aurelia Frontier Mode)', () => {
     expect(ambientStop).toBeDefined();
   });
 
-  it('emits footstep events per player entity', () => {
-    const { engine, broadcast } = makeEngine({ playerCount: 3, isAureliaFrontier: true });
-    for (let i = 0; i < 100; i += 1) {
+  it('emits footstep events only for players who are actually moving', () => {
+    const { engine, broadcast, positions } = makeEngine({ playerCount: 3, isAureliaFrontier: true });
+    // Stationary players: no footsteps at all (the old timer-only gate
+    // thudded every ~45 ticks for a player standing still in the hub).
+    for (let i = 0; i < 200; i += 1) engine.tick(1);
+    let footstepEvents = collectAudioEvents(broadcast).filter((e) => (e as any).subType === 'footstep');
+    expect(footstepEvents).toHaveLength(0);
+
+    // One player walks; the other two stay put.
+    broadcast.mockClear();
+    for (let i = 0; i < 200; i += 1) {
+      const p = positions.get('player_0')!;
+      positions.set('player_0', { x: p.x + 0.25, y: p.y, z: p.z });
       engine.tick(1);
     }
-    const events = collectAudioEvents(broadcast);
-    const footstepEvents = events.filter((e) => (e as any).subType === 'footstep');
+    footstepEvents = collectAudioEvents(broadcast).filter((e) => (e as any).subType === 'footstep');
     expect(footstepEvents.length).toBeGreaterThan(0);
     const entityIds = new Set(footstepEvents.map((e) => (e as any).entityId));
-    expect(entityIds.size).toBe(3);
+    expect(entityIds).toEqual(new Set(['player_0']));
   });
 
   it('emits wind and lightning events at world positions', () => {
@@ -171,6 +195,37 @@ describe('ServerAudioEngine (Aurelia Frontier Mode)', () => {
       });
       expect((event as any).category).toBe('weapon');
     }
+  });
+
+  it('sendActiveAudioTo re-sends the active music and ambient beds to one late joiner', () => {
+    // The persistent hub: the session's one broadcast music_swap predates
+    // most joiners. The late joiner must be handed the SAME beds (id +
+    // volume) on their own socket, and nobody else must be re-broadcast to.
+    const { engine, broadcast } = makeEngine({ isAureliaFrontier: true });
+    engine.swapMusic('ambient_aurelia_drone', 0.3);
+    for (let i = 0; i < 600; i += 1) engine.tick(1);
+    broadcast.mockClear();
+
+    const sent: unknown[] = [];
+    engine.sendActiveAudioTo((message) => sent.push(message));
+
+    const subTypes = sent.map((m) => (m as any).subType);
+    expect(subTypes).toEqual(['music_swap', 'ambient_start']);
+    expect(sent[0]).toMatchObject({ type: 'AUDIO_EVENT', trackId: 'ambient_aurelia_drone', volume: 0.3, loop: true });
+    expect(sent[1]).toMatchObject({ type: 'AUDIO_EVENT', soundKey: 'ambient_aurelia_bed', loop: true });
+    expect(collectAudioEvents(broadcast)).toHaveLength(0);
+  });
+
+  it('sendActiveAudioTo sends nothing when no bed is active, and no music after stopMusic', () => {
+    const { engine } = makeEngine({ isAureliaFrontier: true });
+    const sent: unknown[] = [];
+    engine.sendActiveAudioTo((message) => sent.push(message));
+    expect(sent).toHaveLength(0);
+
+    engine.swapMusic('track_a');
+    engine.stopMusic();
+    engine.sendActiveAudioTo((message) => sent.push(message));
+    expect(sent).toHaveLength(0);
   });
 
   it('dispose clears all state', () => {

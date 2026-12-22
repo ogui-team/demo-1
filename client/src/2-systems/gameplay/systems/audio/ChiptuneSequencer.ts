@@ -1,65 +1,58 @@
 import type { MusicSynthVoice } from './AudioEngine';
 
-type LeadStep = number | null;
+type NoteOffset = number | null;
 
-interface ChiptuneBar {
+interface AmbientBar {
   rootMidi: number;
-  lead: readonly LeadStep[];
+  chime: readonly NoteOffset[];
 }
 
 const STEPS_PER_BAR = 16;
-const BARS: readonly ChiptuneBar[] = [
-  { rootMidi: 50, lead: [12, null, 15, null, 19, 17, 15, null, 12, null, 15, null, 22, 19, 15, null] },
-  { rootMidi: 46, lead: [12, null, 15, null, 17, null, 19, null, 17, null, 15, null, 12, null, 10, null] },
-  { rootMidi: 48, lead: [12, null, 15, null, 19, null, 17, 15, 12, null, 15, null, 17, 19, 22, null] },
-  { rootMidi: 45, lead: [12, null, 16, null, 19, 16, 12, null, 7, null, 12, null, 16, 19, 16, null] },
+// Dark, ritual D-minor / Phrygian progression fitting Apate's twilight & shrines
+const BARS: readonly AmbientBar[] = [
+  { rootMidi: 38, chime: [12, null, null, null, 19, null, null, null, 15, null, null, null, 14, null, null, null] }, // Dm
+  { rootMidi: 34, chime: [12, null, null, null, 19, null, null, null, 17, null, null, null, 15, null, null, null] }, // Bbmaj7
+  { rootMidi: 36, chime: [12, null, null, null, 19, null, null, null, 15, null, null, null, 12, null, null, null] }, // Cm
+  { rootMidi: 33, chime: [12, null, null, null, 16, null, null, null, 19, null, null, null, 13, null, null, null] }, // A (Phrygian tension)
 ];
 
-const BPM = 112;
-const LOOKAHEAD_SECONDS = 0.15;
-const MAX_STEPS_PER_UPDATE = 8;
+const BPM = 52;
+const LOOKAHEAD_SECONDS = 0.2;
+const MAX_STEPS_PER_UPDATE = 6;
 
 function midiFrequency(note: number): number {
   return 440 * Math.pow(2, (note - 69) / 12);
 }
 
-function setEnvelope(
+function setSoftEnvelope(
   param: AudioParam,
   at: number,
   peak: number,
-  duration: number,
+  attackSec: number,
+  durationSec: number,
 ): void {
-  const end = at + Math.max(0.018, duration);
+  const safeAttack = Math.max(0.04, attackSec);
+  const end = at + Math.max(safeAttack + 0.08, durationSec);
   param.cancelScheduledValues(at);
   param.setValueAtTime(0.0001, at);
-  param.linearRampToValueAtTime(peak, at + 0.004);
+  param.linearRampToValueAtTime(peak, at + safeAttack);
   param.exponentialRampToValueAtTime(0.0001, end);
 }
 
-function createNoiseBuffer(context: AudioContext): AudioBuffer {
-  const buffer = context.createBuffer(1, 4096, context.sampleRate);
-  const channel = buffer.getChannelData(0);
-  let seed = 0x41555245;
-  for (let index = 0; index < channel.length; index += 1) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    channel[index] = (seed / 0xffffffff) * 2 - 1;
-  }
-  return buffer;
-}
-
 /**
- * Original four-bar, minor-key chiptune bed. Three fixed channels (square lead,
- * triangle bass, and filtered-by-envelope noise percussion) are scheduled ahead
- * on the shared AudioContext; no timer or per-note oscillator is created.
+ * Dark-ambient / ritual score for Apate: warm lowpass-filtered drones and
+ * soft slow chimes with gentle attack/release curves (zero clicking/popping).
  */
 export class ChiptuneSequencer {
   private readonly context: AudioContext;
   private readonly voice: MusicSynthVoice;
-  private readonly lead: OscillatorNode;
-  private readonly leadGain: GainNode;
-  private readonly bass: OscillatorNode;
-  private readonly bassGain: GainNode;
-  private readonly noiseGain: GainNode;
+  private readonly drone: OscillatorNode;
+  private readonly droneGain: GainNode;
+  private readonly pad: OscillatorNode;
+  private readonly padGain: GainNode;
+  private readonly chime: OscillatorNode;
+  private readonly chimeGain: GainNode;
+  private readonly filter: BiquadFilterNode;
   private readonly sources: AudioScheduledSourceNode[] = [];
   private nextStepTime: number;
   private stepIndex = 0;
@@ -68,37 +61,47 @@ export class ChiptuneSequencer {
   constructor(voice: MusicSynthVoice) {
     this.voice = voice;
     this.context = voice.context;
-    this.nextStepTime = this.context.currentTime + 0.05;
+    this.nextStepTime = this.context.currentTime + 0.08;
 
-    this.lead = this.context.createOscillator();
-    this.lead.type = 'square';
-    this.lead.frequency.value = midiFrequency(BARS[0].rootMidi + 12);
-    this.leadGain = this.context.createGain();
-    this.leadGain.gain.value = 0.0001;
-    this.lead.connect(this.leadGain);
-    this.leadGain.connect(voice.output);
-    this.lead.start(0);
-    this.registerSource(this.lead);
+    // Warm master lowpass filter removes all harsh synth edges
+    this.filter = this.context.createBiquadFilter();
+    this.filter.type = 'lowpass';
+    this.filter.frequency.value = 520;
+    this.filter.Q.value = 0.7;
+    this.filter.connect(voice.output);
 
-    this.bass = this.context.createOscillator();
-    this.bass.type = 'triangle';
-    this.bass.frequency.value = midiFrequency(BARS[0].rootMidi - 12);
-    this.bassGain = this.context.createGain();
-    this.bassGain.gain.value = 0.0001;
-    this.bass.connect(this.bassGain);
-    this.bassGain.connect(voice.output);
-    this.bass.start(0);
-    this.registerSource(this.bass);
+    // 1) Deep warm drone (triangle filtered down = soft cello/organ bed)
+    this.drone = this.context.createOscillator();
+    this.drone.type = 'triangle';
+    this.drone.frequency.value = midiFrequency(BARS[0].rootMidi);
+    this.droneGain = this.context.createGain();
+    this.droneGain.gain.value = 0.0001;
+    this.drone.connect(this.droneGain);
+    this.droneGain.connect(this.filter);
+    this.drone.start(0);
+    this.registerSource(this.drone);
 
-    const noiseSource = this.context.createBufferSource();
-    noiseSource.buffer = createNoiseBuffer(this.context);
-    noiseSource.loop = true;
-    this.noiseGain = this.context.createGain();
-    this.noiseGain.gain.value = 0.0001;
-    noiseSource.connect(this.noiseGain);
-    this.noiseGain.connect(voice.output);
-    noiseSource.start(0);
-    this.registerSource(noiseSource);
+    // 2) Shimmering fifth pad (slightly detuned sine)
+    this.pad = this.context.createOscillator();
+    this.pad.type = 'sine';
+    this.pad.frequency.value = midiFrequency(BARS[0].rootMidi + 19) * 1.003;
+    this.padGain = this.context.createGain();
+    this.padGain.gain.value = 0.0001;
+    this.pad.connect(this.padGain);
+    this.padGain.connect(this.filter);
+    this.pad.start(0);
+    this.registerSource(this.pad);
+
+    // 3) Soft bell/chime melody (sine, bypassed gently above filter)
+    this.chime = this.context.createOscillator();
+    this.chime.type = 'sine';
+    this.chime.frequency.value = midiFrequency(BARS[0].rootMidi + 24);
+    this.chimeGain = this.context.createGain();
+    this.chimeGain.gain.value = 0.0001;
+    this.chime.connect(this.chimeGain);
+    this.chimeGain.connect(voice.output);
+    this.chime.start(0);
+    this.registerSource(this.chime);
   }
 
   update(): void {
@@ -128,9 +131,10 @@ export class ChiptuneSequencer {
       try { source.stop(); } catch (_) {}
       source.disconnect();
     }
-    this.leadGain.disconnect();
-    this.bassGain.disconnect();
-    this.noiseGain.disconnect();
+    this.droneGain.disconnect();
+    this.padGain.disconnect();
+    this.chimeGain.disconnect();
+    this.filter.disconnect();
     this.voice.handle.stop();
   }
 
@@ -142,25 +146,21 @@ export class ChiptuneSequencer {
   private scheduleStep(index: number, at: number, stepSeconds: number): void {
     const bar = BARS[Math.floor(index / STEPS_PER_BAR)];
     const step = index % STEPS_PER_BAR;
-    const leadOffset = bar.lead[step];
 
-    if (leadOffset !== null) {
-      this.lead.frequency.setValueAtTime(midiFrequency(bar.rootMidi + leadOffset), at);
-      setEnvelope(this.leadGain.gain, at, 0.12, stepSeconds * 0.78);
+    // Bar chord swell (smooth 0.8s fade-in, finishes cleanly before next bar)
+    if (step === 0) {
+      this.drone.frequency.setTargetAtTime(midiFrequency(bar.rootMidi), at, 0.25);
+      setSoftEnvelope(this.droneGain.gain, at, 0.22, 0.8, stepSeconds * 15.0);
+
+      this.pad.frequency.setTargetAtTime(midiFrequency(bar.rootMidi + 19) * 1.003, at, 0.25);
+      setSoftEnvelope(this.padGain.gain, at, 0.10, 1.1, stepSeconds * 14.5);
     }
 
-    if (step % 4 === 0) {
-      const bassOffset = step === 8 ? -5 : -12;
-      this.bass.frequency.setValueAtTime(midiFrequency(bar.rootMidi + bassOffset), at);
-      setEnvelope(this.bassGain.gain, at, 0.16, stepSeconds * 3.5);
-    }
-
-    if (step === 0 || step === 8) {
-      setEnvelope(this.noiseGain.gain, at, 0.055, 0.045);
-    } else if (step === 4 || step === 12) {
-      setEnvelope(this.noiseGain.gain, at, 0.075, 0.075);
-    } else if (step % 4 === 2) {
-      setEnvelope(this.noiseGain.gain, at, 0.025, 0.025);
+    // Soft distant chimes (only on quarter-note beats so previous note fades out completely)
+    const offset = bar.chime[step];
+    if (offset !== null) {
+      this.chime.frequency.setValueAtTime(midiFrequency(bar.rootMidi + offset + 12), at);
+      setSoftEnvelope(this.chimeGain.gain, at, 0.055, 0.08, stepSeconds * 3.4);
     }
   }
 }

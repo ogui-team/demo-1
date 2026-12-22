@@ -47,13 +47,19 @@ export class ServerAudioEngine {
   private readonly getTimeOfDay: () => number;
 
   private activeAmbientId: string | null = null;
+  private activeAmbientVolume = 0.15;
   private activeMusicId: string | null = null;
-  private lastWindTick = 0;
-  private lastLightningTick = 0;
-  private lastFootstepTick = new Map<string, number>();
-  private windIntervalTicks = 0;
-  private lightningIntervalTicks = 0;
-  private tickCount = 0;
+  private activeMusicVolume = 0.35;
+  // Scheduling is in SECONDS of accumulated `step`, not ticks. The old
+  // tick-count intervals (wind every 120–300 ticks) were authored as if a
+  // tick were ~50 ms, but the session ticks at 60 Hz — so "wind" fired
+  // every 2–5 seconds, a rhythmic bloop at spawn. Seconds are honest at
+  // any tick rate.
+  private elapsedSeconds = 0;
+  private nextWindAtSeconds = 0;
+  private nextLightningAtSeconds = 0;
+  private lastFootstepAtSeconds = new Map<string, number>();
+  private lastFootstepPos = new Map<string, { x: number; y: number; z: number }>();
   private disposed = false;
 
   constructor(options: ServerAudioEngineOptions) {
@@ -63,16 +69,23 @@ export class ServerAudioEngine {
     this.isAureliaFrontier = options.isAureliaFrontier;
     this.getWeather = options.getWeather;
     this.getTimeOfDay = options.getTimeOfDay;
-    this.resetIntervals();
+    this.scheduleWind();
+    this.scheduleLightning();
   }
 
-  private resetIntervals(): void {
+  private scheduleWind(): void {
     const weather = this.getWeather();
-    const stormMultiplier = weather.type === 'stormy' ? 0.4 : weather.type === 'rainy' ? 0.7 : 1.0;
-    this.windIntervalTicks = Math.floor(120 * stormMultiplier + this.random() * 180 * stormMultiplier);
-    this.lightningIntervalTicks = weather.type === 'stormy'
-      ? Math.floor(200 + this.random() * 400)
-      : Math.floor(600 + this.random() * 1200);
+    const [min, max] = weather.type === 'stormy' ? [6, 12]
+      : weather.type === 'rainy' ? [10, 18]
+      : weather.type === 'cloudy' ? [14, 24]
+      : [22, 38];
+    this.nextWindAtSeconds = this.elapsedSeconds + this.randRange(min, max);
+  }
+
+  private scheduleLightning(): void {
+    const weather = this.getWeather();
+    const [min, max] = weather.type === 'stormy' ? [25, 50] : [120, 240];
+    this.nextLightningAtSeconds = this.elapsedSeconds + this.randRange(min, max);
   }
 
   private randRange(min: number, max: number): number {
@@ -102,35 +115,35 @@ export class ServerAudioEngine {
     if (this.disposed) return;
     if (!this.isAureliaFrontier()) return;
 
-    this.tickCount += 1;
+    this.elapsedSeconds += Math.max(0, step);
     const positions = this.getPlayerPositions();
     const now = Date.now();
 
     this._tickAmbient();
-    this._tickWind(now, positions);
-    this._tickLightning(now, positions);
-    this._tickFootsteps(now, positions);
+    this._tickWind(positions);
+    this._tickLightning(positions);
+    this._tickFootsteps(positions);
   }
 
   private _tickAmbient(): void {
-    if (this.activeAmbientId === null && this.tickCount % 600 === 0) {
+    if (this.activeAmbientId === null && this.elapsedSeconds >= 10) {
       const timeOfDay = this.getTimeOfDay();
       const nightFactor = Math.abs(timeOfDay - 0.5) * 2; // 0 at noon, 1 at midnight
       this.activeAmbientId = 'ambient_aurelia_bed';
+      this.activeAmbientVolume = 0.15 + nightFactor * 0.15;
       this.send({
         type: 'ambient_start',
         soundKey: 'ambient_aurelia_bed',
         category: 'ambient',
         loop: true,
-        volume: 0.15 + nightFactor * 0.15,
+        volume: this.activeAmbientVolume,
       });
     }
   }
 
-  private _tickWind(now: number, positions: Map<string, { x: number; y: number; z: number }>): void {
-    if (this.tickCount < this.lastWindTick + this.windIntervalTicks) return;
-    this.lastWindTick = this.tickCount;
-    this.resetIntervals();
+  private _tickWind(positions: Map<string, { x: number; y: number; z: number }>): void {
+    if (this.elapsedSeconds < this.nextWindAtSeconds) return;
+    this.scheduleWind();
 
     const posArray = Array.from(positions.values());
     if (posArray.length === 0) return;
@@ -152,10 +165,9 @@ export class ServerAudioEngine {
     });
   }
 
-  private _tickLightning(now: number, positions: Map<string, { x: number; y: number; z: number }>): void {
-    if (this.tickCount < this.lastLightningTick + this.lightningIntervalTicks) return;
-    this.lastLightningTick = this.tickCount;
-    this.resetIntervals();
+  private _tickLightning(positions: Map<string, { x: number; y: number; z: number }>): void {
+    if (this.elapsedSeconds < this.nextLightningAtSeconds) return;
+    this.scheduleLightning();
 
     const posArray = Array.from(positions.values());
     if (posArray.length === 0) return;
@@ -176,14 +188,32 @@ export class ServerAudioEngine {
     });
   }
 
-  private _tickFootsteps(now: number, positions: Map<string, { x: number; y: number; z: number }>): void {
-    const intervalTicks = 45;
+  private _tickFootsteps(positions: Map<string, { x: number; y: number; z: number }>): void {
+    const minIntervalSeconds = 0.4;
+    // A footstep is a MOVEMENT event. This used to fire on a timer for every
+    // player whether they were walking or standing still, so a hub player
+    // idle at spawn got a thud every ~2 s for the whole session — the
+    // constant knocking that surfaced the moment the Effects slider rose.
+    // Gate on planar distance travelled since the last step (mirrors the
+    // client's own movement gate in GameAudioManager.updateFootsteps).
+    const STEP_MIN_DISTANCE = 0.9;
 
     for (const [entityId, position] of positions) {
-      const last = this.lastFootstepTick.get(entityId) ?? 0;
-      if (this.tickCount - last < intervalTicks) continue;
+      const prev = this.lastFootstepPos.get(entityId);
+      this.lastFootstepPos.set(entityId, { x: position.x, y: position.y, z: position.z });
+      if (!prev) continue;
+      const movedSq = (position.x - prev.x) ** 2 + (position.z - prev.z) ** 2;
+      // Accumulate sub-threshold movement instead of discarding it: record
+      // the position only once a step actually sounds, by keeping `prev`
+      // anchored at the last step.
+      if (movedSq < STEP_MIN_DISTANCE * STEP_MIN_DISTANCE) {
+        this.lastFootstepPos.set(entityId, prev);
+        continue;
+      }
+      const last = this.lastFootstepAtSeconds.get(entityId) ?? -Infinity;
+      if (this.elapsedSeconds - last < minIntervalSeconds) continue;
 
-      this.lastFootstepTick.set(entityId, this.tickCount);
+      this.lastFootstepAtSeconds.set(entityId, this.elapsedSeconds);
 
       this.send({
         type: 'footstep',
@@ -202,6 +232,7 @@ export class ServerAudioEngine {
       this.send({ type: 'music_stop', trackId: this.activeMusicId });
     }
     this.activeMusicId = trackId;
+    this.activeMusicVolume = volume;
     this.send({
       type: 'music_swap',
       trackId,
@@ -223,11 +254,48 @@ export class ServerAudioEngine {
     this.activeAmbientId = null;
   }
 
+  /**
+   * Re-send the currently active music/ambient beds to ONE player.
+   *
+   * `swapMusic` and the ambient tick are broadcast-once events: the hub is
+   * persistent, so the session (and its one `music_swap`) long predates most
+   * joiners, and a late joiner otherwise stands in a world whose server side
+   * believes music is playing while their client never heard of it. Called
+   * from `GameSession.addPlayer` — the one seam every join path passes
+   * through — with a sender bound to that player's socket.
+   */
+  sendActiveAudioTo(sendToPlayer: (message: unknown) => void): void {
+    if (this.disposed) return;
+    if (this.activeMusicId !== null) {
+      sendToPlayer({
+        type: 'AUDIO_EVENT',
+        subType: 'music_swap',
+        trackId: this.activeMusicId,
+        category: 'music',
+        volume: this.activeMusicVolume,
+        loop: true,
+        timestamp: Date.now(),
+      });
+    }
+    if (this.activeAmbientId !== null) {
+      sendToPlayer({
+        type: 'AUDIO_EVENT',
+        subType: 'ambient_start',
+        soundKey: this.activeAmbientId,
+        category: 'ambient',
+        loop: true,
+        volume: this.activeAmbientVolume,
+        timestamp: Date.now(),
+      });
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     this.stopMusic();
     this.stopAmbient();
-    this.lastFootstepTick.clear();
+    this.lastFootstepAtSeconds.clear();
+    this.lastFootstepPos.clear();
   }
 }
 

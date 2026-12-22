@@ -95,6 +95,14 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     stopMusic: () => {
       options.audioManager.stopMusic();
     },
+    playMusic: (trackId, volume) => {
+      // Register-then-play, exactly as the server AUDIO_EVENT handler does:
+      // `playMusic` silently no-ops for an unregistered id, so skipping the
+      // register half would make the hub launch's music request a dead call
+      // whenever the server's own swap never landed (offline entry).
+      options.audioManager.registerSynthesizedTrack(trackId, volume);
+      options.audioManager.playMusic(trackId, volume);
+    },
     isInGame: () => options.engineController.is('in_game'),
     isMultiplayerConnected: () => options.mpClient.connected,
     disconnectMultiplayerSession: () => {

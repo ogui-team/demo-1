@@ -1890,7 +1890,9 @@ export class RuntimeAuxiliaryAssembly {
   private updateLocalCamera(): void {
     if (!this.multiplayerRuntime.isGameplaySessionActive()) return;
     this.playerModelSystem.setLocalPresentationMovementState(this.networkSyncSystem.getLocalResolvedMovementState());
-    this.worldRuntime.syncCameraToLocalPlayerEntity();
+    // Camera sync is already performed by multiplayerInput (which runs before
+    // this in the aux list) — calling it again here doubled the per-frame
+    // cost (each call re-applies the camera snapshot + writes state).
   }
 
   private updateVfx(dt: number): void {

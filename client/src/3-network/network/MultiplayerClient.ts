@@ -794,7 +794,7 @@ export class MultiplayerClient {
   private _pingInterval: ReturnType<typeof setInterval> | null = null;
   private _pongTimeout: ReturnType<typeof setTimeout> | null = null;
   private _lastPongAt = 0;
-  private readonly _pongTimeoutMs = 15_000;
+  private readonly _pongTimeoutMs = 60_000;
   private readonly _pingIntervalMs = 2000;
   private _collisionAuthoritySystem: CollisionAuthorityAdapter | null = null;
   private _reconnectSuspended = false;
@@ -1104,15 +1104,6 @@ export class MultiplayerClient {
       input: command.input as unknown as Record<string, unknown>,
     });
 
-    // THE RATE SAFETY VALVE.
-    //
-    // The window multiplies the number of PLAYER_INPUT messages, and the
-    // server refuses a socket that sends more than 90 of them a second. A
-    // client that crossed that line would have its INPUTS dropped, which is
-    // a far worse failure than losing a redundancy window — so the
-    // redundancy is capped: when the budget for the second is spent, the
-    // OLDEST commands of the window are dropped and the newest is still
-    // sent.
     const now = Date.now();
     if (now - this._redundancyWindowStartedAt >= 1000) {
       this._redundancyWindowStartedAt = now;
@@ -1125,30 +1116,26 @@ export class MultiplayerClient {
       return;
     }
 
-    // The redundancy goes out while the budget lasts, oldest first, and the
-    // NEWEST goes out LAST.
-    //
-    // THE ORDER IS LOAD-BEARING. The server applies the commands in the
-    // order they arrive, and a rising edge only means something if the
-    // press is seen BEFORE the release. A window sent newest-first would
-    // have the server see the release first and the press second, which is
-    // a different set of events entirely.
+    // Reserve budget for newest input first so total messages stay safely below server rate limit
+    const safeCap = Math.min(MAX_REDUNDANCY_MESSAGES_PER_SECOND, 55);
+    if (this._redundancyMessageCount >= safeCap) {
+      return;
+    }
+
+    // Send at most 1 redundant backup command while well under budget
     const older = commands.slice(0, commands.length - 1);
-    const affordable = Math.max(
-      0,
-      Math.min(older.length, MAX_REDUNDANCY_MESSAGES_PER_SECOND - this._redundancyMessageCount),
-    );
-    this._redundancyMessageCount += affordable;
-    for (const entry of older.slice(older.length - affordable)) {
+    if (older.length > 0 && this._redundancyMessageCount + 2 <= 45) {
+      const backup = older[older.length - 1];
+      this._redundancyMessageCount += 1;
       this._send({
         type: 'PLAYER_INPUT',
-        seq: entry.seq,
-        ts: entry.ts,
-        input: entry.input,
+        seq: backup.seq,
+        ts: backup.ts,
+        input: backup.input,
       });
     }
 
-    // The input itself always goes out.
+    this._redundancyMessageCount += 1;
     this._send({
       type: 'PLAYER_INPUT',
       seq: newest.seq,
@@ -2593,12 +2580,7 @@ sendItemPickupIntent(dropId: string): boolean {
         return;
       }
       const expectedClose = this._reconnectSuspended || closeCode === 1000 || closeCode === 1001;
-      (expectedClose ? console.info : console.warn)('[MultiplayerClient] WebSocket closed', {
-        closeCode,
-        closeReason,
-        wasClean: event.wasClean,
-        expected: expectedClose,
-      });
+      console.warn(`[MultiplayerClient] WebSocket closed | code=${closeCode} | reason="${closeReason}" | wasClean=${event.wasClean} | didOpen=${didOpen}`);
       const payload = { reason: closeReason, code: closeCode, wasClean: event.wasClean };
       const willReconnect = !this._reconnectSuspended && this._reconnectAttempts < this._maxReconnectAttempts;
       if (willReconnect) {
@@ -3417,10 +3399,10 @@ switch (msg.type) {
         });
         break;
 
-      case 'PONG': {
-        const rtt = Engine.time.now() - Number(msg.clientTs ?? this._lastPingTs);
+   case 'PONG': {
+        const rtt = Date.now() - Number(msg.clientTs ?? this._lastPingTs);
         this._rtt = rtt;
-        this._lastPongAt = Engine.time.now();
+        this._lastPongAt = Date.now();
         this.emit('pong', { rtt });
         break;
       }
@@ -4101,16 +4083,9 @@ switch (msg.type) {
 
   private _startPing(): void {
     this._stopPing();
-    this._lastPongAt = Engine.time.now();
+    this._lastPongAt = Date.now();
     this._pingInterval = Engine.timer.setInterval(() => {
-      this._lastPingTs = Engine.time.now();
-      // `ts` is in THIS client's clock domain — and that domain is not stable:
-      // `Engine.time.now()` is the deterministic sim clock once the determinism
-      // shim is installed, and `Date.now()` before that. The server cannot
-      // subtract either from its own epoch (doing so displayed the raw epoch as
-      // "ping" for any shimmed client), so the RTT the server reports is the one
-      // WE measured from the last PONG echo — a same-domain subtraction — sent
-      // along as a number the server does not have to interpret.
+      this._lastPingTs = Date.now();
       this._send({ type: 'PING', ts: this._lastPingTs, rtt: this._rtt });
       this._schedulePongTimeout();
     }, this._pingIntervalMs);
@@ -4123,13 +4098,14 @@ switch (msg.type) {
       this._pongTimeout = null;
     }
     this._pongTimeout = Engine.timer.setTimeout(() => {
-      const silentMs = Engine.time.now() - this._lastPongAt;
+      const silentMs = Date.now() - this._lastPongAt;
       if (silentMs >= this._pongTimeoutMs) {
-        // Half-open socket: we are sending pings but no pong comes back. Tear
-        // the connection down so `_onClose` can schedule a reconnect instead of
-        // leaking a dead session forever.
         logEvent('network', 'Pong timeout — closing dead socket', { silentMs });
-        this.ws?.close();
+        this.ws?.close();if (silentMs >= this._pongTimeoutMs) {
+     console.warn('[MultiplayerClient] CLIENT PONG TIMEOUT -> closing socket', { silentMs });
+     logEvent('network', 'Pong timeout — closing dead socket', { silentMs });
+     this.ws?.close();
+   }
       }
     }, this._pongTimeoutMs);
   }

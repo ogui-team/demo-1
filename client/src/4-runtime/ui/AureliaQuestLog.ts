@@ -51,11 +51,16 @@ const Z_INDEX = '8500';
 const Z_INDEX_BUTTON = '7900';
 
 const STYLE = {
-  /** The tracker button. Small, bottom-left, out of the way of the hotbar. */
+  /**
+   * The tracker button. Small, bottom-left, out of the way of the hotbar.
+   * Above the health/orb panel: that panel grew an orb dock (~90px tall from
+   * its 18px gutter), so at the old `bottom:96px` the button (z7900) sat
+   * ON TOP of the HUD health panel (root z1000) and covered the orbs.
+   */
   button: [
     'position:fixed',
     'left:18px',
-    'bottom:96px',
+    'bottom:132px',
     'display:flex',
     'align-items:center',
     'gap:8px',

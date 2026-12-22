@@ -1373,14 +1373,25 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
         audioManager.stopMusic();
         break;
       case 'wind':
-        if (event.position) audioManager.playWind(event.position);
+        // Forward the server's intensity/duration: dropping them played
+        // every gust at the same mid strength for a fixed 2 s.
+        if (event.position) audioManager.playWind(event.position, event.volume, event.durationMs);
         break;
       case 'lightning':
-        if (event.position) audioManager.playLightning(event.position);
+        if (event.position) audioManager.playLightning(event.position, event.volume);
         break;
-      case 'footstep':
-        if (event.position) audioManager.playFootstep(event.position, event.entityId);
+      case 'footstep': {
+        // The LOCAL player's steps are already sounded by GameAudioManager's
+        // own movement-gated local tracking (updateFootsteps, from the
+        // predicted transform). Playing the server's copy too struck every
+        // local step twice — a doubled bloop on the walk cadence. Remote
+        // players still get their server steps here.
+        const localId = worldRuntime.getActiveRuntimePlayerId() ?? mpClient.playerId;
+        if (event.position && event.entityId !== localId) {
+          audioManager.playFootstep(event.position, event.entityId);
+        }
         break;
+      }
       case 'music_swap':
         if (event.trackId) {
           audioManager.registerSynthesizedTrack(event.trackId, event.volume);
@@ -2215,6 +2226,24 @@ void (async () => {
   });
   runtimeTeardownRegistry.register(multiplayerRuntime);
   worldRuntime.setStopInputSending(() => multiplayerRuntime.stopInputSending());
+
+  // Phase-1 menu → multiplayer handoff hook.
+  //
+  // The old code-split bootloader (bootloader.menu.ts) runs on the minimal runtime
+  // and its "PLAY ONLINE" / "ENTER HUB" used to call the local singleplayer launch
+  // for this map — instead of joining the shared multiplayer room. That is why
+  // "play online" built the whole world locally (slow, and not the shared room).
+  // This hook lets that bootloader hand the character join to the real multiplayer
+  // path (the same one the extended runtime menu's character sheet uses) after it
+  // has bootstrapped the full runtime. It is the only way the phase-1 menu reaches
+  // the multiplayer runtime, so it is narrowly scoped to the shared-frontier join.
+  (window as any).__joinSharedRoomOnline = (playerName: string) =>
+    multiplayerRuntime.playOnline({
+      playerName,
+      wsUrl: multiplayerRuntime.getServerWsUrl(),
+      httpUrl: multiplayerRuntime.getServerHttpUrl(),
+      backendFingerprint: `${multiplayerRuntime.getServerHttpUrl()}|${multiplayerRuntime.getServerWsUrl()}`,
+    });
 
   lifecycleOrchestrator = new LifecycleOrchestrator({
     getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId() ?? mpClient.playerId ?? null,

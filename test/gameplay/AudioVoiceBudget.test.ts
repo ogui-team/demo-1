@@ -32,13 +32,14 @@ let created: { buffers: number; panners: number; sources: number; scheduled: num
   scheduled: [],
 }
 
-function fakeParam(): { value: number; cancelScheduledValues: () => void; setValueAtTime: (value: number, time: number) => void; linearRampToValueAtTime: (value: number, time: number) => void; exponentialRampToValueAtTime: (value: number, time: number) => void } {
+function fakeParam(): { value: number; cancelScheduledValues: () => void; setValueAtTime: (value: number, time: number) => void; linearRampToValueAtTime: (value: number, time: number) => void; exponentialRampToValueAtTime: (value: number, time: number) => void; setTargetAtTime: (value: number, time: number) => void } {
   return {
     value: 0,
     cancelScheduledValues: () => {},
     setValueAtTime: (_value, time) => { created.scheduled.push(time) },
     linearRampToValueAtTime: (_value, time) => { created.scheduled.push(time) },
     exponentialRampToValueAtTime: (_value, time) => { created.scheduled.push(time) },
+    setTargetAtTime: (_value, time) => { created.scheduled.push(time) },
   }
 }
 
@@ -95,6 +96,15 @@ class FakeAudioContext {
 
   createConvolver(): FakeNode {
     return fakeNode()
+  }
+
+  // The chiptune sequencer routes its drones through a lowpass biquad.
+  createBiquadFilter(): FakeNode & { frequency: ReturnType<typeof fakeParam>; Q: { value: number }; type: string } {
+    const node = fakeNode() as FakeNode & { frequency: ReturnType<typeof fakeParam>; Q: { value: number }; type: string }
+    node.frequency = fakeParam()
+    node.Q = { value: 0 }
+    node.type = 'lowpass'
+    return node
   }
 
   createBuffer(_channels: number, length: number, _rate: number): unknown {
@@ -254,13 +264,18 @@ describe('AudioEngine voice budget (Punkt 18)', () => {
     expect(engine.getVoiceStats().active).toBeLessThan(budget + 1)
   })
 
-  it('registers server Aurelia music ids and schedules the chiptune on one protected voice', () => {
+  it('registers server Aurelia music ids with their pad sequence and schedules it on one protected voice', () => {
     const manager = new GameAudioManager()
     manager.registerDefaults()
+    // Late register-on-demand (the AUDIO_EVENT handler) must not clobber the
+    // pre-registered pad definitions with generic synthesized tracks.
     manager.registerSynthesizedTrack('ambient_aurelia_bed')
     manager.registerSynthesizedTrack('ambient_aurelia_drone')
-    expect(manager.getTrack('ambient_aurelia_bed')?.chiptune).toBe(true)
-    expect(manager.getTrack('ambient_aurelia_drone')?.chiptune).toBe(true)
+    expect(manager.getTrack('ambient_aurelia_bed')?.toneSequence?.steps.length).toBeGreaterThan(0)
+    expect(manager.getTrack('ambient_aurelia_drone')?.toneSequence?.steps.length).toBeGreaterThan(0)
+    // The written progression, not a chiptune flag: a toneSequence track
+    // plays its sequence (TonePadSequencer), never the generic loop.
+    expect(manager.getTrack('ambient_aurelia_bed')?.chiptune).toBeUndefined()
 
     manager.playMusic('ambient_aurelia_bed', 0.2)
     expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
@@ -272,6 +287,21 @@ describe('AudioEngine voice budget (Punkt 18)', () => {
     expect(manager.getActiveMusicId()).toBeNull()
     expect(manager.getDebugState().metrics).toMatchObject({ activeHandleCount: 0 })
     manager.dispose()
+  })
+
+  it('wind and lightning are filtered noise bursts, not oscillator tones', () => {
+    const engine = buildEngine()
+    engine.setListenerPosition({ x: 0, y: 0, z: 0 })
+    const oscillatorsBefore = created.sources
+    const wind = engine.playWind({ x: 5, y: 0, z: 0 }, { intensity: 0.5, durationMs: 1500 })
+    expect(wind).not.toBeNull()
+    const lightning = engine.playLightning({ x: 5, y: 0, z: 0 }, { intensity: 0.8 })
+    expect(lightning).not.toBeNull()
+    // Buffer-source noise (sources counted by the fake) — and crucially the
+    // old sawtooth/square tone oscillators are gone: only the two noise
+    // sources were allocated.
+    expect(created.sources).toBe(oscillatorsBefore + 2)
+    engine.destroy()
   })
 
   it('keeps music silent throughout loading and allows it after loading completes', () => {
@@ -291,6 +321,39 @@ describe('AudioEngine voice budget (Punkt 18)', () => {
     gameBus.emit('AUDIO_LOADING_STATE', { loading: false })
     manager.playMusic('ambient_aurelia_bed')
     expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
+
+    manager.dispose()
+  })
+
+  it('resumes the loading-parked track when loading ends, with no second playMusic call', () => {
+    // The hub/frontier launch shape: the server's music_swap lands while the
+    // loading overlay is up, so playMusic is requested during loading. The
+    // request must be remembered and started by `loading: false` itself —
+    // the broadcast happens once, so if it is simply dropped the world is
+    // silent for the whole session (the missing hub music).
+    const manager = new GameAudioManager()
+    manager.registerSynthesizedTrack('ambient_aurelia_bed')
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: true })
+    manager.playMusic('ambient_aurelia_bed')
+    expect(manager.getActiveMusicId()).toBeNull()
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: false })
+    expect(manager.getActiveMusicId()).toBe('ambient_aurelia_bed')
+
+    manager.dispose()
+  })
+
+  it('an explicit stopMusic during loading cancels the parked track', () => {
+    const manager = new GameAudioManager()
+    manager.registerSynthesizedTrack('ambient_aurelia_bed')
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: true })
+    manager.playMusic('ambient_aurelia_bed')
+    manager.stopMusic()
+
+    gameBus.emit('AUDIO_LOADING_STATE', { loading: false })
+    expect(manager.getActiveMusicId()).toBeNull()
 
     manager.dispose()
   })

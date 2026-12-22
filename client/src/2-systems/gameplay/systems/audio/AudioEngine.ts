@@ -198,6 +198,8 @@ export class AudioEngine {
   private stolenVoices    = 0;
   private peakActiveVoices = 0;
   private handleCounter = 0;
+  private _lastToneDiagAt = 0;
+  private _lastSampleDiagAt = 0;
 
   /** World-unit fog density — affects hearing range scaling. */
   private fogDensity = 0;
@@ -282,30 +284,148 @@ export class AudioEngine {
     });
   }
 
+  /**
+   * Wind and lightning are NOISE events, not tones. These used to be a
+   * 60–120 Hz sawtooth sustained for seconds ("wind") and a square blip
+   * ("lightning") — a mains buzz and a beep, and the loudest thing in the
+   * hub whenever the Effects slider (ambient category) was raised. Both are
+   * now filtered noise bursts through the same voice/graph machinery as
+   * `playToneAt`: band-passed noise with a slow swell for wind, a short
+   * bright crack for lightning.
+   */
   playWind(position: { x: number; y: number; z: number }, opts: { intensity?: number; durationMs?: number } = {}): SoundHandle | null {
     const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.5));
-    const duration = Math.max(100, Math.min(5000, opts.durationMs ?? 2000));
-    const base = 60 + intensity * 60;
-    return this.playToneAt(base, position, {
+    const durationMs = Math.max(100, Math.min(5000, opts.durationMs ?? 2000));
+    return this._playNoiseBurst(position, {
       category: 'ambient',
-      volume: 0.15 + intensity * 0.25,
-      durationMs: duration,
-      waveform: 'sawtooth',
-      maxDist: 60,
-      pitchJitter: 0,
+      volume: 0.1 + intensity * 0.3,
+      durationMs,
+      filterType: 'bandpass',
+      filterFrequency: 350 + intensity * 650,
+      filterQ: 0.6,
+      maxDist: 80,
+      attackMs: Math.min(600, durationMs * 0.35),
     });
   }
 
   playLightning(position: { x: number; y: number; z: number }, opts: { intensity?: number } = {}): SoundHandle | null {
     const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.7));
-    return this.playToneAt(400 + intensity * 600, position, {
+    return this._playNoiseBurst(position, {
       category: 'weapon',
-      volume: 0.5 + intensity * 0.5,
-      durationMs: 80 + intensity * 120,
-      waveform: 'square',
-      maxDist: 100,
-      pitchJitter: 0,
+      volume: 0.35 + intensity * 0.4,
+      durationMs: 120 + intensity * 180,
+      filterType: 'highpass',
+      filterFrequency: 1200,
+      filterQ: 0.7,
+      maxDist: 120,
+      attackMs: 5,
     });
+  }
+
+  private noiseBufferCache: AudioBuffer | null = null;
+
+  private _getNoiseBuffer(): AudioBuffer {
+    if (this.noiseBufferCache) return this.noiseBufferCache;
+    const length = Math.max(1, Math.floor(this.ctx.sampleRate * 2));
+    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const channel = buffer.getChannelData(0);
+    // Deterministic LCG (same family as the sequencer's noise buffer) so a
+    // replayed gust is the same gust; Math.random has no place near audio
+    // scheduling paths that tests replay.
+    let seed = 0x41555245;
+    for (let i = 0; i < channel.length; i += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      channel[i] = (seed / 0xffffffff) * 2 - 1;
+    }
+    this.noiseBufferCache = buffer;
+    return buffer;
+  }
+
+  private _playNoiseBurst(
+    position: { x: number; y: number; z: number },
+    opts: {
+      category: SoundCategory;
+      volume: number;
+      durationMs: number;
+      filterType: BiquadFilterType;
+      filterFrequency: number;
+      filterQ: number;
+      maxDist: number;
+      attackMs: number;
+    },
+  ): SoundHandle | null {
+    if (this.ctx.state === 'suspended') {
+      requestAudioUnlock();
+    }
+    const cat = opts.category;
+    const catCfg = CATEGORY_DEFAULTS[cat] ?? { gain: 1, maxDist: 30, reverb: false };
+    if (!this._reserveVoice(cat, position, opts.volume, false)) return null;
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = this._getNoiseBuffer();
+    source.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = opts.filterType;
+    filter.frequency.value = opts.filterFrequency;
+    filter.Q.value = opts.filterQ;
+    const gainNode = this.ctx.createGain();
+    const panner = this.ctx.createPanner();
+
+    const now = this.ctx.currentTime;
+    const durationSeconds = Math.max(0.06, opts.durationMs / 1000);
+    const attackSeconds = Math.max(0.005, Math.min(opts.attackMs / 1000, durationSeconds * 0.5));
+    const targetVol = Math.max(0.0001, opts.volume);
+    gainNode.gain.setValueAtTime(0.0001, now);
+    gainNode.gain.linearRampToValueAtTime(targetVol, now + attackSeconds);
+    const fadeStart = now + Math.max(attackSeconds, durationSeconds - 0.08);
+    gainNode.gain.setValueAtTime(targetVol, fadeStart);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, now + durationSeconds);
+
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 1;
+    panner.maxDistance = opts.maxDist;
+    panner.rolloffFactor = 2;
+    panner.setPosition(position.x, position.y, position.z);
+
+    const catGain = this.categoryGains.get(cat) ?? this.masterGain;
+    source.connect(filter);
+    filter.connect(gainNode);
+    gainNode.connect(panner);
+    if (catCfg.reverb && this.reverbNode) {
+      panner.connect(catGain);
+      const dryGain = this.ctx.createGain(); dryGain.gain.value = 0.7;
+      const wetGain = this.ctx.createGain(); wetGain.gain.value = 0.3;
+      panner.connect(dryGain); dryGain.connect(catGain);
+      panner.connect(wetGain); wetGain.connect(this.reverbNode);
+    } else {
+      panner.connect(catGain);
+    }
+
+    source.start(now);
+    source.stop(now + durationSeconds + 0.05);
+
+    const id = `snd_${++this.handleCounter}`;
+    const handle: SoundHandle = {
+      id,
+      source,
+      panner,
+      gainNode,
+      category: cat,
+      stop: () => {
+        try { source.stop(); } catch (_) {}
+        source.disconnect();
+        filter.disconnect();
+        gainNode.disconnect();
+        panner.disconnect();
+        this._releaseVoice(id);
+      },
+      setVolume: (v) => { gainNode.gain.value = Math.max(0, Math.min(1, v)); },
+      setPosition: (pos) => { panner.setPosition(pos.x, pos.y, pos.z); },
+    };
+    this._registerVoice(id, handle, this._voiceImportance(cat, position, opts.volume), false);
+    source.onended = () => { this._releaseVoice(id); };
+    return handle;
   }
 
   stopAll(category?: SoundCategory): void {
@@ -497,13 +617,32 @@ export class AudioEngine {
 
   // ─── Config ────────────────────────────────────────────────────────────────
 
-  setMasterVolume(v: number): void { this.masterGain.gain.value = Math.max(0, Math.min(1, v)); }
+  setMasterVolume(v: number): void {
+    this._smoothGain(this.masterGain.gain, Math.max(0, Math.min(1, v)));
+  }
 
   setCategoryVolume(cat: SoundCategory, v: number): void {
     const gain = this.categoryGains.get(cat);
     const clamped = Math.max(0, Math.min(1, v));
     this.categoryRestingGain.set(cat, clamped);
-    if (gain) gain.gain.value = clamped;
+    if (gain) this._smoothGain(gain.gain, clamped);
+  }
+
+  /**
+   * Write a gain through a short time-constant ramp instead of an instant
+   * `.value` assignment. Mixer sliders fire `input` continuously while
+   * dragged; assigning `.value` per event steps the gain dozens of times a
+   * second, which is audible as zipper crackle on anything playing through
+   * the category. `setTargetAtTime` slews to the target audibly smoothly
+   * while still landing on the requested value. Fakes without the method
+   * keep the direct assignment.
+   */
+  private _smoothGain(param: AudioParam, value: number): void {
+    if (typeof param.setTargetAtTime === 'function') {
+      param.setTargetAtTime(value, this.ctx.currentTime, 0.03);
+    } else {
+      param.value = value;
+    }
   }
 
   getCategoryVolume(cat: SoundCategory): number {
@@ -702,7 +841,10 @@ export class AudioEngine {
     // Budget first, nodes second. A refused voice must not allocate.
     if (!this._reserveVoice(cat, position, volume, loop)) return null;
 
-    // Graph: source → gainNode → panner → categoryGain → masterGain
+    if (Date.now() - this._lastSampleDiagAt > 3000) {
+      this._lastSampleDiagAt = Date.now();
+      console.log('[AUDIO-DIAG] Sample:', { soundKey, cat, loop });
+    }
     const source   = this.ctx.createBufferSource();
     const gainNode = this.ctx.createGain();
     const panner   = this.ctx.createPanner();
@@ -787,9 +929,17 @@ export class AudioEngine {
     const gainNode = this.ctx.createGain();
     const panner = this.ctx.createPanner();
 
+    const now = this.ctx.currentTime;
+    if (now - this._lastToneDiagAt > 3) {
+      this._lastToneDiagAt = now;
+      console.log('[AUDIO-DIAG] Tone:', { cat, frequency: Math.round(frequency), loop, waveform: opts.waveform ?? 'triangle' });
+    }
+
+    const targetVol = Math.max(0.0001, opts.volume ?? 1.0);
     source.type = opts.waveform ?? 'triangle';
     source.frequency.value = frequency;
-    gainNode.gain.value = opts.volume ?? 1.0;
+    gainNode.gain.setValueAtTime(0.0001, now);
+    gainNode.gain.linearRampToValueAtTime(targetVol, now + 0.018);
 
     const maxDist = this._adjustedMaxDist(opts.maxDist ?? catCfg.maxDist);
     panner.panningModel = 'HRTF';
@@ -814,10 +964,13 @@ export class AudioEngine {
       panner.connect(catGain);
     }
 
-    source.start(0);
+    source.start(now);
     if (!loop) {
-      const durationSeconds = Math.max(0.05, (opts.durationMs ?? 180) / 1000);
-      source.stop(this.ctx.currentTime + durationSeconds);
+      const durationSeconds = Math.max(0.06, (opts.durationMs ?? 180) / 1000);
+      const fadeStart = now + Math.max(0.02, durationSeconds - 0.03);
+      gainNode.gain.setValueAtTime(targetVol, fadeStart);
+      gainNode.gain.exponentialRampToValueAtTime(0.0001, now + durationSeconds);
+      source.stop(now + durationSeconds + 0.01);
     }
 
     const id = `snd_${++this.handleCounter}`;

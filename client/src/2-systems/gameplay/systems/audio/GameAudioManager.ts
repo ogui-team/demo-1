@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AudioEngine, SoundCategory } from '@engine/2-systems/gameplay/systems/audio/AudioEngine';
 import { ChiptuneSequencer } from './ChiptuneSequencer';
+import { TonePadSequencer } from './TonePadSequencer';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -79,6 +80,40 @@ function linearToDb(value: number): number {
   return 20 * Math.log10(value);
 }
 
+/**
+ * The slow pad progression (Fmaj7 – Am7 – Cmaj7 – Gadd9) the menu theme was
+ * authored with. Shared — by reference, one definition — by the menu theme
+ * and the two server-driven world beds, so all three play the same written
+ * music instead of whatever generic chiptune loop a track id fell into.
+ */
+export const AMBIENT_PAD_SEQUENCE: NonNullable<MusicTrackDefinition['toneSequence']> = {
+  bpm: 48,
+  loopEnd: '8m',
+  reverb: 5.0,
+  steps: [
+    // Bar 0 — root chord (Fmaj7 spread)
+    { time: '0:0:0', note: 'F2',  duration: '2m',  velocity: 0.35 },
+    { time: '0:0:0', note: 'A3',  duration: '2m',  velocity: 0.28 },
+    { time: '0:0:0', note: 'C4',  duration: '2m',  velocity: 0.22 },
+    { time: '0:0:0', note: 'E4',  duration: '2m',  velocity: 0.18 },
+    // Bar 2 — Am7
+    { time: '2:0:0', note: 'A2',  duration: '2m',  velocity: 0.35 },
+    { time: '2:0:0', note: 'C4',  duration: '2m',  velocity: 0.28 },
+    { time: '2:0:0', note: 'E4',  duration: '2m',  velocity: 0.22 },
+    { time: '2:0:0', note: 'G4',  duration: '2m',  velocity: 0.18 },
+    // Bar 4 — Cmaj7
+    { time: '4:0:0', note: 'C3',  duration: '2m',  velocity: 0.35 },
+    { time: '4:0:0', note: 'E4',  duration: '2m',  velocity: 0.28 },
+    { time: '4:0:0', note: 'G4',  duration: '2m',  velocity: 0.22 },
+    { time: '4:0:0', note: 'B4',  duration: '2m',  velocity: 0.18 },
+    // Bar 6 — G add9
+    { time: '6:0:0', note: 'G2',  duration: '2m',  velocity: 0.35 },
+    { time: '6:0:0', note: 'B3',  duration: '2m',  velocity: 0.28 },
+    { time: '6:0:0', note: 'D4',  duration: '2m',  velocity: 0.22 },
+    { time: '6:0:0', note: 'A4',  duration: '2m',  velocity: 0.18 },
+  ],
+};
+
 export const EXAMPLE_AUDIO_TRACKS: MusicTrackDefinition[] = [
   {
     id: 'menu_theme',
@@ -86,34 +121,28 @@ export const EXAMPLE_AUDIO_TRACKS: MusicTrackDefinition[] = [
     description: 'Slow floating ambient pads — relaxing and atmospheric.',
     loop: true,
     volume: 0.28,
-    chiptune: true,
-    toneSequence: {
-      bpm: 48,
-      loopEnd: '8m',
-      reverb: 5.0,
-      steps: [
-        // Bar 0 — root chord (Fmaj7 spread)
-        { time: '0:0:0', note: 'F2',  duration: '2m',  velocity: 0.35 },
-        { time: '0:0:0', note: 'A3',  duration: '2m',  velocity: 0.28 },
-        { time: '0:0:0', note: 'C4',  duration: '2m',  velocity: 0.22 },
-        { time: '0:0:0', note: 'E4',  duration: '2m',  velocity: 0.18 },
-        // Bar 2 — Am7
-        { time: '2:0:0', note: 'A2',  duration: '2m',  velocity: 0.35 },
-        { time: '2:0:0', note: 'C4',  duration: '2m',  velocity: 0.28 },
-        { time: '2:0:0', note: 'E4',  duration: '2m',  velocity: 0.22 },
-        { time: '2:0:0', note: 'G4',  duration: '2m',  velocity: 0.18 },
-        // Bar 4 — Cmaj7
-        { time: '4:0:0', note: 'C3',  duration: '2m',  velocity: 0.35 },
-        { time: '4:0:0', note: 'E4',  duration: '2m',  velocity: 0.28 },
-        { time: '4:0:0', note: 'G4',  duration: '2m',  velocity: 0.22 },
-        { time: '4:0:0', note: 'B4',  duration: '2m',  velocity: 0.18 },
-        // Bar 6 — G add9
-        { time: '6:0:0', note: 'G2',  duration: '2m',  velocity: 0.35 },
-        { time: '6:0:0', note: 'B3',  duration: '2m',  velocity: 0.28 },
-        { time: '6:0:0', note: 'D4',  duration: '2m',  velocity: 0.22 },
-        { time: '6:0:0', note: 'A4',  duration: '2m',  velocity: 0.18 },
-      ],
-    },
+    toneSequence: AMBIENT_PAD_SEQUENCE,
+  },
+  {
+    // The server's world music bed (`music_swap` at round start). Registered
+    // here, with its pad sequence, so the server's late register-on-demand
+    // (`registerSynthesizedTrack`) is a no-op and the bed plays the written
+    // progression instead of the generic chiptune loop.
+    id: 'ambient_aurelia_drone',
+    label: 'World Drone',
+    description: 'Slow pad bed for the shared world.',
+    loop: true,
+    volume: 0.3,
+    toneSequence: AMBIENT_PAD_SEQUENCE,
+  },
+  {
+    // The server's ambient bed (`ambient_start` after the session warms up).
+    id: 'ambient_aurelia_bed',
+    label: 'World Ambience',
+    description: 'Slow pad bed under the world ambience.',
+    loop: true,
+    volume: 0.2,
+    toneSequence: AMBIENT_PAD_SEQUENCE,
   },
   {
     id: 'quarry_combat',
@@ -155,7 +184,8 @@ export class GameAudioManager {
 
   // Footstep tracking
   private readonly lastFootstepTime = new Map<string, number>();
-  private readonly footstepInterval = 0.3; // seconds between footsteps
+  private readonly lastFootstepPos = new Map<string, { x: number; y: number; z: number }>();
+  private readonly footstepInterval = 0.38;
 
   private mixer: AudioMixerState = {
     master: 0.8,
@@ -170,15 +200,40 @@ export class GameAudioManager {
   private activeTonePart: any = null;
   private activeToneNodes: any[] = [];
   private activeChiptune: ChiptuneSequencer | null = null;
+  private activePads: TonePadSequencer | null = null;
   private systemContext: SystemContext | null = null;
   private loadingScreenActive = false;
+  /**
+   * The track the world wants playing once loading ends.
+   *
+   * Music requests arrive DURING loading on the normal launch path: the
+   * server broadcasts `music_swap` the moment the session starts, which is
+   * while the hub/frontier build still holds the loading overlay up.
+   * Silencing those requests outright (the old behaviour) meant nothing ever
+   * replayed them — `loading: false` only flipped a flag, and the one
+   * broadcast had already been swallowed, so the world stayed silent for
+   the whole session. The request is therefore remembered here and started
+   * when loading completes; `stopMusic()` (an explicit stop) clears it.
+   */
+  private pendingMusic: { trackId: string; volume?: number } | null = null;
   private readonly loadingStateUnsub: () => void;
 
   constructor() {
     this.audioEngine = new AudioEngine();
     this.loadingStateUnsub = gameBus.on('AUDIO_LOADING_STATE', ({ loading }) => {
       this.loadingScreenActive = loading;
-      if (loading) this.stopMusic();
+      if (loading) {
+        // Park what is playing as pending so it resumes after the overlay,
+        // instead of being forgotten. Internal stop: must not clear pending.
+        if (this.activeMusicId !== null) {
+          this.pendingMusic = { trackId: this.activeMusicId, volume: this.tracks.get(this.activeMusicId)?.volume };
+        }
+        this._stopMusicInternal();
+      } else if (this.pendingMusic) {
+        const { trackId, volume } = this.pendingMusic;
+        this.pendingMusic = null;
+        this.playMusic(trackId, volume);
+      }
     });
     this.tone = ((globalThis as any).Tone ?? null) as ToneRuntime | null;
     this.mixer.toneAvailable = !!this.tone;
@@ -286,17 +341,43 @@ export class GameAudioManager {
   private ambientDroneNodes: { id: string; stop: () => void }[] = [];
 
   playMusic(trackId: string, requestedVolume?: number): void {
-    if (this.loadingScreenActive) return;
+    if (this.loadingScreenActive) {
+      // Remember, do not drop: see `pendingMusic`. The track may not be
+      // registered yet at request time (registration rides the same server
+      // event), so park the id unconditionally and let the resume attempt
+      // resolve it — by then `registerSynthesizedTrack` has run.
+      this.pendingMusic = { trackId, volume: requestedVolume };
+      return;
+    }
     const track = this.tracks.get(trackId);
     if (!track) return;
 
-    this.stopMusic();
+    this._stopMusicInternal();
     this.activeMusicId = trackId;
     gameBus.emit('stateMutation', {
       source: 'gameAudioManager',
       path: 'audio.music',
       changedCount: 1,
     });
+
+    // A track with a written toneSequence plays THAT music. This branch used
+    // to sit behind the chiptune check (and behind a Tone.js global nothing
+    // loads), so every track — menu theme included — played the one generic
+    // chiptune loop regardless of its authored progression.
+    if (track.toneSequence) {
+      const voice = this.audioEngine.startMusicSynth(
+        clamp01(requestedVolume ?? track.volume ?? 0.25),
+      );
+      if (!voice) {
+        this.activeMusicId = null;
+        getEngineLogger().warn('GameAudioManager', `Music voice budget refused pad track "${trackId}"`);
+        return;
+      }
+      this.activeHandles.set(voice.handle.id, voice.handle);
+      this.activePads = new TonePadSequencer(voice, track.toneSequence);
+      this.activePads.update();
+      return;
+    }
 
     if (track.chiptune) {
       const voice = this.audioEngine.startMusicSynth(
@@ -333,8 +414,18 @@ export class GameAudioManager {
   }
 
   stopMusic(): void {
+    // An explicit stop also cancels a loading-parked request, so music a
+    // launch stopped does not resurrect when the overlay hides.
+    this.pendingMusic = null;
+    this._stopMusicInternal();
+  }
+
+  /** Stop the audible music without touching the pending (parked) request. */
+  private _stopMusicInternal(): void {
     this.activeChiptune?.stop();
     this.activeChiptune = null;
+    this.activePads?.stop();
+    this.activePads = null;
     for (const [id, handle] of [...this.activeHandles.entries()]) {
       handle.stop();
       this.activeHandles.delete(id);
@@ -419,13 +510,17 @@ export class GameAudioManager {
    * Uses tone generation for a simple thud/click sound.
    */
   playFootstep(position: { x: number; y: number; z: number }, entityId?: string): string | null {
-    // Generate a simple footstep sound: short low-frequency tone with slight randomization
-    const frequency = 80 + Engine.random.next() * 40; // 80-120 Hz for a thud
+    // A short, quiet, low thud. The previous 80–120 Hz tone at 0.4–0.6
+    // volume for 150–250 ms read as a pitched "bloop" on every step — and
+    // with the walk cadence it became a rhythmic bleep loop. Sine, ~100 ms,
+    // and roughly half the level: felt as a step, not heard as a note.
+    const frequency = 70 + Engine.random.next() * 30; // 70-100 Hz
     const handle = this.audioEngine.playToneAt(frequency, position, {
       category: 'footstep',
-      volume: 0.4 + Engine.random.next() * 0.2, // 0.4-0.6
-      durationMs: 150 + Engine.random.next() * 100, // 150-250ms
-      pitch: 0.8 + Engine.random.next() * 0.4, // slight pitch variation
+      volume: 0.16 + Engine.random.next() * 0.08, // 0.16-0.24
+      durationMs: 80 + Engine.random.next() * 50, // 80-130ms
+      waveform: 'sine',
+      pitch: 0.9 + Engine.random.next() * 0.2, // slight pitch variation
       entityId,
     });
     if (!handle) return null;
@@ -518,6 +613,7 @@ export class GameAudioManager {
 
   update(_dt: number, entityPositions?: Map<string, { x: number; y: number; z: number }>): void {
     this.activeChiptune?.update();
+    this.activePads?.update();
     if (this.listenerCamera instanceof THREE.PerspectiveCamera) {
       this.audioEngine.setListenerPosition(this.listenerCamera.position, this.listenerCamera.rotation);
     }
@@ -530,14 +626,18 @@ export class GameAudioManager {
   private updateFootsteps(dt: number, entityPositions?: Map<string, { x: number; y: number; z: number }>): void {
     if (!entityPositions || !FeatureManager.isEnabled('audio')) return;
 
-    const now = performance.now() / 1000; // seconds
+    const now = performance.now() / 1000;
 
     for (const [entityId, position] of entityPositions) {
+      const prev = this.lastFootstepPos.get(entityId);
+      this.lastFootstepPos.set(entityId, { x: position.x, y: position.y, z: position.z });
+      if (!prev) continue;
+
+      const movedSq = (position.x - prev.x) ** 2 + (position.z - prev.z) ** 2;
+      if (movedSq < 0.0025) continue; // Ignore stationary entities!
+
       const lastTime = this.lastFootstepTime.get(entityId) ?? 0;
       if (now - lastTime >= this.footstepInterval) {
-        // Check if entity is moving (simple distance check from last position)
-        // For now, assume all entities make footsteps when position updates
-        // In a real implementation, you'd check velocity or movement state
         this.playFootstep(position, entityId);
         this.lastFootstepTime.set(entityId, now);
       }
@@ -635,8 +735,8 @@ export class GameAudioManager {
     this.ambientDroneNodes = [];
   }
 
-  playWind(position: { x: number; y: number; z: number }, intensity = 0.5): string | null {
-    const handle = this.audioEngine.playWind(position, { intensity });
+  playWind(position: { x: number; y: number; z: number }, intensity = 0.5, durationMs?: number): string | null {
+    const handle = this.audioEngine.playWind(position, { intensity, durationMs });
     if (!handle) return null;
     this.activeHandles.set(handle.id, handle);
     return handle.id;

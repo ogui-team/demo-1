@@ -61,6 +61,11 @@ function unlockAudio(): void {
  * stays attached for the rest of the session.
  */
 function detachUnlockListeners(): void {
+  // Re-arm: a context registered AFTER the first gesture must be able to
+  // install the listeners again. Leaving `unlockInstalled` latched true
+  // (the `SafeAudioContext` version resets it) parked every later context
+  // in `pending` forever — created after the first click, never resumed.
+  unlockInstalled = false;
   if (typeof window === 'undefined') return;
   window.removeEventListener('pointerdown', unlockAudio);
   window.removeEventListener('keydown', unlockAudio);

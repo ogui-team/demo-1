@@ -564,7 +564,7 @@ export class PS1RenderingPipeline {
     this.config = {
       enableResolutionScaling: config.enableResolutionScaling !== false,
       internalResolutionScale: config.internalResolutionScale ?? 0.4,
-      renderScale: config.renderScale ?? 1,
+      renderScale: config.renderScale ?? 0.75,
       enableColorQuantization: config.enableColorQuantization !== false,
       colorBits: config.colorBits ?? 4,
       enableDithering: false,
@@ -734,6 +734,7 @@ export class PS1RenderingPipeline {
     // costs. `GpuTimer` also nests safely, so the bracket in `Renderer.render()`
     // becomes a no-op if this path ever calls it.
     beginGpuFrame();
+    const renderT0 = performance.now();
     try {
       this.renderFrame();
     } finally {
@@ -744,10 +745,22 @@ export class PS1RenderingPipeline {
       }
       info.autoReset = previousAutoReset;
     }
+    const renderMs = performance.now() - renderT0;
 
     // The frame's cost, measured over the passes that just ran.
     this.lastFrameDrawCalls = Math.max(0, info.render.calls - callsBefore);
     this.lastFrameTriangles = Math.max(0, info.render.triangles - trianglesBefore);
+
+    if (this.frameCounter % 60 === 1) {
+      console.log('[PERF-CHECK]', {
+        totalFrameMs: this.lastFrameTimeMs.toFixed(1),
+        renderCpuMs: renderMs.toFixed(1),
+        drawCalls: this.lastFrameDrawCalls,
+        triangles: this.lastFrameTriangles,
+        scale: this.config.internalResolutionScale,
+        renderScale: this.config.renderScale,
+      });
+    }
 
     // And the frame's TIME, plus the budget check. Both AFTER the frame, so
     // neither can cost the player a drawn picture.

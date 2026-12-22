@@ -183,6 +183,9 @@ export class HUDSystem {
   private root:             HTMLDivElement | null = null;
   private atmosphereEl:     HTMLDivElement | null = null;
   private healthBar:        HTMLDivElement | null = null;
+  private rpgDockEl:         HTMLDivElement | null = null;
+  private healthOrbLiquidEl: HTMLDivElement | null = null;
+  private manaOrbLiquidEl:   HTMLDivElement | null = null;
   private healthFill:       HTMLDivElement | null = null;
   private shieldBar:        HTMLDivElement | null = null;
   private shieldFill:       HTMLDivElement | null = null;
@@ -899,6 +902,14 @@ export class HUDSystem {
     // ── Bottom-left: health
     const healthArea = this._el('div', {
       position: 'absolute',
+      // Row, not column: the orb dock (below) sits LEFT of the bars column.
+      // The column layout the dock was first appended into made the panel
+      // ~175px tall, straight through the quest button's corner — the row
+      // keeps the whole panel under ~90px tall.
+      display: 'flex',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: '10px',
       padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
       background: theme.panel,
       border: `1px solid ${theme.border}`,
@@ -980,7 +991,155 @@ export class HUDSystem {
       opacity: '0',
     });
     this.shieldBar.appendChild(this.shieldFill);
+    // Re-attached: the dock diff below replaced this append with the dock
+    // construction, leaving the shield bar built but never in the document.
     healthArea.appendChild(this.shieldBar);
+
+    // ── RPG dock: glass orb + gothic console (HUD rewrite) ──
+    // Round liquid orbs float in the corners: health here at bottom-left,
+    // mana mirrored at bottom-right in the ammo panel (see below — it used
+    // to sit beside health in this dock, which crowded the left panel and
+    // put both orbs on the same side of the screen). The orbs are pure
+    // glass: only their inner liquid fill animates, so the theme restyle
+    // must not paint them into square boxes.
+    this.rpgDockEl = this._el('div', {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '10px',
+      padding: '4px 12px',
+      background: 'linear-gradient(180deg, #17131a 0%, #0a0810 100%)',
+      border: '1px solid #4a3a2a',
+      borderTop: '2px solid #7a5a2e',
+      borderRadius: '6px',
+      boxShadow: '0 6px 18px rgba(0,0,0,0.7), inset 0 0 12px rgba(0,0,0,0.8)',
+      fontFamily: 'Georgia, "Times New Roman", serif',
+      textTransform: 'uppercase',
+      letterSpacing: '1px',
+    });
+
+    const makeOrb = (liquidColor: string, label: string): { orb: HTMLDivElement; liquid: HTMLDivElement; labelEl: HTMLDivElement } => {
+      const orb = this._el('div', {
+        position: 'relative',
+        width: '46px',
+        height: '46px',
+        borderRadius: '50%',
+        background: 'radial-gradient(circle at 32% 28%, #ffffff22 0%, #00000066 70%)',
+        border: '2px solid #8a6a3a',
+        boxShadow: 'inset 0 0 10px rgba(0,0,0,0.9), 0 0 8px rgba(226,184,87,0.25)',
+        overflow: 'hidden',
+        flexShrink: '0',
+      });
+      const liquid = this._el('div', {
+        position: 'absolute',
+        left: '0', right: '0', bottom: '0',
+        height: '100%',
+        background: liquidColor,
+        transition: 'height 0.18s linear',
+      });
+      orb.appendChild(liquid);
+
+      const cap = this._el('div', {
+        position: 'absolute',
+        left: '0', right: '0', bottom: '-1px',
+        height: '4px',
+        background: 'rgba(255,255,255,0.12)',
+        borderTop: '1px solid rgba(0,0,0,0.6)',
+      });
+      orb.appendChild(cap);
+
+      const labelEl = this._el('div', {
+        color: '#c8b48a',
+        fontSize: '8px',
+        letterSpacing: '1px',
+        textAlign: 'center',
+        lineHeight: '1',
+      });
+      labelEl.textContent = label;
+      // The label was built here and dropped on the floor — returned now so
+      // the wrap below can actually mount it under the orb.
+      return { orb, liquid, labelEl };
+    };
+
+    const healthOrb = makeOrb('linear-gradient(180deg, #c22b3a 0%, #7a1018 100%)', t('hud.health'));
+    const manaOrb = makeOrb('linear-gradient(180deg, #2b6fd6 0%, #10205c 100%)', t('hud.mana'));
+    this.healthOrbLiquidEl = healthOrb.liquid;
+    this.manaOrbLiquidEl = manaOrb.liquid;
+
+    // Health orb lives in this dock (bottom-left). The mana wrap is built
+    // here beside it — one makeOrb call-site pair, one liquid pair — but
+    // MOUNTED in the bottom-right ammo panel when that panel is built
+    // below, mirroring health at the opposite corner.
+    const manaWrap = this._el('div', { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' });
+    manaWrap.appendChild(manaOrb.orb);
+    manaWrap.appendChild(manaOrb.labelEl);
+    const healthWrap = this._el('div', { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' });
+    healthWrap.appendChild(healthOrb.orb);
+    healthWrap.appendChild(healthOrb.labelEl);
+    this.rpgDockEl.appendChild(healthWrap);
+
+    // A gothic console strip under the orbs.
+    const gothicStrip = this._el('div', {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '3px',
+      padding: '4px 8px',
+      background: 'linear-gradient(180deg, #1b1410 0%, #08060a 100%)',
+      border: '1px solid #4a3a2a',
+      borderRadius: '4px',
+      boxShadow: 'inset 0 0 8px rgba(0,0,0,0.9)',
+    });
+    const stripLabel = this._el('div', {
+      color: '#b99b6a',
+      fontSize: '8px',
+      letterSpacing: '2px',
+      lineHeight: '1',
+    });
+    stripLabel.textContent = 'APOTHIA';
+    const stripBar = this._el('div', {
+      // `position:relative` is load-bearing: stripFill is absolutely
+      // positioned, and without it the fill anchors to the nearest
+      // positioned ANCESTOR instead of this bar.
+      position: 'relative',
+      width: '90px', height: '4px',
+      background: 'rgba(0,0,0,0.6)',
+      border: '1px solid #5c4b2e',
+      borderRadius: '2px',
+      overflow: 'hidden',
+    });
+    const stripFill = this._el('div', {
+      position: 'absolute', top: '0', left: '0',
+      height: '100%', width: '100%',
+      background: 'linear-gradient(180deg, #d8b06a 0%, #8a6a3a 100%)',
+    });
+    stripBar.appendChild(stripFill);
+    gothicStrip.appendChild(stripLabel);
+    gothicStrip.appendChild(stripBar);
+
+    // HUD-003 XP bar (centre-bottom) lives above the 5 gold slots, per HUD-001.
+    const xpBarEl = this.xpBar;
+    if (xpBarEl) {
+      xpBarEl.style.bottom = '88px';
+    }
+
+    // ORBS LEFT, BARS RIGHT. The badge/header/bars were appended to
+    // healthArea (a column) above; reparent them into one bars column so
+    // the row layout (see healthArea) puts the dock beside them instead of
+    // stacked under them. appendChild MOVES a node, so nothing is cloned
+    // or duplicated — and the gothic strip rides at the bars column's foot
+    // rather than adding a third full-width row of height.
+    const barsWrap = this._el('div', {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '2px',
+      flex: '1 1 auto',
+    });
+    for (const panel of [this.archetypeBadgeEl, hpHeader, this.healthBar, this.shieldBar]) {
+      if (panel) barsWrap.appendChild(panel);
+    }
+    barsWrap.appendChild(gothicStrip);
+    healthArea.appendChild(this.rpgDockEl);
+    healthArea.appendChild(barsWrap);
 
     this.root.appendChild(healthArea);
 
@@ -997,6 +1156,15 @@ export class HUDSystem {
     });    this._anchorPanel(ammoArea, 'bottomRight');
     this.ammoAreaEl = ammoArea;
     ammoArea.dataset['hud'] = 'ammo';
+
+    // Mana orb, bottom-right corner — the mirror of the health orb in the
+    // bottom-left dock. Hug the right edge (the panel is block layout with
+    // right-aligned text, so a fit-content wrap with auto left margin lands
+    // it there without a flex container). Liquid height is driven by
+    // _updateMana like the text below it.
+    manaWrap.style.marginLeft = 'auto';
+    manaWrap.style.width = 'fit-content';
+    ammoArea.appendChild(manaWrap);
 
     this.weaponNameEl = this._el('div', {
       color: theme.accent, fontSize: '9px', letterSpacing: '2px',
@@ -1306,7 +1474,7 @@ export class HUDSystem {
 
     // ── Centre-bottom: XP bar (current/max for the level, HUD-003)
     this.xpBar = this._el('div', {
-      position: 'fixed', bottom: '148px', left: '50%',
+      position: 'fixed', bottom: '88px', left: '50%',
       transform: 'translateX(-50%)',
       display: 'flex', flexDirection: 'column',
       alignItems: 'center', gap: '4px',
@@ -1373,6 +1541,9 @@ export class HUDSystem {
       : (this.health?.getShieldFraction(this.playerId) ?? 0);
 
     this.healthFill.style.width = `${Math.max(0, frac * 100)}%`;
+    if (this.healthOrbLiquidEl) {
+      this.healthOrbLiquidEl.style.height = `${Math.max(0, frac * 100)}%`;
+    }
     // Bare numbers. The value now sits beside a "Health" label in the same
     // panel, so the "HP" prefix repeated the label instead of clarifying it —
     // and with a shield the line grew to "HP 84  SH 12", which is three chunks
@@ -1554,18 +1725,25 @@ export class HUDSystem {
 
   private _updateManaVisibility(): void {
     if (!this.manaEl || !this.manaLabelEl) return;
-    const show = Boolean(this.activeTomeTag);
-    this.manaEl.style.display = show ? '' : 'none';
-    this.manaLabelEl.style.display = show ? '' : 'none';
-    if (show) this._updateMana();
+    this.manaEl.style.display = '';
+    this.manaLabelEl.style.display = '';
+    this._updateMana();
   }
 
   private _updateMana(): void {
-    if (!this.manaEl || !this.attributes || !this.activeTomeTag) return;
+    if (!this.manaEl) return;
+    if (!this.attributes) {
+      this.manaEl.textContent = '100 / 100';
+      if (this.manaOrbLiquidEl) this.manaOrbLiquidEl.style.height = '100%';
+      return;
+    }
     const snap = this.attributes.ensure(this.playerId).snapshot();
-    const mana = Math.round(snap.Mana ?? 0);
-    const maxMana = Math.round(snap.MaxMana ?? 100);
+    const mana = Math.round(snap.Mana ?? 100);
+    const maxMana = Math.max(1, Math.round(snap.MaxMana ?? 100));
     this.manaEl.textContent = `${mana} / ${maxMana}`;
+    if (this.manaOrbLiquidEl) {
+      this.manaOrbLiquidEl.style.height = `${Math.max(0, Math.min(100, (mana / maxMana) * 100))}%`;
+    }
   }
 
   private _updateDebug(): void {
@@ -1668,6 +1846,7 @@ export class HUDSystem {
     showPlay(this.crosshairEl, isPlay && !this.crosshairSuppressedExternally);
 
     showPlay(this.healthAreaEl,     isPlay);
+    showPlay(this.rpgDockEl,     isPlay);
     showPlay(this.ammoAreaEl,       isPlay);
     showPlay(this.playLayerEl,      isPlay);
     showPlay(this.editorBadgeEl,    isEdit);
