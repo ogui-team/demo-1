@@ -1160,7 +1160,15 @@ const CATEGORY_FALLBACK: ReadonlyArray<readonly [RegExp, string]> = [
   [/gold/i,                                             'gold_coin'],
   [/potion|stim|medkit|health|heal/i,                   'health_small'],
   [/(rune|shard|sigil)/i,                              'rune_elemental'],
-  [/(rifle|pistol|mag|9mm|shell|ammo)/i,                'ammo_9mm_mag'],
+  // Before the ammo row below: `tome_blood_mage` contains "mag", and the
+  // first match wins — without this it resolved (wrongly) as ammunition.
+  // `gauntlet` and `toast` likewise had no entry and fell to `unknown_item`.
+  [/tome/i,                                             'tome_lesserFlame'],
+  [/gauntlet/i,                                         'weapon_flamethrower'],
+  [/toast/i,                                            'consumable_ration'],
+  // Target was `ammo_9mm_mag`, a frame this atlas never draws (the frames are
+  // `ammo_9mm`, `ammo_shells`, …), so the pattern matched and resolved nowhere.
+  [/(rifle|pistol|mag|9mm|shell|ammo)/i,                'ammo_9mm'],
   // Target was `armor_chainmail`, a frame this atlas never draws, so the
   // pattern matched, resolved to nothing, and every armour id fell through to
   // `unknown_item`. `armor_vest` is the frame the family actually has.

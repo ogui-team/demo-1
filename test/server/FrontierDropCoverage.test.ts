@@ -16,6 +16,11 @@
  * and `loot_elite`'s 14 were two bow rows, and all four table totals stayed
  * bit-identical to before.
  *
+ * The tome roster addition is paid for, not free: 32 tome rows and the
+ * incinerator gauntlet were added across the four tables, funded out of the
+ * gold rows (and one point of `armor_chain` in elite), so every total and
+ * every gear budget below still holds bit-identically.
+ *
  * The 2026-10-26 addition is the first deliberate exception: two new melee rows
  * (`weapon_dagger`, `weapon_club`) join `loot_mid`, paid for by two points of
  * 9mm ammo. The total stays 118; the mid gear budget moves 12 → 14 because two
@@ -64,9 +69,14 @@ describe('frontier drops cover the roster', () => {
     const droppable = new Set(
       LOOT_TABLES.flatMap((table) => table.entries.map((entry) => entry.itemId)),
     );
+    // A preset key is not always its item id: tomes are catalog items under
+    // their bare key (`tome_fireball`, type misc) and have always dropped
+    // unprefixed, while every other weapon drops as `weapon_<key>`. Accepting
+    // either spelling is following the item identity, not weakening the check:
+    // a tome preset with NEITHER row still fails here by name.
     const undroppable = Object.keys(WEAPON_PRESETS)
       .filter((key) => !NOT_CONTENT.has(key))
-      .filter((key) => !droppable.has(`weapon_${key}`))
+      .filter((key) => !droppable.has(`weapon_${key}`) && !droppable.has(key))
       .map((key) => `weapon_${key}`);
 
     // Per id: "39 weapons cannot drop" is not actionable and

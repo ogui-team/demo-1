@@ -25,6 +25,7 @@
  * them is a compile error.
  */
 import { describe, it, expect } from 'vitest';
+import type { ItemTemplate } from '../../client/src/2-systems/gameplay/systems/gas/CombatTypes';
 import { DATA_REGISTRY } from '../../client/src/2-systems/gameplay/systems/gas/DataRegistry';
 
 describe('DataRegistry referential integrity', () => {
@@ -60,19 +61,18 @@ describe('DataRegistry referential integrity', () => {
   it('every item activeAbilityId resolves to an ability', () => {
     // `null` IS a legal value and is not checked here.
     //
-    // Ammunition, health packs and elixirs declare `activeAbilityId: null`,
-    // because they have no ability to fire — they are consumed, not cast. The
-    // type declares the field as `string`, which the data contradicts, but
-    // tightening the type is a change to every consumer and the null is
-    // genuinely meaningful: it is what distinguishes "consumed on use" from
-    // "fires this ability", and `getActiveAbilityId` returns null for both.
-    //
-    // What this test IS for is the opposite mistake: an item that names an
-    // ability that does not exist. Those were `weapon_pistol` and
-    // `weapon_shotgun`, two of the most common elite drops, which equipped,
-    // rolled affixes and fired nothing.
-    const dangling = DATA_REGISTRY.items
-      .filter((item) => item.activeAbilityId !== null && item.activeAbilityId !== undefined)
+    // Ammunition, health packs and elixirs, melee weapons, and the direct-fire
+    // tomes declare `activeAbilityId: null`, because they have no ability to
+    // fire — they are consumed or swing directly. The field is typed
+    // `string | null` so the data and the contract agree; this test guards the
+    // opposite mistake: an activatable item that names an ability which does
+    // not exist. Those were `weapon_pistol` and `weapon_shotgun`, two of the
+    // most common elite drops, which equipped, rolled affixes and fired nothing.
+    const activatable = DATA_REGISTRY.items.filter(
+      (item): item is ItemTemplate & { activeAbilityId: string } =>
+        item.activeAbilityId !== null && item.activeAbilityId !== undefined,
+    );
+    const dangling = activatable
       .filter((item) => !abilityIds.has(item.activeAbilityId))
       .map((item) => `${item.id} -> ${item.activeAbilityId}`);
     expect(dangling).toEqual([]);

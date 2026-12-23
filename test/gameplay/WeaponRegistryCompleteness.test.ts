@@ -110,11 +110,16 @@ describe('the weapon roster is reachable', () => {
   });
 
   it('has a catalog row for every content weapon', () => {
-    const missing = contentPresets.filter((key) => {
-      const id = CATALOG_ID_OVERRIDES[key] ?? `weapon_${key}`;
-      return !catalogSource.includes(`id: '${id}'`);
-    });
-    expect(missing.map((key) => `weapon_${CATALOG_ID_OVERRIDES[key] ?? key}`)).toEqual([]);
+    // Catalog ids follow the item convention: a weapon preset key `pistol` is
+    // cataloged `weapon_pistol`, while a tome preset key is already the full
+    // catalog id `tome_fireball` (the same id items.ts carries). The old
+    // `weapon_${key}` for every preset was written when the roster had no tomes
+    // and would have flagged every tome as missing a row that exists under its
+    // own key.
+    const catalogIdFor = (key: string) =>
+      CATALOG_ID_OVERRIDES[key] ?? (key.startsWith('tome_') ? key : `weapon_${key}`);
+    const missing = contentPresets.filter((key) => !catalogSource.includes(`id: '${catalogIdFor(key)}'`));
+    expect(missing.map((key) => catalogIdFor(key))).toEqual([]);
   });
 
   it('keeps the catalog one source, not a copy per reader', () => {

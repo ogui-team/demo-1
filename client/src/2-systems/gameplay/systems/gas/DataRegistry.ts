@@ -183,7 +183,11 @@ export function demonstrateGAS(): void {
   }
 
   // ── Step 6: resolve the active ability and apply multiplier ───────────────
-  const ability    = registry.getAbility(savagePistol.abilityIdOverride ?? pistolTemplate.activeAbilityId)!;
+  const abilityId = savagePistol.abilityIdOverride ?? pistolTemplate.activeAbilityId;
+  if (abilityId === null) {
+    throw new Error('pistol template has no active ability — a weapon must fire one');
+  }
+  const ability    = registry.getAbility(abilityId)!;
   const finalDmg   = Math.round(ability.damage * dmgMul);
 
   getEngineLogger().debug('GAS Demo', `Active ability: ${ability.label} (base ${ability.damage} damage)`);

@@ -68,6 +68,22 @@ const WEAPON_KEYS: readonly string[] = [
   'titan_breaker',
   'warden_stave',
   'merchant_dagger',
+  // ── Tomes + the incinerator gauntlet ────────────────────────────────────
+  // 41 tome presets and the incinerator gauntlet were added to the registry
+  // after this literal was last extended. Each needs its own profile here (the
+  // count check enforces the roster matches), so they are listed explicitly.
+  'tome_mirror_shard', 'tome_acid_spit', 'tome_chaos_bolt', 'tome_void_spike', 'tome_sun_burst', 'tome_arcane_advanced', 'tome_poison', 'tome_holy', 'tome_frost_nova',
+  'tome_shadow_clone', 'tome_earth_shatter', 'tome_nature_bloom', 'tome_storm',
+  'tome_poison_seed', 'tome_root_grasp', 'tome_snowstorm', 'tome_spirit_walk',
+  'tome_curse_of_one', 'tome_ice_lance', 'tome_void_rift', 'tome_arcane_volley',
+  'tome_laser_bolt', 'tome_ice_golem', 'tome_fire_imp', 'tome_arcane_archer',
+  'tome_berserker', 'tome_blood_mage', 'tome_crash_zoom', 'tome_cursed_bait',
+  'tome_cursed_coconut', 'tome_distress_rocket', 'tome_druid', 'tome_ego_banner',
+  'tome_fireball', 'tome_hallucinogenic_spore', 'tome_herd_rodeo',
+  'tome_illusionist', 'tome_it_follows', 'tome_mirrored_dimension',
+  'tome_necromancer', 'tome_paladin', 'tome_ragdoll_slip', 'tome_soul_tether',
+  'tome_storm_loop', 'tome_technomancer', 'tome_voodoo_radio',
+  'incinerator_gauntlet',
 ];
 
 describe('WeaponVisualProfile table', () => {
@@ -99,7 +115,7 @@ describe('WeaponVisualProfile table', () => {
     // Not "three colours" â€” three DIFFERENT ones. A profile whose body, grip and
     // accent are all one hex is not a material scheme, it is a shape with a
     // colour, and it reads as an untextured placeholder at a glance.
-    const blocks = source.split(/\n    [a-zA-Z]+: \{/g);
+    const blocks = source.split(/\n    [\w]+: \{/g);
     const flat = blocks.filter((b) => WEAPON_KEYS.some((key) => b.trimStart().startsWith(key)));
     const collapsed = flat.filter((b) => {
       const colors = [...b.matchAll(/(?:body|grip|accent)Color:\s*0x[0-9a-fA-F]+/g)].map((m) => m[0]);

@@ -1039,6 +1039,11 @@ export class WeaponSystem {
     if (!definition) return false;
     const weaponId = weaponState.itemDefId;
 
+    // Spell tomes cast through the AbilitySystem, not through the WeaponSystem.
+    // Firing a tome through the weapon path would produce a stray hitscan shot
+    // alongside the ability's own projectile/hitscan/AoE delivery.
+    if (weaponId.startsWith('tome_')) return false;
+
     // SEMI-AUTO GATE — one shot per press, not per call.
     //
     // Checked before the fire context is resolved so a blocked shot costs a Map

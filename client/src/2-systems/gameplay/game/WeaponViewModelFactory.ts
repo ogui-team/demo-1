@@ -131,7 +131,11 @@ export function normalizeSilhouetteKey(itemOrWeaponId: string): string {
  * @see resolveSilhouetteRepresentative for the fallback direction.
  */
 export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouetteClass {
-  switch (normalizeSilhouetteKey(weaponKey)) {
+  const normalized = normalizeSilhouetteKey(weaponKey);
+  // Every tome is a caster's book/staff, never the SIDEARM default — without
+  // this short-circuit all 46 tome presets fell through to the pistol arm.
+  if (normalized.startsWith('tome_')) return WeaponSilhouetteClass.STAFF;
+  switch (normalized) {
     case PHYSGUN_KEY:
       return WeaponSilhouetteClass.PHYSGUN;
     case 'smg':
@@ -164,6 +168,7 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     // recoil profile is right; borrowing its silhouette is not, which is why the
     // class is a fallback and not a builder.
     case 'flamethrower':
+    case 'incinerator_gauntlet':
       return WeaponSilhouetteClass.LAUNCHER;
     case 'poisonBlowgun':
     // The bone caster is a poison weapon, so it inherits the blowgun's precise,
@@ -481,6 +486,12 @@ export class WeaponViewModelFactory {
     weaponKey: string,
     silhouetteClass: WeaponSilhouetteClass,
   ): void {
+    // Tome short-circuit: every tome draws the caster book, never the family
+    // fallback (which for an unlisted key is the sidearm builder).
+    if (normalizeSilhouetteKey(weaponKey).startsWith('tome_')) {
+      this.buildTome(build);
+      return;
+    }
     switch (weaponKey) {
       case 'pistol':
         // The flare gun is a sidearm with a parameter, not a second builder: it
@@ -628,6 +639,9 @@ export class WeaponViewModelFactory {
         return;
       case 'jungleCrossbow':
         this.buildBow(build);
+        return;
+      case 'incinerator_gauntlet':
+        this.buildLauncher(build);
         return;
       default:
         break;

@@ -1113,8 +1113,18 @@ export interface ItemTemplate {
   /** Which player slot this item occupies when equipped. */
   equipSlot: EquipSlot;
 
-  /** `AbilityTemplate` id that fires when the player activates this item. */
-  activeAbilityId: string;
+  /**
+   * `AbilityTemplate` id that fires when the player activates this item.
+   *
+   * `null` means the item has NO activatable ability: it is either a direct-fire
+   * weapon (melee swings, hitscan projectiles — the swing lands through the
+   * weapon definition's range/damage, not an ability) or a non-activatable item
+   * such as ammunition, a health pack or an elixir, which the toolbar equips
+   * and consumes directly. `null` is a valid, meaningful value here, not a
+   * missing one — consumers branch on it (`AbilitySystem` skips the ability
+   * lookup and `DataRegistryIntegrity` excludes these from the resolve check).
+   */
+  activeAbilityId: string | null;
 
   /**
    * `AbilityTemplate` ids this item GRANTS rather than fires.

@@ -84,7 +84,9 @@ export const LOOT_TABLES: readonly LootTable[] = [
     rollsPerKill: 1,
     entries: [
       { itemId: 'weapon_knife', weight: 1, minQuantity: 1, maxQuantity: 1 },
-      { itemId: 'gold_small', weight: 54, minQuantity: 3, maxQuantity: 12 },
+      // 54 → 51: three points pay for the three tomes added below, so the
+      // table total (and therefore the gold rate) is unchanged.
+      { itemId: 'gold_small', weight: 51, minQuantity: 3, maxQuantity: 12 },
       { itemId: 'health_small', weight: 25, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'ammo_9mm', weight: 20, minQuantity: 4, maxQuantity: 16 },
       // Spell tomes (rolled per-instance when dropped). Low weight: a tome is a
@@ -92,6 +94,9 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'tome_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_frost_nova', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_poison_seed', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_root_grasp', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_acid_spit', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_mirror_shard', weight: 1, minQuantity: 1, maxQuantity: 1 },
       // The grind economy's floor: every kill in the meadow is a
       // chance at the +4-and-up reagent, so the shard economy
       // starts where the Safe band ends.
@@ -103,7 +108,9 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.2,
     rollsPerKill: 1,
     entries: [
-      { itemId: 'gold_medium', weight: 45, minQuantity: 8, maxQuantity: 30 },
+      // 45 → 35: ten points pay for the ten mid-band tomes added below;
+      // the table total is unchanged (`FrontierDropCoverage` pins it).
+      { itemId: 'gold_medium', weight: 35, minQuantity: 8, maxQuantity: 30 },
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
       // ── The light band, fourteen weapons at 1 each ────────────────────────
       // REDISTRIBUTED, THEN EXTENDED. The weapon budget in this table was 12 —
@@ -144,6 +151,16 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'tome_shadow_clone', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_earth_shatter', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_nature_bloom', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_arcane_advanced', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_poison', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_sun_burst', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_laser_bolt', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_ice_golem', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_fire_imp', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_arcane_archer', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_blood_mage', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_druid', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_storm_loop', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -151,7 +168,9 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.12,
     rollsPerKill: 2,
     entries: [
-      { itemId: 'gold_large', weight: 40, minQuantity: 25, maxQuantity: 90 },
+      // 40 → 31: nine points pay for the nine high-band tomes added below;
+      // the table total is unchanged (`FrontierDropCoverage` pins it).
+      { itemId: 'gold_large', weight: 31, minQuantity: 25, maxQuantity: 90 },
       // ── The middle band, fifteen weapons at 1 each ────────────────────────
       // The weapon budget is 15, exactly what the lone `weapon_bow` row used to
       // hold, now spread across fifteen. Table total and gear share unchanged;
@@ -195,6 +214,15 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'tome_void_rift', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_arcane_volley', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_holy', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_void_spike', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_chaos_bolt', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_berserker', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_illusionist', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_necromancer', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_paladin', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_technomancer', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_it_follows', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_crash_zoom', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -202,7 +230,9 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0,
     rollsPerKill: 3,
     entries: [
-      { itemId: 'gold_elite', weight: 30, minQuantity: 100, maxQuantity: 400 },
+      // 30 → 20: ten points pay for the ten elite-band tomes added below;
+      // the table total is unchanged (`FrontierDropCoverage` pins it).
+      { itemId: 'gold_elite', weight: 20, minQuantity: 100, maxQuantity: 400 },
       // ── The heavy band, fourteen weapons at 1 each ────────────────────────
       // Budget 14, the old `weapon_bow` row's weight, spread across fourteen.
       // Everything else in this table is untouched, so the elite kill is worth
@@ -226,7 +256,10 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'weapon_wayfarer_reis', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_recurveBow', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_duelingPistol', weight: 1, minQuantity: 1, maxQuantity: 1 },
-      { itemId: 'armor_chain', weight: 14, minQuantity: 1, maxQuantity: 1 },
+      // The incinerator gauntlet: its one point is paid out of `armor_chain`
+      // below (14 → 13), so the table total and the gear budget both hold.
+      { itemId: 'weapon_incinerator_gauntlet', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'armor_chain', weight: 13, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'potion_focus', weight: 12, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'potion_heal', weight: 12, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'rune_shard', weight: 10, minQuantity: 1, maxQuantity: 2 },
@@ -249,6 +282,16 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'tome_snowstorm', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_spirit_walk', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'tome_curse_of_one', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_cursed_bait', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_cursed_coconut', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_distress_rocket', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_ego_banner', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_hallucinogenic_spore', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_herd_rodeo', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_mirrored_dimension', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_ragdoll_slip', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_soul_tether', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'tome_voodoo_radio', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
 ];
