@@ -1146,7 +1146,12 @@ export class HUDSystem {
     // ── Bottom-right: ammo + weapon name
     const ammoArea = this._el('div', {
       position: 'absolute',
-      textAlign: 'right',
+      // Column, hug right edge so the mana orb mirrors the health orb in
+      // the bottom-left dock. `alignItems:flex-end` right-aligns every
+      // child; `textAlign:right` alone cannot position block children.
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-end',
       padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
       background: theme.panel,
       border: `1px solid ${theme.border}`,

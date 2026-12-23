@@ -122,8 +122,8 @@ export const MOONRISE_BAND_DEG = 18;
  * to be 0.011 — thinner than the day end, which is exactly backwards: the denser
  * night fog is a read AND a budget.
  */
-export const FOG_DENSITY_NIGHT = 0.0085;
-export const FOG_DENSITY_DAY = 0.003;
+export const FOG_DENSITY_NIGHT = 0.014;
+export const FOG_DENSITY_DAY = 0.006;
 
 /**
  * Transmittance at the visibility cutoff: how much of the original colour
@@ -204,7 +204,7 @@ export function sampleDayNight(timeOfDay: number): DayNightSample {
 
   // Stronger warm sunlight at dawn/dusk so buildings, trees & ground light up instead of staying silhouettes
   const sunColor = mixHex(C_SUN_HORIZON, C_SUN_NOON, 1 - horizonWarm);
-  const sunIntensity = 3.8 * clamp01((sunElevationDeg + 5) / 28);
+  const sunIntensity = 3.4 * clamp01(sunElevationDeg / 34);
 
   const skyTop = mixHex(C_SKY_TOP_NIGHT, C_SKY_TOP_DAY, dayFactor);
   const skyHorizon = mixHex(
@@ -213,9 +213,10 @@ export function sampleDayNight(timeOfDay: number): DayNightSample {
     dayFactor,
   );
 
-  // Give objects real moonlit indigo ambient light at night instead of near-black
-  const ambientColor = mixHex(0x2e4578, C_AMBIENT_DAY, dayFactor);
-  const ambientIntensity = lerp(0.58, 1.05, dayFactor);
+  // The ambient fill starts at the sky horizon at night and only takes the day
+  // tint by day, so it cannot carry a blue the horizon does not have.
+  const ambientColor = mixHex(skyHorizon, C_AMBIENT_DAY, dayFactor);
+  const ambientIntensity = lerp(0.24, 1.05, dayFactor);
   const fogColor = skyHorizon;
   const fogDensity = lerp(FOG_DENSITY_NIGHT, FOG_DENSITY_DAY, dayFactor);
 
@@ -467,7 +468,7 @@ export function applyDayNightToScene(
     dirZ = handover.moonDirection.z;
     // Cool silver-blue moonlight directly onto the 3D objects
     lightHex = mixHex(handover.moonColorHex, 0x86adff, 0.55);
-    intensity = Math.max(handover.moonIntensity, 0.95) * smoothstep(-0.08, 0.25, handover.moonDirection.y);
+    intensity = handover.moonIntensity * smoothstep(-0.08, 0.25, handover.moonDirection.y);
   }
 
   if (sunLight) {
@@ -495,8 +496,10 @@ export function applyDayNightToScene(
 
   // Fixed: lerp between fixed day/night intensities so day recovers properly, and tint sky-light blue onto objects
   if (hemisphere) {
-    hemisphere.intensity = lerp(0.85, 0.48, sample.nightFactor);
-    hemisphere.color.setHex(mixHex(sample.skyTop, 0x4563a8, sample.nightFactor * 0.72));
+    // The hemisphere takes the sky top colour, not a lamp colour of its own; the
+  // ground bounce below is the one cool colour that is not the sky.
+  hemisphere.intensity = lerp(0.55, 0.48, sample.nightFactor);
+    hemisphere.color.setHex(sample.skyTop);
     hemisphere.groundColor.setHex(mixHex(sample.fogColor, C_AMBIENT_NIGHT, 0.45));
   }
 

@@ -90,6 +90,7 @@ import { Physics2DSystem } from '../../2-systems/gameplay/systems/2d/Physics2DSy
 import { Input2DAdapterSystem } from '../../2-systems/gameplay/systems/2d/Input2DAdapterSystem';
 import { TilemapSystem } from '../../2-systems/gameplay/systems/2d/TilemapSystem';
 import { ParallaxSystem } from '../../2-systems/gameplay/systems/2d/ParallaxSystem';
+import { BackdropSpriteSystem } from '../../2-systems/gameplay/systems/2d/BackdropSpriteSystem';
 import { SpriteRenderSystem } from '../../2-systems/gameplay/systems/2d/SpriteRenderSystem';
 import { UI2DSystem } from '../../2-systems/gameplay/systems/2d/UI2DSystem';
 import { SpritePrefabExtension } from '../../2-systems/gameplay/systems/2d/SpritePrefabExtension';
@@ -1544,7 +1545,14 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
   const physics2DSystem = new Physics2DSystem(Engine.getEntityManager()!);
   const input2DAdapterSystem = new Input2DAdapterSystem(Engine.getEntityManager()!);
   const tilemapSystem = new TilemapSystem(Engine.getEntityManager()!);
-  const parallax2DSystem = new ParallaxSystem();
+  const parallax2DSystem = new ParallaxSystem({
+    isHub: () => getActiveBootstrapProfile().id === 'hub',
+  });
+  const backdropSpriteSystem = new BackdropSpriteSystem({
+    // The hub draws its backdrop as a clip-space 3D quad (static under camera
+    // rotation); the 2D parallax layer must not also paint over it.
+    isHub: () => getActiveBootstrapProfile().id === 'hub',
+  });
   const spriteRenderSystem = new SpriteRenderSystem(Engine.getEntityManager()!);
   const ui2DSystem = new UI2DSystem(Engine.getEntityManager()!, Engine.getEngineRenderer()!);
   gameBus.emit('UI_READY', { source: 'bootstrapRuntime', systemId: 'ui2DSystem' });
@@ -2795,6 +2803,11 @@ void (async () => {
       input2DAdapterSystem: gateUpdatable(input2DAdapterSystem, () => getActiveBootstrapProfile().tick2DStack),
       tilemapSystem: gateUpdatable(tilemapSystem, () => getActiveBootstrapProfile().tick2DStack),
       parallax2DSystem: gateUpdatable(parallax2DSystem, () => getActiveBootstrapProfile().tick2DStack),
+      // The 2D backdrop is a fixed background image, not a 2D game entity. In the
+      // hub/frontier profile the authored backdrop is drawn as a static clip-space
+      // 3D quad instead, so the 2D layer is gated out there and cannot parallax
+      // under the quad. Voxel-slice opts out like the other 2D systems.
+      backdropSpriteSystem: gateUpdatable(backdropSpriteSystem, () => getActiveBootstrapProfile().tick2DStack),
       spriteRenderSystem: gateUpdatable(spriteRenderSystem, () => getActiveBootstrapProfile().tick2DStack),
       ui2DSystem: gateUpdatable(ui2DSystem, () => getActiveBootstrapProfile().tick2DStack),
       // FoliageSystem promotes pendingInstances into sprite batches in update().
@@ -4848,6 +4861,7 @@ const report = {
     inventorySystem,
     tilemapSystem,
     parallax2DSystem,
+    backdropSpriteSystem,
     spriteRenderSystem,
     foliageSystem,
     foliageEntityBridgeSystem,

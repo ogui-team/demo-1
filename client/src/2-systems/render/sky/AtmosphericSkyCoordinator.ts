@@ -9,6 +9,8 @@ import {
   type WeatherPresetId,
 } from './AtmosphericSkyContract';
 import { ATMOSPHERIC_SKY_VERTEX_SHADER, ATMOSPHERIC_SKY_FRAGMENT_SHADER } from './AtmosphericSkyShader';
+import { generateBackdropAtlas } from '@engine/2-systems/render/2d/BackdropAtlasGenerator';
+import type { BackdropVariant } from '@engine/2-systems/render/2d/BackdropAtlasGenerator';
 import type { AtmosphericSkySink } from './AtmosphericSkyControl';
 
 /**
@@ -72,6 +74,21 @@ export interface AtmosphericSkyDeps {
 
 export interface AtmosphericSkyOptions {
   radius?: number;
+  /**
+   * When this returns true, the procedural dome is hidden and a fullscreen
+   * backdrop quad (the authored mountain-village SVG) is shown in its place, in
+   * the 3D pass. Used by the hub world, where the 2D backdrop layer is behind
+   * the 3D clear and would be erased — so the backdrop is drawn as 3D sky here
+   * instead. Injected predicate (not an import) keeps 2-systems layer-pure.
+   */
+  backdropSky?: () => boolean;
+  /**
+   * Selects the authored backdrop variant drawn by the hub quad (mountains,
+   * sea, forest or lowlands). Called with the frame's deterministic time so a
+   * caller can apply hysteresis; omitted means 'mountains'. Injected predicate
+   * keeps 2-systems free of a 4-runtime terrain import.
+   */
+  backdropVariant?: (timeSeconds: number) => BackdropVariant;
 }
 
 export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
@@ -87,6 +104,16 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
 
   private unregisterFrame: (() => void) | null = null;
   private disposed = false;
+
+  // Hub backdrop sky: a clip-space fullscreen quad showing the authored SVG, used
+  // instead of the procedural dome when `backdropSky()` is true. Generated lazily
+  // and cached; disposed with the coordinator.
+  private readonly backdropSky?: () => boolean;
+  private readonly backdropVariantSelector?: (timeSeconds: number) => BackdropVariant;
+  private backdropQuad: THREE.Mesh | null = null;
+  private backdropMaterial: THREE.ShaderMaterial | null = null;
+  private backdropTexture: THREE.Texture | null = null;
+  private currentBackdropVariant: BackdropVariant | null = null;
 
   // Fixed-delta fallback clock (only used when no timeSource is injected).
   private accumulatedSeconds = 0;
@@ -129,6 +156,8 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
     this.getCamera = deps.getCamera;
     this.timeSource = deps.timeSource;
     this.radius = options.radius ?? DEFAULT_SKY_RADIUS;
+    this.backdropSky = options.backdropSky;
+    this.backdropVariantSelector = options.backdropVariant;
     this.weather = ATMOSPHERIC_WEATHER_PRESETS.clear_night();
   }
 
@@ -222,6 +251,22 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
 
      const now = Number.isFinite(timeSeconds) ? timeSeconds : 0;
 
+     // Hub backdrop sky: swap the procedural dome for the fullscreen backdrop quad.
+     // Clip-space, so it ignores camera/frustum/floating-origin and always fills
+     // the background; drawn in the 3D pass (not the 2D layer) so it survives the
+     // clear and covers scene.background, with terrain occluding it normally.
+     if (this.backdropSky) {
+       const useBackdrop = this.backdropSky() === true;
+       if (this.mesh) this.mesh.visible = !useBackdrop;
+       if (useBackdrop) {
+         const variant = this.backdropVariantSelector?.(now) ?? 'mountains';
+         this.ensureBackdropQuad(variant);
+         if (this.backdropQuad) this.backdropQuad.visible = true;
+       } else if (this.backdropQuad) {
+         this.backdropQuad.visible = false;
+       }
+     }
+
     computeSunMoonDirections(this.timeOfDay, this.dirsScratch);
 
     this.uniforms.uTimeSeconds.value = now;
@@ -250,6 +295,14 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
      const daylight = THREE.MathUtils.smoothstep(sunUp, STAR_FADE_DEG, STAR_FADE_END_DEG);
      this.uniforms.uStarVisibility.value = (Number.isFinite(this.weather.starVisibility) ? this.weather.starVisibility : 1.0) * (1 - daylight);
      this.uniforms.uMoonVisibility.value = (Number.isFinite(this.weather.moonVisibility) ? this.weather.moonVisibility : 1.0) * (1 - daylight);
+     // The sun is the moon's mirror in the sky: drawn while it is up (daylight),
+     // hidden below the horizon. The preset caps it (a storm or eclipse dims the
+     // disc); daylight is the day/night gate both bodies share.
+     this.uniforms.uSunVisibility.value = THREE.MathUtils.clamp(
+       (Number.isFinite(this.weather.sunVisibility) ? this.weather.sunVisibility : 1.0) * daylight,
+       0,
+       1,
+     );
      this.uniforms.uNightAmbient.value = Number.isFinite(this.weather.nightAmbient) ? this.weather.nightAmbient : 1.0;
      const fogColor = this.weather.fogColor instanceof THREE.Color ? this.weather.fogColor : new THREE.Color(0x05070e);
      (this.uniforms.uSkyTop.value as THREE.Color).copy(this.weather.skyTop instanceof THREE.Color ? this.weather.skyTop : new THREE.Color(0x03040a));
@@ -269,6 +322,74 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
     // every frame (a resolution change or an fov change must not leave the star
     // sizes stale — the dome has no resize event of its own).
     (this.uniforms.uPixelArc.value as number) = this.computePixelArc(camera);
+  }
+
+  /**
+   * Build the hub backdrop quad once: a clip-space fullscreen quad showing the
+   * authored SVG texture, drawn in the 3D pass behind the terrain. Generated
+   * lazily on first hub frame and cached. Clip-space positions ignore the camera,
+   * so it always fills the viewport and needs no floating-origin anchoring.
+   */
+  private ensureBackdropQuad(variant: BackdropVariant): void {
+    if (!this.getScene()) return;
+    if (!this.backdropQuad) {
+      try {
+        this.backdropTexture = generateBackdropAtlas({ variant }).texture;
+      } catch {
+        // Canvas/rasterization unavailable (e.g. non-browser test env): leave the
+        // procedural dome visible rather than crash the frame.
+        return;
+      }
+      const material = new THREE.ShaderMaterial({
+        uniforms: { uMap: { value: this.backdropTexture } },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          varying vec2 vUv;
+          void main() {
+            gl_FragColor = texture2D(uMap, vUv);
+          }
+        `,
+        depthTest: false,
+        depthWrite: false,
+        transparent: false,
+        // The clip-space quad ignores the view matrix, so its facing is unrelated to
+        // the camera. Default FrontSide would cull it whenever the camera is behind
+        // the plane at the origin — which is exactly the hub. Draw both sides.
+        side: THREE.DoubleSide,
+      });
+      this.backdropMaterial = material;
+      const geometry = new THREE.PlaneGeometry(2, 2);
+      this.backdropQuad = new THREE.Mesh(geometry, material);
+      this.backdropQuad.frustumCulled = false;
+      this.backdropQuad.renderOrder = -2000;
+      this.backdropQuad.name = 'backdrop_sky';
+      this.backdropQuad.userData.backdropVariant = variant;
+      this.getScene()!.add(this.backdropQuad);
+      this.currentBackdropVariant = variant;
+      return;
+    }
+
+    if (this.currentBackdropVariant !== variant) {
+      try {
+        const texture = generateBackdropAtlas({ variant }).texture;
+        this.backdropTexture?.dispose();
+        this.backdropTexture = texture;
+        if (this.backdropMaterial) {
+          (this.backdropMaterial.uniforms.uMap as { value: THREE.Texture }).value = texture;
+        }
+        this.currentBackdropVariant = variant;
+        if (this.backdropQuad) this.backdropQuad.userData.backdropVariant = variant;
+      } catch {
+        // Keep the current texture rather than blank the sky on a rasterization failure.
+      }
+    }
   }
 
   /**
@@ -387,6 +508,14 @@ export class AtmosphericSkyCoordinator implements AtmosphericSkySink {
     }
     const scene = this.getScene();
     if (this.mesh && scene) scene.remove(this.mesh);
+    if (this.backdropQuad && scene) scene.remove(this.backdropQuad);
+    this.backdropQuad?.geometry?.dispose();
+    (this.backdropQuad?.material as THREE.Material | undefined)?.dispose();
+    this.backdropTexture?.dispose();
+    this.backdropQuad = null;
+    this.backdropMaterial = null;
+    this.backdropTexture = null;
+    this.currentBackdropVariant = null;
     this.geometry?.dispose();
     this.material?.dispose();
     this.mesh = null;

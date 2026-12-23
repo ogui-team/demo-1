@@ -71,10 +71,12 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uPrecipitation;
   uniform float uStarVisibility;
   uniform float uMoonVisibility;
+  uniform float uSunVisibility;
   uniform float uNightAmbient;
   uniform vec3  uSkyTop;
   uniform vec3  uSkyHorizon;
   uniform vec3  uMoonColor;
+  uniform vec3  uSunColor;
   uniform vec3  uFogColor;
   // Radians per screen pixel at the dome. The ONLY screen-space input, and it is
   // derived from the camera fov + viewport height by the coordinator rather than
@@ -277,6 +279,40 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     return base + moonTerm;
   }
 
+
+  // ── Sun: full-phase disc, limb darkening, strong corona ───────────────────
+  //
+  // The moon is anti-solar and gets a phase terminator; the sun is always full,
+  // so there is no litMask here — just a bright warm body with limb darkening
+  // and a much stronger forward halo (the sun outshines the sky by design).
+  // It returns ONLY the sun term, not the starfield: renderMoon already folds
+  // the stars in once, so adding them here would double-count them.
+  vec3 renderSun(vec3 dir) {
+    float ang = dot(dir, safeNormalize(uSunDirection));
+    float clampAng = clamp(ang, -1.0, 1.0);
+    float discDist = acos(clampAng);
+    float discR = 0.018;                          // ~1 deg, a touch smaller than the moon
+
+    // Strong Mie forward-scatter halo: the sun's glow dominates the sky.
+    float halo = exp(-discDist / 0.09) * 1.4;
+
+    // Subtle granulation + limb darkening for a spherical body.
+    vec3 sunUp = vec3(0.0, 1.0, 0.0);
+    vec3 sunSide = safeNormalize(cross(uSunDirection, sunUp));
+    vec3 sunRight = safeNormalize(cross(uSunDirection, sunSide));
+    vec2 sunUV = vec2(dot(dir, sunRight), dot(dir, sunSide));
+    float gran = fbm3(vec3(sunUV * 34.0, uTimeSeconds * 0.015), 3);
+    float limb = smoothstep(0.0, discR, discDist);   // 0 centre -> 1 edge
+    float body = mix(1.0, 0.72, limb) * (0.88 + 0.24 * gran);
+
+    // Non-reversed disc mask (1 inside, 0 outside, anti-aliased edge).
+    float brightLimb = 1.0 - smoothstep(discR * 0.92, discR, discDist);
+    vec3 discColor = uSunColor * body * brightLimb;
+    vec3 haloColor = uSunColor * halo * 0.55;
+
+    return (discColor + haloColor) * uSunVisibility;
+  }
+
   // ── Clouds: analytic shell, three altitude bands ────────────────────────
   //
   // One band = the intersection of the view ray with a horizontal plane, sampled
@@ -322,7 +358,10 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     // Coverage threshold (remapped in-shader so 0 => clear).
     float cov = mix(1.05, 0.12, clamp(uCoverage, 0.0, 1.0));
     float band = smoothstep(cov, cov + 0.22, shape);
-    return band * thickness * smoothstep(0.0, 0.12, up);
+    // Self-shadow: clouds are darker at the bottom (shadowed undersides) and
+    // brighter at the top (sunlit), giving the billows a 3D volume read.
+    float verticalGrad = 0.55 + 0.45 * clamp(up, 0.0, 1.0);
+    return band * thickness * smoothstep(0.0, 0.12, up) * verticalGrad;
   }
 
   vec3 renderClouds(vec3 dir, out float outDensity) {
@@ -330,15 +369,20 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     // Wind shear grows with altitude: the high deck rides the fast stream while
     // the cumulus base barely moves. The offset itself is already bounded by the
     // coordinator (modulo), so a long session cannot lose float precision.
-    float low = cloudBand(dir, 850.0, 520.0 * scale, 1.0, 0.35, 0.55, 0.0);
-    float mid = cloudBand(dir, 2100.0, 1500.0 * scale, 0.7, 0.55, 0.40, 0.0);
-    float high = clamp(uCirrus, 0.0, 1.0) * cloudBand(dir, 3600.0, 3000.0 * scale, 0.45, 0.85, 0.0, 1.0);
+    float low = cloudBand(dir, 850.0, 1200.0 * scale, 1.0, 0.35, 0.55, 0.0);
+    float mid = cloudBand(dir, 2100.0, 2000.0 * scale, 0.7, 0.55, 0.40, 0.0);
+    float high = clamp(uCirrus, 0.0, 1.0) * cloudBand(dir, 3600.0, 4000.0 * scale, 0.45, 0.85, 0.0, 1.0);
+    float veryHigh = clamp(uCirrus, 0.0, 1.0) * cloudBand(dir, 5000.0, 5500.0 * scale, 0.3, 0.9, 0.0, 1.0);
+    float lowDeep = cloudBand(dir, 400.0, 600.0 * scale, 0.85, 0.2, 0.65, 0.0);
 
     // Opaque low cloud hides the decks above it; where there is no cumulus the two
-    // veils blend instead of stacking.
+    // veils blend instead of stacking. Five stacked layers give depth: a heavy
+    // low base, billowing cumulus, a mid alto deck, and two high cirrus veils.
     float veils = max(mid, high);
     float density = max(low, veils * (1.0 - low));
     density = max(density, (mid + high) * (1.0 - low) * 0.6);
+    density = max(density, veryHigh * (1.0 - density) * 0.45);
+    density = max(density, lowDeep * (1.0 - density) * 0.55);
     outDensity = density;
 
     // ONE light: the dominant celestial — the sun by day, the moon at night — and
@@ -357,9 +401,14 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     float transmittance = exp(-opticalDepth);
     float powder = 1.0 - transmittance;
     float sugar = powder * (1.0 - powder) * 4.0;
-    float forward = pow(max(dot(dir, lightDir), 0.0), 3.0);
+    float forward = pow(max(dot(dir, lightDir), 0.0), 2.0);
+    float rim = pow(max(1.0 - dot(dir, lightDir), 0.0), 2.5);
 
-    vec3 scatter = lightColor * lightPower * (powder * (0.30 + 0.9 * forward) + sugar * forward);
+    vec3 scatter = lightColor * lightPower * (powder * (0.35 + 1.2 * forward) + sugar * forward);
+    // Rim light: bright edges where the cloud is backlit, giving a 3D volume read.
+    scatter += lightColor * lightPower * rim * 0.45 * powder;
+    // Darker undersides for depth (self-shadow from the vertical gradient).
+    scatter *= 0.7 + 0.3 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
     // Sky fill: the ambient term comes from the dome's own horizon/zenith pair, so
     // a moon-lit cloud still reads against the sky behind it.
     vec3 ambient = mix(uSkyHorizon, uSkyTop, 0.35) * 0.30 * uNightAmbient;
@@ -387,8 +436,14 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     float moonAng = acos(clamp(dot(dir, safeNormalize(uMoonDirection)), -1.0, 1.0));
     sky += uMoonColor * exp(-moonAng / 0.5) * 0.05 * uMoonVisibility;
 
-    // Stars + moon over the sky.
-    vec3 base = renderMoon(dir);               // includes stars beneath the moon
+    // Forward glow around the sun (additive sky airglow), brighter and tighter
+    // than the moon's — a sun near the horizon should flame into the haze.
+    float sunAng = acos(clamp(dot(dir, safeNormalize(uSunDirection)), -1.0, 1.0));
+    sky += uSunColor * exp(-sunAng / 0.35) * 0.18 * uSunVisibility;
+
+    // Stars + moon + sun over the sky. renderMoon folds the starfield in once;
+    // renderSun returns only the sun term, so the stars are not double-counted.
+    vec3 base = renderMoon(dir) + renderSun(dir);
 
     // Clouds last; hide the stars/moon/dark-sky where the layer is opaque.
     float cloudDensity;

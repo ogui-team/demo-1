@@ -67,6 +67,11 @@ export const ATMOSPHERE_WEATHER_IDS: readonly WeatherPresetId[] = [
   'overcast_mist',
   'storm_front',
   'lunar_eclipse',
+  'golden_hour',
+  'dawn_drama',
+  'heavy_overcast',
+  'tropical_cumulus',
+  'dusky',
 ];
 
 /** Human labels for the preset buttons. The ids stay the wire/gameplay value. */
@@ -76,6 +81,11 @@ export const ATMOSPHERE_WEATHER_LABELS: Readonly<Record<WeatherPresetId, string>
   overcast_mist: 'OVERCAST',
   storm_front: 'STORM',
   lunar_eclipse: 'ECLIPSE',
+  golden_hour: 'GOLDEN HOUR',
+  dawn_drama: 'DAWN DRAMA',
+  heavy_overcast: 'HEAVY OVERCAST',
+  tropical_cumulus: 'TROPICAL CUMULUS',
+  dusky: 'DUSKY',
 };
 
 export class AtmosphericSkyControl {

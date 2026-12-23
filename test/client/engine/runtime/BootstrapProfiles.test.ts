@@ -74,4 +74,17 @@ describe('BootstrapProfiles', () => {
     gated.update(0.016);
     expect(system.update).toHaveBeenCalledTimes(2);
   });
+
+  it('gates the 2D backdrop out in the hub (the 3D quad is the hub backdrop)', () => {
+    const system = { update: vi.fn() };
+    const gated = gateUpdatable(system, () => getActiveBootstrapProfile().tick2DStack);
+
+    setActiveBootstrapProfile('hub');
+    gated.update(0.016);
+    expect(system.update).not.toHaveBeenCalled();
+
+    setActiveBootstrapProfile('editor');
+    gated.update(0.016);
+    expect(system.update).toHaveBeenCalledTimes(1);
+  });
 });

@@ -56,9 +56,12 @@ describe('HUDSystem health/mana orbs', () => {
     expect(hudInternals.shieldBar!.isConnected).toBe(true);
 
     // Orb labels mounted under their orbs (was: created and dropped).
-    const panelText = hudInternals.healthAreaEl!.textContent ?? '';
-    expect(panelText).toContain('Health');
-    expect(panelText).toContain('Mana');
+    // Health label lives in the bottom-left dock; mana label mirrors in the
+    // bottom-right ammo panel.
+    const healthPanelText = hudInternals.healthAreaEl!.textContent ?? '';
+    const ammoPanelText = hudInternals.ammoAreaEl!.textContent ?? '';
+    expect(healthPanelText).toContain('Health');
+    expect(ammoPanelText).toContain('Mana');
 
     hud.unmount();
   });

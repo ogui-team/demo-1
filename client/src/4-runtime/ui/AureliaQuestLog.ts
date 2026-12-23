@@ -182,6 +182,10 @@ export class AureliaQuestLog {
   private millisUntilDailyReset = 0;
   private open = false;
   private active = false;
+  // Defaults to visible: `setActive`/`applyServerState` create the button via
+  // ensureButton(), and nothing calls setVisible yet — a false default would
+  // hide the tracker forever (constructed is not shown).
+  private visible = true;
   private disposed = false;
   private noteText = '';
   private noteColor = '#b9a877';
@@ -236,6 +240,13 @@ export class AureliaQuestLog {
       return;
     }
     this.ensureButton();
+  }
+
+  /** Show or hide the tracker button in the viewport without tearing it down. */
+  setVisible(visible: boolean): void {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    if (this.buttonEl) this.buttonEl.style.display = visible ? 'flex' : 'none';
   }
 
   isOpen(): boolean {
@@ -313,6 +324,7 @@ export class AureliaQuestLog {
     button.id = 'aurelia-questlog-button';
     button.type = 'button';
     button.style.cssText = STYLE.button;
+    button.style.display = this.visible ? 'flex' : 'none';
     button.setAttribute('aria-label', 'Open quest log');
     button.addEventListener('click', () => this.toggle());
     document.body.appendChild(button);

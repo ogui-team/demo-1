@@ -48,6 +48,18 @@ export interface AtmosphericSkyRuntimeOptions {
    */
   reportDarkness?: (darkness: number) => void;
   /**
+   * Hub backdrop sky: when true, show the authored SVG as a fullscreen 3D sky
+   * instead of the procedural dome (see AtmosphericSkyCoordinator). Injected so
+   * the 2-systems coordinator stays layer-pure.
+   */
+  backdropSky?: () => boolean;
+  /**
+   * Selects the authored backdrop variant drawn by the hub quad (mountains,
+   * sea, forest or lowlands). Injected so the 2-systems coordinator stays
+   * layer-pure; omitted means 'mountains'.
+   */
+  backdropVariant?: (timeSeconds: number) => import('@engine/2-systems/render/2d/BackdropAtlasGenerator').BackdropVariant;
+  /**
    * Optional teardown hook forwarded to `startWorldAtmosphere`. Called when the
    * tandem stops, so a caller that set a tandem-active flag can clear it.
    */
@@ -79,7 +91,7 @@ export function startAtmosphericSky(
     // No timeSource: the coordinator accumulates the fixed game-loop delta, which
     // is deterministic (NOT a wall clock). Swap in the engine/server clock here
     // when the world-time migration lands so replays + all clients agree.
-  });
+  }, { backdropSky: options.backdropSky, backdropVariant: options.backdropVariant });
 
   if (onCoordinator) onCoordinator(coordinator);
 

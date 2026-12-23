@@ -136,6 +136,7 @@ describe('systemRegistration — weapon telemetry in the F3 inspector', () => {
       inventorySystem: {},
       tilemapSystem: {},
       parallax2DSystem: {},
+      backdropSpriteSystem: { getRenderPasses: () => [] },
       spriteRenderSystem: {},
       ui2DSystem: {},
       adaptiveRuntime: {},
@@ -145,6 +146,20 @@ describe('systemRegistration — weapon telemetry in the F3 inspector', () => {
       scriptedLevelSystem: null,
     };
   }
+
+  it('registers backdropSpriteSystem so its background render pass is collected', () => {
+    // REGRESSION: the backdrop was constructed and ticked but missing from the
+    // corridor manifest, so listSystems() never returned it and
+    // collectExternalRenderPasses() never saw its getRenderPasses() — the
+    // backdrop never rendered. Pin the registration so a future refactor can't
+    // drop it again.
+    const options = baseOptions({}, {});
+    vi.clearAllMocks();
+    registerRuntimeSystems(options);
+
+    expect(manifestEntry('backdropSpriteSystem')).toBeDefined();
+    expect(manifestEntry('backdropSpriteSystem').system).toBe(options.backdropSpriteSystem);
+  });
 
   it('registers readable weapon parameters', () => {
     const weaponSystem = {

@@ -26,9 +26,11 @@ import {
   setActiveManualResolutionScale,
   getActiveRenderLook,
 } from '@engine/2-systems/render/PS1RenderingPipeline';
+import type { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
 import {
   AdminPanelController,
   type EngineSceneLike,
+  SPAWNABLE_ITEMS,
 } from '../../../2-systems/editor/admin/AdminPanelController';
 import { AdminVisualizer } from '../../../2-systems/editor/admin/AdminVisualizer';
 import { AdminPanelUI } from '../../ui/admin/AdminPanelUI';
@@ -39,7 +41,7 @@ import { loadFrontierCharacterProfile } from '../../ui/AureliaAttributeAllocator
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { onUpdate, onRender } from '../../../4-runtime/runtime/foundation/GameLoop';
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import { gameBus, initializeEntityAttributes } from '@engine/1-kernel/core/public-api';
 
 /**
  * Reused THREE.Vector3 for the camera-forward query. Kept module-scoped so the
@@ -345,8 +347,36 @@ export function Phase5_UIRuntime(
         }>('multiplayerClient')?.sendDevCommand?.(command, data);
       },
       // ── Graphics effects (GRAPHICS tab) ────────────────────────────────
-      // Removed: the GRAPHICS tab was removed from AdminPanelController. These
-      // dependencies no longer exist on AdminPanelDependencies.
+      // Wired through EngineRuntimeApi + the atmosphere manager so toggling
+      // anything in the GRAPHICS tab actually changes the live pipeline.
+      setGraphicsLook: (look: RenderLook) => Engine.setGraphicsLook(look),
+      getGraphicsLook: () => getActiveRenderLook() ?? null,
+      setPostProcessingEnabled: (enabled: boolean) => Engine.setEnginePostProcessingEnabled(enabled),
+      getPostProcessingEnabled: () => Engine.getAtmosphericEffectsManager()?.isPostProcessingEnabled?.() ?? null,
+      setFogEnabled: (enabled: boolean) => Engine.setEngineFogEnabled(enabled),
+      getFogEnabled: () => Engine.getAtmosphericEffectsManager()?.isFogEnabled?.() ?? null,
+      setLightingEnabled: (enabled: boolean) => Engine.setEngineLightingEnabled(enabled),
+      getLightingEnabled: () => Engine.getAtmosphericEffectsManager()?.isLightingEnabled?.() ?? null,
+      setCameraEffectsEnabled: (enabled: boolean) => Engine.setEngineCameraEffectsEnabled(enabled),
+      getCameraEffectsEnabled: () => Engine.getAtmosphericEffectsManager()?.isCameraEffectsEnabled?.() ?? null,
+      setPipelineEnabled: (enabled: boolean) => Engine.setEnginePipelineEnabled(enabled),
+      getPipelineEnabled: () => Engine.isEnginePipelineEnabled(),
+      setFilmGrainIntensity: (intensity: number) => Engine.setEngineFilmGrainIntensity(intensity),
+      getFilmGrainIntensity: () => null,
+      setVignetteIntensity: (intensity: number) => Engine.setEngineVignetteIntensity(intensity),
+      getVignetteIntensity: () => null,
+      setPipelineFogIntensity: (intensity: number) => Engine.setEnginePipelineFog(intensity),
+      getPipelineFogIntensity: () => null,
+      setPipelineDithering: (intensity: number) => Engine.setEnginePipelineDithering(intensity),
+      getPipelineDithering: () => null,
+      setPipelineColorBits: (bits: number) => Engine.setEnginePipelineColorBits(bits),
+      getPipelineColorBits: () => null,
+      setCrunchySettings: (settings) => Engine.setEngineCrunchySettings(settings),
+      getCrunchySettings: () => null,
+      setAdaptiveQualityEnabled: (enabled: boolean) => setActiveAdaptiveQualityEnabled(enabled),
+      getAdaptiveQualityEnabled: () => getActiveAdaptiveQualityState()?.enabled ?? null,
+      setManualResolutionScale: (scale: number | null) => setActiveManualResolutionScale(scale),
+      getManualResolutionScale: () => getActiveAdaptiveQualityState()?.scale ?? null,
       teleport: (position) => {
         const player = findLocalPlayer();
         if (player) {
@@ -355,6 +385,32 @@ export function Phase5_UIRuntime(
         }
         // No player entity yet: move the camera so the teleport is observable.
         Engine.getEngineCamera()?.position.set(position.x, position.y, position.z);
+      },
+      spawnObjectPickup: (itemId, position) => {
+        const entityManager = Engine.getEntityManager();
+        const entityRenderer = Engine.getEntityRenderer();
+        const stateManager = Engine.getStateManagerInstance();
+        if (!entityManager || !entityRenderer || !stateManager) {
+          console.warn('[AdminPanel] Object spawn unavailable: core systems not ready');
+          return;
+        }
+        const itemDef = SPAWNABLE_ITEMS.find((i) => i.id === itemId);
+        const color = itemDef?.color ?? 0x4c87c3;
+        const entity = entityManager.createEntity('EditorObject_Cube', { position, rotation: { x: 0, y: 0, z: 0 } });
+        entity.addComponent({ name: 'render', data: { meshType: 'box', color, geometry: { width: 0.6, height: 0.8, depth: 0.6 } } });
+        entity.addComponent({
+          name: 'interactable',
+          data: {
+            type: 'interactable',
+            interactionType: 'item',
+            pickupable: true,
+            highlightable: true,
+            itemId,
+            prompt: itemDef?.label ?? itemId,
+          },
+        });
+        entityRenderer.syncEntity(entity);
+        initializeEntityAttributes(entity, stateManager, { hasHitbox: true, isScriptGate: false, isInvisible: false });
       },
       notify: (message) => gameHUD.showNotification(message, 1.6),
     }, visualizer);

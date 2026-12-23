@@ -9,3 +9,4 @@ export * from '../../../2-systems/gameplay/systems/2d/ParallaxSystem';
 export * from '../../../2-systems/gameplay/systems/2d/SpriteRenderSystem';
 export * from '../../../2-systems/gameplay/systems/2d/UI2DSystem';
 export * from '../../../2-systems/gameplay/systems/2d/SpritePrefabExtension';
+export * from '../../../2-systems/gameplay/systems/2d/BackdropSpriteSystem';

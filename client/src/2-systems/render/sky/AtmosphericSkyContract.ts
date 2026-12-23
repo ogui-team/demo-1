@@ -12,7 +12,17 @@ import * as THREE from 'three';
  */
 
 /** Weather state identities. Each is a named, tuned starting point. */
-export type WeatherPresetId = 'clear_day' | 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
+export type WeatherPresetId =
+  | 'clear_day'
+  | 'clear_night'
+  | 'overcast_mist'
+  | 'storm_front'
+  | 'lunar_eclipse'
+  | 'golden_hour'
+  | 'dawn_drama'
+  | 'heavy_overcast'
+  | 'tropical_cumulus'
+  | 'dusky';
 
 /**
  * The time of day a session starts at when nobody asked for one: NOON.
@@ -61,6 +71,8 @@ export interface WeatherPreset {
   starVisibility: number;
   /** Moon disc + corona visibility [0..1]; an eclipse dims it. */
   moonVisibility: number;
+  /** Sun disc visibility cap [0..1]. The coordinator multiplies by the daylight gate, so the sun is only drawn while it is above the horizon. */
+  sunVisibility: number;
   /** Sky gradient + fog colours for this weather. */
   skyTop: THREE.Color;
   skyHorizon: THREE.Color;
@@ -83,6 +95,7 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.0,
     starVisibility: 0.0,
     moonVisibility: 0.0,
+    sunVisibility: 1.0,
     skyTop: new THREE.Color(0x6fa8dc),
     skyHorizon: new THREE.Color(0x9fd0e8),
     fogColor: new THREE.Color(0x9fd0e8),
@@ -100,6 +113,7 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.0,
     starVisibility: 1.0,
     moonVisibility: 1.0,
+    sunVisibility: 0.0,
     skyTop: new THREE.Color(0x03040a),
     skyHorizon: new THREE.Color(0x05070e),
     fogColor: new THREE.Color(0x05070e),
@@ -117,6 +131,7 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.05,
     starVisibility: 0.12,
     moonVisibility: 0.35,
+    sunVisibility: 0.7,
     skyTop: new THREE.Color(0x0b0d13),
     skyHorizon: new THREE.Color(0x111318),
     fogColor: new THREE.Color(0x111318),
@@ -134,6 +149,7 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.9,
     starVisibility: 0.0,
     moonVisibility: 0.18,
+    sunVisibility: 0.4,
     skyTop: new THREE.Color(0x07070a),
     skyHorizon: new THREE.Color(0x0d0d11),
     fogColor: new THREE.Color(0x0d0d11),
@@ -152,11 +168,102 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     starVisibility: 0.85,
     // The corona stays but the disc is masked — the phase slider drives the umbra.
     moonVisibility: 0.9,
+    sunVisibility: 0.0,
     skyTop: new THREE.Color(0x05040c),
     skyHorizon: new THREE.Color(0x0f070e),
     fogColor: new THREE.Color(0x0f070e),
     fogDensity: 0.007,
     nightAmbient: 0.9,
+  }),
+  golden_hour: () => ({
+    id: 'golden_hour',
+    label: 'GOLDEN HOUR',
+    cloudCoverage: 0.7,
+    cloudDensity: 0.6,
+    cloudScale: 1.8,
+    cirrusAmount: 0.5,
+    wind: new THREE.Vector2(0.2, 0.1),
+    precipitation: 0.0,
+    starVisibility: 0.0,
+    moonVisibility: 0.0,
+    sunVisibility: 1.0,
+    skyTop: new THREE.Color(0x1a3a5c),
+    skyHorizon: new THREE.Color(0xff8c42),
+    fogColor: new THREE.Color(0xffa055),
+    fogDensity: 0.004,
+    nightAmbient: 1.0,
+  }),
+  dawn_drama: () => ({
+    id: 'dawn_drama',
+    label: 'DAWN DRAMA',
+    cloudCoverage: 0.85,
+    cloudDensity: 0.75,
+    cloudScale: 2.0,
+    cirrusAmount: 0.6,
+    wind: new THREE.Vector2(0.15, 0.05),
+    precipitation: 0.0,
+    starVisibility: 0.3,
+    moonVisibility: 0.2,
+    sunVisibility: 0.8,
+    skyTop: new THREE.Color(0x2a1a4a),
+    skyHorizon: new THREE.Color(0xff6b35),
+    fogColor: new THREE.Color(0xff7f50),
+    fogDensity: 0.005,
+    nightAmbient: 0.8,
+  }),
+  heavy_overcast: () => ({
+    id: 'heavy_overcast',
+    label: 'HEAVY OVERCAST',
+    cloudCoverage: 0.95,
+    cloudDensity: 0.85,
+    cloudScale: 1.6,
+    cirrusAmount: 0.3,
+    wind: new THREE.Vector2(0.3, 0.2),
+    precipitation: 0.15,
+    starVisibility: 0.0,
+    moonVisibility: 0.0,
+    sunVisibility: 0.2,
+    skyTop: new THREE.Color(0x3a3a3a),
+    skyHorizon: new THREE.Color(0x5a5a5a),
+    fogColor: new THREE.Color(0x5a5a5a),
+    fogDensity: 0.012,
+    nightAmbient: 0.5,
+  }),
+  tropical_cumulus: () => ({
+    id: 'tropical_cumulus',
+    label: 'TROPICAL CUMULUS',
+    cloudCoverage: 0.6,
+    cloudDensity: 0.5,
+    cloudScale: 2.2,
+    cirrusAmount: 0.4,
+    wind: new THREE.Vector2(0.2, 0.15),
+    precipitation: 0.0,
+    starVisibility: 0.0,
+    moonVisibility: 0.0,
+    sunVisibility: 1.0,
+    skyTop: new THREE.Color(0x3a8fd4),
+    skyHorizon: new THREE.Color(0x87ceeb),
+    fogColor: new THREE.Color(0x87ceeb),
+    fogDensity: 0.003,
+    nightAmbient: 1.0,
+  }),
+  dusky: () => ({
+    id: 'dusky',
+    label: 'DUSKY',
+    cloudCoverage: 0.88,
+    cloudDensity: 0.8,
+    cloudScale: 1.9,
+    cirrusAmount: 0.7,
+    wind: new THREE.Vector2(0.1, 0.05),
+    precipitation: 0.0,
+    starVisibility: 0.5,
+    moonVisibility: 0.6,
+    sunVisibility: 0.3,
+    skyTop: new THREE.Color(0x1a1a2e),
+    skyHorizon: new THREE.Color(0xc45a3c),
+    fogColor: new THREE.Color(0x8b3a3a),
+    fogDensity: 0.007,
+    nightAmbient: 0.7,
   }),
 };
 
@@ -201,12 +308,14 @@ export function buildAtmosphericSkyUniforms(): AtmosphericSkyUniforms {
     uPrecipitation: { value: 0.0 },
     uStarVisibility: { value: 1.0 },
     uMoonVisibility: { value: 1.0 },
+    uSunVisibility: { value: 0.0 },
     uNightAmbient: { value: 1.0 },
     // Colour. Defaults are the `clear_night` preset, so a dome built without a
     // weather call still paints the same near-black sky.
     uSkyTop: { value: new THREE.Color(0x03040a) },
     uSkyHorizon: { value: new THREE.Color(0x05070e) },
     uMoonColor: { value: new THREE.Color(0xdde6f2) },
+    uSunColor: { value: new THREE.Color(0xfff1d6) },
     uFogColor: { value: new THREE.Color(0x05070e) },
   };
 }

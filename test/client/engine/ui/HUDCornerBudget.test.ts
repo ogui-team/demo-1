@@ -99,6 +99,12 @@ function stubController(): AdminPanelController {
     getWorldDarkness: () => 0,
     getAlchemyState: () => ({ level: 1, corrupted: false }),
     getAtmosphereState: () => ({ active: false, timeOfDay: 0.5, weather: 'clear_day' }),
+    // Read while BUILDING the objects tab: the item list it iterates and the
+    // objectSpawn state its count/mode controls bind to. The proxy no-op
+    // answers undefined for both, which crashes the build before the corner
+    // measurement ever runs.
+    getAvailableSpawnableItems: () => [],
+    objectSpawn: { itemId: 'weapon_assault_rifle', count: 1, spawnAtCrosshair: false, lastSpawned: 0 },
     // The real lookup, not a fake one.
     //
     // `AdminPanelUI.buildDom()` reads the spawned variant's authored stats -

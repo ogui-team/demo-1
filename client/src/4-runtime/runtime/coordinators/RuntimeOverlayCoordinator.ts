@@ -29,6 +29,8 @@ import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
 import { startDayNightCycle, readDayNightOptions } from './DayNightCycleRuntime';
 import { startAtmosphericSky, readAtmosphericSkyOptions } from './AtmosphericSkyRuntime';
+import { HubBackdropVariantTracker } from '@engine/2-systems/render/2d/HubBackdropVariant';
+import { getActiveBootstrapProfile } from '../bootstrap/BootstrapProfiles';
 // Type-only, so it erases at compile time and adds no runtime edge to the
 // spawning system. Imported rather than restated: the inline copy of this shape
 // is what drifted out of sync with the implementation in the first place.
@@ -144,6 +146,8 @@ export class RuntimeOverlayCoordinator {
   private deathScreenActions: DeathScreenActions | null = null;
   /** Suppresses the wave/main-menu death buttons for non-wave game modes. */
   private deathActionsSuppressed = false;
+  /** Chooses the hub backdrop from the player's position, never from camera rotation. */
+  private readonly backdropVariantTracker = new HubBackdropVariantTracker();
 
   constructor(config: RuntimeOverlayCoordinatorConfig) {
     this.config = config;
@@ -368,6 +372,17 @@ export class RuntimeOverlayCoordinator {
     this.runtimeDisposers.push(startAtmosphericSky({
       ...skyOptions,
       enabled: skyEnabled,
+      // Hub world: the 2D backdrop layer sits behind the 3D clear, so show it
+      // as a 3D sky instead of the procedural dome. Any other mode keeps the dome.
+      backdropSky: () => getActiveBootstrapProfile().id === 'hub',
+      // The hub quad is region-correlated: ocean/forest/high-mountain/lowland,
+      // chosen from the player's position with a hold period so it never flips
+      // on a graze or on camera rotation. Injected so 2-systems stays layer-pure.
+      backdropVariant: (timeSeconds: number) => {
+        const camera = Engine.getEngineCamera();
+        if (!camera) return 'mountains';
+        return this.backdropVariantTracker.update(camera.position.x, camera.position.z, timeSeconds);
+      },
       // The reader's own `enabled` path selects `clear_night`; without this
       // fallback a default-on sky (no query param at all) would keep the
       // coordinator's `clear_day` construction default and read as "the sky

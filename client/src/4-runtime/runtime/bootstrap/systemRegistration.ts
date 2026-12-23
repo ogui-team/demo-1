@@ -62,6 +62,7 @@ export interface RegisterSystemMetadataOptions {
   tilemapSystem: unknown;
   foliageEntityBridgeSystem: FoliageEntityBridgeSystem;
   parallax2DSystem: unknown;
+  backdropSpriteSystem: unknown;
   spriteRenderSystem: unknown;
   foliageSystem: FoliageSystem;
   ui2DSystem: unknown;
@@ -121,6 +122,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     inventorySystem,
     tilemapSystem,
     parallax2DSystem,
+    backdropSpriteSystem,
     spriteRenderSystem,
     foliageEntityBridgeSystem,
     foliageSystem,
@@ -500,6 +502,12 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         id: 'parallax2DSystem',
         system: parallax2DSystem,
         metadata: { displayName: 'Parallax 2D System', category: 'Rendering', order: 39 },
+        capabilities: { usesEventBus: true, exposesDebug: true, deterministic: true },
+      },
+      {
+        id: 'backdropSpriteSystem',
+        system: backdropSpriteSystem,
+        metadata: { displayName: 'Backdrop Sprite System', category: 'Rendering', order: 38 },
         capabilities: { usesEventBus: true, exposesDebug: true, deterministic: true },
       },
       {

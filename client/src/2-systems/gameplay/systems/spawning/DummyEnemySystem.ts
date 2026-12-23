@@ -1922,6 +1922,8 @@ let fired = false;
     packRole?: number,
     scaleMultiplier: number = 1,
     modelKeyOverride?: string | null,
+    /** Admin/cheat bypass: spawn even when local spawning is suppressed (multiplayer frontier). Default false so normal zone/pack spawners stay suppressed. */
+    forceAdmin: boolean = false,
   ): EntityHandle | null {
     // LOCAL SPAWNING IS SUPPRESSED � checked HERE, at the single choke point.
     //
@@ -1940,7 +1942,10 @@ let fired = false;
     //
     // Singleplayer is unaffected � `setLocalSpawningSuppressed` is only wired in
     // multiplayer, and the predicate answers false there.
-    if (this.localSpawningSuppressed?.() === true) {
+    //
+    // `forceAdmin` lets the admin panel and dev tools override the suppression
+    // without weakening the guard for normal gameplay spawners.
+    if (!forceAdmin && this.localSpawningSuppressed?.() === true) {
       return null;
     }
 

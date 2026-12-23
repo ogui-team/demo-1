@@ -30,6 +30,7 @@ const TAB_LABELS: Record<AdminTabId, string> = {
   graphics: 'GRAPHICS',
   console: 'CONSOLE',
   abilities: 'SPELLS',
+  objects: 'OBJECTS',
 };
 
 const TIME_SCALE_PRESETS: ReadonlyArray<{ label: string; scale: number }> = [
@@ -92,6 +93,7 @@ export class AdminPanelUI {
   private body!: HTMLDivElement;
   private tabBar!: HTMLDivElement;
   private tabBodies = new Map<AdminTabId, HTMLDivElement>();
+  private objectButtons = new Map<string, HTMLButtonElement>();
   private editorHeaderButton: HTMLButtonElement | null = null;
 
   private open = false;
@@ -410,6 +412,7 @@ export class AdminPanelUI {
     this.buildGraphicsTab();
     this.buildConsoleTab();
     this.buildAbilitiesTab();
+    this.buildObjectsTab();
 
     this.statusLine = this.track(document.createElement('div'));
     Object.assign(this.statusLine.style, {
@@ -1598,6 +1601,72 @@ export class AdminPanelUI {
   }
 
   // ─── Tab E ────────────────────────────────────────────────────────────────
+
+  // ─── Tab G: object spawner ─────────────────────────────────────────────────
+
+  private buildObjectsTab(): void {
+    const host = this.tabBodies.get('objects');
+    if (!host) return;
+
+    const items = this.controller.getAvailableSpawnableItems();
+
+    // ── Item selector ──
+    const pick = this.createSection(host, 'WHAT TO SPAWN');
+    const pickRow = this.createRow(pick, 'Item');
+    this.objectButtons = new Map<string, HTMLButtonElement>();
+    for (const item of items) {
+      const btn = this.createSmallButton(item.label, () => {
+        this.controller.setObjectSpawnItem(item.id);
+        this.refreshObjectButtons();
+      });
+      Object.assign(btn.style, {
+        border: `1px solid ${OGUI.borderDim}`,
+        color: OGUI.textSec,
+        marginRight: '4px',
+        marginBottom: '4px',
+      });
+      pickRow.appendChild(btn);
+      // Keyed by the button just created — reading pickRow.lastElementChild in
+      // a second loop would map every id onto the final button.
+      this.objectButtons.set(item.id, btn);
+    }
+    this.refreshObjectButtons();
+
+    // ── Count ──
+    const cnt = this.createSection(host, 'COUNT');
+    const cntRow = this.createRow(cnt, 'How many');
+    this.createSlider(cntRow, 'objectSpawnCount', '', 1, 50, 1, this.controller.objectSpawn.count,
+      (v) => this.controller.setObjectSpawnCount(v));
+
+    // ── Mode ──
+    const mode = this.createSection(host, 'WHERE');
+    const modeRow = this.createRow(mode, 'Spawn at');
+    this.createToggle(modeRow, 'crosshair', 'CROSSHAIR', this.controller.objectSpawn.spawnAtCrosshair,
+      (v) => this.controller.setObjectSpawnAtCrosshair(v));
+    const modeHint = document.createElement('div');
+    modeHint.textContent = 'Off: around your feet. On: where your crosshair points.';
+    modeHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
+    mode.appendChild(modeHint);
+
+    // ── Go ──
+    const go = this.createSection(host, 'SPAWN');
+    const goRow = this.createRow(go, '');
+    this.createSmallButton('SPAWN OBJECTS', () => this.controller.spawnObject());
+    const logHint = document.createElement('div');
+    logHint.textContent = 'Spawned items are interactable pickups — walk up and press E to collect.';
+    logHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
+    go.appendChild(logHint);
+    void goRow;
+  }
+
+  private refreshObjectButtons(): void {
+    const current = this.controller.objectSpawn.itemId;
+    for (const [id, button] of this.objectButtons) {
+      const active = id === current;
+      button.style.background = active ? 'rgba(180,180,180,0.14)' : 'rgba(0,0,0,0.4)';
+      button.style.color = active ? OGUI.textWhite : OGUI.textSec;
+    }
+  }
 
   private buildConsoleTab(): void {
     const host = this.tabBodies.get('console');

@@ -80,6 +80,10 @@ import { WORLD_LABELS_ENABLED, createDisabledLabelSprite } from './worldLabels';
 
 export const AURELIA_SPAWN_POINTS = AURELIA_ANCHORS;
 
+/** The starting spawn coordinates, derived once from the shared constant. */
+const STARTING_SPAWN_X = AURELIA_STARTING_SPAWN.x;
+const STARTING_SPAWN_Z = AURELIA_STARTING_SPAWN.z;
+
 interface AureliaWorldContext extends LevelBuilderContext {
   tagGeneratedBoundsEntity: (entity: Entity, layer: 'static-world-bounds' | 'generated-collision-hull') => void;
   /** Registers the heightfield as the authoritative world floor for movement. */
@@ -652,8 +656,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       instancedProps.revealTerrainChunk(chunk.chunkX, chunk.chunkZ);
     };
 
-    const spawnX = AURELIA_STARTING_SPAWN.x;
-    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    const spawnX = STARTING_SPAWN_X;
+    const spawnZ = STARTING_SPAWN_Z;
     const nearChunkData = await terrainWorker.buildChunksInRange(spawnX, spawnZ, 3);
 
     // Remove the placeholder and add the near chunks.
@@ -2430,8 +2434,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       if (dx * dx + dz * dz < 8 * 8) return false;
     }
     // Keep the starting meadow/camp clear (hand-edited later).
-    const sdx = x - AURELIA_STARTING_SPAWN.x;
-    const sdz = z - AURELIA_STARTING_SPAWN.z;
+    const sdx = x - STARTING_SPAWN_X;
+    const sdz = z - STARTING_SPAWN_Z;
     if (sdx * sdx + sdz * sdz < 26 * 26) return false;
     return true;
   };
@@ -3686,8 +3690,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (prefabSystem && typeof prefabSystem.create === 'function') {
       const doorOffsetX = 7;
       const doorOffsetZ = 4;
-      const doorX = AURELIA_STARTING_SPAWN.x + doorOffsetX;
-      const doorZ = AURELIA_STARTING_SPAWN.z + doorOffsetZ;
+      const doorX = STARTING_SPAWN_X + doorOffsetX;
+      const doorZ = STARTING_SPAWN_Z + doorOffsetZ;
       const doorY = getAureliaTerrainHeight(doorX, doorZ);
       prefabSystem.create('prop_door_single', { x: doorX, y: doorY, z: doorZ }, {
         rotation: { x: 0, y: Math.PI * 0.15, z: 0 },
@@ -3718,8 +3722,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // player ends up spawning in the hub or at the wrong place. Place it at the
   // real starting spawn so the play path resolves the same ground the builders use.
   try {
-    const spawnX = AURELIA_STARTING_SPAWN.x;
-    const spawnZ = AURELIA_STARTING_SPAWN.z;
+    const spawnX = STARTING_SPAWN_X;
+    const spawnZ = STARTING_SPAWN_Z;
     const spawnY = getAureliaTerrainHeight(spawnX, spawnZ);
     const spawnEntity = entityManager?.createEntity('PlayerSpawnPoint', {
       position: { x: spawnX, y: spawnY, z: spawnZ },

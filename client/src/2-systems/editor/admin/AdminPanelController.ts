@@ -91,6 +91,7 @@ export interface DummyEnemySystemLike {
     packRole?: number,
     scaleMultiplier?: number,
     modelKeyOverride?: string | null,
+    forceAdmin?: boolean,
   ): number | null;
   /**
    * Zero-allocation grid batch spawn. This is the only path that can put
@@ -244,10 +245,10 @@ export interface CameraLike {
 
 // ─── Panel state ────────────────────────────────────────────────────────────
 
-export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'graphics' | 'console' | 'abilities';
+export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'graphics' | 'console' | 'abilities' | 'objects';
 
 export const ADMIN_TAB_IDS: readonly AdminTabId[] = [
-  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'graphics', 'console', 'abilities',
+  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'graphics', 'console', 'abilities', 'objects',
 ] as const;
 
 export type AdminLogSeverity = 'info' | 'warn' | 'error';
@@ -626,6 +627,8 @@ export interface AdminPanelDependencies {
   setWeatherIntensity?: (intensity: number) => void;
   getWeatherIntensity?: () => number | null;
   teleport: (position: Vector3) => void;
+  /** Spawn a live pickup entity for an object-spawner item at a world position. */
+  spawnObjectPickup?: (itemId: string, position: { x: number; y: number; z: number }) => void;
   notify: (message: string) => void;
 }
 
@@ -644,6 +647,46 @@ function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
 }
+
+export interface CampSpawnState {
+  count: number;
+  leashRadius: number;
+  lastSpawned: number;
+}
+
+export interface ObjectSpawnState {
+  itemId: string;
+  count: number;
+  spawnAtCrosshair: boolean;
+  lastSpawned: number;
+}
+
+export interface SpawnableItemDef {
+  readonly id: string;
+  readonly label: string;
+  readonly category: 'Weapon' | 'Tome' | 'Accessory' | 'Misc';
+  readonly color: number;
+}
+
+/** Items the OBJECTS tab can drop into the world as live pickups. */
+export const SPAWNABLE_ITEMS: readonly SpawnableItemDef[] = [
+  { id: 'debug_fireball', label: 'Fireball Tome', category: 'Misc', color: 0xff8f33 },
+  { id: 'weapon_assault_rifle', label: 'Assault Rifle', category: 'Weapon', color: 0x4c87c3 },
+  { id: 'weapon_sniper_rifle', label: 'Sniper Rifle', category: 'Weapon', color: 0x3a6a4a },
+  { id: 'weapon_incinerator_gauntlet', label: 'Incinerator Gauntlet', category: 'Weapon', color: 0xff5e33 },
+  { id: 'tome_necromancy', label: 'Necromancy Tome', category: 'Tome', color: 0x8a44ff },
+  { id: 'offhand_arcane', label: 'Arcane Focus', category: 'Accessory', color: 0x4de0d0 },
+  { id: 'tome_ice_lance', label: 'Ice Lance Tome', category: 'Tome', color: 0x88ccff },
+  { id: 'tome_fire_imp', label: 'Infernal Grimoire', category: 'Tome', color: 0xff7a33 },
+  { id: 'tome_ice_golem', label: 'Frostbound Grimoire', category: 'Tome', color: 0xb8e8ff },
+  { id: 'tome_arcane_advanced', label: 'Grand Arcane Tome', category: 'Tome', color: 0xd4a0ff },
+  { id: 'tome_poison', label: 'Tome of Plagues', category: 'Tome', color: 0x6ac84f },
+  { id: 'tome_holy', label: 'Holy Scripture', category: 'Tome', color: 0xffe9a8 },
+  { id: 'tome_storm_loop', label: 'Storm Loop Sigil', category: 'Tome', color: 0x9fd4ff },
+  { id: 'ring_dash', label: 'Ring of Momentum', category: 'Accessory', color: 0xffd166 },
+  { id: 'ring_summoner', label: "Necromancer's Seal", category: 'Accessory', color: 0xb388ff },
+  { id: 'prism_guardian', label: 'Guardian Prism', category: 'Accessory', color: 0x7ad8ff },
+];
 
 export class AdminPanelController {
   private readonly deps: AdminPanelDependencies;
@@ -807,6 +850,19 @@ export class AdminPanelController {
     stressHeadless: false,
     stressPendingVisuals: [],
     lastSpawnResult: null,
+  };
+
+  campSpawner: CampSpawnState = {
+    count: 4,
+    leashRadius: 10,
+    lastSpawned: 0,
+  };
+
+  objectSpawn: ObjectSpawnState = {
+    itemId: 'weapon_assault_rifle',
+    count: 1,
+    spawnAtCrosshair: false,
+    lastSpawned: 0,
   };
 
   /**
@@ -1311,6 +1367,7 @@ export class AdminPanelController {
         undefined,
         1,
         this.spawn.modelKeyOverride,
+        true, // forceAdmin: admin panel bypasses multiplayer local-spawn suppression
       );
       if (handle !== null) spawned += 1;
     }
@@ -1369,6 +1426,7 @@ export class AdminPanelController {
         undefined,
         1,
         this.spawn.modelKeyOverride,
+        true, // forceAdmin: admin panel bypasses multiplayer local-spawn suppression
       );
       if (handle !== null) spawned += 1;
     }
@@ -2950,4 +3008,129 @@ export class AdminPanelController {
     // Remove the gizmo root and dispose every geometry/material it created.
     this.visualizer?.dispose();
   }
+  // ─── Static camp spawner ───────────────────────────────────────────────────
+
+  setCampSpawnCount(count: number): void {
+    this.campSpawner.count = clamp(count, 1, 50);
+    this.emitStateChanged();
+  }
+
+  setCampLeashRadius(radius: number): void {
+    this.campSpawner.leashRadius = clamp(radius, 1, 120);
+    this.emitStateChanged();
+  }
+
+  /** Spawn a static camp of the selected mob around the player, leashed in place. */
+  spawnCamp(): void {
+    if (this.deps.isInPlayMode && !this.deps.isInPlayMode()) {
+      this.appendLog('Spawn blocked: not in play mode. Start a game first.', 'warn');
+      return;
+    }
+    const dummy = this.dummyEnemySystem();
+    if (!dummy || typeof dummy.spawnDummy !== 'function') {
+      this.appendLog('Camp spawn unavailable: no enemy system', 'error');
+      return;
+    }
+    const origin = this.deps.getLocalPlayerPosition() ?? this.deps.getCamera()?.position ?? { x: 0, y: 1, z: 0 };
+    const count = clamp(this.campSpawner.count, 1, 50);
+    const leashRadius = clamp(this.campSpawner.leashRadius, 1, 120);
+    const cx = origin.x;
+    const cz = origin.z;
+    let spawned = 0;
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / Math.max(count, 1)) * Math.PI * 2;
+      const handle = dummy.spawnDummy(
+        cx + Math.cos(angle) * 4,
+        origin.y + 1,
+        cz + Math.sin(angle) * 4,
+        this.spawn.enemyType,
+        this.spawn.variantId,
+        'admin_camp',
+        clamp(this.spawn.level, 1, 50),
+        { x: cx, z: cz, radius: leashRadius },
+        undefined,
+        1,
+        this.spawn.modelKeyOverride,
+        true, // forceAdmin: admin panel bypasses multiplayer local-spawn suppression
+      );
+      if (handle !== null) spawned += 1;
+    }
+    this.campSpawner.lastSpawned += spawned;
+    this.appendLog(
+      `Static camp: ${spawned}/${count} ${this.spawn.modelKeyOverride ?? this.spawn.variantId} at (${cx.toFixed(0)},${cz.toFixed(0)}), leash r=${leashRadius}m`,
+      spawned === count ? 'info' : 'warn',
+    );
+    this.emitStateChanged();
+  }
+
+  // ─── Object spawner (weapons, tomes, accessories) ──────────────────────────
+
+  getAvailableSpawnableItems(): readonly SpawnableItemDef[] {
+    return SPAWNABLE_ITEMS;
+  }
+
+  setObjectSpawnItem(itemId: string): void {
+    if (!SPAWNABLE_ITEMS.some((i) => i.id === itemId)) {
+      this.appendLog(`Unknown spawnable item: ${itemId}`, 'error');
+      return;
+    }
+    this.objectSpawn.itemId = itemId;
+    this.appendLog(`Object spawn item → ${itemId}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setObjectSpawnCount(count: number): void {
+    this.objectSpawn.count = clamp(count, 1, 50);
+    this.emitStateChanged();
+  }
+
+  setObjectSpawnAtCrosshair(enabled: boolean): void {
+    this.objectSpawn.spawnAtCrosshair = enabled;
+    this.appendLog(`Spawn at crosshair → ${enabled}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /** Drop `objectSpawn.count` copies of `objectSpawn.itemId` at the player's feet (or crosshair). */
+  spawnObject(): void {
+    if (this.deps.isInPlayMode && !this.deps.isInPlayMode()) {
+      this.appendLog('Spawn blocked: not in play mode. Start a game first.', 'warn');
+      return;
+    }
+    if (!this.deps.spawnObjectPickup) {
+      this.appendLog('Object spawn unavailable: no pickup spawner wired', 'error');
+      return;
+    }
+    const origin = this.deps.getLocalPlayerPosition() ?? this.deps.getCamera()?.position ?? { x: 0, y: 1, z: 0 };
+    const count = clamp(this.objectSpawn.count, 1, 50);
+    let spawned = 0;
+    if (this.objectSpawn.spawnAtCrosshair) {
+      const camera = this.deps.getCamera?.();
+      const forward = camera?.getWorldDirection?.(FORWARD) ?? FORWARD;
+      const bx = (camera?.position.x ?? origin.x) + forward.x * 4;
+      const by = (camera?.position.y ?? origin.y) + 1;
+      const bz = (camera?.position.z ?? origin.z) + forward.z * 4;
+      for (let i = 0; i < count; i += 1) {
+        this.deps.spawnObjectPickup(this.objectSpawn.itemId, {
+          x: bx + (i % 3) * 0.8 - 0.8,
+          y: by,
+          z: bz + Math.floor(i / 3) * 0.8,
+        });
+        spawned += 1;
+      }
+    } else {
+      for (let i = 0; i < count; i += 1) {
+        const angle = (i / Math.max(count, 1)) * Math.PI * 2;
+        this.deps.spawnObjectPickup(this.objectSpawn.itemId, {
+          x: origin.x + Math.cos(angle) * 2,
+          y: origin.y + 0.5,
+          z: origin.z + Math.sin(angle) * 2,
+        });
+        spawned += 1;
+      }
+    }
+    this.objectSpawn.lastSpawned += spawned;
+    this.appendLog(`Spawned ${spawned}/${count} ${this.objectSpawn.itemId}`, spawned === count ? 'info' : 'warn');
+    this.emitStateChanged();
+  }
+
 }

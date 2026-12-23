@@ -9,7 +9,12 @@ type AtlasLookup = {
 	noteUsage(atlasId: string, count: number): void;
 };
 
+export interface ParallaxSystemOptions {
+	isHub?: () => boolean;
+}
+
 export class ParallaxSystem {
+	private readonly isHub: () => boolean;
 	private readonly scene = new THREE.Scene();
 	private readonly layers: ParallaxLayer2D[] = [
 		{ id: 'hills_far', atlasId: 'corridor_2d_demo', frame: 'parallax_hills', factorX: 0.15, factorY: 0.05, y: 3, width: 28, height: 10, tint: 0xa8c6ff },
@@ -18,6 +23,14 @@ export class ParallaxSystem {
 	private readonly batches = new Map<string, SpriteBatch2D>();
 	private systemContext: SystemContext | null = null;
 	private lastRenderedLayerCount = -1;
+
+	constructor(options: ParallaxSystemOptions = {}) {
+		this.isHub = options.isHub ?? (() => false);
+	}
+
+	private get enabled(): boolean {
+		return !this.isHub();
+	}
 
 	init(ctx: SystemContext): void {
 		this.systemContext = ctx;
@@ -42,7 +55,8 @@ export class ParallaxSystem {
 	getDebugState(): Record<string, unknown> {
 		return {
 			status: 'ok',
-			active: true,
+			active: this.enabled,
+			hub: this.isHub(),
 			metrics: {
 				layerCount: this.layers.length,
 			},
@@ -50,6 +64,7 @@ export class ParallaxSystem {
 	}
 
 	update(): void {
+		if (!this.enabled) return;
 		const atlasSystem = this.systemContext?.systems.spriteAtlasSystem as AtlasLookup | undefined;
 		const camera2D = this.systemContext?.systems.camera2DSystem as { getBounds(): { left: number; right: number; top: number; bottom: number } } | undefined;
 		if (!atlasSystem || !camera2D) return;
@@ -100,6 +115,7 @@ export class ParallaxSystem {
 	}
 
 	getRenderPasses(): TwoDRenderPass[] {
+		if (!this.enabled) return [];
 		const camera2D = this.systemContext?.systems.camera2DSystem as { getWorldCamera(): THREE.Camera } | undefined;
 		if (!camera2D) return [];
 		return [{ layer: 'background', scene: this.scene, camera: camera2D.getWorldCamera() }];
