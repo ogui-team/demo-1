@@ -10,7 +10,7 @@ import { setRaycastLayersRecursive } from '../../../1-kernel/core/RaycastLayers'
 import { gameBus } from '../../../1-kernel/core/EventBus';
 import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/SystemContract';
 import {
-  AVATAR_ROOT_OFFSET_Y,
+  avatarRootOffsetY,
   AvatarAppearance,
   AvatarAppearanceInput,
   AvatarRig,
@@ -704,7 +704,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       record.lastVisualX = position.x;
       record.lastVisualZ = position.z;
 
-      group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
+      group.position.set(position.x, this.toVisualGroundY(position.y, record.isCrouching), position.z);
       group.rotation.set(0, rotation.y, 0);
     }
 
@@ -1102,7 +1102,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           const currentGroup = this.playerGroups.get(we.id);
           const pos: Vector3 = we.position
             ?? existing.targetPos
-            ?? (currentGroup ? { x: currentGroup.position.x, y: this.fromVisualGroundY(currentGroup.position.y), z: currentGroup.position.z } : { x: 0, y: 0, z: 0 });
+            ?? (currentGroup ? { x: currentGroup.position.x, y: this.fromVisualGroundY(currentGroup.position.y, existing.isCrouching), z: currentGroup.position.z } : { x: 0, y: 0, z: 0 });
           const rot: Vector3 = we.rotation
             ?? existing.targetRot
             ?? (currentGroup ? { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z } : { x: 0, y: 0, z: 0 });
@@ -1213,7 +1213,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (currentGroup) {
       rec.prevPos = {
         x: currentGroup.position.x,
-        y: this.fromVisualGroundY(currentGroup.position.y),
+        y: this.fromVisualGroundY(currentGroup.position.y, rec.isCrouching),
         z: currentGroup.position.z,
       };
       rec.prevRot = { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z };
@@ -1751,7 +1751,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const oz = this.avatarMountOffset?.z ?? 0;
     this.localAvatarGroup.position.set(
       transform.position.x + ox,
-      this.toVisualGroundY(transform.position.y) + oy,
+      this.toVisualGroundY(transform.position.y, this.localPresentationMovementState.isCrouching) + oy,
       transform.position.z + oz,
     );
     // Death tip-over, damped like the remote records': the local body falls
@@ -1772,12 +1772,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.localAvatarMotionInitialized = true;
   }
 
-  private toVisualGroundY(worldY: number): number {
-    return worldY - AVATAR_ROOT_OFFSET_Y;
+  private toVisualGroundY(worldY: number, isCrouching: boolean = false): number {
+    return worldY - avatarRootOffsetY(isCrouching);
   }
 
-  private fromVisualGroundY(visualY: number): number {
-    return visualY + AVATAR_ROOT_OFFSET_Y;
+  private fromVisualGroundY(visualY: number, isCrouching: boolean = false): number {
+    return visualY + avatarRootOffsetY(isCrouching);
   }
 
   private applyLocalAvatarAnimation(planarSpeed: number, dt: number): void {

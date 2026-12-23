@@ -187,6 +187,18 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
   const crouchRequested = input.crouch || movementIntent?.crouch === true;
   const wasCrouching = player.isCrouching;
 
+  // Crouch changes the capsule half-height (standing 1.0 → crouch 0.9).
+  // position.y is the capsule CENTRE, so without an adjustment the feet pop
+  // 0.1 m up on crouch and down on stand — the ducking zip. Shift the centre
+  // by the half-height delta so the feet stay planted on both transitions.
+  if (crouchRequested !== wasCrouching) {
+    const oldHalfHeight = wasCrouching ? config.playerCrouchHalfHeight : config.playerStandingHalfHeight;
+    const newHalfHeight = crouchRequested ? config.playerCrouchHalfHeight : config.playerStandingHalfHeight;
+    const halfHeightDelta = newHalfHeight - oldHalfHeight;
+    player.position.y += halfHeightDelta;
+    player.groundHeight += halfHeightDelta;
+  }
+
   if (player.position.y <= player.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD && player.velocity.y <= 0) {
     player.velocity.y = 0;
     player.isAirborne = false;
@@ -354,7 +366,14 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
   if (options.sampleGroundHeight) {
     const sampledGroundHeight = options.sampleGroundHeight(resolvedPosition);
     if (sampledGroundHeight !== null && Number.isFinite(sampledGroundHeight)) {
-      player.groundHeight = sampledGroundHeight;
+      // sampleGroundHeight returns surface + standingHalfHeight (centre
+      // convention, see GameSession). When crouching the centre-on-ground is
+      // surface + crouchHalfHeight, so shift groundHeight down by the
+      // half-height delta. Otherwise the ground clamp below would re-raise the
+      // capsule to standing height and undo the crouch adjustment above.
+      player.groundHeight = sampledGroundHeight - (crouchRequested
+        ? config.playerStandingHalfHeight - config.playerCrouchHalfHeight
+        : 0);
     }
   }
 

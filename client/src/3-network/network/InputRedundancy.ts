@@ -41,6 +41,18 @@
 export const INPUT_REDUNDANCY_WINDOW = 3;
 
 /**
+ * How many commands a packet carries: the newest plus the redundant older
+ * ones.
+ *
+ * `INPUT_REDUNDANCY_WINDOW + 1` because the window holds the older commands
+ * and the message being sent is always included as its newest member. Naming
+ * the two separately is what stopped the off-by-one: the window size alone
+ * cannot say how many commands a wire message carries, and the old code's
+ * `slice(0, -1)` had to infer it. A window of 3 is a message of 4.
+ */
+export const MAX_COMMANDS_PER_INPUT_MESSAGE = INPUT_REDUNDANCY_WINDOW + 1;
+
+/**
  * The most REDUNDANT messages the client may send in one second.
  *
  * The redundancy is what the window adds ON TOP of the input itself: one
@@ -98,9 +110,23 @@ export class InputRedundancyWindow {
    *
    * The commands are kept in production order, which is ascending sequence
    * order: the client increments its sequence once per input tick and never
-   * reuses one.
+   * reuses one. A command whose sequence is already in the window is NOT
+   * appended, for two reasons that are about what the window is FOR:
+   *
+   *   · It is a redundancy window, not a log. Sending the same sequence twice
+   *     spends budget on a copy the server has already processed.
+   *   · It keeps the window a strict suffix of the command stream. If a
+   *     duplicate were admitted, the window would hold the sequence being
+   *     sent AND one older than it, and the NEXT packet would re-send that
+   *     older command again — a wire that walks backwards instead of forward.
+   *     The server honours the newest sequence as the player's current state,
+   *     so the oldest duplicate is exactly the one that would rewind it.
    */
   push(command: RedundantInputCommand): void {
+    const newest = this.commands[this.commands.length - 1];
+    if (newest && newest.seq === command.seq) return;
+    const index = this.commands.findIndex((candidate) => candidate.seq === command.seq);
+    if (index >= 0) this.commands.splice(index, 1);
     this.commands.push(command);
     while (this.commands.length > this.windowSize) {
       this.commands.shift();
@@ -108,14 +134,17 @@ export class InputRedundancyWindow {
   }
 
   /**
-   * The window, OLDEST FIRST.
+   * The window, OLDEST FIRST, with the newest command included.
+   *
+   * This is what a sender puts in a PLAYER_INPUT message, and it is a COPY so
+   * a caller cannot mutate the live window through the array it was given.
    *
    * The order is load-bearing: the server applies the commands in the order
-   * they arrive, and a rising edge only means something if the press is
-   * seen before the release.
+   * they arrive, and a rising edge only means something if the press is seen
+   * before the release.
    */
   snapshot(): readonly RedundantInputCommand[] {
-    return this.commands;
+    return [...this.commands];
   }
 
   get size(): number {

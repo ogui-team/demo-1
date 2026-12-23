@@ -56,7 +56,7 @@
 import { describe, expect, it } from 'vitest'
 import { Box3, Vector3 } from 'three'
 import {
-  AVATAR_ROOT_OFFSET_Y,
+  avatarRootOffsetY,
   createAvatarGroup,
 } from '../../client/src/2-systems/gameplay/game/AvatarBuilder'
 import { PlayerModelSystem } from '../../client/src/2-systems/gameplay/game/PlayerModelSystem'
@@ -80,7 +80,7 @@ const ARENA_MAPS = ['map_default', 'forest_arena', 'horde_arena', 'freeplay_test
 
 describe('avatar grounding — the model root lands on the ground', () => {
   it('the offset IS the centre→feet conversion (standing capsule half-height)', () => {
-    expect(AVATAR_ROOT_OFFSET_Y).toBe(PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT)
+    expect(avatarRootOffsetY(false)).toBe(PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT)
     // The convention itself, asserted rather than assumed: if the replication
     // ever moves to a feet/origin convention, this is the row that tells you
     // the avatar offset has to change with it.

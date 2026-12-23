@@ -474,12 +474,16 @@ const MODEL_PROFILES: Record<AvatarModelVariant, AvatarGeometryProfile> = {
  * failed: the entity, the wire, the interpolation and the buffer were all
  * correct, and only the drawn model was wrong — the shape from AGENTS.md §3.
  *
- * Crouch does not change it: the server clamps `position.y` to `groundHeight`,
- * which is the STANDING centre (`MovementRuntime`), so a crouched player's
- * position.y never moves and the rig animates the crouch without the root
- * changing height.
+ * Crouch moves the capsule centre by the half-height delta so the feet stay
+ * planted on the surface; the avatar root offset must use the crouch
+ * half-height when crouching so the visual feet remain at the surface too.
+ * `avatarRootOffsetY(isCrouching)` returns the correct offset for either state.
  */
-export const AVATAR_ROOT_OFFSET_Y = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+export function avatarRootOffsetY(isCrouching: boolean): number {
+  return isCrouching
+    ? PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT
+    : PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+}
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
 
@@ -1059,7 +1063,7 @@ export function createAvatarGroup(
     leftLegY: legLeftMesh.position.y,
     rightLegY: legRightMesh.position.y,
   };
-  root.userData.avatarRootOffsetY = AVATAR_ROOT_OFFSET_Y;
+  root.userData.avatarRootOffsetY = avatarRootOffsetY(false);
   root.traverse((obj) => {
     obj.userData.playerModel = true;
   });

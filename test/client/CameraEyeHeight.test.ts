@@ -166,12 +166,13 @@ describe('camera eye height — measured from the FEET, not the capsule centre',
   it('uses the crouch eye height, still measured from the feet', () => {
     const spawn = getDefaultSpawnPointsForMap('aurelia_frontier')[0]
     const surface = getAureliaWalkableSurfaceHeightAt(spawn.x, spawn.z)
+    // Crouch moves the capsule centre down by the half-height delta so the feet
+    // stay on the surface: centre = surface + crouchHalfHeight = spawn.y - 0.1.
+    const crouchCentreY = spawn.y - (PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT - PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT)
 
-    syncCameraToLocalPlayerEntity(buildContext({ position: spawn, isCrouching: true }) as never)
+    syncCameraToLocalPlayerEntity(buildContext({ position: { ...spawn, y: crouchCentreY }, isCrouching: true }) as never)
 
     // 1.10 is `LOCAL_CROUCH_CAMERA_OFFSET` — the crouched eye above the feet.
-    // The server clamps `position.y` to the STANDING centre, so the feet stay on
-    // the surface and the crouch height remains valid from them.
     expect(lastCameraY()).toBeCloseTo(surface + 1.1, 6)
   })
 

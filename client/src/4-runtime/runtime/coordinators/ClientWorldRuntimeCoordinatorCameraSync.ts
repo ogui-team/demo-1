@@ -207,14 +207,17 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
   // claim was false — which is why the camera floated a metre above every
   // player: adding an eye height of 1.65 to a centre at `surface + 1.0` put the
   // eye at `surface + 2.65`, one whole half-height too high, on top of the
-  // avatar-root bug (see AvatarBuilder.AVATAR_ROOT_OFFSET_Y — the same wrong
+  // avatar-root bug (see AvatarBuilder.avatarRootOffsetY — the same wrong
   // premise, a second consumer).
   //
-  // The conversion is one subtraction, applied once. Crouch does not change the
-  // capsule centre: the server clamps `position.y` to `groundHeight`, which is
-  // the STANDING centre, so the feet stay on the surface in both states and the
-  // crouch eye height (measured from the feet) stays valid.
-  const playerFeetY = playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+  // The conversion is one subtraction, applied once per frame. Crouch changes
+  // the capsule half-height, so the centre-→-feet conversion must use the
+  // half-height of the CURRENT stance: standing centre is surface + 1.0,
+  // crouch centre is surface + 0.9, and either way subtracting that stance's
+  // half-height lands the feet on the surface the eye height is measured from.
+  const playerFeetY = playerPosition.y - (isCrouching
+    ? PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT
+    : PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT);
   const viewRotation = playViewRotation
     ?? localTransform?.rotation
     ?? localEntity?.getRotation()

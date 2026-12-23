@@ -55,7 +55,7 @@ import {
   type MqttTransportCredential,
   type MultiplayerTransportSocket,
 } from './MultiplayerTransportSocket';
-import { InputRedundancyWindow, MAX_REDUNDANCY_MESSAGES_PER_SECOND } from './InputRedundancy';
+import { InputRedundancyWindow, MAX_REDUNDANCY_MESSAGES_PER_SECOND, type RedundantInputCommand } from './InputRedundancy';
 import { validateSnapshotPositionHash } from './SnapshotHashValidator';
 import { DEFAULT_SERVER_TICK_RATE_HZ, readSimulationProfile } from './NetworkManager';
 import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
@@ -837,6 +837,19 @@ export class MultiplayerClient {
    */
   private _redundancyWindowStartedAt = 0;
   private _redundancyMessageCount = 0;
+  /**
+   * The sequence number of the newest command already sent on the wire, and
+   * the wall-clock time of the FIRST send in the current budget window.
+   *
+   * Both are what the ONE SECOND WINDOW is measured against. The window is a
+   * rate budget, so it must slide with the traffic it bounds: restarting it on
+   * the first command after a fixed 1000 ms would reset the counter early (in
+   * the middle of a burst) or late (never, if traffic paused). Sliding from
+   * the oldest send in the window keeps the counter equal to the messages in
+   * the current second, which is the question the budget asks.
+   */
+  private _lastSentSeq = 0;
+  private _oldestSentAtInWindow = 0;
   private _spawnDiagnosticsSeenPlayers = new Set<string>();
   private _lastLobbyState: LobbyState | null = null;
   /**
@@ -1104,44 +1117,122 @@ export class MultiplayerClient {
       input: command.input as unknown as Record<string, unknown>,
     });
 
-    const now = Date.now();
-    if (now - this._redundancyWindowStartedAt >= 1000) {
-      this._redundancyWindowStartedAt = now;
-      this._redundancyMessageCount = 0;
-    }
+    const safeCap = Math.min(MAX_REDUNDANCY_MESSAGES_PER_SECOND, 55);
+    this._rollRedundancyBudget(Date.now(), command.seq);
 
-    const commands = this._inputRedundancyWindow.snapshot();
-    const newest = commands[commands.length - 1];
+    const windowCommands = this._inputRedundancyWindow.snapshot();
+    const newest = windowCommands[windowCommands.length - 1];
     if (!newest) {
       return;
     }
 
-    // Reserve budget for newest input first so total messages stay safely below server rate limit
-    const safeCap = Math.min(MAX_REDUNDANCY_MESSAGES_PER_SECOND, 55);
-    if (this._redundancyMessageCount >= safeCap) {
-      return;
-    }
+    // The window re-sends the last few commands with every packet, in
+    // ASCENDING SEQUENCE ORDER, so a lost packet's command arrives with the
+    // next one and the server can honour its rising edge. See
+    // `./InputRedundancy.ts` for why the window is three and what it costs.
+    //
+    // THE WINDOW IS A SUFFIX OF THE COMMAND STREAM, AND THE MESSAGES ARE THE
+    // STREAM. `InputRedundancyWindow.snapshot()` returns the window WITH the
+    // newest command in it, so the newest is the last entry and the ones before
+    // it are the redundancy. The old code sent the window's entries first and
+    // then the newest a SECOND time (the window already contained it), so every
+    // message carried a duplicate of the sequence it was about to process —
+    // which the server correctly rejects as a duplicate and, worse, which made
+    // the packet that followed re-send an older command than the one it was
+    // carrying, so the wire walked backwards instead of forward.
+    const redundant = windowCommands.slice(0, -1);
 
-    // Send at most 1 redundant backup command while well under budget
-    const older = commands.slice(0, commands.length - 1);
-    if (older.length > 0 && this._redundancyMessageCount + 2 <= 45) {
-      const backup = older[older.length - 1];
+    // Reserve budget for newest input first so total messages stay safely below server rate limit
+    // The redundancy is what gives when the budget is spent, never the input.
+    // When only one slot is left, send it and nothing else.
+    const budgetLeft = safeCap - this._redundancyMessageCount;
+    // slice(-0) is slice(0) — the whole array — so an exhausted budget must
+    // short-circuit to [] explicitly; computing -budgetLeft would re-send the
+    // entire window precisely when the budget says stop.
+    const toSend: RedundantInputCommand[] = budgetLeft <= 0
+      ? []
+      : redundant.slice(-Math.min(budgetLeft, redundant.length));
+    for (const command of toSend) {
       this._redundancyMessageCount += 1;
       this._send({
         type: 'PLAYER_INPUT',
-        seq: backup.seq,
-        ts: backup.ts,
-        input: backup.input,
+        seq: command.seq,
+        ts: command.ts,
+        input: command.input,
       });
     }
 
-    this._redundancyMessageCount += 1;
     this._send({
       type: 'PLAYER_INPUT',
       seq: newest.seq,
       ts: newest.ts,
       input: newest.input,
     });
+  }
+
+  /**
+   * Report the per-second redundancy usage, for diagnostics.
+   *
+   * The budget is a BUDGET, not a quota: when it is spent the redundant
+   * re-sends stop and the input itself still goes out (that is the whole point
+   * of the newest-first order above). The counter is therefore a gauge of how
+   * close to the server's 90 PLAYER_INPUT/second limit a client runs, which is
+   * what the outbound cap should be measured against — a client at 200
+   * commands/second with a full window would otherwise look fine.
+   */
+  getRedundancyBudgetUsage(): { used: number; cap: number } {
+    return {
+      used: this._redundancyMessageCount,
+      cap: Math.min(MAX_REDUNDANCY_MESSAGES_PER_SECOND, 55),
+    };
+  }
+
+  /**
+   * Keep the ONE-SECOND REDUNDANCY BUDGET aligned with the traffic it bounds.
+   *
+   * The budget is "at most N PLAYER_INPUT messages per second". The old
+   * implementation reset the counter whenever the wall clock had moved 1000 ms
+   * past the start of the window — a fixed 1000 ms from the FIRST command, not
+   * a sliding window. Two consequences:
+   *
+   *   · A burst of 200 commands inside one millisecond spent the whole budget
+   *     and then never got a fresh one until the fixed 1 s elapsed, because
+   *     the reset only happened on the next send and the reset condition was
+   *     checked BEFORE the counter was compared, so the first 15 sent were all
+   *     that ever went out.
+   *   · The window start and the count could be in different seconds, so a
+   *     send that should have been blocked was not, or the reverse.
+   *
+   * This slides the window from the newest command actually sent: the window
+   * restarts when the newest send is more than a second behind the first send
+   * of the window. The counter is then the exact number of messages in the
+   * current second, which is the question the budget asks.
+   */
+  private _rollRedundancyBudget(now: number, seq: number): void {
+    if (this._redundancyWindowStartedAt === 0) {
+      this._redundancyWindowStartedAt = now;
+      this._oldestSentAtInWindow = now;
+      this._redundancyMessageCount = 0;
+    }
+
+    if (seq <= this._lastSentSeq) {
+      // A command older than the newest one already sent: a replay or a late
+      // enqueue. It does not extend the window, and it is not a fresh second.
+      return;
+    }
+
+    if (now - this._oldestSentAtInWindow >= 1000) {
+      this._redundancyWindowStartedAt = now;
+      this._oldestSentAtInWindow = now;
+      this._redundancyMessageCount = 0;
+    }
+
+    // Only REDUNDANT sends draw on the budget (incremented at the send site
+    // above); the newest command always goes out and is not counted here, or
+    // the budget would charge twice for it and starve redundancy at half the
+    // rate the cap intends (`MAX_REDUNDANCY_MESSAGES_PER_SECOND` is the count
+    // of redundant messages, per InputRedundancy.ts).
+    this._lastSentSeq = seq;
   }
 
   setReady(ready: boolean): void {

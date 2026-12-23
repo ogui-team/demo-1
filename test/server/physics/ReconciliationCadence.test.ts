@@ -119,6 +119,84 @@ describe('applyPlayerMovementStep is deterministic and bounded', () => {
     expect(player.position.z).toBeLessThan(0)
   })
 
+  it('crouch toggle keeps feet planted: centre drops by the half-height delta', () => {
+    const player = makePlayer({
+      currentInput: { ...createIdleInputState(), crouch: true, yaw: 0 },
+    })
+    const config = makeConfig()
+    const resolveMovement = makeResolveMovement()
+
+    applyPlayerMovementStep({
+      player,
+      step: 1 / 20,
+      now: 0,
+      tick: 1,
+      config,
+      resolveMovement,
+      sampleGroundHeight: () => 1,
+      refreshPlayerStatusMovementModifier: () => undefined,
+      syncPlayerEntity: () => undefined,
+    })
+
+    expect(player.isCrouching).toBe(true)
+    // Standing centre 1.0 → crouch centre 0.9 so the feet stay at surface 0.
+    expect(player.position.y).toBeCloseTo(config.playerCrouchHalfHeight, 6)
+    expect(player.groundHeight).toBeCloseTo(config.playerCrouchHalfHeight, 6)
+  })
+
+  it('standing toggle keeps feet planted: centre rises by the half-height delta', () => {
+    const player = makePlayer({
+      position: { x: 0, y: 0.9, z: 0 },
+      isCrouching: true,
+      groundHeight: 0.9,
+      currentInput: { ...createIdleInputState(), crouch: false, yaw: 0 },
+    })
+    const config = makeConfig()
+    const resolveMovement = makeResolveMovement()
+
+    applyPlayerMovementStep({
+      player,
+      step: 1 / 20,
+      now: 0,
+      tick: 1,
+      config,
+      resolveMovement,
+      sampleGroundHeight: () => 1,
+      refreshPlayerStatusMovementModifier: () => undefined,
+      syncPlayerEntity: () => undefined,
+    })
+
+    expect(player.isCrouching).toBe(false)
+    // Crouch centre 0.9 → standing centre 1.0 so the feet stay at surface 0.
+    expect(player.position.y).toBeCloseTo(config.playerStandingHalfHeight, 6)
+    expect(player.groundHeight).toBeCloseTo(1, 6)
+  })
+
+  it('holding crouch does not drift the centre between ticks', () => {
+    const player = makePlayer({
+      position: { x: 0, y: 0.9, z: 0 },
+      isCrouching: true,
+      groundHeight: 0.9,
+      currentInput: { ...createIdleInputState(), crouch: true, yaw: 0 },
+    })
+    const config = makeConfig()
+    const resolveMovement = makeResolveMovement()
+
+    applyPlayerMovementStep({
+      player,
+      step: 1 / 20,
+      now: 0,
+      tick: 1,
+      config,
+      resolveMovement,
+      sampleGroundHeight: () => 1,
+      refreshPlayerStatusMovementModifier: () => undefined,
+      syncPlayerEntity: () => undefined,
+    })
+
+    expect(player.position.y).toBeCloseTo(0.9, 6)
+  })
+
   it('bounds correction distance so a desync spiral cannot grow', () => {
     const player = makePlayer({
       position: { x: 0, y: 1, z: 0 },

@@ -26,7 +26,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Entity } from '@engine/1-kernel/core/Entity';
-import { AVATAR_ROOT_OFFSET_Y } from '@engine/2-systems/gameplay/game/AvatarBuilder';
+import { avatarRootOffsetY } from '@engine/2-systems/gameplay/game/AvatarBuilder';
 import { PlayerModelSystem } from '@engine/2-systems/gameplay/game/PlayerModelSystem';
 import type { RemoteNameplateTarget } from '@engine/2-systems/gameplay/game/PlayerModelSystem';
 
@@ -137,7 +137,7 @@ describe('PlayerModelSystem — nameplate targets', () => {
     group.getWorldPosition(world);
 
     expect(target.position.y).toBeCloseTo(world.y, 6);
-    expect(target.position.y).toBeCloseTo(CENTRE.y - AVATAR_ROOT_OFFSET_Y, 6);
+    expect(target.position.y).toBeCloseTo(CENTRE.y - avatarRootOffsetY(false), 6);
     expect(target.position.y).not.toBeCloseTo(CENTRE.y, 6);
   });
 

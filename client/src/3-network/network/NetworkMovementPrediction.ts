@@ -22,7 +22,7 @@ import { assertFiniteVec3Dev } from './SimulationGuards';
  * (1.0), and the server clamps the authoritative position to
  * `surface + PLAYER_STANDING_HALF_HEIGHT` every tick
  * (`GameSession.sampleGroundHeight` → `MovementRuntime`). The avatar mesh
- * (`AvatarBuilder.AVATAR_ROOT_OFFSET_Y`), the camera
+ * (`AvatarBuilder.avatarRootOffsetY`), the camera
  * (`syncCameraToLocalPlayerEntity`) and the spawn ground-correction all use
  * the same half-height too. This file was the only consumer that did not.
  *
@@ -475,6 +475,20 @@ export function applyInput(params: ApplyInputParams): void {
   const jumpRequested = inlineMovementIntent.jump;
   const crouchRequested = inlineMovementIntent.crouch
     && (!runtime.isAirborne || runtime.velocity.y <= 0 || currentPosition.y <= runtime.groundHeight + 0.05);
+  // Crouch changes the capsule half-height (standing 1.0 → crouch 0.9).
+  // position.y is the capsule CENTRE, so adjust it by the half-height delta to
+  // keep the feet planted on the stand↔crouch toggle — without this the avatar
+  // zips 0.1 m up on crouch and down on stand.
+  const wasCrouching = runtime.isCrouching === true;
+  if (crouchRequested !== wasCrouching) {
+    const oldHalfHeight = wasCrouching
+      ? PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT
+      : PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+    const newHalfHeight = crouchRequested
+      ? PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT
+      : PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+    currentPosition.y += newHalfHeight - oldHalfHeight;
+  }
   const airControlEnabled = input.airControl !== false;
   const sprintSpeedMultiplier = resolveSprintSpeedMultiplier(sprintRequested);
   const sprintAccelerationMultiplier = resolveSprintAccelerationMultiplier(sprintRequested);
