@@ -2005,11 +2005,8 @@ export class InventoryGridUI {
     if (stats) stats.textContent = '';
   }
 
-  // Public aliases for tooltip access (hover info bar).
+  // Public alias for tooltip access (hover info bar).
   showItemTooltip(item: GridItem, info: ItemInfo): void { this._showInfo(item, info); }
-  showTooltip(item: GridItem, info: ItemInfo): void { this._showInfo(item, info); }
-  hideItemTooltip(): void { this._clearInfo(); }
-  hideTooltip(): void { this._clearInfo(); }
 
   // ── Context menu ──────────────────────────────────────────────────────────
 

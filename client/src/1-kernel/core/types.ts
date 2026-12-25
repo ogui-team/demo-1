@@ -1564,6 +1564,9 @@ export interface GameEvents {
     timestamp: number;
   };
 
+  /** Spawn fanfare arrived; used to trigger the arrival jingle. */
+  SPAWN_FANFARE_STARTED: Record<string, never>;
+
   /** PlayController was bound to an entity for input handling */
   CONTROLLER_BOUND: {
     playerId: EntityID | null;
@@ -1576,14 +1579,6 @@ export interface GameEvents {
     entityId: EntityID;
     state: string; // e.g., 'patrol', 'chase', 'attack', 'idle'
     source?: 'editor_inspector' | 'runtime_debug' | 'system';
-  };
-
-  /** AI behavior state was changed on an entity */
-  AI_BEHAVIOR_STATE_CHANGED: {
-    entityId: EntityID;
-    previousState: string;
-    state: string;
-    source?: 'editor_inspector' | 'runtime_debug' | 'system' | 'component_sync';
   };
 
   /** Lifecycle state of boot orchestrator changed */
@@ -1621,12 +1616,6 @@ export interface GameEvents {
   GLOBAL_STATE_REFRESH: {
     source: string;
     playerId?: string | null;
-    timestamp: number;
-  };
-
-  /** Generic runtime state tick/update pulse for bridge subscribers. */
-  STATE_UPDATE: {
-    source: string;
     timestamp: number;
   };
 
@@ -1748,14 +1737,6 @@ export interface GameEvents {
     timestamp: number;
   };
 
-  /** An entity died (health dropped to 0 and was removed) */
-  ENTITY_DIED: {
-    entityId: EntityID;
-    killerId: EntityID | null;
-    cause?: string;
-    timestamp: number;
-  };
-
   /** ─ PERMANENT-BINDING-GUARD: Force full sync to unlock bindings after reconciliation ─ */
   FORCE_FULL_SYNC: Record<string, never>;
 
@@ -1788,13 +1769,6 @@ export interface GameEvents {
     point: { x: number; y: number; z: number };
     damage: number;
     damageType: string;
-  };
-
-  /** A projectile expired (lifetime reached or destroyed). */
-  PROJECTILE_EXPIRED: {
-    projectileId: string;
-    blueprintId: string;
-    ownerId: string;
   };
 
   /** A projectile spawned cluster sub-projectiles. */

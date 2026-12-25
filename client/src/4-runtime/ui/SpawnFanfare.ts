@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { selectLore, type FanfareProfile } from './spawnFanfareLore';
 import { spawnHintText } from '../../2-systems/gameplay/systems/feel/First60Seconds';
 import { type FrontierArchetypeId } from '@shared/contracts';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 
 /** How long the crawl runs, seconds. Short enough to respect the player's time. */
 const DURATION_SECONDS = 1;
@@ -185,6 +186,12 @@ export async function showSpawnFanfare(
   opts?: { readonly hintText?: string; readonly sunwellSpawn?: boolean },
 ): Promise<void> {
   console.info('[SpawnFanfare] entering, archetypeId =', archetypeId);
+
+  // Tell audio (GameAudioManager) the fanfare is starting so it can play
+  // a short arrival jingle. The subscription is one-shot per GameAudioManager
+  // lifetime and unsubscribes on dispose.
+  gameBus.emit('SPAWN_FANFARE_STARTED', {});
+
   driftDestination = destination ?? null;
 
   const camera = Engine.getEngineCamera();

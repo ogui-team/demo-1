@@ -245,18 +245,12 @@ export function buildBackdropSVG(options: BackdropOptions = {}): string {
  * where canvas is unavailable (headless test envs) — callers catch and keep
  * the procedural dome instead of crashing the frame.
  */
-export function generateBackdropAtlas(options: BackdropOptions = {}): SpriteAtlas2D {
-  const scene = buildBackdropScene(options);
-  const canvas = document.createElement('canvas');
-  canvas.width = scene.width;
-  canvas.height = scene.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('BackdropAtlasGenerator: 2D canvas context unavailable');
+function paintBackdropScene(ctx: CanvasRenderingContext2D, scene: BackdropScene, offsetX: number): void {
   const gradient = ctx.createLinearGradient(0, 0, 0, scene.height);
   gradient.addColorStop(0, scene.skyTop);
   gradient.addColorStop(1, scene.skyHorizon);
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, scene.width, scene.height);
+  ctx.fillRect(offsetX, 0, scene.width, scene.height);
   if (scene.body) {
     ctx.fillStyle = scene.body.fill;
     ctx.globalAlpha = scene.body.opacity;
@@ -276,7 +270,16 @@ export function generateBackdropAtlas(options: BackdropOptions = {}): SpriteAtla
     ctx.closePath();
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
+}
+
+export function generateBackdropAtlas(options: BackdropOptions = {}): SpriteAtlas2D {
+  const scene = buildBackdropScene(options);
+  const canvas = document.createElement('canvas');
+  canvas.width = scene.width;
+  canvas.height = scene.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('BackdropAtlasGenerator: 2D canvas context unavailable');
+  paintBackdropScene(ctx, scene, 0);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const frame: SpriteFrame2D = {
@@ -290,4 +293,63 @@ export function generateBackdropAtlas(options: BackdropOptions = {}): SpriteAtla
     frames: { backdrop: frame },
     image: canvas,
   };
+}
+
+// ── 4-side panorama cylinder (per variant) ────────────────────────────────
+//
+// The hub/frontier sky replaces the old fullscreen quad with a camera-anchored
+// cylinder skybox: one authored panorama per variant, wrapped once around the
+// cylinder so turning the camera pans the authored scene across the viewport.
+// The cylinder does NOT rotate with the camera (static under look-around), so
+// the backdrop stays locked to the world instead of following the player's gaze.
+// Each variant's texture is regenerated on variant change (variant-based texture
+// swap on the cylinder mesh).
+
+export const PANORAMA_PANEL_WIDTH = 1024;
+export const PANORAMA_PANEL_HEIGHT = 384;
+
+/** One authored variant's panorama texture, wrapped once around a cylinder. */
+export interface BackdropVariantPanorama {
+  readonly variant: BackdropVariant;
+  readonly texture: THREE.Texture;
+  readonly panelWidth: number;
+  readonly panelHeight: number;
+}
+
+export function buildBackdropVariantPanorama(options: {
+  variant?: BackdropVariant;
+  panelWidth?: number;
+  panelHeight?: number;
+} = {}): BackdropScene {
+  const variant = options.variant ?? 'mountains';
+  return buildBackdropScene({
+    variant,
+    width: options.panelWidth ?? PANORAMA_PANEL_WIDTH,
+    height: options.panelHeight ?? PANORAMA_PANEL_HEIGHT,
+    sunMoon: 'none',
+  });
+}
+
+/** Generates the `CanvasTexture` for one variant's panorama cylinder. The
+ *  caller catches the canvas error in headless environments and falls back to
+ *  the procedural dome. */
+export function generateBackdropVariantPanorama(options: {
+  variant?: BackdropVariant;
+  panelWidth?: number;
+  panelHeight?: number;
+} = {}): BackdropVariantPanorama {
+  const variant = options.variant ?? 'mountains';
+  const panelWidth = options.panelWidth ?? PANORAMA_PANEL_WIDTH;
+  const panelHeight = options.panelHeight ?? PANORAMA_PANEL_HEIGHT;
+  const scene = buildBackdropVariantPanorama({ variant, panelWidth, panelHeight });
+  const canvas = document.createElement('canvas');
+  canvas.width = panelWidth;
+  canvas.height = panelHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('BackdropAtlasGenerator: 2D canvas context unavailable');
+  paintBackdropScene(ctx, scene, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return { variant, texture, panelWidth, panelHeight };
 }

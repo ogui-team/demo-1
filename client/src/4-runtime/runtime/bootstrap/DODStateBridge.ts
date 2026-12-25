@@ -31,9 +31,6 @@ export class DODStateBridge {
     gameBus.on('GLOBAL_STATE_REFRESH', () => {
       this.syncNow('GLOBAL_STATE_REFRESH');
     });
-    gameBus.on('STATE_UPDATE', () => {
-      this.syncNow('STATE_UPDATE');
-    });
     // Run an initial sync as soon as the state tree is fully hydrated.
     // This ensures DOD buffers are reflected in StateManager before the first
     // frame that any system or UI reads health/ammo values.

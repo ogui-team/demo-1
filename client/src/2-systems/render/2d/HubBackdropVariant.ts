@@ -58,3 +58,62 @@ export class HubBackdropVariantTracker {
     return this.currentVariant;
   }
 }
+
+export interface HubBackdropOriginSource {
+  /** The local player's world position. Preferred over the camera: the camera can orbit, sit on a boom, or be a spectator/editor view while the player stands elsewhere. */
+  getLocalPlayerPosition?: () => { x: number; y: number; z: number } | null | undefined;
+  /** Fallback for headless/editor flows that have no spawned player yet. */
+  getCameraPosition?: () => { x: number; y: number; z: number } | null | undefined;
+}
+
+export interface HubBackdropOrigin {
+  x: number;
+  z: number;
+}
+
+/**
+ * The world XZ the hub backdrop should describe.
+ *
+ * The painted region belongs to the PLAYER, not the camera. Keying it to the
+ * camera makes a turn in a third-person/fly/spectator view swap the whole sky
+ * behind a stationary player, which reads as the backdrop moving with the
+ * camera. The player entity is authoritative; the camera is only a fallback
+ * until a player exists.
+ */
+export function resolveHubBackdropOrigin(source: HubBackdropOriginSource): HubBackdropOrigin | null {
+  const player = source.getLocalPlayerPosition?.();
+  if (player && Number.isFinite(player.x) && Number.isFinite(player.z)) {
+    return { x: player.x, z: player.z };
+  }
+  const camera = source.getCameraPosition?.();
+  if (camera && Number.isFinite(camera.x) && Number.isFinite(camera.z)) {
+    return { x: camera.x, z: camera.z };
+  }
+  return null;
+}
+
+export interface HubBackdropVariantSelectorDeps {
+  getLocalPlayerPosition?: () => { x: number; y: number; z: number } | null | undefined;
+  getCameraPosition?: () => { x: number; y: number; z: number } | null | undefined;
+  tracker?: HubBackdropVariantTracker;
+  fallbackVariant?: BackdropVariant;
+}
+
+/**
+ * Builds the per-frame backdrop variant selector used by the runtime.
+ *
+ * The selector is the wiring between the runtime's player/camera accessors and
+ * the tracker. Keeping it here (rather than an inline closure) lets a test prove
+ * that the live selector follows the player and not an orbiting camera.
+ */
+export function createHubBackdropVariantSelector(deps: HubBackdropVariantSelectorDeps): (timeSeconds: number) => BackdropVariant {
+  const tracker = deps.tracker ?? new HubBackdropVariantTracker();
+  const fallbackVariant = deps.fallbackVariant ?? 'mountains';
+  return (timeSeconds: number): BackdropVariant => {
+    const origin = resolveHubBackdropOrigin({
+      getLocalPlayerPosition: deps.getLocalPlayerPosition,
+      getCameraPosition: deps.getCameraPosition,
+    });
+    return origin ? tracker.update(origin.x, origin.z, timeSeconds) : fallbackVariant;
+  };
+}

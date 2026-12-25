@@ -199,6 +199,56 @@ describe('input redundancy', () => {
     expect(player.jumpHeld).toBe(true)
   })
 
+  it('a packet never carries a sequence twice', () => {
+      const { client, sent } = makeClient()
+
+      for (let seq = 1; seq <= 12; seq += 1) {
+        client.sendMovementCommand({ seq, ts: seq * 100, input: input() })
+      }
+
+      // The off-by-one the old code had is that a packet carried the window
+      // AND the newest command again, so one sequence appeared twice inside a
+      // packet. That duplicate was not cosmetic: the server refused it as a
+      // duplicate, and because the window is a suffix of the stream the packet
+      // after it re-sent an older command than the one it was carrying, so the
+      // wire walked backwards instead of forward.
+      //
+      // Reconstruct the packets: a packet is a maximal run of strictly
+      // increasing sequences. Each run must be contiguous (every sequence from
+      // its first to its last present), ascending, and at most one longer than
+      // the window (the window plus the command it is about to carry).
+      const packets: number[][] = []
+      for (const message of sent) {
+        const last = packets[packets.length - 1]
+        if (last && message.seq === last[last.length - 1]! + 1) {
+          last.push(message.seq)
+        } else {
+          packets.push([message.seq])
+        }
+      }
+
+      for (const packet of packets) {
+        expect(packet.length).toBeLessThanOrEqual(INPUT_REDUNDANCY_WINDOW + 1)
+        for (let index = 0; index < packet.length; index += 1) {
+          expect(packet[index]).toBe(packet[0]! + index)
+        }
+      }
+
+      // A packet starting ABOVE it is legal only when the sender was budget
+      // limited and dropped the redundancy, which the cap test covers. Here
+      // there is no cap pressure, so the window allows the next packet to start
+      // up to INPUT_REDUNDANCY_WINDOW sequences behind the previous newest.
+      for (let index = 1; index < packets.length; index += 1) {
+        const previousNewest = packets[index - 1]![packets[index - 1]!.length - 1]!
+        expect(packets[index][0] >= previousNewest - INPUT_REDUNDANCY_WINDOW).toBe(true)
+      }
+      // Every command from 1 to the newest appears at least once, and the last
+      // message is the newest command.
+      expect(sent[sent.length - 1]!.seq).toBe(12)
+      const seen = new Set(sent.map((message) => message.seq))
+      for (let seq = 1; seq <= 12; seq += 1) expect(seen.has(seq)).toBe(true)
+    })
+
   it('a late command does not rewind the player to an older state', () => {
     const { client, sent } = makeClient()
     const player = makeServerPlayer()

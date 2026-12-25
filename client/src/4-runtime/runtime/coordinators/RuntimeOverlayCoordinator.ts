@@ -29,7 +29,7 @@ import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
 import { startDayNightCycle, readDayNightOptions } from './DayNightCycleRuntime';
 import { startAtmosphericSky, readAtmosphericSkyOptions } from './AtmosphericSkyRuntime';
-import { HubBackdropVariantTracker } from '@engine/2-systems/render/2d/HubBackdropVariant';
+import { HubBackdropVariantTracker, createHubBackdropVariantSelector } from '@engine/2-systems/render/2d/HubBackdropVariant';
 import { getActiveBootstrapProfile } from '../bootstrap/BootstrapProfiles';
 // Type-only, so it erases at compile time and adds no runtime edge to the
 // spawning system. Imported rather than restated: the inline copy of this shape
@@ -378,11 +378,18 @@ export class RuntimeOverlayCoordinator {
       // The hub quad is region-correlated: ocean/forest/high-mountain/lowland,
       // chosen from the player's position with a hold period so it never flips
       // on a graze or on camera rotation. Injected so 2-systems stays layer-pure.
-      backdropVariant: (timeSeconds: number) => {
-        const camera = Engine.getEngineCamera();
-        if (!camera) return 'mountains';
-        return this.backdropVariantTracker.update(camera.position.x, camera.position.z, timeSeconds);
-      },
+      backdropVariant: createHubBackdropVariantSelector({
+        getLocalPlayerPosition: () => {
+          const entity = this.config.worldRuntime.getLocalPlayerEntity?.();
+          const position = entity?.getPosition?.();
+          return position ? { x: position.x, y: position.y, z: position.z } : null;
+        },
+        getCameraPosition: () => {
+          const camera = Engine.getEngineCamera();
+          return camera ? { x: camera.position.x, y: camera.position.y, z: camera.position.z } : null;
+        },
+        tracker: this.backdropVariantTracker,
+      }),
       // The reader's own `enabled` path selects `clear_night`; without this
       // fallback a default-on sky (no query param at all) would keep the
       // coordinator's `clear_day` construction default and read as "the sky

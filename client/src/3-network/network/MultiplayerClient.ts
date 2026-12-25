@@ -4192,11 +4192,8 @@ switch (msg.type) {
       const silentMs = Date.now() - this._lastPongAt;
       if (silentMs >= this._pongTimeoutMs) {
         logEvent('network', 'Pong timeout — closing dead socket', { silentMs });
-        this.ws?.close();if (silentMs >= this._pongTimeoutMs) {
-     console.warn('[MultiplayerClient] CLIENT PONG TIMEOUT -> closing socket', { silentMs });
-     logEvent('network', 'Pong timeout — closing dead socket', { silentMs });
-     this.ws?.close();
-   }
+        console.warn('[MultiplayerClient] CLIENT PONG TIMEOUT -> closing socket', { silentMs });
+        this.ws?.close();
       }
     }, this._pongTimeoutMs);
   }

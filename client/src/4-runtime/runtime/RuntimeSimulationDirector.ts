@@ -249,15 +249,6 @@ export class RuntimeSimulationDirector {
     if (focusPosition && nextFocusCellId && nextFocusCellId !== this.focusCellId) {
       this.focusCellId = nextFocusCellId;
       this.zoneTransitions += 1;
-      this.runtimeEventSink.enqueue('PLAYER_ENTERED_ZONE', {
-        cellId: nextFocusCellId,
-        position: {
-          x: focusPosition.x,
-          y: focusPosition.y,
-          z: focusPosition.z,
-        },
-        timestamp: Math.round(this.simulationTimeMs),
-      }, { chunkId: nextFocusCellId, tier: 'gameplay' });
     } else if (!nextFocusCellId) {
       this.focusCellId = null;
     }
@@ -311,15 +302,6 @@ export class RuntimeSimulationDirector {
     const nextBudget = this.chooseBudget();
     if (nextBudget.mode !== this.lastBudgetMode) {
       this.lastBudgetMode = nextBudget.mode;
-      this.runtimeEventSink.enqueue('RUNTIME_SIMULATION_BUDGET', {
-        mode: nextBudget.mode,
-        loadedChunks: this.loadedChunkCount,
-        visibleLoadedChunks: this.visibleLoadedChunkCount,
-        backgroundQueueSize: this.jobQueue.length,
-        streamingPressure: this.streamingPressure,
-        asyncJobs: this.jobQueue.length,
-        timestamp: Math.round(this.simulationTimeMs),
-      }, { tier: 'telemetry_debug' });
     }
     this.currentBudget = nextBudget;
   }

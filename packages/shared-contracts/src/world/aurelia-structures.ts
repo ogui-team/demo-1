@@ -539,6 +539,41 @@ function pushOutposts(out: AureliaStructureBox[]): void {
   }
 }
 
+// ── Kemnader district houses ──────────────────────────────────────────────────
+//
+// The client's builder places four lakeside houses in the Kemnader district and
+// routes each one through `addCollider` — the call that records AUTHORED
+// STRUCTURES, as opposed to `addBlocker` for props that merely collide. The
+// shared table carried none of them, so the builder's structure set was four
+// boxes larger than the server's and every multiplayer launch was refused with
+// ERR_COLLIDER_SCHEMA_MISMATCH (checksum c60d42f0 against 62be314b).
+//
+// Transcribed from the builder's `kemnaderHouses` table — same convention as
+// the towns above: the collider is the wall box the player sees and a bullet
+// hits, centered at `ground + h/2`. The builder's foundation and roof boxes
+// are visual-only (`addBox`), not colliders, so the table needs only the one
+// box per house.
+const KEMNADER_HOUSES: ReadonlyArray<readonly [number, number, number, number, number]> = [
+  [4650, -1550, 14, 8, 10],
+  [4780, -1420, 12, 7, 14],
+  [4890, -1580, 16, 9, 12],
+  [4820, -1380, 10, 6, 10],
+];
+
+function pushKemnaderHouses(out: AureliaStructureBox[]): void {
+  for (const [x, z, width, height, depth] of KEMNADER_HOUSES) {
+    out.push(box(
+      `kemnader_house_walls_${x}_${z}`,
+      x,
+      groundAt(x, z) + height * 0.5,
+      z,
+      width,
+      height,
+      depth,
+    ));
+  }
+}
+
 // ── Dungeon portal frames ─────────────────────────────────────────────────────
 //
 // The client's builder emits three structure colliders per overworld portal —
@@ -1152,6 +1187,7 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
   // boxes the client never declares, so the handshake would refuse. Keep them
   // out until the client builds the fort again; the builder lives in git history.
   pushOutposts(out);
+  pushKemnaderHouses(out);
   pushPortals(out);
   // Landmarks last: their boxes come pre-built from the same table the
   // client draws from, so appending here is appending to BOTH sides.

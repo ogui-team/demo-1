@@ -549,7 +549,7 @@ export class EngineController {
     } finally {
       const ms = performance.now() - t0;
       if (ms > 0.5) {
-        console.log('[SYS-PERF]', name, ms.toFixed(2), 'ms');
+        getEngineLogger().debug('EngineController', `[SYS-PERF] ${name} ${ms.toFixed(2)} ms`);
       }
     }
   }

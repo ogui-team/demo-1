@@ -59,6 +59,46 @@ export function ensurePlayerRuntimeState(
   Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'avatar');
 
   const currentPhase = (typeof window !== 'undefined' && (window as any).lifecycleOrchestrator?.getPhase?.()) ?? null;
+
+  const loadout = context.engineGameModes.getSpawnLoadout(playerId);
+  const archetype = getTropicalHorrorArchetype(loadout.archetypeId);
+  const spawnMaxHealth = loadout.maxHealth ?? 100;
+  const spawnMaxShield = loadout.maxShield ?? 0;
+  const spawnMaxMana = loadout.maxMana ?? 100;
+  const spawnArmor = loadout.armor ?? archetype.stats.armor;
+
+  // GAS base vitals must be set on every call, not just first spawn. The
+  // PLAY_ACTIVE early-return below skips this block on respawn/reconnect,
+  // leaving Mana/MaxMana at whatever they were — EntityAttributeStore.ensure
+  // returns the existing container without re-applying base. Move it ahead of
+  // the gate so a second call still sets the base values.
+  const gasAttrs = Engine.getGasAttributeStore()?.ensure(playerId, {
+    Health: spawnMaxHealth,
+    MaxHealth: spawnMaxHealth,
+    Mana: spawnMaxMana,
+    MaxMana: spawnMaxMana,
+    Shield: spawnMaxShield,
+    MaxShield: spawnMaxShield,
+  });
+
+  if (gasAttrs) {
+    gasAttrs.setBase('MaxHealth', spawnMaxHealth);
+    gasAttrs.setBase('Health', spawnMaxHealth);
+    gasAttrs.setBase('MaxMana', spawnMaxMana);
+    gasAttrs.setBase('Mana', spawnMaxMana);
+    gasAttrs.setBase('MaxShield', spawnMaxShield);
+    gasAttrs.setBase('Shield', spawnMaxShield);
+    // Aurelia Frontier D2 primaries, seeded from the stored character sheet.
+    // These are SOURCE values, not modifiers: writing them via addModifiers
+    // would re-apply on every modifier flush and compound without bound.
+    // Spawn-vitals derived stats are deliberately NOT written here — they
+    // already came in through the loadout above, and writing them again would
+    // double-count. `CritChance` is the documented exception: it is not a
+    // spawn vital and `SpawnLoadout` has no field for it, so the loadout cannot
+    // carry it. See `applyFrontierPrimaryAttributes`.
+    applyFrontierPrimaryAttributes(gasAttrs, playerId);
+  }
+
   if (currentPhase === 'PLAY_ACTIVE') {
     return;
   }
@@ -68,8 +108,6 @@ export function ensurePlayerRuntimeState(
   context.weaponSystem.ensurePlayer(playerId);
   context.gasBridge.initPlayer(playerId);
 
-  const loadout = context.engineGameModes.getSpawnLoadout(playerId);
-  const archetype = getTropicalHorrorArchetype(loadout.archetypeId);
   context.abilitySystem.setConditionTags(playerId, [...(loadout.conditionTags ?? [])]);
   // Every player can cast the fireball tome: grant `HasFireball` so
   // `ability_fireball`'s `requiredTags` gate reads true.
@@ -79,11 +117,6 @@ export function ensurePlayerRuntimeState(
   // here — FrontierJobSystem.registerPlayer owns those, and the sheet always
   // says 'neutral' while the player may already have sworn an oath.
   applyHardcoreTag(context.abilitySystem, playerId);
-
-  const spawnMaxHealth = loadout.maxHealth ?? 100;
-  const spawnMaxShield = loadout.maxShield ?? 0;
-  const spawnMaxMana = loadout.maxMana ?? 100;
-  const spawnArmor = loadout.armor ?? archetype.stats.armor;
 
   context.gameModeManager.setPlayerArchetype(playerId, archetype.id);
   context.adaptiveRuntime.applyPlayerArchetype(playerId, archetype.id);
@@ -111,33 +144,6 @@ export function ensurePlayerRuntimeState(
       context.stateManager.set(SCHEMA_PATHS.PLAYER_LOCAL_APPEARANCE, { ...loadout.appearance });
       context.stateManager.set(SCHEMA_PATHS.LOBBY_LOCAL_PLAYER_APPEARANCE, { ...loadout.appearance });
     }
-  }
-
-  const gasAttrs = Engine.getGasAttributeStore()?.ensure(playerId, {
-    Health: spawnMaxHealth,
-    MaxHealth: spawnMaxHealth,
-    Mana: spawnMaxMana,
-    MaxMana: spawnMaxMana,
-    Shield: spawnMaxShield,
-    MaxShield: spawnMaxShield,
-  });
-
-  if (gasAttrs) {
-    gasAttrs.setBase('MaxHealth', spawnMaxHealth);
-    gasAttrs.setBase('Health', spawnMaxHealth);
-    gasAttrs.setBase('MaxMana', spawnMaxMana);
-    gasAttrs.setBase('Mana', spawnMaxMana);
-    gasAttrs.setBase('MaxShield', spawnMaxShield);
-    gasAttrs.setBase('Shield', spawnMaxShield);
-    // Aurelia Frontier D2 primaries, seeded from the stored character sheet.
-    // These are SOURCE values, not modifiers: writing them via addModifiers
-    // would re-apply on every modifier flush and compound without bound.
-    // Spawn-vitals derived stats are deliberately NOT written here — they
-    // already came in through the loadout above, and writing them again would
-    // double-count. `CritChance` is the documented exception: it is not a
-    // spawn vital and `SpawnLoadout` has no field for it, so the loadout cannot
-    // carry it. See `applyFrontierPrimaryAttributes`.
-    applyFrontierPrimaryAttributes(gasAttrs, playerId);
   }
 
   if (!context.healthSystem.get(playerId)) {

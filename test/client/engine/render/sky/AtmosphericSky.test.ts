@@ -8,16 +8,17 @@ import {
 import { AtmosphericSkyCoordinator } from '@engine/render/sky/AtmosphericSkyCoordinator'
 import { ATMOSPHERIC_SKY_FRAGMENT_SHADER } from '@engine/render/sky/AtmosphericSkyShader'
 import { readAtmosphericSkyOptions } from '@engine/4-runtime/runtime/coordinators/AtmosphericSkyRuntime'
-import { generateBackdropAtlas } from '@engine/2-systems/render/2d/BackdropAtlasGenerator'
+import { generateBackdropVariantPanorama } from '@engine/2-systems/render/2d/BackdropAtlasGenerator'
 
-// The hub quad rasterises the authored SVG through this generator. The suite runs
-// under `node`, so the generator is replaced with a synthetic texture: the test
-// pins the swap/dispose behaviour, not canvas rasterisation (that is covered by
-// BackdropSpriteSystem.test.ts).
+// The hub cylinder rasterises the authored variant panorama through this
+// generator. The suite runs under `node`, so the generator is replaced with a
+// synthetic texture: the test pins the swap/dispose behaviour, not canvas
+// rasterisation (that is covered by BackdropSpriteSystem.test.ts).
 vi.mock('@engine/2-systems/render/2d/BackdropAtlasGenerator', async () => {
   const actual = await import('three')
   return {
     generateBackdropAtlas: vi.fn(() => ({ texture: new actual.Texture() })),
+    generateBackdropVariantPanorama: vi.fn(() => ({ texture: new actual.Texture() })),
   }
 })
 
@@ -255,7 +256,7 @@ describe('AtmosphericSkyCoordinator', () => {
   })
 })
 
-describe('AtmosphericSkyCoordinator hub backdrop quad', () => {
+describe('AtmosphericSkyCoordinator hub backdrop cylinder', () => {
   afterEach(() => vi.restoreAllMocks())
 
   const makeDeps = () => {
@@ -264,7 +265,7 @@ describe('AtmosphericSkyCoordinator hub backdrop quad', () => {
     return { scene, camera }
   }
 
-  it('swaps the procedural dome for the fullscreen backdrop quad and back', () => {
+  it('swaps the procedural dome for the backdrop cylinder and back', () => {
     const { scene, camera } = makeDeps()
     let useBackdrop = true
     const coord = new AtmosphericSkyCoordinator(
@@ -275,37 +276,34 @@ describe('AtmosphericSkyCoordinator hub backdrop quad', () => {
     coord.update(0)
 
     const dome = scene.getObjectByName('atmospheric_sky') as THREE.Mesh
-    const quad = scene.getObjectByName('backdrop_sky') as THREE.Mesh
+    const cylinder = scene.getObjectByName('backdrop_sky') as THREE.Mesh
     expect(dome).toBeDefined()
     expect(dome.visible).toBe(false)
-    expect(quad).toBeDefined()
-    expect(quad.visible).toBe(true)
-    expect(quad.renderOrder).toBe(-2000)
-    expect(quad.frustumCulled).toBe(false)
+    expect(cylinder).toBeDefined()
+    expect(cylinder.visible).toBe(true)
+    expect(cylinder.renderOrder).toBe(-2000)
+    expect(cylinder.frustumCulled).toBe(false)
 
-    const material = quad.material as THREE.ShaderMaterial
+    const material = cylinder.material as THREE.MeshBasicMaterial
+    expect(material.map).toBeDefined()
     expect(material.depthTest).toBe(false)
     expect(material.depthWrite).toBe(false)
-    // The quad is clip-space and view-independent; FrontSide would cull it when
-    // the camera is behind the origin plane (the hub camera is). Lock the fix.
     expect(material.side).toBe(THREE.DoubleSide)
-    expect(material.uniforms.uMap.value).toBe(
-      vi.mocked(generateBackdropAtlas).mock.results[0].value.texture,
-    )
 
-    // Leaving hub mode puts the dome back and hides the quad, without rebuilding it.
+    // Leaving hub mode puts the dome back and hides the cylinder, without
+    // rebuilding it.
     useBackdrop = false
     coord.update(1)
     expect(dome.visible).toBe(true)
-    expect(quad.visible).toBe(false)
-    expect(vi.mocked(generateBackdropAtlas)).toHaveBeenCalledTimes(1)
+    expect(cylinder.visible).toBe(false)
+    expect(vi.mocked(generateBackdropVariantPanorama)).toHaveBeenCalledTimes(1)
 
     coord.dispose()
     expect(scene.getObjectByName('atmospheric_sky')).toBeUndefined()
     expect(scene.getObjectByName('backdrop_sky')).toBeUndefined()
   })
 
-  it('builds the hub quad with the requested variant and swaps it on change', () => {
+  it('builds the hub cylinder with the requested variant and swaps it on change', () => {
     const { scene, camera } = makeDeps()
     let variant: 'mountains' | 'sea' = 'mountains'
     vi.clearAllMocks()
@@ -316,20 +314,20 @@ describe('AtmosphericSkyCoordinator hub backdrop quad', () => {
     coord.attach(() => () => {})
     coord.update(0)
 
-    expect(vi.mocked(generateBackdropAtlas)).toHaveBeenNthCalledWith(1, { variant: 'mountains' })
-    const quad = scene.getObjectByName('backdrop_sky') as THREE.Mesh
-    const mountainsTexture = (quad.material as THREE.ShaderMaterial).uniforms.uMap.value
+    expect(vi.mocked(generateBackdropVariantPanorama)).toHaveBeenNthCalledWith(1, { variant: 'mountains' })
+    const cylinder = scene.getObjectByName('backdrop_sky') as THREE.Mesh
+    const mountainsTexture = (cylinder.material as THREE.MeshBasicMaterial).map
 
     variant = 'sea'
     coord.update(1)
-    expect(vi.mocked(generateBackdropAtlas)).toHaveBeenNthCalledWith(2, { variant: 'sea' })
-    expect((quad.material as THREE.ShaderMaterial).uniforms.uMap.value).not.toBe(mountainsTexture)
+    expect(vi.mocked(generateBackdropVariantPanorama)).toHaveBeenNthCalledWith(2, { variant: 'sea' })
+    expect((cylinder.material as THREE.MeshBasicMaterial).map).not.toBe(mountainsTexture)
 
     coord.dispose()
   })
 
-  it('releases the quad geometry, material and texture on dispose', () => {
-    const geometryDispose = vi.spyOn(THREE.PlaneGeometry.prototype, 'dispose')
+  it('releases the cylinder geometry, material and texture on dispose', () => {
+    const geometryDispose = vi.spyOn(THREE.CylinderGeometry.prototype, 'dispose')
     const textureDispose = vi.spyOn(THREE.Texture.prototype, 'dispose')
     const { scene, camera } = makeDeps()
     const coord = new AtmosphericSkyCoordinator(
@@ -339,12 +337,15 @@ describe('AtmosphericSkyCoordinator hub backdrop quad', () => {
     coord.attach(() => () => {})
     coord.update(0)
 
-    const quad = scene.getObjectByName('backdrop_sky') as THREE.Mesh
-    const quadMaterialDispose = vi.spyOn(quad.material as THREE.ShaderMaterial, 'dispose')
+    const cylinder = scene.getObjectByName('backdrop_sky') as THREE.Mesh
+    const cylinderMaterialDispose = vi.spyOn(
+      cylinder.material as THREE.Material,
+      'dispose',
+    )
 
     coord.dispose()
     expect(geometryDispose).toHaveBeenCalledTimes(1)
-    expect(quadMaterialDispose).toHaveBeenCalledTimes(1)
+    expect(cylinderMaterialDispose).toHaveBeenCalledTimes(1)
     expect(textureDispose).toHaveBeenCalledTimes(1)
   })
 })

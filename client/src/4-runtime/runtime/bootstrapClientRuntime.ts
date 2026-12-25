@@ -184,6 +184,7 @@ import { EditorAuthorityCoordinator } from './EditorAuthorityCoordinator';
 import { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
 import { WorldBuildService } from './WorldBuildService';
 import { LevelPersistenceService } from './LevelPersistenceService';
+import { AutosaveQueue, createDefaultAutosaveBackend } from '../../2-systems/gameplay/systems/persistence/AutosaveQueue';
 import { snapshotAuthoredSceneRoot } from './snapshotAuthoredSceneRoot';
 import { PrefabPlacementSystem } from '../editor/tools/PrefabPlacementSystem';
 import { RendererRebindService } from './RendererRebindService';
@@ -192,6 +193,7 @@ import { RuntimeAuxiliaryAssembly } from './RuntimeAuxiliaryAssembly';
 import { AureliaFrontierRuntimeDirector } from '../ui/AureliaFrontierRuntimeDirector';
 import { installMultiplayerProbe } from '../diagnostics/debug/MultiplayerDiagnosticProbe';
 import { installFpsOverlay } from '../diagnostics/debug/FpsOverlay';
+import { initVideoCapture } from './bootstrap/createVideoCapture';
 import { FrontierPackPresenter } from '../../2-systems/gameplay/systems/frontier/FrontierPackPresenter';
 import { formatMultiplayerDiagnosis } from '../diagnostics/debug/multiplayerDiagnosis';
 import {
@@ -789,6 +791,20 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
     });
   } else {
     console.error('[RuntimeBootstrap] Input stack not bound: engine canvas not found');
+  }
+
+  // ─ VIDEO CAPTURE ─
+  // Toggleable recording of the WebGL canvas to a WebM download (U key by
+  // default). The canvas is resolved at line ~660 (engine renderer or the
+  // `canvas` element), so this runs on the boundary where it is available.
+  // Without `MediaRecorder` (headless / sim contexts) the controller reports
+  // unsupported and the keybinding never fires: the feature silently does
+  // nothing instead of crashing.
+  if (gameplayCanvas) {
+    const videoCapture = initVideoCapture(gameplayCanvas);
+    if (videoCapture) {
+      runtimeTeardownRegistry.register(() => videoCapture.dispose());
+    }
   }
 
   // ─ DEVELOPER CONSOLE ─
@@ -1949,6 +1965,7 @@ export async function bootstrapRuntime(config: ExtendedConfig = {}): Promise<voi
         entityRenderer: Engine.getEntityRenderer(),
         rebuildPrefabRegistry: () => prefabSystem.rebuildFromEntityManager(),
         ensureEnvironmentEntities: () => worldBuildService.ensureEditorEnvironment(),
+        autosave: new AutosaveQueue({ backend: createDefaultAutosaveBackend() }),
       })
     : null;
 
@@ -1995,6 +2012,8 @@ void (async () => {
   Engine.bindExternalSystemContext('vfxSystem', vfxSystem);
   Engine.bindExternalSystemContext('weatherVFX', weatherVFX);
   runtimeTeardownRegistry.register(() => weatherVFX.dispose());
+  runtimeTeardownRegistry.register(() => vfxSystem.dispose());
+  runtimeTeardownRegistry.register(() => levelPersistenceService?.dispose());
   Engine.bindExternalSystemContext('audioSystem', audioSystem);
 
   // ─── ScriptingSystem (was unbound — now wired into the frame loop) ───
@@ -2289,6 +2308,7 @@ void (async () => {
   const playCtrl = Engine.getPlayController();
   // Global chat is an in-game F5 feature; the editor has its own spawn/library
   // UI and should not show the global chat panel or trap pointer lock for chat.
+  let raidPanelForAux: RaidPanel | null = null;
   if (!modeManager?.isEditorMode?.() && rendererCanvas && playCtrl && mpClient) {
     // PartyClient: the server owns the roster (PartyService) and answers
     // PARTY_COMMAND with PARTY_STATE/INVITE/EVENT/ERROR, which
@@ -2356,6 +2376,7 @@ void (async () => {
     });
     raidPanel.setPartyPresent(partyClient.getParty() !== null);
     Engine.registerRuntimeSystem('raidPanel', raidPanel, 'runtime', true);
+    raidPanelForAux = raidPanel;
     runtimeTeardownRegistry.register({
       dispose: () => {
         mpClient.off('raid_state', onRaidState);
@@ -2828,7 +2849,20 @@ void (async () => {
   gameBus.on('gameModeEnded', () => {
     setActiveBootstrapProfile('full');
     appEventBus.emit('mode:changed', { modeName: null, profile: getActiveBootstrapProfile().id });
+    // Match end flush: whatever progress the player left dirty (inventory,
+    // quests, score, placement) collapses into one write before the next
+    // session rebuilds the scene root.
+    void levelPersistenceService?.flushAutosave();
   });
+  // Autosave producers — enqueue on player-progress deltas. The queue
+  // collapses multiple deltas inside its 800 ms debounce into one write,
+  // so bursty play (rapid combat drops, skill unlocks, quest turns) never
+  // costs more than one backend flush per window.
+  runtimeTeardownRegistry.register(gameBus.on('INVENTORY_READY', () => levelPersistenceService?.scheduleAutosave()));
+  runtimeTeardownRegistry.register(gameBus.on('INVENTORY_ITEM_USED', () => levelPersistenceService?.scheduleAutosave()));
+  runtimeTeardownRegistry.register(gameBus.on('ITEM_DROPPED_FROM_INVENTORY', () => levelPersistenceService?.scheduleAutosave()));
+  runtimeTeardownRegistry.register(gameBus.on('QUEST_STATE', () => levelPersistenceService?.scheduleAutosave()));
+  runtimeTeardownRegistry.register(gameBus.on('scoreUpdated', () => levelPersistenceService?.scheduleAutosave()));
   // ── Phase 5: the quest log panel ───────────────────────────────────────
   //
   // BUILT HERE, ABOVE THE DIRECTOR, and that ordering is load-bearing.
@@ -5003,6 +5037,12 @@ const report = {
       // F6: NPCIntegration — NPC proximity detection (talk prompt).
       npcIntegration: {
         update: (dt: number) => { npcIntegration?.update(dt); },
+      },
+      // F4: SocialMechanicsSystem — no per-frame update needed (cooldowns are wall-clock).
+      // F5: ChatIntegration — no per-frame update needed (event-driven).
+      // F6: RaidPanel — renders UI overlay on the canvas.
+      raidPanel: {
+        update: (dt: number) => raidPanelForAux?.update(dt),
       },
       // F4: SocialMechanicsSystem — no per-frame update needed (cooldowns are wall-clock).
       // F5: ChatIntegration — no per-frame update needed (event-driven).

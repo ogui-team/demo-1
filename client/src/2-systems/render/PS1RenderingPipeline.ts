@@ -1081,6 +1081,7 @@ export class PS1RenderingPipeline {
    * `setSize`, so the cap is the last word on the drawing-buffer size.
    */
   private applyRenderScale(): void {
+    if (!this.config.enableResolutionScaling) return;
     const scale = this.config.renderScale;
     if (scale >= 1) return;
     const { width, height } = this.getSafeViewportSize();

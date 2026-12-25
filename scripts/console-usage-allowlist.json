@@ -135,7 +135,6 @@
   "client/src/4-runtime/ui/InventoryCharacterView.ts",
   "client/src/4-runtime/ui/InventoryGridUI.ts",
   "client/src/4-runtime/ui/MainMenu.ts",
-  "client/src/4-runtime/ui/MapVoting.ts",
   "client/src/4-runtime/ui/MinigameStage.ts",
   "client/src/4-runtime/ui/NewsFeedClient.ts",
   "client/src/4-runtime/ui/ServerBrowser.ts",

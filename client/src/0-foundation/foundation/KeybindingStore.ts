@@ -386,6 +386,14 @@ export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [
     defaults: [{ code: 'KeyK' }],
     hold: false,
   },
+  {
+    id: 'video_capture',
+    label: 'Record video',
+    group: 'interface',
+    description: 'Toggle recording the 3D viewport to a WebM file.',
+    defaults: [{ code: 'KeyU' }],
+    hold: false,
+  },
 ];
 
 const ACTIONS_BY_ID: ReadonlyMap<string, KeybindingAction> = new Map(

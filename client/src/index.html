@@ -101,6 +101,9 @@
   <!-- WebGL 3D Viewport (z-index: 1) -->
   <canvas id="canvas"></canvas>
 
+  <!-- Damage number overlay canvas (z-index: 2, 2D) -->
+  <canvas id="damageCanvas" style="position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; pointer-events: none;"></canvas>
+
   <!-- DOM-Overlay Layer for Editor UI (z-index: 2) -->
   <div id="editor-ui-container"></div>
 

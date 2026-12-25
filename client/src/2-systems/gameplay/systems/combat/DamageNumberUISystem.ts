@@ -127,7 +127,7 @@ export class DamageNumberUISystem {
    */
   render(): void {
     if (!this.ctx || !this.canvas) return;
-
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const now = Engine.time.now();
 
     for (const [id, number] of this.floatingNumbers) {

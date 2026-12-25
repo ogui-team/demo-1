@@ -180,8 +180,20 @@ export function parseNewsFeed(raw: unknown): NewsFeedParseResult {
 export const DEFAULT_NEWS_FEED: NewsFeed = {
   title: 'Latest Updates',
   build: 'v0.3.2',
-  updatedAt: '2026-11-05',
+  updatedAt: '2026-12-25',
   entries: [
+    {
+      version: 'v0.3.2',
+      date: '2026-12-25',
+      title: 'Weapon & Tome SFX',
+      tag: 'audio',
+      items: [
+        'Procedural fire sounds for every weapon — swords, pistols, shotguns, SMGs, rifles, bows and staffs — synthesized per-shot with per-family tone parameters.',
+        'Item pickup and drop sounds — a bright chime when loot enters your bag, a low thud when you drop it.',
+        'Spawn fanfare jingle — a short arrival tone plays when you first enter the frontier.',
+        'Tome cast sounds — each element (fire, frost, poison, arcane, shadow) casts with its own distinct pitch.',
+      ],
+    },
     {
       version: 'v0.3.2',
       date: '2026-11-05',

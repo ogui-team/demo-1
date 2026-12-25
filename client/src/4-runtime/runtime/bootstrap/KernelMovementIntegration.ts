@@ -142,9 +142,9 @@ export class KernelMovementIntegration {
     // [v0.1.6] Initialize gameplay command bridge
     this.gameplayCommandBridge = new GameplayCommandBridge(this.kernel, this.transactional);
 
-    // [v0.1.5] Initialize damage number UI system
-    const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
-    this.damageNumberUISystem = new DamageNumberUISystem(canvas);
+    // [v0.1.5] Initialize damage number UI system (dedicated 2D canvas, not the WebGL canvas)
+    const damageCanvas = document.getElementById('damageCanvas') as HTMLCanvasElement | null;
+    this.damageNumberUISystem = new DamageNumberUISystem(damageCanvas);
 
     // [v0.1.6] Initialize dummy enemy system
     this.dummyEnemySystem = new DummyEnemySystem(this.kernel, getEntityManager() ?? undefined);
@@ -417,6 +417,8 @@ export class KernelMovementIntegration {
         }
       }
     }
+    this.damageNumberUISystem.update(dt);
+    this.damageNumberUISystem.render();
   }
 
   syncMeshes(): void {

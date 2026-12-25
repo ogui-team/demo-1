@@ -56,6 +56,71 @@ import { CORRUPTION_EMISSIVE_COLOR, PHYSGUN_KEY, SILHOUETTE_REPRESENTATIVE, WEAP
 import type { EmissiveTier, WeaponViewModelBuild, WeaponViewModelMaterials } from './WeaponViewModelFactoryTypes';
 import { WeaponSilhouetteClass } from './WeaponViewModelFactoryTypes';
 
+interface TomeAccent {
+  color: number;
+  emissive: number;
+  intensity: number;
+}
+
+const TOME_ACCENT_COLORS: Record<string, TomeAccent> = {
+  default: { color: 0x7cb3ff, emissive: 0x4a8cff, intensity: 1.4 },
+  fire: { color: 0xff9900, emissive: 0xff4400, intensity: 1.8 },
+  frost: { color: 0x99ccff, emissive: 0x4488ff, intensity: 1.6 },
+  thunder: { color: 0xaa66ff, emissive: 0x6600ff, intensity: 1.7 },
+  shadow: { color: 0x6644aa, emissive: 0x4400aa, intensity: 1.5 },
+  poison: { color: 0x88dd44, emissive: 0x44ff44, intensity: 1.6 },
+  blood: { color: 0xff4444, emissive: 0xff0000, intensity: 1.7 },
+  light: { color: 0xffdd44, emissive: 0xffaa00, intensity: 1.9 },
+  earth: { color: 0xaa8844, emissive: 0x886600, intensity: 1.5 },
+  water: { color: 0x66aadd, emissive: 0x4488cc, intensity: 1.6 },
+  wind: { color: 0x88dd88, emissive: 0x44ff88, intensity: 1.6 },
+  crystal: { color: 0xddddff, emissive: 0xaaaaee, intensity: 1.5 },
+  spirit: { color: 0xbb88dd, emissive: 0x8844dd, intensity: 1.6 },
+  arcane: { color: 0xff88ff, emissive: 0xff00ff, intensity: 1.8 },
+  chaos: { color: 0x44ff88, emissive: 0x00ff44, intensity: 1.7 },
+  time: { color: 0xddaa00, emissive: 0xaa8800, intensity: 1.8 },
+  star: { color: 0xaa88ff, emissive: 0x6644ff, intensity: 1.7 },
+  plasma: { color: 0x44ffff, emissive: 0x00ffff, intensity: 1.8 },
+  quantum: { color: 0x88ffff, emissive: 0x44ffff, intensity: 1.8 },
+  hyper: { color: 0x88ffff, emissive: 0x44ffff, intensity: 1.8 },
+  neon: { color: 0xff88ff, emissive: 0xff00ff, intensity: 1.9 },
+  prism: { color: 0xffdd44, emissive: 0xffaa00, intensity: 1.8 },
+  celestial: { color: 0xffdd44, emissive: 0xffaa00, intensity: 1.9 },
+  eclipse: { color: 0x6644aa, emissive: 0x4400aa, intensity: 1.6 },
+  mystic: { color: 0xbb88dd, emissive: 0x8844dd, intensity: 1.7 },
+  veil: { color: 0x8888aa, emissive: 0x555577, intensity: 1.4 },
+  twilight: { color: 0xffaa66, emissive: 0xff8800, intensity: 1.7 },
+};
+
+function tomeElementForKey(key: string): string {
+  const k = key.toLowerCase();
+  if (k.includes('fire') || k.includes('flame') || k.includes('lava')) return 'fire';
+  if (k.includes('frost') || k.includes('ice') || k.includes('snow')) return 'frost';
+  if (k.includes('thunder') || k.includes('storm') || k.includes('gale')) return 'thunder';
+  if (k.includes('shadow') || k.includes('void') || k.includes('rift')) return 'shadow';
+  if (k.includes('poison') || k.includes('acid')) return 'poison';
+  if (k.includes('blood')) return 'blood';
+  if (k.includes('light') || k.includes('radiant') || k.includes('dawn') || k.includes('sun')) return 'light';
+  if (k.includes('earth') || k.includes('nature') || k.includes('root')) return 'earth';
+  if (k.includes('water')) return 'water';
+  if (k.includes('wind')) return 'wind';
+  if (k.includes('crystal') || k.includes('rune') || k.includes('ring') || k.includes('spiral')) return 'crystal';
+  if (k.includes('spirit') || k.includes('necrom') || k.includes('curse')) return 'spirit';
+  if (k.includes('arcane') || k.includes('laser')) return 'arcane';
+  if (k.includes('chaos') || k.includes('glitch')) return 'chaos';
+  if (k.includes('time')) return 'time';
+  if (k.includes('star') || k.includes('nova') || k.includes('cosmic') || k.includes('nebula')) return 'star';
+  if (k.includes('plasma') || k.includes('quantum') || k.includes('hyper')) return 'plasma';
+  if (k.includes('neon')) return 'neon';
+  if (k.includes('prism')) return 'prism';
+  if (k.includes('celestial')) return 'celestial';
+  if (k.includes('eclipse')) return 'eclipse';
+  if (k.includes('mystic')) return 'mystic';
+  if (k.includes('veil')) return 'veil';
+  if (k.includes('twilight')) return 'twilight';
+  if (k.includes('fang')) return 'crystal';
+  return 'default';
+}
 
 function makeAccentMaterial(base: THREE.Material): THREE.MeshLambertMaterial {
   const baseColor = (base as THREE.MeshLambertMaterial).color;
@@ -489,7 +554,7 @@ export class WeaponViewModelFactory {
     // Tome short-circuit: every tome draws the caster book, never the family
     // fallback (which for an unlisted key is the sidearm builder).
     if (normalizeSilhouetteKey(weaponKey).startsWith('tome_')) {
-      this.buildTome(build);
+      this.buildTome(build, weaponKey);
       return;
     }
     switch (weaponKey) {
@@ -544,12 +609,12 @@ export class WeaponViewModelFactory {
        case 'gold_bag':
          this.buildCoinBag(build);
          return;
-       case 'tome_frost_nova':
-       case 'tome_fireball':
-       case 'tome_poison_seed':
-       case 'tome_lesserFlame':
-         this.buildTome(build);
-         return;
+        case 'tome_frost_nova':
+        case 'tome_fireball':
+        case 'tome_poison_seed':
+        case 'tome_lesserFlame':
+          this.buildTome(build, weaponKey);
+          return;
       case PHYSGUN_KEY:
         this.buildPhysgun(build);
         return;
@@ -1393,25 +1458,28 @@ export class WeaponViewModelFactory {
      build.accents.visible = true;
    }
 
-   private buildTome(build: WeaponViewModelBuild): void {
-     const { root, muzzleAnchor } = build;
-     const body = this.materials.body;
-     const grip = this.materials.grip;
-     const accent = build.accentMaterial;
+  private buildTome(build: WeaponViewModelBuild, weaponKey: string): void {
+    const { root, muzzleAnchor } = build;
+    const body = this.materials.body;
+    const grip = this.materials.grip;
+    const accent = build.accentMaterial;
 
-     // Book cover (spine along Y).
-     this.box(root, body, 0.28, -0.05, -0.30, 0.16, 0.22, 0.04);
-     // Pages.
-     this.box(root, grip, 0.28, -0.05, -0.27, 0.14, 0.20, 0.03);
-     // Glowing rune on cover.
-     this.glow(build, 0.28, -0.05, -0.32, 0.06, 0.06, 0.01);
-     muzzleAnchor.position.set(0.28, -0.05, -0.34);
+    // Book cover (spine along Y).
+    this.box(root, body, 0.28, -0.05, -0.30, 0.16, 0.22, 0.04);
+    // Pages.
+    this.box(root, grip, 0.28, -0.05, -0.27, 0.14, 0.20, 0.03);
+    // Glowing rune on cover.
+    this.glow(build, 0.28, -0.05, -0.32, 0.06, 0.06, 0.01);
+    muzzleAnchor.position.set(0.28, -0.05, -0.34);
 
-     accent.color.setHex(0x7cb3ff);
-     accent.emissive.setHex(0x4a8cff);
-     accent.emissiveIntensity = 1.4;
-     build.accents.visible = true;
-   }
+    const element = tomeElementForKey(weaponKey);
+    const { color, emissive, intensity } = TOME_ACCENT_COLORS[element] ?? TOME_ACCENT_COLORS.default;
+
+    accent.color.setHex(color);
+    accent.emissive.setHex(emissive);
+    accent.emissiveIntensity = intensity;
+    build.accents.visible = true;
+  }
 
   /**
    * PHYSGUN — the science-fiction tool, and the only model that is always

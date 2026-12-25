@@ -82,7 +82,7 @@ const HOTKEY_DEBOUNCE_MS = 150;
  * bottom 18px of the viewport. The number is here rather than inline so this
  * file and the hotkey strip cannot drift into overlapping.
  */
-const TOOLBAR_BOTTOM = '34px';
+const TOOLBAR_BOTTOM = '26px';
 
 /**
  * The catalog id of the gold bag the player throws.
@@ -590,14 +590,6 @@ export class ToolbarSystem implements RoutedInputHandler {
   }
 
   getActiveSlot(): ToolbarSlot { return this.slots[this.activeIndex]; }
-
-  /** Label of the active slot's item, resolved through the catalog. */
-  getActiveSlotLabel(): string {
-    const slot = this.slots[this.activeIndex];
-    if (!slot?.itemId) return '';
-    const info = this.manager.getCatalog().get(slot.itemId);
-    return info?.label ?? slot.itemId;
-  }
 
   /** Whether the active slot holds a weapon (vs a tool/misc item). */
   isActiveWeapon(): boolean {

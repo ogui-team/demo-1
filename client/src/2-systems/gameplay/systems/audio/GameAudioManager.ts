@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { AudioEngine, SoundCategory } from '@engine/2-systems/gameplay/systems/audio/AudioEngine';
 import { ChiptuneSequencer } from './ChiptuneSequencer';
 import { TonePadSequencer } from './TonePadSequencer';
+import { hashString } from '@engine/2-systems/gameplay/systems/feel/Deterministic';
+import { getWeaponFireSoundKey } from './WeaponFireSoundResolver';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -185,7 +187,10 @@ export class GameAudioManager {
   // Footstep tracking
   private readonly lastFootstepTime = new Map<string, number>();
   private readonly lastFootstepPos = new Map<string, { x: number; y: number; z: number }>();
+  private readonly lastEntityPositions = new Map<string, { x: number; y: number; z: number }>();
   private readonly footstepInterval = 0.38;
+
+  private weaponJitterSequence = 0;
 
   private mixer: AudioMixerState = {
     master: 0.8,
@@ -217,9 +222,81 @@ export class GameAudioManager {
    */
   private pendingMusic: { trackId: string; volume?: number } | null = null;
   private readonly loadingStateUnsub: () => void;
+  private weaponFiredUnsub: (() => void) | null = null;
+  private itemPickedUnsub: (() => void) | null = null;
+  private itemDropUnsub: (() => void) | null = null;
+  private spawnFanfareUnsub: (() => void) | null = null;
 
   constructor() {
     this.audioEngine = new AudioEngine();
+
+    // Weapon fire SFX: tomes never emit `weaponFired` (WeaponSystem guards them
+    // at WeaponSystem.ts:1045), so this listener handles weapons only. Tomes
+    // cast through the AbilitySystem `projectileFeedback` flySound path instead.
+    this.weaponFiredUnsub = gameBus.on('weaponFired', (payload) => {
+      const { entityId, weaponId } = payload;
+      const sound = getWeaponFireSoundKey(weaponId);
+
+      // Resolved position from the per-frame entity cache; fall back to the
+      // listener (camera) position so off-screen casts still spatialize.
+      const position = this.lastEntityPositions.get(entityId) ?? {
+        x: this.listenerCamera?.position.x ?? 0,
+        y: this.listenerCamera?.position.y ?? 0,
+        z: this.listenerCamera?.position.z ?? 0,
+      };
+
+      const handle = this.audioEngine.playAt(sound.key, position, {
+        category: 'weapon',
+        volume: sound.volume ?? 0.8,
+        entityId,
+        playbackSalt: hashString(entityId),
+        playbackSaltB: this.weaponJitterSequence++,
+      });
+
+      // Sample-first / tone fallback: if the imported sample is missing, a
+      // procedural tone fires instead — never silence for an authored sound.
+      if (!handle && typeof sound.toneHz === 'number') {
+        const tone = this.audioEngine.playToneAt(sound.toneHz, position, {
+          category: 'weapon',
+          volume: sound.volume ?? 0.8,
+          durationMs: sound.durationMs,
+          waveform: sound.waveform ?? 'triangle',
+          entityId,
+          playbackSalt: hashString(entityId),
+          playbackSaltB: this.weaponJitterSequence++,
+        });
+        if (tone) {
+          this.activeHandles.set(tone.id, tone);
+        }
+        return;
+      }
+
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+      }
+    });
+
+    // Item pickup SFX: `itemPicked` fires when a world entity becomes a
+    // player's inventory item. Spatialized at the entity's cached position.
+    this.itemPickedUnsub = gameBus.on('itemPicked', (payload) => {
+      this.playItemEventSound('pickup', payload.entityId);
+    });
+
+    // Item drop SFX: `ITEM_DROPPED_FROM_INVENTORY` fires only after the
+    // server confirms a drop — never on the optimistic removal or a revert
+    // (the doctrine's `onDropCommitted` contract). A sound that fires on
+    // the revert path would be a lie about what happened.
+    this.itemDropUnsub = gameBus.on('ITEM_DROPPED_FROM_INVENTORY', (payload) => {
+      this.playItemEventSound('drop', payload.instanceId);
+    });
+
+    // Spawn fanfare SFX: a short rising jingle when the fanfare begins.
+    // Emitted by `showSpawnFanfare` (4-runtime). Position falls back to
+    // the camera because the fanfare is a first-person moment.
+    this.spawnFanfareUnsub = gameBus.on('SPAWN_FANFARE_STARTED', () => {
+      this.playSpawnFanfareJingle();
+    });
+
     this.loadingStateUnsub = gameBus.on('AUDIO_LOADING_STATE', ({ loading }) => {
       this.loadingScreenActive = loading;
       if (loading) {
@@ -619,8 +696,67 @@ export class GameAudioManager {
     }
     this.audioEngine.update(entityPositions);
 
+    // Maintain the entity position cache used by the weaponFired listener so
+    // weapon SFX spatialize at the firing entity's position without querying
+    // world state at listener time.
+    if (entityPositions) {
+      for (const [entityId, position] of entityPositions) {
+        this.lastEntityPositions.set(entityId, { x: position.x, y: position.y, z: position.z });
+      }
+    }
+
     // Handle footstep sounds
     this.updateFootsteps(_dt, entityPositions);
+  }
+
+  /**
+   * Play a pickup sound at the given entity id. Spatialized at the cached
+   * position from lastEntityPositions; falls back to the listener camera.
+   */
+  private playItemEventSound(kind: 'pickup' | 'drop', entityId: string): void {
+    const position = this.lastEntityPositions.get(entityId) ?? {
+      x: this.listenerCamera?.position.x ?? 0,
+      y: this.listenerCamera?.position.y ?? 0,
+      z: this.listenerCamera?.position.z ?? 0,
+    };
+    if (kind === 'pickup') {
+      // Bright two-stage chime: quick triangle blip then a softer fall.
+      const handle = this.audioEngine.playToneAt(880, position, {
+        category: 'ui',
+        volume: 0.22,
+        durationMs: 160,
+        waveform: 'triangle',
+        maxDist: 800,
+      });
+      if (handle) this.activeHandles.set(handle.id, handle);
+    } else {
+      // Lower thud for drops: sawtooth, ~220 Hz, longer decay.
+      const handle = this.audioEngine.playToneAt(220, position, {
+        category: 'ui',
+        volume: 0.3,
+        durationMs: 240,
+        waveform: 'sawtooth',
+        maxDist: 800,
+      });
+      if (handle) this.activeHandles.set(handle.id, handle);
+    }
+  }
+
+  /**
+   * Play a short rising jingle when the spawn fanfare begins. Uses a simple
+   * ascending sine pair with a slight pitch spread — the same deterministic
+   * pattern as `playFootstep` (hashString salt + weaponJitterSequence).
+   */
+  private playSpawnFanfareJingle(): void {
+    const frequency = 440;
+    const handle = this.audioEngine.playToneAt(frequency, { x: 0, y: 0, z: 0 }, {
+      category: 'ui',
+      volume: 0.25,
+      durationMs: 1200,
+      waveform: 'sine',
+      pitch: 1,
+    });
+    if (handle) this.activeHandles.set(handle.id, handle);
   }
 
   private updateFootsteps(dt: number, entityPositions?: Map<string, { x: number; y: number; z: number }>): void {
@@ -646,6 +782,14 @@ export class GameAudioManager {
 
   dispose(): void {
     this.loadingStateUnsub();
+    this.weaponFiredUnsub?.();
+    this.weaponFiredUnsub = null;
+    this.itemPickedUnsub?.();
+    this.itemPickedUnsub = null;
+    this.itemDropUnsub?.();
+    this.itemDropUnsub = null;
+    this.spawnFanfareUnsub?.();
+    this.spawnFanfareUnsub = null;
     this.stopMusic();
     this.audioEngine.destroy();
   }

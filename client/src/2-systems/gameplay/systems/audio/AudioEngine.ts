@@ -841,9 +841,9 @@ export class AudioEngine {
     // Budget first, nodes second. A refused voice must not allocate.
     if (!this._reserveVoice(cat, position, volume, loop)) return null;
 
-    if (Date.now() - this._lastSampleDiagAt > 3000) {
-      this._lastSampleDiagAt = Date.now();
-      console.log('[AUDIO-DIAG] Sample:', { soundKey, cat, loop });
+    if (performance.now() - this._lastSampleDiagAt > 3000) {
+      this._lastSampleDiagAt = performance.now();
+      getEngineLogger().debug('AudioEngine', '[AUDIO-DIAG] Sample:', { soundKey, cat, loop });
     }
     const source   = this.ctx.createBufferSource();
     const gainNode = this.ctx.createGain();
@@ -932,7 +932,7 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now - this._lastToneDiagAt > 3) {
       this._lastToneDiagAt = now;
-      console.log('[AUDIO-DIAG] Tone:', { cat, frequency: Math.round(frequency), loop, waveform: opts.waveform ?? 'triangle' });
+      getEngineLogger().debug('AudioEngine', '[AUDIO-DIAG] Tone:', { cat, frequency: Math.round(frequency), loop, waveform: opts.waveform ?? 'triangle' });
     }
 
     const targetVol = Math.max(0.0001, opts.volume ?? 1.0);

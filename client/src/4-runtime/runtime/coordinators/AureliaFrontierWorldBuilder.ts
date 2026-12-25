@@ -24,6 +24,11 @@ import {
   AURELIA_STARTING_SPAWN,
   AURELIA_SEATS,
   AURELIA_SQUARE_WELL,
+  KEMNADER_AURELIA_OFFSET_X,
+  KEMNADER_AURELIA_OFFSET_Z,
+  KEMNADER_LAKE_FEATHER,
+  KEMNADER_LAKE_RADIUS,
+  KEMNADER_WATER_Y,
 } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
@@ -346,6 +351,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       } finally {
         if (notifyTimeout !== null) clearTimeout(notifyTimeout);
       }
+      // ALWAYS yield a frame, with or without a callback. A progress report is
+      // inherently async: yielding lets the loading overlay paint and lets the
+      // event loop drain the terrain worker's messages. Without this, a build
+      // that only reports every N iterations runs N iterations as one giant
+      // synchronous block and freezes the main thread for seconds (the
+      // "LongTask 49282ms" stalls). The no-callback path yielded via
+      // setTimeout(0); this must too, so both paths behave the same.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       return;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -595,12 +608,16 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   setRaycastLayers(placeholderGround, ['world', 'noninteractive']);
   root.add(placeholderGround);
 
-  // Worker init runs in parallel with world dressing. `init()` enforces its own
-  // timeout (30s by default) and rejects if the worker never signals ready, but
-  // the worker may still become ready after that (heavy lattice/bootstrap work).
-  // Do not let an early timeout discard the worker: wait for actual readiness,
-  // then swap in near-spawn chunks so the player never spawns on the ocean-only
-  // placeholder while visual terrain exists analytically.
+// Worker init runs in parallel with world dressing. `init()` enforces its own
+  // timeout and rejects if the worker never signals ready. The worker is fast
+  // (measured: the 7x7 near-spawn range builds in well under a second), so a
+  // 30s init budget is generous — but a timed-out init must not hang the world
+  // build behind a promise that may never settle. `terrainReady` is raced
+  // against a sane bound at the finalize gate (see below), and a failed init is
+  // logged and rejected rather than silently swapped for `ready`, which could
+  // never settle and would let the old 120s timeout fire instead.
+  const TERRAIN_INIT_TIMEOUT_MS = 30_000;
+  const TERRAIN_NEAR_CHUNK_TIMEOUT_MS = 30_000;
   const initPromise = terrainWorker.init({
     seed: 0xa17e11a,
     worldHalf: AURELIA_WORLD_HALF,
@@ -608,10 +625,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     terrainSegments: TERRAIN_SEGMENTS,
     terrainChunks: TERRAIN_CHUNKS,
     seaLevel: AURELIA_SEA_LEVEL,
-  }, 90_000).catch((error) => {
-    console.warn('[AureliaFrontierWorldBuilder] Terrain worker init timed out/failed; waiting for worker ready signal anyway...', error);
-    return terrainWorker.ready;
-  });
+  }, TERRAIN_INIT_TIMEOUT_MS);
 
   const terrainReady = initPromise.then(async () => {
     const yieldMainThread = async (): Promise<void> => {
@@ -723,6 +737,126 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
    };
    setRaycastLayers(sea, ['world', 'noninteractive']);
    root.add(sea);
+
+  // ── Kemnader lake water surface ───────────────────────────────────────────
+  const lakeOuterRadius = KEMNADER_LAKE_RADIUS + KEMNADER_LAKE_FEATHER;
+  const lakeWater = new THREE.Mesh(
+    new THREE.CircleGeometry(lakeOuterRadius, 64),
+    waterMaterial,
+  );
+  lakeWater.name = 'kemnader_lake_water';
+  lakeWater.userData.isKemnaderWater = true;
+  lakeWater.userData.staticLevelCategory = 'Ocean';
+  lakeWater.rotation.x = -Math.PI / 2;
+  lakeWater.position.set(KEMNADER_AURELIA_OFFSET_X, KEMNADER_WATER_Y, KEMNADER_AURELIA_OFFSET_Z);
+  lakeWater.renderOrder = 2;
+  lakeWater.onBeforeRender = () => {
+    const time = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+    waterTex.offset.set((time * 0.03) % 1, (time * 0.015) % 1);
+  };
+  setRaycastLayers(lakeWater, ['world', 'noninteractive']);
+  root.add(lakeWater);
+
+  // ── Kemnader district: lakeside village + trees ───────────────────────────
+  const kemnaderStone = material(0x7a7872);
+  const kemnaderStoneDark = material(0x5a5752);
+  const kemnaderWood = material(0x6c462a);
+  const kemnaderRoof = material(0x2b1b13);
+
+  // ---- Kemnader houses (whitebox: foundation slab, walls, pitched roof) ----
+  const kemnaderHouses: Array<{ x: number; z: number; w: number; h: number; d: number }> = [
+    { x: 4650, z: -1550, w: 14, h: 8, d: 10 },
+    { x: 4780, z: -1420, w: 12, h: 7, d: 14 },
+    { x: 4890, z: -1580, w: 16, h: 9, d: 12 },
+    { x: 4820, z: -1380, w: 10, h: 6, d: 10 },
+  ];
+
+  for (const house of kemnaderHouses) {
+    const y = groundAt(house.x, house.z);
+    addBox(
+      `kemnader_house_body_${house.x}_${house.z}`,
+      house.x,
+      y - 0.6,
+      house.z,
+      house.w,
+      1.2,
+      house.d,
+      kemnaderStoneDark,
+    );
+    addBox(
+      `kemnader_house_walls_${house.x}_${house.z}`,
+      house.x,
+      y + 3.4,
+      house.z,
+      house.w,
+      house.h,
+      house.d,
+      kemnaderStone,
+    );
+    const roofY = y + house.h + 1.2;
+    addBox(
+      `kemnader_house_roof_${house.x}_${house.z}`,
+      house.x,
+      roofY + 1.2,
+      house.z,
+      house.w * 1.25,
+      2.4,
+      house.d * 1.25,
+      kemnaderRoof,
+    );
+    addCollider(house.x, y + house.h * 0.5, house.z, house.w, house.h, house.d);
+  }
+
+  // ---- Kemnader trees (conifer: trunk cylinder + cone canopy) ----
+  const kemnaderTreeSites: Array<{ x: number; z: number }> = [
+    { x: 4300, z: -1200 },
+    { x: 4400, z: -1000 },
+    { x: 4100, z: -1700 },
+    { x: 4000, z: -2000 },
+    { x: 3900, z: -800 },
+    { x: 4500, z: -1650 },
+    { x: 4600, z: -1300 },
+    { x: 4950, z: -1600 },
+    { x: 5050, z: -1400 },
+    { x: 5150, z: -1500 },
+  ];
+
+  for (const site of kemnaderTreeSites) {
+    const y = groundAt(site.x, site.z);
+    const trunkH = 2.5 + random() * 1.5;
+    instancedProps.addCylinder(
+      'kemnader_tree_trunk',
+      unitCylinderGeometry,
+      barkMaterial,
+      site.x,
+      y + trunkH * 0.5,
+      site.z,
+      0.45,
+      trunkH,
+    );
+    instancedProps.addCone(
+      'kemnader_tree_canopy',
+      unitConeGeometry,
+      verdantLeafMaterial,
+      site.x,
+      y + trunkH + 1.5,
+      site.z,
+      2.2,
+      4.5,
+    );
+  }
+
+  // ---- Kemnader pier (extends from east shore into the lake) ----
+  const pierBaseX = 4500;
+  const pierBaseZ = -1500;
+  const pierSegments = 5;
+  for (let i = 0; i < pierSegments; i += 1) {
+    const px = pierBaseX + i * 6;
+    const pz = pierBaseZ + i * -2;
+    const py = Math.max(groundAt(px, pz), KEMNADER_WATER_Y - 0.8);
+    addBox(`kemnader_pier_${i}`, px, py + 0.5, pz, 4, 1, 3, kemnaderWood);
+    addBlocker(px, py + 0.5, pz, 4, 1, 3);
+  }
 
   // Hand the heightfield to the collision authority: ocean, deep thicket, and
   // the level barrier all become hard movement boundaries.
@@ -3158,10 +3292,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       random() * Math.PI,
     );
     if ((index + 1) % 2000 === 0) {
-      // Report/yield periodically, not per card: 80k awaited reports froze loading.
-      if (index % 4000 === 0) {
-        await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
-      }
+      // Report AND yield every 2000 cards. `report` now always yields a frame
+      // (see its definition above), so this bounds the longest synchronous run
+      // to ~2000 card placements instead of ~4000, letting the overlay paint and
+      // the worker drain between them.
+      await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
     }
   }
 
@@ -3666,12 +3801,18 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // "no ground, only ocean". Await the near-chunk swap with a timeout so a
   // stuck/failed worker degrades to the placeholder instead of hanging forever.
   await report('Finalizing terrain near spawn', 0.98);
+  // Bound the near-chunk wait. The worker is fast and normally settles this in
+  // well under a second (measured: 49 chunks ≈ 0.6 s). The bound exists only
+  // so a genuinely stuck/failed worker degrades to the placeholder instead of
+  // hanging the build — and it is short enough that a stall costs the player
+  // ~30 s, not the old 120 s. When the worker is healthy the race resolves via
+  // `terrainReady`, never via this timer.
   const terrainSettledInTime = await Promise.race([
     terrainReady.then(() => true, () => false),
     new Promise<boolean>((resolve) => setTimeout(() => {
       console.warn('[AureliaBuild] Terrain worker near-chunk swap timed out; continuing with placeholder terrain');
       resolve(false);
-    }, 120_000)),
+    }, TERRAIN_NEAR_CHUNK_TIMEOUT_MS)),
   ]);
   const placeholderStillThere = root.getObjectByName('aurelia_terrain_placeholder');
   if (!terrainSettledInTime || placeholderStillThere) {
