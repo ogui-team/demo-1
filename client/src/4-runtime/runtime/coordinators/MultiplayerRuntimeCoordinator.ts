@@ -1112,7 +1112,13 @@ export class MultiplayerRuntimeCoordinator {
       // `_send` needs an open socket, and JOIN_ACK is the first message that
       // proves one exists.
       if (this.pendingAutoReady) {
-        this.pendingAutoReady = false;
+        // NOT consumed here: a socket that drops before GAME_START (rate
+        // limit, hiccup) reconnects and re-joins the same waiting room, and
+        // that JOIN_ACK needs the ready just as much as the first one did.
+        // Consuming the latch on the first ack left reconnected hosts
+        // seated-unready in a lobby that can never start. The latch clears
+        // on GAME_START (the flow it belongs to has completed), on playOnline
+        // failure, and on terminal disconnect.
         this.mpClient.setReady(true);
       }
       this.sessionLifecycleCoordinator?.handleConnected(data);
@@ -1140,6 +1146,9 @@ export class MultiplayerRuntimeCoordinator {
     });
 
     this.onMpClient('game_start', (data) => {
+      // The auto-ready flow has landed: a later manual join must not be
+      // readied on the player's behalf by a stale latch (see its declaration).
+      this.pendingAutoReady = false;
       if (this.mpClient.playerId) {
         this.playerModelSystem?.setLocalPlayerId(this.mpClient.playerId);
         Engine.setRuntimePlayerId(this.mpClient.playerId);

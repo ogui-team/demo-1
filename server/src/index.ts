@@ -1601,6 +1601,10 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (staleSession) {
           staleSession.stop();
           sessions.delete(room.id);
+          // The metrics entry must go with the session, or the stall detector
+          // reports this stopped session as tick-stalled forever (one
+          // `session.tick_stalled` per second, tick frozen at its last value).
+          serverMetrics.unregisterSession(room.id);
           console.log(`[Server] Reusing room ${room.id}; stopped its previous world session first.`);
         }
 

@@ -16,7 +16,7 @@ import {
   setJwtClockForTests,
   type GameApiJwtFailure,
 } from '../../../server/src/auth/jwt'
-import { ServerRateLimiter } from '../../../server/src/security/ServerRateLimiter'
+import { PACKET_RATE_LIMIT_MAX, ServerRateLimiter } from '../../../server/src/security/ServerRateLimiter'
 
 const SECRET = 'test-secret-do-not-use-in-production'
 
@@ -150,14 +150,19 @@ describe('Server rate limiter (connection-level keys, not spoofable headers)', (
 
     const clientA = 'client-a'
     const clientB = 'client-b'
-    const resultsA = Array.from({ length: 52 }, () =>
+    const resultsA = Array.from({ length: PACKET_RATE_LIMIT_MAX + 2 }, () =>
       limiter.checkPacket(clientA, '203.0.113.10', 100),
     )
     const resultsB = Array.from({ length: 3 }, () =>
       limiter.checkPacket(clientB, '203.0.113.10', 100),
     )
 
-    expect(resultsA.filter((r) => r.reason === 'ok').length).toBe(50)
+    // The gate is a flood shed ABOVE the legitimate design rate, not the
+    // policy: PLAYER_INPUT alone is bucketed at 90/s (httpGuards) and the
+    // client's redundancy design sends 60/s of it. A gate at or below the
+    // per-type limit rejects moving players mid-session.
+    expect(PACKET_RATE_LIMIT_MAX).toBeGreaterThan(90)
+    expect(resultsA.filter((r) => r.reason === 'ok').length).toBe(PACKET_RATE_LIMIT_MAX)
     expect(resultsA.filter((r) => r.reason === 'rate_limited').length).toBe(2)
     expect(resultsB.every((r) => r.reason === 'ok')).toBe(true)
   })

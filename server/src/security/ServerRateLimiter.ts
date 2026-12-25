@@ -23,10 +23,20 @@ export const CONNECTION_RATE_LIMIT_WINDOW_MS = 60_000;
 export const CONNECTION_RATE_LIMIT_MAX = 10;
 
 export const PACKET_RATE_LIMIT_WINDOW_MS = 1_000;
-export const PACKET_RATE_LIMIT_MAX = 50;
+// The packet gate is a flood shed, NOT the traffic policy — the per-type
+// buckets in httpGuards (PLAYER_INPUT 90/s, ACTION 20/s, …) are the policy.
+// It must sit ABOVE the legitimate design rate: the client's input redundancy
+// window (3) at 20 Hz sends 60 PLAYER_INPUT/s by design (see
+// client InputRedundancy.ts, which derives the window from the 90/s limit),
+// plus lobby/ping/sync traffic on the same socket. At 50/s this gate rejected
+// every moving player mid-session ("Socket rejected (RATE_LIMITED)") while
+// every per-type bucket was comfortably inside its limit.
+export const PACKET_RATE_LIMIT_MAX = 120;
 
 export const MAX_PACKET_PAYLOAD_BYTES = 64 * 1024;
-export const MAX_PACKETS_PER_SECOND_PER_IP = 100;
+// Two clients behind one IP (two tabs on localhost, a household NAT) each get
+// the per-connection budget above; 100 total rejected the second tab.
+export const MAX_PACKETS_PER_SECOND_PER_IP = 240;
 
 export const RECONNECT_GRACE_PERIOD_MS = 30_000;
 export const SESSION_TOKEN_TTL_MS = 15 * 60 * 1000;
