@@ -5,10 +5,14 @@
  * - `progression.ts` owns the VIT/AGI/TEC/FOC attribute tree (passive stats).
  * - `tropical-horror-skills.ts` owns the seven authored tropical horror skills.
  * - `AbilitySystem` owns cast execution, cooldowns, projectiles, AoE.
+ * - `tome-marathon` owns the marathon 300-skill expansion (data-driven).
  *
  * This file owns the CONTRACTS only: skill ids, the evolution graph shape,
  * the resolved build DTO, and the cast intent. No behaviour lives here.
  */
+
+/* tls:disable-next-line - circular import safe — tome-marathon imports types-only from skillBuild */
+import { MARATHON_SKILL_DEFINITIONS, MARATHON_TOME_TAGS, MARATHON_TOME_TAG_TO_SKILL_ID, MARATHON_EVOLUTION_GRAPHS } from './tome-marathon';
 
 export type SkillId = string & { readonly __skillBrand: unique symbol };
 export type EvolutionNodeId = string & { readonly __evolutionNodeBrand: unique symbol };
@@ -383,6 +387,55 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 7, durationMs: 0 },
     maxLevel: 140,
   },
+  {
+    id: 'ice-lance' as SkillId,
+    tags: ['ice', 'projectile'],
+    requiredTomeTag: 'tome_ice_lance',
+    base: { castTimeMs: 800, manaCost: 30, cooldownMs: 6000, damage: 45, range: 35 },
+    delivery: { type: 'projectile', projectileSpeed: 20, projectileRadius: 0.5, projectileCount: 1 },
+    maxLevel: 140,
+  },
+  {
+    id: 'holy' as SkillId,
+    tags: ['holy', 'healing'],
+    requiredTomeTag: 'tome_holy',
+    base: { castTimeMs: 1200, manaCost: 40, cooldownMs: 8000, damage: 15, range: 25 },
+    delivery: { type: 'area', areaRadius: 8, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'earth-shatter' as SkillId,
+    tags: ['earth', 'area'],
+    requiredTomeTag: 'tome_earth_shatter',
+    base: { castTimeMs: 1000, manaCost: 40, cooldownMs: 8000, damage: 30, range: 40 },
+    delivery: { type: 'area', areaRadius: 10, durationMs: 5000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'nature-bloom' as SkillId,
+    tags: ['nature', 'area', 'healing'],
+    requiredTomeTag: 'tome_nature_bloom',
+    base: { castTimeMs: 800, manaCost: 35, cooldownMs: 7000, damage: 25, range: 35 },
+    delivery: { type: 'area', areaRadius: 5, durationMs: 3000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'void-rift' as SkillId,
+    tags: ['void', 'summon'],
+    requiredTomeTag: 'tome_void_rift',
+    base: { castTimeMs: 1200, manaCost: 50, cooldownMs: 15000, damage: 0, range: 25 },
+    delivery: { type: 'summon', durationMs: 60000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'arcane-volley' as SkillId,
+    tags: ['arcane', 'projectile', 'area'],
+    requiredTomeTag: 'tome_arcane_volley',
+    base: { castTimeMs: 900, manaCost: 35, cooldownMs: 7000, damage: 40, range: 45 },
+    delivery: { type: 'projectile', projectileSpeed: 25, projectileRadius: 0.4, projectileCount: 5 },
+    maxLevel: 140,
+  },
+  ...MARATHON_SKILL_DEFINITIONS,
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {
@@ -714,6 +767,55 @@ const technomancerMilestones: EvolutionMilestone[] = [
   { level: 140, modifiers: [{ type: 'skill-replication', replicaCount: 2, spreadMs: 250 }] as BuildModifier[] },
 ];
 
+// ── Found tome skill evolutions ───────────────────────────────────────────
+const iceLanceNodes: EvolutionNode[] = [
+  { id: 'il_pierce' as EvolutionNodeId, skillId: 'ice-lance' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'il_tier1', modifierIds: ['projectile-piercing'] },
+];
+const iceLanceMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'skill-replication', replicaCount: 2, spreadMs: 250 }] as BuildModifier[] },
+];
+
+const holyNodes: EvolutionNode[] = [
+  { id: 'hol_heal' as EvolutionNodeId, skillId: 'holy' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'hol_tier1', modifierIds: ['area-radius-multiplier'] },
+];
+const holyMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 800, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const earthShatterNodes: EvolutionNode[] = [
+  { id: 'es_shatter' as EvolutionNodeId, skillId: 'earth-shatter' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'es_tier1', modifierIds: ['area-radius-multiplier'] },
+];
+const earthShatterMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'damage-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+];
+
+const natureBloomNodes: EvolutionNode[] = [
+  { id: 'nb_bloom' as EvolutionNodeId, skillId: 'nature-bloom' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'nb_tier1', modifierIds: ['area-radius-multiplier'] },
+];
+const natureBloomMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'damage-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 900, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const voidRiftNodes: EvolutionNode[] = [
+  { id: 'vr_void' as EvolutionNodeId, skillId: 'void-rift' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'vr_tier1', modifierIds: ['area-radius-multiplier'] },
+];
+const voidRiftMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 700, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const arcaneVolleyNodes: EvolutionNode[] = [
+  { id: 'av_multi' as EvolutionNodeId, skillId: 'arcane-volley' as SkillId, requiredSkillLevel: 1, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'av_tier1', modifierIds: ['projectile-count'] },
+];
+const arcaneVolleyMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'skill-replication', replicaCount: 2, spreadMs: 300 }] as BuildModifier[] },
+];
+
 export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'fireball' as SkillId, nodes: fireballNodes, milestones: fireballMilestones },
   { skillId: 'frost-nova' as SkillId, nodes: frostNovaNodes, milestones: frostNovaMilestones },
@@ -733,6 +835,14 @@ export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'druid' as SkillId, nodes: druidNodes, milestones: druidMilestones },
   { skillId: 'illusionist' as SkillId, nodes: illusionistNodes, milestones: illusionistMilestones },
   { skillId: 'technomancer' as SkillId, nodes: technomancerNodes, milestones: technomancerMilestones },
+  // Found tome skills — minimal evolution graphs, one node + milestone each.
+  { skillId: 'ice-lance' as SkillId, nodes: iceLanceNodes, milestones: iceLanceMilestones },
+  { skillId: 'holy' as SkillId, nodes: holyNodes, milestones: holyMilestones },
+  { skillId: 'earth-shatter' as SkillId, nodes: earthShatterNodes, milestones: earthShatterMilestones },
+  { skillId: 'nature-bloom' as SkillId, nodes: natureBloomNodes, milestones: natureBloomMilestones },
+  { skillId: 'void-rift' as SkillId, nodes: voidRiftNodes, milestones: voidRiftMilestones },
+  { skillId: 'arcane-volley' as SkillId, nodes: arcaneVolleyNodes, milestones: arcaneVolleyMilestones },
+  ...MARATHON_EVOLUTION_GRAPHS,
 ];
 
 /**
@@ -824,6 +934,14 @@ export const TOME_TAGS: Readonly<Record<string, TomeTag>> = {
   'tome_druid': 'tome_druid',
   'tome_illusionist': 'tome_illusionist',
   'tome_technomancer': 'tome_technomancer',
+  // Found tomes — item ids in the catalog/loot tables with no skill yet.
+  'tome_ice_lance': 'tome_ice_lance',
+  'tome_holy': 'tome_holy',
+  'tome_earth_shatter': 'tome_earth_shatter',
+  'tome_nature_bloom': 'tome_nature_bloom',
+  'tome_void_rift': 'tome_void_rift',
+  'tome_arcane_volley': 'tome_arcane_volley',
+  ...MARATHON_TOME_TAGS,
 };
 
 /**
@@ -848,6 +966,14 @@ export const TOME_TAG_TO_SKILL_ID: Readonly<Record<TomeTag, SkillId>> = {
   'tome_druid': 'druid' as SkillId,
   'tome_illusionist': 'illusionist' as SkillId,
   'tome_technomancer': 'technomancer' as SkillId,
+  // Found tomes — each maps to its own skill definition.
+  'tome_ice_lance': 'ice-lance' as SkillId,
+  'tome_holy': 'holy' as SkillId,
+  'tome_earth_shatter': 'earth-shatter' as SkillId,
+  'tome_nature_bloom': 'nature-bloom' as SkillId,
+  'tome_void_rift': 'void-rift' as SkillId,
+  'tome_arcane_volley': 'arcane-volley' as SkillId,
+  ...MARATHON_TOME_TAG_TO_SKILL_ID,
 };
 
 export function tomeTagForItem(itemId: string): TomeTag | null {

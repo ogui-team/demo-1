@@ -14,6 +14,7 @@
  */
 
 import type { EquipmentKind, ItemCategory } from './equipment';
+import { MARATHON_CATALOG_ENTRIES } from './tome-marathon';
 
 /**
  * Re-exported so existing importers of `itemCatalog` keep working while the
@@ -1919,7 +1920,7 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'A small monument to runs survived.',
     color: '#2e2410', symbol: '♛',
   },
-
+  ...MARATHON_CATALOG_ENTRIES,
 ];
 
 /** Index of catalog by id for O(1) lookup. */

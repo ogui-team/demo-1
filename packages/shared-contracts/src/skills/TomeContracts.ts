@@ -52,6 +52,7 @@ import {
   type SkillId,
 } from '../gameplay/skillBuild';
 import type { TomeInstanceState } from '../items/ItemContracts';
+import { marathonTomeRequirementsObject } from '../gameplay/tome-marathon';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Requirements & links
@@ -141,6 +142,14 @@ const TOME_REQUIREMENTS: Readonly<Record<string, {
   tome_druid: { minLevel: 5, minAttributes: { vitality: 12 } },
   tome_illusionist: { minLevel: 4, minAttributes: { dexterity: 12 } },
   tome_technomancer: { minLevel: 8, minAttributes: { energy: 14 } },
+  // Found tomes — each has a requirement row keyed by its item id.
+  tome_ice_lance: { minLevel: 4, minAttributes: { energy: 12 } },
+  tome_holy: { minLevel: 5, minAttributes: { strength: 12 } },
+  tome_earth_shatter: { minLevel: 4, minAttributes: { vitality: 14 } },
+  tome_nature_bloom: { minLevel: 5, minAttributes: { vitality: 12 } },
+  tome_void_rift: { minLevel: 8, minAttributes: { energy: 14 } },
+  tome_arcane_volley: { minLevel: 8, minAttributes: { energy: 16 } },
+  ...marathonTomeRequirementsObject(),
 };
 
 function buildTomeSkillLinks(): readonly TomeSkillLink[] {

@@ -15,6 +15,7 @@
  */
 
 import { GOLD_ITEM_ID, isGoldItemId } from './frontier-gold';
+import { MARATHON_AURELIA_SKILLS } from './tome-marathon';
 
 // Imported as VALUES, not re-exported, because this module CALLS
 // `isGoldItemId` (the vendor's "cannot sell gold" guard) and names
@@ -172,6 +173,7 @@ export const AURELIA_SKILLS: readonly AureliaSkillDefinition[] = [
     price: 700,
     modifiers: { damageMultiplierBonus: 0.3, maxHealthBonus: 20 },
   },
+  ...MARATHON_AURELIA_SKILLS,
 ];
 
 /**
