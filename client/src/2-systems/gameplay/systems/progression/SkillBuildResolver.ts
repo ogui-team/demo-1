@@ -20,6 +20,7 @@ import type {
   SkillId,
   SkillProgress,
 } from '@shared/contracts';
+import { mechanicForDefinition, archetypeForDefinition } from '@shared/contracts';
 
 interface SkillScaling {
   readonly damagePerLevel: number;
@@ -159,6 +160,11 @@ export function resolveBuild(
     areaRadius,
     durationMs,
     behaviorIds: [...new Set(behaviorIds)],
+    mechanic: mechanicForDefinition(definition),
+    archetype: archetypeForDefinition(definition),
+    behaviorMovement: [...new Set(movementModifiers)],
+    behaviorTrigger: [...new Set(triggerModifiers)],
+    behaviorField: [...new Set(fieldModifiers)],
   };
 
   return { skill, error: null };
@@ -363,5 +369,10 @@ function emptyResolved(definition: SkillDefinition): ResolvedSkill {
     areaRadius: definition.delivery.areaRadius ?? 0,
     durationMs: definition.delivery.durationMs ?? 0,
     behaviorIds: [],
+    mechanic: mechanicForDefinition(definition),
+    archetype: archetypeForDefinition(definition),
+    behaviorMovement: [],
+    behaviorTrigger: [],
+    behaviorField: [],
   };
 }

@@ -56,7 +56,10 @@ import { createAudioEmitterComponent } from '../../game/components/AudioEmitterC
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import { getAbilityMovementImpulse } from '@shared/contracts';
 import type { ResolvedSkill } from '@shared/contracts';
-import { applyAirReset } from '@engine/2-systems/gameplay/systems/movement';
+import { applyAirReset, activateSpiritWalk } from '@engine/2-systems/gameplay/systems/movement';
+import { executeSelfDelivery } from './SkillSelfDelivery';
+import { dispatchMechanic } from './SkillMechanicDispatcher';
+import type { SkillMechanicDispatcherContext } from './SkillMechanicDispatcher';
 
 import type {
   AbilityRuntimeSurface,
@@ -196,6 +199,8 @@ export class AbilitySystem {
   // â”€â”€ Active world objects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   private readonly projectiles = new Map<string, ActiveProjectile>();
   private readonly aoeZones    = new Map<string, ActiveAoEZone>();
+  /** Mechanic delayed tasks (e.g. two-stage stage-2 re-fire), drained each frame. */
+  private readonly mechanicDelayedTasks = new Array<{ delaySec: number; fn: () => void }>();
   /**
    * Reaction-made damage fields, kept apart from `aoeZones` on purpose.
    *
@@ -605,6 +610,21 @@ export class AbilitySystem {
       }
     }
 
+    // ── Mechanic dispatch (BEFORE the delivery switch) ────────────────────
+    // Non-self skills carry a mechanic tag (resolved by resolveBuild). The
+    // dispatcher routes to the per-mechanic handler with this system's
+    // adapters injected as callbacks. Self-delivery already ran above.
+    //
+    // The dispatch runs BEFORE the delivery switch on purpose: a hitscan
+    // resolves its hit synchronously inside `_executeHitscan`, and a
+    // chain-trigger needs its per-cast registration (jumps/jumpRange/decay)
+    // to already be armed when that hit lands. Moving it after the switch
+    // made the chain state register after the very hit it was for.
+    if (resolved.mechanic) {
+      const mechanicCtx = this._buildSkillMechanicDispatcherContext(casterId, resolved, origin, norm);
+      dispatchMechanic(casterId, resolved, origin, norm, scaledDamage, mechanicCtx);
+    }
+
     // ── Delivery ──
     switch (resolved.deliveryType) {
       case 'projectile':
@@ -640,6 +660,13 @@ export class AbilitySystem {
           casterId, resolved.skillId,
           this._resolvedAbilityShape(resolved, scaledDamage),
         );
+        break;
+      case 'self':
+        this._executeSelf(
+          casterId, resolved, scaledDamage, origin, norm,
+        );
+        break;
+      default:
         break;
     }
 
@@ -1713,7 +1740,28 @@ export class AbilitySystem {
       direction: Vector3;
     },
   ): number {
-    if (reactions === undefined || reactions.length === 0) return 0;
+    if (reactions === undefined || reactions.length === 0) {
+      // Fallback: per-cast chain-trigger state registered by the
+      // SkillMechanicDispatcher's `chainTrigger` handler (armed BEFORE the
+      // delivery switch, so a hitscan's synchronous hit can read it, and a
+      // projectile's later impact can read it too). Consumed here: one chain
+      // per cast. Stale entries from missed projectiles are swept in update().
+      const chain = this.chainTriggerByCaster.get(ctx.casterId);
+      if (chain) {
+        this.chainTriggerByCaster.delete(ctx.casterId);
+        return this._reactChain(
+          {
+            kind: 'chain',
+            count: chain.jumps,
+            radius: chain.jumpRange,
+            falloff: chain.decay,
+            amount: chain.jumps,
+          } as AbilityReaction,
+          ctx,
+        );
+      }
+      return 0;
+    }
     let extraDamage = 0;
     for (const reaction of reactions) {
       try {
@@ -3118,6 +3166,19 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     // emit again on the next frame.
     this.emitBudgetThisFrame = 0;
 
+    // -- Stale chain-trigger state sweep ---------------------------------
+    // Entries armed by `registerChainTrigger` but never consumed (a projectile
+    // missed, a hitscan hit nothing) stay armed forever unless swept. Ten
+    // seconds comfortably exceeds any projectile TTL (~5s), so a stale entry
+    // can never arm a genuinely later hit from a different cast. Entries are
+    // consumed by `_runReactions` when the chain actually fires.
+    const nowMs = engineTime.now();
+    for (const [cid, entry] of this.chainTriggerByCaster) {
+      if (nowMs - entry.registeredAtMs > AbilitySystem.CHAIN_TRIGGER_TTL_MS) {
+        this.chainTriggerByCaster.delete(cid);
+      }
+    }
+
     // The live charge is advanced FIRST, before cooldowns and before projectiles.
     // A release that resolves on this frame must see a cooldown that has already
     // been decremented, or the first frame of every charge is one tick staler
@@ -3147,6 +3208,7 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     // integration rather than a projectile that exists but has not moved. The
     // reverse order would make every staggered burst fire one frame late.
     this._drainPendingBurst(safeDt);
+    this._drainMechanicDelayedTasks(safeDt);
 
     const expiredProj: string[] = [];
     for (const proj of this.projectiles.values()) {
@@ -4058,6 +4120,27 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
    */
   private readonly casterAimByCaster = new Map<string, Vector3>();
 
+  /**
+   * Per-cast chain-trigger state, keyed by caster id.
+   *
+   * Written by the SkillMechanicDispatcher's `chainTrigger` handler via the
+   * `registerChainTrigger` context callback BEFORE the delivery switch runs —
+   * a hitscan resolves its hit synchronously inside `_executeHitscan`, so a
+   * state registered after the switch is invisible to the very hit it was
+   * registered for.
+   *
+   * CONSUMED, not just read: `_runReactions` deletes the entry when it fires
+   * the chain, which is what makes it one-chain-per-cast rather than
+   * one-chain-per-hit. A projectile that never hits leaves a stale entry;
+   * `update()` sweeps entries older than CHAIN_TRIGGER_TTL_MS so a missed
+   * cast cannot arm a later, unrelated hit. The sweep is bounded by the
+   * number of chain-trigger casts in the last ten seconds.
+   */
+  private readonly chainTriggerByCaster = new Map<string, { jumps: number; jumpRange: number; decay: number; registeredAtMs: number }>();
+
+  /** How long an unconsumed chain-trigger registration stays armed. */
+  private static readonly CHAIN_TRIGGER_TTL_MS = 10_000;
+
   private _executeAoE(
     casterId:  string,
     abilityId: string,
@@ -4215,6 +4298,47 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
 
     if (this.log) {
       getEngineLogger().debug('AbilitySystem', `Summon spawned: ${summonEntity.id} for ${casterId}`);
+    }
+  }
+
+  /**
+   * `case 'self'` execution path for resolved skill builds.
+   *
+   * Dispatches to SkillSelfDelivery.executeSelfDelivery, which branches only
+   * on behavior payloads + archetype (never skillId). The context is
+   * injected from this system's existing adapters so the module stays pure.
+   */
+  private _executeSelf(
+    casterId: string,
+    resolved: ResolvedSkill,
+    scaledDamage: number,
+    origin: Vector3,
+    norm: Vector3,
+  ): void {
+    const result = executeSelfDelivery(
+      casterId,
+      resolved,
+      scaledDamage,
+      origin,
+      norm,
+      {
+        resolveCasterEntityId: (id: string) => this._resolveCasterEntityId(id),
+        getEntity: (id: string) => this.em.getEntity(id),
+        effects: this.effects,
+        spawnCastVFX: (pos: Vector3) => this._spawnCastVFX(pos, { damageType: 'physical' as DamageType }),
+        spawnImpactVFX: (pos: Vector3, defaultSize?: number, damage?: number) => {
+          this._spawnImpactVFX(pos, { damageType: 'physical' as DamageType }, defaultSize ?? 0, damage ?? 0);
+        },
+        activateSpiritWalk: (id: string, durationMs: number, nowMs: number) => {
+          activateSpiritWalk(id, durationMs, nowMs);
+        },
+        nowMs: () => engineTime.now(),
+      },
+    );
+    if (result.branch !== 'cast-vfx-only') {
+      if (this.log) {
+        getEngineLogger().debug('AbilitySystem', `self-delivery branch '${result.branch}' for ${resolved.skillId}`);
+      }
     }
   }
 
@@ -4677,6 +4801,183 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       this._spawnOneProjectile(
         entry.casterId, entry.abilityId, entry.ability, entry.damage, entry.origin, entry.direction, 0, 1, 0,
       );
+    }
+  }
+
+  /**
+   * Drains mechanic delayed re-fires (e.g. two-stage stage 2). Same frame
+   * boundary as `_drainPendingBurst`, same reverse-splice so removing an entry
+   * cannot skip the next.
+   */
+  private _drainMechanicDelayedTasks(dt: number): void {
+    if (this.mechanicDelayedTasks.length === 0) return;
+    for (let i = this.mechanicDelayedTasks.length - 1; i >= 0; i -= 1) {
+      const task = this.mechanicDelayedTasks[i];
+      task.delaySec -= dt;
+      if (task.delaySec > 0) continue;
+      this.mechanicDelayedTasks.splice(i, 1);
+      try { task.fn(); } catch { /**/ }
+    }
+  }
+
+  /**
+   * Builds the `SkillMechanicDispatcherContext` from this system's adapters.
+   * One place where the dispatcher's callback surface is bound to live system
+   * methods — call sites do not re-derive it.
+   */
+  private _buildSkillMechanicDispatcherContext(
+    casterId: string,
+    resolved: ResolvedSkill,
+    origin: Vector3,
+    norm: Vector3,
+  ): SkillMechanicDispatcherContext {
+    return {
+      effects: this.effects,
+      spawnProjectile: (
+        cid: string, aid: string, damage: number, orig: Vector3, dir: Vector3,
+        _speed: number, _radius: number, _homing: boolean,
+      ) => {
+        const ability = this.registry.getAbility(aid) as ReturnType<DataRegistry['getAbility']> & object;
+        if (ability) {
+          this._spawnOneProjectile(cid, aid, ability, damage, orig, dir, 0, 1, 0);
+        }
+      },
+      registerAoEZone: (
+        id: string, center: Vector3, radius: number,
+        tickIntervalMs: number, tickDamage: number, _tickSlow?: number,
+        durationMs?: number,
+      ) => {
+        const casterEntityId = this._resolveCasterEntityId(casterId);
+        this.aoeZones.set(id, {
+          id, casterId, casterEntityId, abilityId: resolved.skillId,
+          center: { ...center },
+          radius,
+          shape: 'sphere',
+          innerRadius: 0,
+          coneRange: radius,
+          coneAngleDeg: 60,
+          direction: { ...norm },
+          damage: tickDamage,
+          damageType: 'physical' as DamageType,
+          duration: (durationMs ?? 0) / 1000,
+          age: 0,
+          tickInterval: tickIntervalMs / 1000,
+          tickTimer: tickIntervalMs / 1000,
+          onHitEffectIds: [],
+          falloff: 'none',
+          sourceItemId: null,
+        } as ActiveAoEZone);
+      },
+      applyEffect: (entityId: string, effectId: string, sourceId: string, magnitude?: number) =>
+        this.effects.apply(entityId, effectId, sourceId, magnitude),
+      resolveCasterEntityId: (id: string) => this._resolveCasterEntityId(id),
+      getEntity: (id: string) => this.em.getEntity(id),
+      spawnCastVFX: (pos: Vector3) => this._spawnCastVFX(pos, { damageType: 'physical' as DamageType }),
+      spawnImpactVFX: (pos: Vector3, defaultSize: number, damage: number) =>
+        this._spawnImpactVFX(pos, { damageType: 'physical' as DamageType }, defaultSize, damage),
+      registerDelayed: (delayMs: number, fn: () => void) => {
+        this.mechanicDelayedTasks.push({ delaySec: delayMs / 1000, fn });
+      },
+      spawnConstruct: (cid: string, pos: Vector3, durationMs: number, sizeScale: number) => {
+        const entity = this.em.createEntity('GASConstruct', {
+          position: { x: pos.x, y: pos.y, z: pos.z },
+          rotation: { x: 0, y: 0, z: 0 },
+        });
+        entity.addComponent({
+          name: 'render',
+          data: {
+            meshType: 'box',
+            width: 1.5 * sizeScale,
+            height: 2 * sizeScale,
+            depth: 1.5 * sizeScale,
+            color: 0x88aaff,
+            emissive: 0x334466,
+            flatShading: true,
+            castShadow: true,
+            receiveShadow: false,
+          },
+        });
+        this.runtime?.getEntityRenderer()?.syncEntity(entity as never);
+        // Tracked as a summon so the existing update loop despawns it when
+        // `age >= lifetime` — the same path `_executeSummon` relies on. No
+        // `summonAI` component, so `_advanceSummonAI` is a no-op for it.
+        const list = this.summons.get(cid) ?? [];
+        list.push({
+          entityId: entity.id,
+          casterId: cid,
+          abilityId: resolved.skillId,
+          lifetime: durationMs / 1000,
+          age: 0,
+          sourceItemId: null,
+        } as ActiveSummon);
+        this.summons.set(cid, list);
+      },
+      redeliver: (cid: string, rslv: ResolvedSkill, orig: Vector3, dir: Vector3, damage: number) => {
+        this._redeliverResolvedSkill(cid, rslv, orig, dir, damage);
+      },
+      registerChainTrigger: (cid: string, jumps: number, jumpRange: number, decay: number) => {
+        this.chainTriggerByCaster.set(cid, { jumps, jumpRange, decay, registeredAtMs: engineTime.now() });
+      },
+      nowMs: () => engineTime.now(),
+      activateSpiritWalk: (id: string, durationMs: number, nowMs: number) => {
+        activateSpiritWalk(id, durationMs, nowMs);
+      },
+    };
+  }
+
+  /**
+   * Re-runs a resolved skill's delivery effect paths WITHOUT the activation
+   * gate (mana, cooldown, fire callbacks). Used by two-stage stage 2, whose
+   * cost was paid once during `activateResolvedSkill` — re-running the full
+   * gate would double-charge the cast.
+   */
+  private _redeliverResolvedSkill(
+    casterId: string,
+    resolved: ResolvedSkill,
+    origin: Vector3,
+    norm: Vector3,
+    scaledDamage: number,
+  ): void {
+    switch (resolved.deliveryType) {
+      case 'projectile':
+        this._spawnProjectile(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm,
+        );
+        break;
+      case 'hitscan':
+        this._executeHitscan(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm,
+        );
+        break;
+      case 'area':
+        this._executeAoE(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm,
+        );
+        break;
+      case 'beam':
+        this._executeBeam(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm, undefined,
+        );
+        break;
+      case 'summon':
+        this._executeSummon(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+        );
+        break;
+      case 'self':
+        this._executeSelf(casterId, resolved, scaledDamage, origin, norm);
+        break;
+      default:
+        break;
     }
   }
 

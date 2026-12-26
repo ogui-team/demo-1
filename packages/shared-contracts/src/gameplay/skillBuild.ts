@@ -12,10 +12,44 @@
  */
 
 /* tls:disable-next-line - circular import safe — tome-marathon imports types-only from skillBuild */
-import { MARATHON_SKILL_DEFINITIONS, MARATHON_TOME_TAGS, MARATHON_TOME_TAG_TO_SKILL_ID, MARATHON_EVOLUTION_GRAPHS } from './tome-marathon';
+import { MARATHON_SKILL_DEFINITIONS, MARATHON_TOME_TAGS, MARATHON_TOME_TAG_TO_SKILL_ID, MARATHON_EVOLUTION_GRAPHS, MARATHON_ARCHETYPES } from './tome-marathon';
+import type { MarathonMechanic } from './tome-marathon';
 
 export type SkillId = string & { readonly __skillBrand: unique symbol };
 export type EvolutionNodeId = string & { readonly __evolutionNodeBrand: unique symbol };
+
+export type SkillMechanicTag = MarathonMechanic;
+
+/** Every recognised mechanic tag. Interpretation lives in 2-systems; this is pure data. */
+export const SKILL_MECHANIC_TAGS: readonly SkillMechanicTag[] = [
+  'foundation',
+  'linked-nodes',
+  'moving-spawn',
+  'two-stage',
+  'terrain-shift',
+  'mega-construct',
+  'chain-trigger',
+];
+
+/** Extracts a skill's mechanic tag from its definition tags. Returns null when none. */
+export function mechanicForDefinition(def: SkillDefinitionEntry): SkillMechanicTag | null {
+  for (const tag of def.tags) {
+    if (SKILL_MECHANIC_TAGS.includes(tag as SkillMechanicTag)) {
+      return tag as SkillMechanicTag;
+    }
+  }
+  return null;
+}
+
+/** Extracts an archetype tag from a skill's definition tags. Returns null when none. */
+export function archetypeForDefinition(def: SkillDefinitionEntry): string | null {
+  for (const tag of def.tags) {
+    if (MARATHON_ARCHETYPE_SET.has(tag)) return tag;
+  }
+  return null;
+}
+
+const MARATHON_ARCHETYPE_SET = new Set<string>(MARATHON_ARCHETYPES);
 
 /**
  * A single evolution node in a skill's directed graph.
@@ -79,6 +113,29 @@ export interface ResolvedSkill {
 
   /** Behaviour modifier ids (e.g. 'cast-while-moving', 'homing'). */
   readonly behaviorIds: readonly string[];
+
+  /**
+   * Mechanic tag carried by the skill's definition tags
+   * (e.g. 'linked-nodes', 'terrain-shift'). Null/undefined when the skill
+   * has no mechanic tag. Purely data — interpretation lives in 2-systems.
+   */
+  readonly mechanic?: SkillMechanicTag | null;
+
+  /**
+   * Archetype tag carried by the skill's definition tags
+   * (e.g. 'portal', 'sentry'). Null/undefined when the skill is not an
+   * archetype skill.
+   */
+  readonly archetype?: string | null;
+
+  /** Movement behaviour modifiers (e.g. move-speed-bonus, spirit-walk). */
+  readonly behaviorMovement?: readonly BuildModifier[];
+
+  /** Trigger behaviour modifiers (cast-on-hit, echo-cast, shadow-clone, …). */
+  readonly behaviorTrigger?: readonly BuildModifier[];
+
+  /** Field behaviour modifiers (root-field, storm-field, poison-seed, …). */
+  readonly behaviorField?: readonly BuildModifier[];
 }
 
 /**

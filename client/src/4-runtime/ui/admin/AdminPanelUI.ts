@@ -1610,27 +1610,20 @@ export class AdminPanelUI {
 
     const items = this.controller.getAvailableSpawnableItems();
 
-    // ── Item selector ──
-    const pick = this.createSection(host, 'WHAT TO SPAWN');
-    const pickRow = this.createRow(pick, 'Item');
-    this.objectButtons = new Map<string, HTMLButtonElement>();
-    for (const item of items) {
-      const btn = this.createSmallButton(item.label, () => {
-        this.controller.setObjectSpawnItem(item.id);
-        this.refreshObjectButtons();
-      });
-      Object.assign(btn.style, {
-        border: `1px solid ${OGUI.borderDim}`,
-        color: OGUI.textSec,
-        marginRight: '4px',
-        marginBottom: '4px',
-      });
-      pickRow.appendChild(btn);
-      // Keyed by the button just created — reading pickRow.lastElementChild in
-      // a second loop would map every id onto the final button.
-      this.objectButtons.set(item.id, btn);
-    }
-    this.refreshObjectButtons();
+    // ── Go first: the 316-item picker below pushes everything under it out of
+    // the viewport, so the action button and its two settings live ABOVE the
+    // list, not after it. An operator who cannot see the button concludes the
+    // feature does not exist.
+    const go = this.createSection(host, 'SPAWN');
+    const currentRow = this.createRow(go, 'Selected');
+    const currentLabel = document.createElement('span');
+    currentLabel.style.cssText = 'color:#fff;font-size:10px;';
+    currentRow.appendChild(currentLabel);
+    this.createSmallButton('SPAWN OBJECTS', () => this.controller.spawnObject());
+    const logHint = document.createElement('div');
+    logHint.textContent = 'Spawned items are interactable pickups — walk up and press E to collect.';
+    logHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
+    go.appendChild(logHint);
 
     // ── Count ──
     const cnt = this.createSection(host, 'COUNT');
@@ -1648,15 +1641,33 @@ export class AdminPanelUI {
     modeHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
     mode.appendChild(modeHint);
 
-    // ── Go ──
-    const go = this.createSection(host, 'SPAWN');
-    const goRow = this.createRow(go, '');
-    this.createSmallButton('SPAWN OBJECTS', () => this.controller.spawnObject());
-    const logHint = document.createElement('div');
-    logHint.textContent = 'Spawned items are interactable pickups — walk up and press E to collect.';
-    logHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
-    go.appendChild(logHint);
-    void goRow;
+    // ── Item selector ──
+    const pick = this.createSection(host, 'WHAT TO SPAWN');
+    const pickRow = this.createRow(pick, 'Item');
+    this.objectButtons = new Map<string, HTMLButtonElement>();
+    const selectedLabel = (id: string): string => {
+      const found = items.find((i) => i.id === id);
+      return found ? found.label : '(none)';
+    };
+    currentLabel.textContent = selectedLabel(this.controller.objectSpawn.itemId);
+    for (const item of items) {
+      const btn = this.createSmallButton(item.label, () => {
+        this.controller.setObjectSpawnItem(item.id);
+        currentLabel.textContent = selectedLabel(item.id);
+        this.refreshObjectButtons();
+      });
+      Object.assign(btn.style, {
+        border: `1px solid ${OGUI.borderDim}`,
+        color: OGUI.textSec,
+        marginRight: '4px',
+        marginBottom: '4px',
+      });
+      pickRow.appendChild(btn);
+      // Keyed by the button just created — reading pickRow.lastElementChild in
+      // a second loop would map every id onto the final button.
+      this.objectButtons.set(item.id, btn);
+    }
+    this.refreshObjectButtons();
   }
 
   private refreshObjectButtons(): void {

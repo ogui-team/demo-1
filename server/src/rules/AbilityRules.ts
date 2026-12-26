@@ -30,7 +30,7 @@ export interface AbilityStatusApplicationProfile {
   range?: number;
 }
 
-export type AbilityDelivery = 'Hitscan' | 'Projectile' | 'AoE' | 'Summon';
+export type AbilityDelivery = 'Hitscan' | 'Projectile' | 'AoE' | 'Summon' | 'Self';
 
 /**
  * Condition tags an ability demands before the server will honour the cast.
@@ -120,8 +120,8 @@ export const ABILITY_VALIDATION_PROFILES: Readonly<Record<string, AbilityValidat
   'laser-bolt':    { delivery: 'Hitscan', cooldownSec: 1.5, manaCost: 35, maxRange: 500 },
   'root-grasp':    { delivery: 'AoE', cooldownSec: 12, manaCost: 45, maxRange: 40, maxRadius: 30 },
   snowstorm:       { delivery: 'AoE', cooldownSec: 10, manaCost: 50, maxRange: 50, maxRadius: 60 },
-  'spirit-walk':   { delivery: 'AoE', cooldownSec: 15, manaCost: 40, maxRange: 0 },
-  'curse-of-one':  { delivery: 'AoE', cooldownSec: 60, manaCost: 80, maxRange: 25 },
+  'spirit-walk':   { delivery: 'Self', cooldownSec: 15, manaCost: 40, maxRange: 0 },
+  'curse-of-one':  { delivery: 'Self', cooldownSec: 60, manaCost: 80, maxRange: 25 },
 };
 
 export const MOVEMENT_STATUS_DURATIONS_MS: Readonly<Record<MovementStatusId, number>> = {

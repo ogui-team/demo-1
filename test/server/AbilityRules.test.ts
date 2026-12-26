@@ -5,7 +5,7 @@ describe('AbilityRules', () => {
     expect(Object.keys(ABILITY_VALIDATION_PROFILES).length).toBeGreaterThan(0)
 
     for (const [abilityId, profile] of Object.entries(ABILITY_VALIDATION_PROFILES)) {
-      expect(profile.delivery).toMatch(/Hitscan|Projectile|AoE|Summon/)
+      expect(profile.delivery).toMatch(/Hitscan|Projectile|AoE|Summon|Self/)
       expect(profile.cooldownSec).toBeGreaterThanOrEqual(0)
       expect(profile.manaCost).toBeGreaterThanOrEqual(0)
     }

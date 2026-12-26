@@ -536,6 +536,9 @@ const ELEMENT_SYMBOL: Readonly<Record<MarathonElement, string>> = {
   arcane: 'AR', void: 'VD', lightning: 'LN', blood: 'BL', earth: 'ER',
 };
 
+export const MARATHON_ELEMENT_COLOR = ELEMENT_COLOR;
+export const MARATHON_ELEMENT_SYMBOL = ELEMENT_SYMBOL;
+
 export const MARATHON_CATALOG_ENTRIES: readonly CatalogItem[] = MARATHON_SPEC.map((spec): CatalogItem => ({
   id: spec.tomeItemId,
   label: 'Tome of ' + spec.name,

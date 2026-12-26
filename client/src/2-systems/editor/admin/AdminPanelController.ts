@@ -14,6 +14,7 @@ import type { Vector3 } from '../../../1-kernel/core/public-api';
 import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
 import type { EnemyVariantId } from '@shared/contracts';
 import { ENEMY_VARIANT_IDS } from '@shared/contracts';
+import { MARATHON_SPEC, MARATHON_ELEMENT_COLOR } from '@shared/contracts/gameplay/tome-marathon';
 import { AdminVisualizer } from './AdminVisualizer';
 import {
   getDummyEnemyVariant,
@@ -668,7 +669,14 @@ export interface SpawnableItemDef {
   readonly color: number;
 }
 
-/** Items the OBJECTS tab can drop into the world as live pickups. */
+/**
+ * Items the OBJECTS tab can drop into the world as live pickups.
+ *
+ * The 300 marathon tomes are derived from `MARATHON_SPEC` (single source of
+ * truth in shared-contracts) rather than hand-typed here — a second hand-copied
+ * list is exactly the duplicate-mapping drift AGENTS.md §3 forbids. Element
+ * colors arrive as CSS hex strings and are parsed once at module init.
+ */
 export const SPAWNABLE_ITEMS: readonly SpawnableItemDef[] = [
   { id: 'debug_fireball', label: 'Fireball Tome', category: 'Misc', color: 0xff8f33 },
   { id: 'weapon_assault_rifle', label: 'Assault Rifle', category: 'Weapon', color: 0x4c87c3 },
@@ -686,6 +694,12 @@ export const SPAWNABLE_ITEMS: readonly SpawnableItemDef[] = [
   { id: 'ring_dash', label: 'Ring of Momentum', category: 'Accessory', color: 0xffd166 },
   { id: 'ring_summoner', label: "Necromancer's Seal", category: 'Accessory', color: 0xb388ff },
   { id: 'prism_guardian', label: 'Guardian Prism', category: 'Accessory', color: 0x7ad8ff },
+  ...MARATHON_SPEC.map((spec): SpawnableItemDef => ({
+    id: spec.tomeItemId,
+    label: `Tome of ${spec.name} [${spec.mechanic}]`,
+    category: 'Tome',
+    color: parseInt(MARATHON_ELEMENT_COLOR[spec.element].slice(1), 16),
+  })),
 ];
 
 export class AdminPanelController {
