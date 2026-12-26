@@ -359,6 +359,9 @@ bodyReady = await waitBody(300000);
       log(`       testaments recorded: ${records.length}`);
       if (!gotRecords) failures.push(`only ${records.length}/${epochsWanted} testaments within timeout`);
 
+      const surprises = await page.evaluate(() => window.__curiousSurprises ?? []);
+      log(`       surprise entries recorded: ${surprises.length}`);
+
       // Perceptual probe: did the agent actually have a body to drive? Read the
       // facade directly (the same seam describeWorld uses) so the report says
       // whether the world was real or the agent spun on an empty snapshot.
@@ -444,6 +447,7 @@ bodyReady = await waitBody(300000);
         ok: failures.length === 0,
         failures,
         testaments: records,
+        surprises,
         probe,
         pageErrors,
         consoleTail: consoleTail.slice(-30),

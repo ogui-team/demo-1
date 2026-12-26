@@ -10,14 +10,17 @@
  *     never the bundle (the agent is a static IIFE anyone can read).
  *
  * The default is `scripted`: deterministic, key-free, green. A run only talks to
- * a model when `director=llm` AND a key AND a model AND a base are all present;
- * any missing piece degrades to ScriptedDirector with a warning, never a crash.
+ * a model when `director=llm` (or `director=speculative`) AND a key AND a model
+ * AND a base are all present; any missing piece degrades to ScriptedDirector
+ * with a warning, never a crash.
  */
 
 import { LlmDirector, ScriptedDirector, type Director } from './director';
 import { OpenAiCompatibleClient } from './llmClient';
+import { SpeculativeDirector } from './speculative';
+import type { SurpriseRecord, SurpriseSink } from './artifacts';
 
-export type DirectorMode = 'scripted' | 'llm';
+export type DirectorMode = 'scripted' | 'llm' | 'speculative';
 
 export interface DirectorConfig {
   mode: DirectorMode;
@@ -42,7 +45,8 @@ export function readDirectorConfig(
   search: URLSearchParams,
   storage: StorageLike | null = null,
 ): DirectorConfig {
-  const mode: DirectorMode = search.get('director') === 'llm' ? 'llm' : 'scripted';
+  const modeRaw = search.get('director');
+  const mode: DirectorMode = modeRaw === 'llm' || modeRaw === 'speculative' ? modeRaw : 'scripted';
 
   const seedRaw = search.get('seed');
   const seed = seedRaw !== null && Number.isFinite(Number(seedRaw)) ? Number(seedRaw) : 1;
@@ -64,8 +68,8 @@ export function readDirectorConfig(
  * Build a Director from the config. Returns ScriptedDirector (never throws) when
  * the LLM path is not fully configured, so a partial config can never wedge a run.
  */
-export function directorFromConfig(config: DirectorConfig): Director {
-  if (config.mode !== 'llm') {
+export function directorFromConfig(config: DirectorConfig, surpriseSink?: SurpriseSink): Director {
+  if (config.mode === 'scripted') {
     return new ScriptedDirector(config.seed);
   }
 
@@ -76,7 +80,7 @@ export function directorFromConfig(config: DirectorConfig): Director {
 
   if (missing.length > 0) {
     console.warn(
-      `[curious-agent] director=llm requested but missing ${missing.join(', ')} — ` +
+      `[curious-agent] director=${config.mode} requested but missing ${missing.join(', ')} — ` +
         'falling back to ScriptedDirector.',
     );
     return new ScriptedDirector(config.seed);
@@ -88,6 +92,16 @@ export function directorFromConfig(config: DirectorConfig): Director {
     apiKey: config.apiKey as string,
     ...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
   });
+
+  if (config.mode === 'speculative') {
+    return new SpeculativeDirector(client, {
+      portfolioSize: 3,
+      ...(surpriseSink === undefined
+        ? {}
+        : { onSurprise: (record: SurpriseRecord) => surpriseSink.writeSurprise(record) }),
+    });
+  }
+
   return new LlmDirector(client);
 }
 

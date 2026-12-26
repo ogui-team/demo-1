@@ -9,5 +9,5 @@
     "declaration": false,
     "isolatedModules": false
   },
-  "include": ["src/types.ts", "src/logos.ts", "src/phases.ts", "src/artifacts.ts", "src/census.ts", "src/smoke.ts"]
+  "include": ["src/types.ts", "src/logos.ts", "src/phases.ts", "src/artifacts.ts", "src/census.ts", "src/speculative.ts", "src/smoke.ts"]
 }

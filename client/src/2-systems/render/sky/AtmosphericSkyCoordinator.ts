@@ -367,8 +367,8 @@ private accumulatedSeconds = 0;
       const geometry = new THREE.CylinderGeometry(
         DEFAULT_SKY_RADIUS,
         DEFAULT_SKY_RADIUS,
-        DEFAULT_SKY_RADIUS,
-        4,
+        DEFAULT_SKY_RADIUS * 2,
+        32,
         1,
       );
       this.backdropCylinder = new THREE.Mesh(geometry, material);

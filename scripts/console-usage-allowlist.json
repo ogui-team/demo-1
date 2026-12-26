@@ -154,5 +154,6 @@
   "client/src/games/minigames/cheetahmen/CheetahmenGame.ts",
   "client/src/workers/SimulationWorker.ts",
   "client/src/workers/TerrainWorker.ts",
-  "client/src/workers/TerrainWorkerClient.ts"
+  "client/src/workers/TerrainWorkerClient.ts",
+  "client/src/4-runtime/runtime/bootstrap/studioMode.ts"
 ]

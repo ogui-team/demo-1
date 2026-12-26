@@ -39,20 +39,22 @@ export function bootstrap(engine: EngineFacadeWithTick, options: BootstrapOption
     readSnapshot: () => reader.read(),
   });
 
+  const sink = new BrowserArtifactSink();
+
   const config: DirectorConfig =
     options.directorConfig ??
     readDirectorConfig(
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams(),
       typeof localStorage !== 'undefined' ? localStorage : null,
     );
-  const director: Director = options.director ?? directorFromConfig(config);
+  const director: Director = options.director ?? directorFromConfig(config, sink);
 
   return new CuriousAgentRunner({
     reader,
     executor,
     director,
     store: new TheoremStore(),
-    sink: new BrowserArtifactSink(),
+    sink,
     memory: new LocalMemoryStore(),
     tickSource: engineTickSource(engine),
     ...(options.epochDurationMs !== undefined ? { epochDurationMs: options.epochDurationMs } : {}),

@@ -16,11 +16,64 @@ import type {
   GenerationRecords,
   TelemetrySample,
   Theorem,
+  Vec3,
 } from './types';
 import { distance } from './math';
 
 export interface ArtifactSink {
   write(records: GenerationRecords): void;
+}
+
+/** One post-hoc falsification entry produced by the SpeculativeDirector. */
+export interface SurpriseRecord {
+  epoch: number;
+  candidateId: string;
+  predictedPositionDelta: Vec3 | null;
+  actualPositionDelta: Vec3 | null;
+  residualM: number | null;
+  horizonId: string;
+}
+
+/** Consumes surprise entries; the default is the BrowserArtifactSink ring. */
+export interface SurpriseSink {
+  writeSurprise(surprise: SurpriseRecord): void;
+}
+
+export const SURPRISES_STORAGE_KEY = 'curious-agent:surprises';
+export const SURPRISES_MAX = 100;
+
+function readSurpriseRing(): SurpriseRecord[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(SURPRISES_STORAGE_KEY);
+    if (raw === null) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as SurpriseRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSurpriseRing(value: SurpriseRecord[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(SURPRISES_STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    /* storage full or blocked; the ring still keeps the records on window */
+  }
+}
+
+/**
+ * Append a surprise entry to the capped ring: window.__curiousSurprises (for
+ * ignite.mjs and the F12 console) mirrored to localStorage. residualM === null
+ * marks a "no prediction" entry — the model supplied no prediction for a horizon.
+ */
+export function recordSurprise(surprise: SurpriseRecord): void {
+  const combined = [...readSurpriseRing(), surprise].slice(-SURPRISES_MAX);
+  writeSurpriseRing(combined);
+  if (typeof window !== 'undefined') {
+    (window as unknown as { __curiousSurprises?: SurpriseRecord[] }).__curiousSurprises = combined;
+  }
 }
 
 /** Cross-epoch persistence. The Codex and the epoch counter are the only memory. */
@@ -83,8 +136,11 @@ function writeLocal(key: string, value: string): void {
  * script or the F12 console can read them), log a summary, and hand off to an
  * optional writer (the node runner supplies a disk writer).
  */
-export class BrowserArtifactSink implements ArtifactSink {
-  constructor(private readonly onWrite?: (records: GenerationRecords) => void) {}
+export class BrowserArtifactSink implements ArtifactSink, SurpriseSink {
+  constructor(
+    private readonly onWrite?: (records: GenerationRecords) => void,
+    private readonly onSurprise?: (surprise: SurpriseRecord) => void,
+  ) {}
 
   write(records: GenerationRecords): void {
     if (typeof window !== 'undefined') {
@@ -100,6 +156,15 @@ export class BrowserArtifactSink implements ArtifactSink {
     );
     renderOverlay(records);
     this.onWrite?.(records);
+  }
+
+  /** Persist a post-hoc falsification entry to the capped ring and localStorage. */
+  writeSurprise(surprise: SurpriseRecord): void {
+    recordSurprise(surprise);
+    const label =
+      surprise.residualM === null ? `no-prediction` : `residual=${surprise.residualM.toFixed(3)}m`;
+    console.info(`[curious-agent] surprise candidate=${surprise.candidateId} epoch=${surprise.epoch} ${label}`);
+    this.onSurprise?.(surprise);
   }
 }
 

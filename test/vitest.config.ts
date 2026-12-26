@@ -23,7 +23,7 @@ export default defineConfig({
     // forgets its marker merely keeps paying for it.
     environment: 'node',
     setupFiles: [path.resolve(__dirname, 'setup/engine-globals.ts')],
-    include: ['test/**/*.test.ts'],
+    include: ['test/**/*.test.ts', 'test/**/*.spec.ts'],
     // Allocation gates need to force a collection before and after sampling the
     // heap, otherwise they measure floating garbage rather than newly allocated
     // objects. `test/kernel/KernelHotPathAllocations.test.ts` skips itself when

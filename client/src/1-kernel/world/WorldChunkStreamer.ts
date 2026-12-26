@@ -12,6 +12,7 @@
 // Layer rule: imports only from 0-foundation and 1-kernel.
 
 import { Vec3 } from '@engine/1-kernel/core/public-api';
+import { getEngineLogger } from '@engine/0-foundation/logging/EngineLogger';
 import {
   BinaryWorldWriter,
   BinaryWorldReader,
@@ -342,7 +343,13 @@ export class WorldChunkStreamer {
       void (async () => {
         try {
           await saver(saveId, saveData);
-        } catch {}
+        } catch (error) {
+          getEngineLogger().warn(
+            'WorldChunkStreamer',
+            `save failed for chunk ${key}`,
+            error,
+          );
+        }
       })();
     }
     const prevState = slot.state;
