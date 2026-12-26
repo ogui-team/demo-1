@@ -16,6 +16,10 @@
  */
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
+import {
+  initStudioAssetPreview,
+  parseStudioModeUrl,
+} from './4-runtime/runtime/bootstrap/studioMode';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import type { ICharacterProfile } from './2-systems/gameplay/systems/frontier/FrontierContracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
@@ -555,6 +559,22 @@ export async function bootloader() {
           reason: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+
+    // Studio mode URL flag: `?studio=asset&id=<id>&seed=<n>` — the standalone
+    // asset preview owns the page and the canvas; the engine kernel, the
+    // main menu, and every HUD surface are never booted on this route.
+    const studioMode = parseStudioModeUrl(window.location.search);
+    if (studioMode.enabled && studioMode.assetId) {
+      try {
+        initStudioAssetPreview(canvas, window.location.search);
+      } catch (error) {
+        // The initializer already set window.__studioError and logged loudly;
+        // swallow here so the crash UI does not cover the error readout.
+        bootloaderState.phase = 'error';
+        bootloaderState.error = error instanceof Error ? error : new Error(String(error));
+      }
+      return;
     }
 
     // Phase 2: Show loading UI
