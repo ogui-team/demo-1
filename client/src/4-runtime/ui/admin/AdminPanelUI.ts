@@ -1619,7 +1619,15 @@ export class AdminPanelUI {
     const currentLabel = document.createElement('span');
     currentLabel.style.cssText = 'color:#fff;font-size:10px;';
     currentRow.appendChild(currentLabel);
-    this.createSmallButton('SPAWN OBJECTS', () => this.controller.spawnObject());
+    const spawnBtn = this.createSmallButton('SPAWN OBJECTS', () => this.controller.spawnObject());
+    Object.assign(spawnBtn.style, {
+      color: '#8f8',
+      border: `1px solid ${OGUI.borderDim}`,
+      padding: '4px 12px',
+      fontWeight: 'bold',
+      marginLeft: 'auto',
+    });
+    currentRow.appendChild(spawnBtn);
     const logHint = document.createElement('div');
     logHint.textContent = 'Spawned items are interactable pickups — walk up and press E to collect.';
     logHint.style.cssText = 'font-size:9px;color:#444;line-height:1.5;padding:2px 0;';
