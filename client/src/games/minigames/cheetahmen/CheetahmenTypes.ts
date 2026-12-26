@@ -95,6 +95,10 @@ export interface CharacterState {
   knockbackZ: number;
   isAlive: boolean;
   specialTimer: number;
+  /** Metres from the mesh root down to the model's feet (0.65 * model scale). */
+  footOffset: number;
+  /** Ground contact shadow, kept on the support surface while jumping. */
+  shadow: THREE.Mesh;
 }
 
 /** Live enemy runtime state. */
@@ -112,6 +116,7 @@ export interface EnemyState {
   outlineTelegraph: THREE.Mesh | null;
   facing: THREE.Vector3;
   attackCooldown: number;
+  shadow: THREE.Mesh;
 }
 
 /** Boss telegraph visual state. */
@@ -142,6 +147,7 @@ export interface BossState {
   lastPattern: string | null;
   staggerBar: number;
   maxStagger: number;
+  shadow: THREE.Mesh;
 }
 
 /** One enemy spawn wave. */

@@ -40,6 +40,7 @@ export class CheetahmenHUD {
   private readonly bossStaggerFillEl: HTMLDivElement;
   private readonly controlsEl: HTMLDivElement;
   private readonly deathEl: HTMLDivElement;
+  private readonly deathTextEl: HTMLDivElement;
   private readonly styleEl: HTMLStyleElement;
 
   private disposed = false;
@@ -310,7 +311,7 @@ export class CheetahmenHUD {
 
     this.controlsEl = document.createElement('div');
     this.controlsEl.className = 'cheetahmen-hud-controls';
-    this.controlsEl.textContent = 'O CONTROLS: 1/2/3 SWITCH • A/D MOVE • SPACE JUMP • J/CLICK ATTACK • K SPECIAL • W/S CLIMB';
+    this.controlsEl.textContent = 'O CONTROLS: 1/2/3 SWITCH • A/D MOVE • SPACE JUMP • J/CLICK ATTACK • K SPECIAL • W/S FORWARD/BACK (PLATFORMER)';
 
     this.deathEl = document.createElement('div');
     this.deathEl.className = 'cheetahmen-hud-death';
@@ -323,6 +324,7 @@ export class CheetahmenHUD {
 
     const deathText = document.createElement('div');
     deathText.textContent = 'ALL CHEETAHMEN DEAD';
+    this.deathTextEl = deathText;
 
     const deathHint = document.createElement('div');
     deathHint.className = 'cheetahmen-hud-death-hint';
@@ -348,6 +350,7 @@ export class CheetahmenHUD {
 
   setTimer(seconds: number): void {
     if (this.disposed) return;
+    seconds = Math.max(0, seconds);
     const m = Math.floor(seconds / 60);
     const s = Math.floor(seconds % 60);
     this.timerEl.textContent = `TIME: ${m}:${String(s).padStart(2, '0')}`;
@@ -396,11 +399,31 @@ export class CheetahmenHUD {
 
   setControlsHint(visible: boolean): void {
     if (this.disposed) return;
+    if (visible) {
+      this.controlsEl.textContent = 'O CONTROLS: 1/2/3 SWITCH • A/D MOVE • SPACE JUMP • J/CLICK ATTACK • K SPECIAL • W/S FORWARD/BACK (PLATFORMER)';
+      this.controlsEl.style.fontSize = '';
+    }
     this.controlsEl.style.display = visible ? 'block' : 'none';
+  }
+
+  /** Big, unmissable character-select prompt (the select state otherwise reads as "nothing responds"). */
+  showSelectPrompt(): void {
+    if (this.disposed) return;
+    this.controlsEl.textContent = 'PRESS  1  ARIES   •   2  HERCULES   •   3  APOLLO   —   OR ANY KEY / CLICK TO START';
+    this.controlsEl.style.fontSize = '20px';
+    this.controlsEl.style.display = 'block';
   }
 
   showDeathScreen(): void {
     if (this.disposed) return;
+    this.deathTextEl.textContent = 'ALL CHEETAHMEN DEAD';
+    this.deathEl.style.display = 'flex';
+  }
+
+  /** End-of-stage message on the death-screen overlay (e.g. TIME UP). */
+  showMessage(text: string): void {
+    if (this.disposed) return;
+    this.deathTextEl.textContent = text;
     this.deathEl.style.display = 'flex';
   }
 

@@ -499,6 +499,7 @@ export class CheetahmenAudio {
   private _sfxSequence = 0;
   private _music: MusicPlayer | null = null;
   private _musicId: CheetahmenMusicId | null = null;
+  private _disposed = false;
 
   constructor() {
     this.audioEngine = new AudioEngine();
@@ -567,8 +568,10 @@ export class CheetahmenAudio {
     this._music?.update();
   }
 
-  /** Release the music voice, the engine context and every baked buffer. */
+  /** Release the music voice, the engine context and every baked buffer. Idempotent — the game and the singleton both dispose it. */
   dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
     this.stopMusic();
     this.audioEngine.destroy();
     this.buffers.clear();

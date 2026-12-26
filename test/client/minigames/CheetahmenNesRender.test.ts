@@ -48,6 +48,17 @@ describe('CheetahmenNes atlas', () => {
       expect(atlas.texture.magFilter).toBe(THREE.NearestFilter);
       expect(atlas.texture.generateMipmaps).toBe(false);
 
+      // Tile frames carry deliberate colours (not the hash assignment that
+      // made the ground near-black navy and water brown).
+      const pxAt = (id: (typeof NES_FRAME_IDS)[number], dx: number, dy: number) => {
+        const r = atlas.frames.get(id)!;
+        const idx = ((r.y + dy) * 256 + (r.x + dx)) * 4;
+        return [data[idx], data[idx + 1], data[idx + 2]];
+      };
+      expect(pxAt('tile_ground', 3, 3)).toEqual([0x50, 0x30, 0x00]);
+      expect(pxAt('tile_brick', 3, 3)).toEqual([0xf8, 0x78, 0x00]);
+      expect(pxAt('tile_water', 3, 3)).toEqual([0x00, 0x78, 0xf8]);
+
       for (const id of NES_FRAME_IDS) {
         const r = atlas.frames.get(id)!;
         expect(r.u0).toBeGreaterThanOrEqual(r.x / 256);
@@ -86,5 +97,27 @@ describe('CheetahmenNes render path', () => {
 
     game.teardown(ctx);
     expect(scene.children.length).toBe(0);
+  });
+
+  it('draws the tile backdrop: brick band, ladders and secret-entrance columns', () => {
+    const scene = new THREE.Group();
+    const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 200);
+    const game = new CheetahmenNesGame();
+    const ctx = makeCtx(scene, camera);
+    game.setup(ctx);
+    const sprites = (game as unknown as { buildSprites(): Array<{ uvRect: { x: number } }> }).buildSprites();
+    const atlas = buildCheetahmenNesAtlas();
+    const brickU0 = atlas.frames.get('tile_brick')!.u0;
+    const ladderU0 = atlas.frames.get('tile_ladder')!.u0;
+    const waterU0 = atlas.frames.get('tile_water')!.u0;
+    atlas.dispose();
+    // Brick band spans the whole view width (3 rows), drawn before the actors.
+    expect(sprites.filter((s) => s.uvRect.x === brickU0).length).toBeGreaterThan(30);
+    // Stage 1's waterfall secret (x=46) is dressed with water tiles when in view.
+    game.debugTeleport(46);
+    const nearSecret = (game as unknown as { buildSprites(): Array<{ uvRect: { x: number } }> }).buildSprites();
+    expect(nearSecret.some((s) => s.uvRect.x === waterU0)).toBe(true);
+    expect(nearSecret.some((s) => s.uvRect.x === ladderU0)).toBe(true);
+    game.teardown(ctx);
   });
 });

@@ -299,6 +299,82 @@ describe('CheetahmenNes audio', () => {
   });
 });
 
+describe('CheetahmenNes functional wiring', () => {
+  it('starts the music in setup', () => {
+    const { game, ctx } = setupGame();
+    expect((game as unknown as { audio: CheetahmenNesAudio }).audio.getMusicVoiceCount()).toBe(1);
+    game.teardown(ctx);
+  });
+
+  it('exits the Level 9 cutscene on Enter (PRESS START is listened to)', () => {
+    const { game, ctx } = setupGame();
+    game.debugSkipToStage(0);
+    game.debugTeleport(46);
+    tick(game, ctx);
+    expect(game.debugGetState().phase).toBe('cutscene');
+    tick(game, ctx, ['Enter']);
+    expect(game.debugGetState().phase).toBe('playing');
+    game.teardown(ctx);
+  });
+
+  it('damages the player on enemy contact and respawns on death', () => {
+    const { game, ctx } = setupGame();
+    const g = game as unknown as {
+      player: NesPlayerState;
+      enemies: Array<{ x: number }>;
+    };
+    g.player.x = g.enemies[0].x;
+    tick(game, ctx);
+    expect(g.player.health).toBeLessThan(g.player.maxHealth);
+
+    const lives = game.debugGetState().lives;
+    g.player.health = 1;
+    g.player.invulnerabilityTimer = 0;
+    g.player.x = g.enemies[0].x;
+    tick(game, ctx);
+    expect(game.debugGetState().lives).toBe(lives - 1);
+    expect(g.player.health).toBe(g.player.maxHealth); // respawned at stage start
+    expect(g.player.x).toBe(NES_STAGES[0].startX);
+    game.teardown(ctx);
+  });
+
+  it('mouse click attacks (pointerDown is an attack input)', () => {
+    const { game, ctx } = setupGame();
+    const g = game as unknown as {
+      player: NesPlayerState & { attackTimer: number };
+      enemies: Array<{ x: number; health: number }>;
+    };
+    // Behind the shield enemy (its frontal hits are blocked by design).
+    g.player.x = g.enemies[0].x + 1;
+    g.player.facing = -1;
+    g.player.attackTimer = 0;
+    const before = g.enemies[0].health;
+    game.tick(ctx, 1 / 60, { keys: new Set<string>(), pointerDown: true });
+    expect(g.enemies[0].health).toBeLessThan(before);
+    game.teardown(ctx);
+  });
+
+  it('the boss takes damage from the normal attack', () => {
+    const { game, ctx } = setupGame();
+    game.debugSkipToStage(1);
+    game.debugTeleport(NES_STAGES[1].bossTriggerX!);
+    tick(game, ctx);
+    expect(game.debugGetState().boss?.type).toBe('hyena');
+    const g = game as unknown as {
+      player: NesPlayerState & { attackTimer: number };
+      boss: { x: number; health: number } | null;
+    };
+    const boss = g.boss!;
+    const before = boss.health;
+    g.player.x = boss.x - 1;
+    g.player.facing = 1;
+    g.player.attackTimer = 0;
+    tick(game, ctx, ['j']);
+    expect(g.boss!.health).toBeLessThan(before);
+    game.teardown(ctx);
+  });
+});
+
 describe('CheetahmenNes lifecycle', () => {
   it('restores the menu camera even when setup is called twice without teardown', () => {
     const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 200);

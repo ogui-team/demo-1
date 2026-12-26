@@ -121,7 +121,15 @@ export function buildCheetahmenNesAtlas(): NesAtlas {
       u1: (ox + CELL - HALF_TEXEL) / ATLAS_SIZE,
       v1: (oy + CELL - HALF_TEXEL) / ATLAS_SIZE,
     });
-    const color = NES_MASTER_PALETTE[(i * 5 + 1) % NES_MASTER_PALETTE.length] || 0xffffff;
+    // Tile frames get deliberate NES colours — the hash assignment gave the
+    // ground near-black navy (0x000058) and water brown (0x503000).
+    const TILE_COLORS: Partial<Record<NesFrameId, number>> = {
+      tile_ground: 0x503000,
+      tile_brick: 0xf87800,
+      tile_ladder: 0xfce0a0,
+      tile_water: 0x0078f8,
+    };
+    const color = TILE_COLORS[id] ?? NES_MASTER_PALETTE[(i * 5 + 1) % NES_MASTER_PALETTE.length] ?? 0xffffff;
     drawCell(set, ox, oy, id, color);
   }
 
